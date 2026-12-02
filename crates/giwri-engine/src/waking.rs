@@ -9,9 +9,7 @@
 //! ```text
 //! resolve Activation inputs
 //!         |
-//!         +-- input conflict -> record input_conflicted terminal fact, stop before Waking
-//!         |
-//!         +-- coherent ResolvedInputSet
+//!         +-- ResolvedInputSet (targets disjoint by validation)
 //!                     |
 //!              select the pinned Runtime definition
 //!                     |
@@ -100,20 +98,21 @@
 //! algebra's answer about writability, the Summon's declared capabilities, and
 //! the effective ceiling all already are.
 
+use crate::SettlementBinding;
 use crate::activation::{ActivationPlan, ReuseOutcome, plan_reuse};
 use crate::exec_records::{
     ActivationFate, ActivationResolution, CaptureRetention, CleanupOutcome, EnvelopeSummary,
     EvidenceRetention, ExecutionRecordError, HarvestEvidenceError, HarvestedValue,
     ObtainedRuntimeReference, StdioFacts, StreamFact, Waking, WakingAdmissions, WakingResult,
-    harvest_evidence, record_terminal, record_waking,
+    harvest_evidence, publish_staged_terminal, record_terminal, record_waking, stage_terminal,
 };
 use crate::execution_view::{ExecutionView, ResolvedScope};
 use crate::hermetic_provider::select_provider;
-use crate::input_conflict::TerminalDisposition;
 use crate::input_resolution::ResolvedInputSet;
 use crate::materialization_cache::MaterializationCache;
+use crate::member_arbitration::{SettlementArbitration, WakingAdmission};
 use crate::process_environment::EffectiveEnvironment;
-use crate::reuse_decision::{ReuseDecision, SubstitutionError, record_substitution};
+use crate::reuse_decision::{ReuseAnswer, ReuseDecision, SubstitutionError, record_substitution};
 use crate::reuse_key::{KeyedInput, ReuseKeyBody};
 use crate::reuse_lookup::{LookupFailure, Substitution, find_substitution};
 use crate::runtime_realization::{RealizationIdentity, RuntimeRealization};
@@ -128,6 +127,7 @@ use crate::secret_resolution::{
     SecretDeliveryProvenance, SecretProvenance, SecretResolutionFailure, SecretSource,
     deliver_secrets, deliver_secrets_into_sandbox, resolve_runtime_secrets,
 };
+use crate::settlement_staging::SettlementStaging;
 use crate::slot_observation::SlotCandidate;
 use crate::slot_observation::{
     SlotObservation, SlotObservationError, observe_slots, observe_stream_slot,
@@ -137,18 +137,19 @@ use crate::terminal::{
     AttemptOutcome, DispositionDetail, PreLaunchFailure, SecretUnavailable,
     SecretUnavailableFromFailure, TerminalClassification, classify,
 };
+use crate::terminal_disposition::TerminalDisposition;
 use crate::view_assembly::{AssemblyError, assemble, composed_envelope_scopes};
 use giwri_domain::{
-    ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration, ObservationTimestamp,
-    RecordId, RecordKind, WakingId,
+    CanonicalJson, ClockQuality, DigestDomain, ExecutorInstanceId, ObservationDuration,
+    ObservationTimestamp, RecordId, RecordKind, WakingId,
 };
 use giwri_grammar::{Disposition, Name, StreamName};
 use giwri_ritual::EffectiveRuntime;
 use giwri_sandbox::{
     CaptureEndpoint, CaptureMode, CaptureRouting, CapturedBytes, DeliveredSecret, DrainedStreams,
     InputRouting, NetworkAuthority, OutputRouting, RuntimeProjection, Sandbox, SandboxHandle,
-    SandboxKind, SandboxSpec, ScopeGrant, SecretDelivery as SandboxSecretDelivery, StreamCapture,
-    Writability,
+    SandboxKind, SandboxSpec, ScopeGrant, SecretDelivery as SandboxSecretDelivery, StopRequest,
+    StreamCapture, Writability,
 };
 use giwri_store::{ContentStore, Finalized, PhysicalObjectStore, RecordRegistry};
 use std::collections::BTreeMap;
@@ -363,7 +364,7 @@ impl CaptureTransport {
     /// drops what it read rather than that the payload wrote to `/dev/null`.
     /// That is what keeps the process-visible contract identical across the two
     /// — see `docs/state-transition-and-dataflow-semantics.md` §3.1.
-    fn routed(&self) -> StreamRouting {
+    fn bound(&self) -> StreamRouting {
         StreamRouting {
             stdin: self
                 .stdin
@@ -532,6 +533,10 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     /// A payload secret that cannot be resolved after the Waking is
     /// authoritative is **not** an error here: it is a known terminal fact, and
     /// this returns the [`Attempt`] that records it.
+    ///
+    /// # Panics
+    ///
+    /// Never: only a gated attempt can be cancelled by a group stop.
     pub fn execute(
         &self,
         plan: &ActivationPlan,
@@ -550,6 +555,50 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // holding a perfectly good prior result cannot substitute while the
         // provider is unreachable. The frozen ordering law is untouched: the
         // decision still precedes any staged view.
+        self.execute_gated(plan, runtime, None).map(|outcome| {
+            outcome
+                .settled()
+                .expect("an attempt no group gates is never cancelled by a group stop")
+        })
+    }
+
+    /// Runs one attempt at a fail-fast group member's `plan`, as
+    /// [`Self::execute`] does, answering to `gate` (plan §4.8):
+    ///
+    /// - its Waking is admitted only through [`SettlementGate::admit_waking`],
+    ///   so no Waking is admitted after its member was stopped;
+    /// - it runs through [`Sandbox::launch_stoppable`], ended for real when
+    ///   the gate's stop request is delivered;
+    /// - everything its terminal path would have preserved is preserved into
+    ///   the member's private [`SettlementStaging`] instead, and its terminal
+    ///   group is staged rather than recorded;
+    /// - the staged group is published into the CAS and admitted only once
+    ///   [`SettlementGate::claim_settlement`] has won. A lost claim discards
+    ///   the staging, and nothing the member made reaches the CAS.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::execute`]. An attempt whose staging, claim or publication
+    /// fails is [`ExecutionFailure::Unobserved`]; a settlement claim admitted
+    /// before such a failure stays authoritative and is finished by recovery.
+    pub fn execute_staged(
+        &self,
+        plan: &ActivationPlan,
+        runtime: EffectiveRuntime<'_>,
+        gate: &dyn SettlementGate,
+    ) -> Result<StagedOutcome, ExecutionFailure> {
+        self.execute_gated(plan, runtime, Some(gate))
+    }
+
+    /// The provider operation, then the attempt, answering to `gate` when
+    /// one is given: the one body of [`Self::execute`] and
+    /// [`Self::execute_staged`].
+    fn execute_gated(
+        &self,
+        plan: &ActivationPlan,
+        runtime: EffectiveRuntime<'_>,
+        gate: Option<&dyn SettlementGate>,
+    ) -> Result<StagedOutcome, ExecutionFailure> {
         let request = ResolutionRequest::new(runtime, plan.continuation(), self.instance);
         let provider = select_provider(
             runtime.definition(),
@@ -558,7 +607,24 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let obtained =
             resolve_runtime(self.content, self.registry, &provider, &request, self.clock)
                 .map_err(|error| ExecutionFailure::RuntimeUnavailable(Box::new(error)))?;
-        self.realized(plan, runtime, &obtained)
+        self.realized_gated(plan, runtime, &obtained, gate)
+    }
+
+    /// [`Self::realized_gated`] for an attempt no group gates, which tests
+    /// drive with a realization of their own.
+    #[cfg(test)]
+    fn realized<Z: RuntimeRealization>(
+        &self,
+        plan: &ActivationPlan,
+        runtime: EffectiveRuntime<'_>,
+        obtained: &ObtainedRuntime<Z>,
+    ) -> Result<ActivationOutcome, ExecutionFailure> {
+        self.realized_gated(plan, runtime, obtained, None)
+            .map(|outcome| {
+                outcome
+                    .settled()
+                    .expect("an attempt no group gates is never cancelled by a group stop")
+            })
     }
 
     /// Everything a Waking does once a provider has answered.
@@ -570,12 +636,20 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     /// decision — which reads the realization's *strong identity* — be
     /// measured against a stated realization rather than against whichever
     /// provider tooling a host happens to have.
-    fn realized<Z: RuntimeRealization>(
+    ///
+    /// A fail-fast member's attempt answers to `gate` (see
+    /// [`Self::execute_staged`]).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the frozen order of one attempt, gated or not, reads top to bottom"
+    )]
+    fn realized_gated<Z: RuntimeRealization>(
         &self,
         plan: &ActivationPlan,
         runtime: EffectiveRuntime<'_>,
         obtained: &ObtainedRuntime<Z>,
-    ) -> Result<ActivationOutcome, ExecutionFailure> {
+        gate: Option<&dyn SettlementGate>,
+    ) -> Result<StagedOutcome, ExecutionFailure> {
         // The envelope of the *declared* contract, composed without building
         // anything: the key must be computable before a view exists, and the
         // composition it reads is the same one assembly performs.
@@ -586,24 +660,25 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
 
         let mut substitution = None;
         let answer = plan_reuse(plan.reuse(), plan.coordinates(), key, |key| {
-            let (answer, found) = find_substitution(self.content, self.registry, key)?;
+            let (answer, found) =
+                find_substitution(self.content, self.registry, key, plan.outcome_contract())?;
             substitution = found;
             Ok::<_, LookupFailure>(answer)
         })
         .map_err(unreadable_histories)?;
 
-        let decision = answer.map(|answer| {
-            ReuseDecision::new(
-                plan.mint_record(RecordKind::ReuseDecision),
-                plan.activation(),
-                key,
-                answer,
-            )
-            .in_continuation(plan.continuation())
-        });
+        // A hit from a classified source counts its witnesses over label
+        // sets and selecting exits as well as values (`ReuseDecision`
+        // schema 2).
+        let classified = substitution
+            .as_ref()
+            .is_some_and(|found| found.classification().is_some());
+        let decision = answer.map(|answer| build_reuse_decision(plan, key, answer, classified));
         if let Some(found) = substitution {
             let decision = decision.expect("a substitution is only found through a decision");
-            return self.substitute(plan, &decision, &found);
+            return self
+                .substitute(plan, &decision, &found)
+                .map(StagedOutcome::Settled);
         }
         let reuse = ReuseOutcome::Miss;
 
@@ -642,14 +717,32 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // The `exact` miss that explains this attempt is admitted in the same
         // transaction, because a miss is only true of the attempt it
         // authorized.
-        let admitted = match record_waking(
-            self.content,
-            self.registry,
-            &self.admissions,
-            &waking,
-            decision.as_ref(),
-        ) {
-            Ok(admitted) => admitted,
+        let mut admit = || {
+            record_waking(
+                self.content,
+                self.registry,
+                &self.admissions,
+                &waking,
+                decision.as_ref(),
+            )
+        };
+        // A gated Waking is admitted holding its group occurrence's
+        // arbitration, so no stop can be decided between the check and the
+        // admission (Y3); a member stopped first never starts.
+        let admission = match gate {
+            None => admit().map(WakingAdmission::Admitted),
+            Some(gate) => gate.admit_waking(&mut admit),
+        };
+        let admitted = match admission {
+            Ok(WakingAdmission::Admitted(admitted)) => admitted,
+            Ok(WakingAdmission::Stopped(cancelled)) => {
+                drop(view.discard());
+                drop(std::fs::remove_dir_all(&attempt_root));
+                return Ok(StagedOutcome::Cancelled {
+                    waking: None,
+                    cancelled,
+                });
+            }
             Err(cause) => {
                 drop(view.discard());
                 drop(std::fs::remove_dir_all(&attempt_root));
@@ -667,11 +760,46 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             environment,
             sandbox_root,
             projections,
+            gate.map(SettlementGate::stop_request),
         );
         let elapsed = ObservationDuration::since(started);
         let observed_at = ObservationTimestamp::observe(self.clock);
+        let unobserved = |cause: ObservationFailure| ExecutionFailure::Unobserved {
+            waking: waking_id,
+            cause: Box::new(cause),
+        };
 
-        self.finish(
+        let Some(gate) = gate else {
+            return self
+                .finish(
+                    self.content,
+                    plan,
+                    &waking,
+                    &view,
+                    &attempt_root,
+                    outcome,
+                    elapsed,
+                    observed_at,
+                    &mut |result, fate| {
+                        record_terminal(self.content, self.registry, &self.admissions, result, fate)
+                            .map(drop)
+                            .map_err(ObservationFailure::from)
+                    },
+                    true,
+                )
+                .map(|attempt| {
+                    StagedOutcome::Settled(ActivationOutcome::Attempted(Box::new(attempt)))
+                })
+                .map_err(unobserved);
+        };
+
+        // Staged: everything the member made goes to its private staging,
+        // and only a won settlement claim publishes it.
+        let staging = SettlementStaging::create(self.cache.engine_root(), waking_id)
+            .map_err(|error| unobserved(ExecutionRecordError::Storage(error).into()))?;
+        let mut arbitration = None;
+        let finished = self.finish(
+            staging.content(),
             plan,
             &waking,
             &view,
@@ -679,12 +807,67 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             outcome,
             elapsed,
             observed_at,
-        )
-        .map(|attempt| ActivationOutcome::Attempted(Box::new(attempt)))
-        .map_err(|cause| ExecutionFailure::Unobserved {
-            waking: waking_id,
-            cause: Box::new(cause),
+            &mut |result, fate| self.settle_staged(gate, &staging, result, fate, &mut arbitration),
+            false,
+        );
+        // A won claim whose publication failed is finished from this staging
+        // by recovery, so it is kept. Otherwise — published, lost, or never
+        // claimed — the staging has done its work, and a removal that fails
+        // leaves residue, never authority.
+        if finished.is_ok() || arbitration != Some(SettlementArbitration::Won) {
+            drop(staging.discard());
+        }
+        let attempt = finished.map_err(unobserved)?;
+        let lost = match arbitration {
+            Some(SettlementArbitration::Lost(cancelled)) => Some(cancelled),
+            _ => None,
+        };
+        Ok(match lost {
+            Some(cancelled) => StagedOutcome::Cancelled {
+                waking: Some(waking_id),
+                cancelled,
+            },
+            None => StagedOutcome::Settled(ActivationOutcome::Attempted(Box::new(attempt))),
         })
+    }
+
+    /// Stages one gated attempt's terminal group, claims its settlement, and
+    /// publishes it when the claim wins. `arbitration` says how the claim
+    /// fared, once it was decided.
+    fn settle_staged(
+        &self,
+        gate: &dyn SettlementGate,
+        staging: &SettlementStaging,
+        result: &WakingResult,
+        fate: Option<&ActivationFate>,
+        arbitration: &mut Option<SettlementArbitration>,
+    ) -> Result<(), ObservationFailure> {
+        let (result_body, fate_body) = stage_terminal(
+            self.content,
+            staging.content(),
+            self.registry,
+            &self.admissions,
+            result,
+            fate,
+        )?;
+        let fate = fate.expect("a staged terminal group has a fate");
+        let objects = staging.objects().map_err(ExecutionRecordError::Storage)?;
+        let binding = SettlementBinding::new(
+            result.waking(),
+            (result.id(), result_body),
+            (fate.id(), fate_body),
+            objects,
+        )
+        .expect("both staged bodies are among the staged objects");
+        let claimed = gate
+            .claim_settlement(&binding)
+            .map_err(ExecutionRecordError::Storage)?;
+        *arbitration = Some(claimed);
+        if claimed == SettlementArbitration::Won {
+            publish_staged_terminal(self.content, staging.content(), self.registry, &binding)
+                .map_err(ExecutionRecordError::Storage)?;
+        }
+        Ok(())
     }
 
     /// The effective envelope this Activation's *declared* contract describes,
@@ -728,7 +911,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             return Ok(None);
         };
         let inputs = self.resolved_inputs(plan).map_err(unreadable_histories)?;
-        Ok(Some(ReuseKeyBody::new(
+        let body = ReuseKeyBody::new(
             plan.command().to_vec(),
             plan.environment().clone(),
             inputs
@@ -748,7 +931,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             plan.secrets().to_vec(),
             envelope.clone(),
             identity.as_str(),
-        )))
+        );
+        Ok(Some(match plan.outcome_contract() {
+            Some(contract) => body.classified_by(contract),
+            None => body,
+        }))
     }
 
     /// The recorded input set this attempt executes against.
@@ -792,6 +979,13 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             slots,
         )
         .in_continuation(plan.continuation());
+        // An outcome-classified source lends its whole label set and its
+        // selection evidence, which the lookup re-derived under this
+        // Activation's own contract before choosing it.
+        let resolution = match found.classification() {
+            Some((outcomes, evidence)) => resolution.with_outcome_set(outcomes.clone(), evidence),
+            None => resolution,
+        };
         record_substitution(self.content, self.registry, decision, &resolution)
             .map_err(unrecorded_substitution)?;
         Ok(ActivationOutcome::Substituted {
@@ -823,6 +1017,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         environment: EffectiveEnvironment,
         sandbox_root: PathBuf,
         projections: Vec<RuntimeProjection>,
+        stop: Option<&StopRequest>,
     ) -> AttemptedOutcome {
         let authority = SecretAuthority::granted(admitted, waking.id());
         let resolved = match resolve_runtime_secrets(
@@ -858,6 +1053,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 projections,
                 resolved,
                 streams,
+                stop,
             ),
             SandboxKind::Unsandboxed => self.launch_unsandboxed(
                 plan,
@@ -867,6 +1063,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 projections,
                 resolved,
                 streams,
+                stop,
             ),
         }
     }
@@ -918,6 +1115,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         projections: Vec<RuntimeProjection>,
         resolved: ResolvedSecrets,
         streams: CaptureTransport,
+        stop: Option<&StopRequest>,
     ) -> AttemptedOutcome {
         let delivered = match deliver_secrets_into_sandbox(resolved) {
             Ok(delivered) => delivered,
@@ -955,6 +1153,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             &environment,
             delivered.delivery().clone(),
             streams,
+            stop,
         );
         AttemptedOutcome {
             outcome,
@@ -981,6 +1180,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         projections: Vec<RuntimeProjection>,
         resolved: ResolvedSecrets,
         streams: CaptureTransport,
+        stop: Option<&StopRequest>,
     ) -> AttemptedOutcome {
         let placement = if resolved.needs_ephemeral_directory() {
             let boundary = self.placement_boundary(view);
@@ -1055,6 +1255,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             &environment,
             secrets,
             streams,
+            stop,
         );
 
         // Removal is part of the recorded terminal fact, and it happens as soon
@@ -1116,6 +1317,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         environment: &EffectiveEnvironment,
         secrets: SandboxSecretDelivery,
         streams: CaptureTransport,
+        stop: Option<&StopRequest>,
     ) -> (
         AttemptOutcome,
         DrainedStreams,
@@ -1129,7 +1331,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             projections,
             environment,
             secrets,
-            &streams.routed(),
+            &streams.bound(),
         );
         // The readers are attached between the launch and the wait, because
         // they have to be running while the payload does: a ceiling enforced
@@ -1143,9 +1345,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // without a report are all "no process ran under this Waking", and
         // separating them here would only invite them to be handled
         // differently for no reason the record can express.
-        let ended = self
-            .sandbox
-            .launch(&specification)
+        let launched = match stop {
+            None => self.sandbox.launch(&specification),
+            Some(stop) => self.sandbox.launch_stoppable(&specification, stop),
+        };
+        let ended = launched
             .map(|handle| handle.draining(routing))
             .and_then(SandboxHandle::wait_draining);
         // The directory is handed back rather than discarded here. A large
@@ -1171,8 +1375,9 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                   boundaries where they are true; passing them as a struct would \
                   only give the same list another name"
     )]
-    fn finish(
+    fn finish<Q: PhysicalObjectStore>(
         &self,
+        target: &ContentStore<Q>,
         plan: &ActivationPlan,
         waking: &Waking,
         view: &ExecutionView,
@@ -1180,6 +1385,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         attempted: AttemptedOutcome,
         elapsed: ObservationDuration,
         observed_at: ObservationTimestamp,
+        record: &mut TerminalRecording<'_>,
+        diagnosing: bool,
     ) -> Result<Attempt, ObservationFailure> {
         let AttemptedOutcome {
             outcome,
@@ -1193,7 +1400,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // cannot be walked, a value that cannot be preserved, a terminal group
         // the store refuses — and when it does, what the readers already had is
         // the only thing left to say. It is held here so those paths have it.
-        let drained = self.observe_streams(plan, &mut streams)?;
+        let drained = Self::observe_streams(target, plan, &mut streams)?;
         // Now that every capture has been read out of it — a spill included —
         // the transport's private directory goes. Removal is part of the
         // recorded terminal fact rather than a step a caller is trusted to
@@ -1202,6 +1409,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             capture_directory.map_or(CleanupOutcome::Removed, EphemeralCaptureDirectory::discard);
 
         match self.terminalize(
+            target,
             plan,
             waking,
             view,
@@ -1214,10 +1422,15 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             &drained,
             elapsed,
             observed_at,
+            record,
         ) {
             Ok(attempt) => Ok(attempt),
             Err(cause) => {
-                diagnose(self.content, self.registry, waking, &drained);
+                // A staged attempt's streams may be a stopped member's
+                // partial output, which must never reach the CAS.
+                if diagnosing {
+                    diagnose(self.content, self.registry, waking, &drained);
+                }
                 Err(cause)
             }
         }
@@ -1230,8 +1443,9 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                   boundaries where they are true; passing them as a struct would \
                   only give the same list another name"
     )]
-    fn terminalize(
+    fn terminalize<Q: PhysicalObjectStore>(
         &self,
+        target: &ContentStore<Q>,
         plan: &ActivationPlan,
         waking: &Waking,
         view: &ExecutionView,
@@ -1240,20 +1454,31 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         drained: &[(StreamName, ObservedStream)],
         elapsed: ObservationDuration,
         observed_at: ObservationTimestamp,
+        record: &mut TerminalRecording<'_>,
     ) -> Result<Attempt, ObservationFailure> {
         let Attempted {
             outcome,
             secrets,
             capture_cleanup,
         } = attempted;
-        let path_slots = observe_slots(self.content, view, plan.slots())?;
+        let path_slots = observe_slots(target, view, plan.slots())?;
         let candidates = merged_candidates(plan, &path_slots, drained);
 
         // A breach outranks whatever the wait saw. The group was ended for it,
         // so the recorded exit is the engine's own doing, and reporting the
         // payload's status would attribute GIWRI's decision to the command.
+        let mut outcome_set = None;
         let classification = if drained.iter().any(|(_, observed)| observed.breached()) {
             TerminalClassification::detailed(DispositionDetail::stdio_capture_limit_exceeded())
+        } else if let Some(contract) = plan.outcome_contract() {
+            let values = selector_values(target, contract, &candidates)?;
+            let classified = crate::classify_outcome_set(&outcome, &candidates, contract, &values)
+                .expect("merged candidates observe each declared slot once");
+            outcome_set = classified
+                .outcomes
+                .zip(classified.selection)
+                .map(|(set, selection)| (set, selection, classified.resolved_slots));
+            classified.classification
         } else {
             classify(&outcome, &candidates)
         };
@@ -1267,13 +1492,13 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // asks only the first, because a resolved attempt's `create` scope is
         // ordinary retained state rather than a diagnosis.
         let stdio = preserve_streams(
-            self.content,
+            target,
             drained,
             retains && classification.disposition() != Disposition::Resolved,
         )?;
 
         let harvested = if retains {
-            harvest_evidence(self.content, view)?
+            harvest_evidence(target, view)?
         } else {
             Vec::new()
         };
@@ -1299,14 +1524,24 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             elapsed,
         );
 
-        let fate = Self::fate(plan, waking, &classification, &result);
-        record_terminal(
-            self.content,
-            self.registry,
-            &self.admissions,
-            &result,
-            fate.as_ref(),
-        )?;
+        let fate = Self::fate(plan, waking, &classification, &result).map(|fate| {
+            match (fate, outcome_set) {
+                (ActivationFate::Resolved(_), Some((set, evidence, slots))) => {
+                    ActivationFate::Resolved(
+                        ActivationResolution::new(
+                            plan.mint_record(RecordKind::ActivationResolution),
+                            plan.activation(),
+                            crate::Basis::Waking(waking.waking()),
+                            slots,
+                        )
+                        .with_outcome_set(set, evidence)
+                        .in_continuation(plan.continuation()),
+                    )
+                }
+                (fate, _) => fate,
+            }
+        });
+        record(&result, fate.as_ref())?;
         Ok(Attempt {
             waking: waking.clone(),
             result,
@@ -1321,8 +1556,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     /// A stream whose reader could not be joined, or whose capture the engine
     /// could not keep, is an observation failure rather than a contract one:
     /// the payload did what it did, and this side failed to watch it.
-    fn observe_streams(
-        &self,
+    fn observe_streams<Q: PhysicalObjectStore>(
+        target: &ContentStore<Q>,
         plan: &ActivationPlan,
         streams: &mut DrainedStreams,
     ) -> Result<Vec<(StreamName, ObservedStream)>, ObservationFailure> {
@@ -1346,7 +1581,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 .filter(|_| !capture.breached())
                 .map(|(name, slot)| {
                     let bytes = resident(capture.head())?;
-                    observe_stream_slot(self.content, name, slot, &bytes)
+                    observe_stream_slot(target, name, slot, &bytes)
                 })
                 .transpose()?;
             observed.push((stream, ObservedStream::drained(capture, candidate)));
@@ -1383,6 +1618,81 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 .in_continuation(plan.continuation()),
             ),
         })
+    }
+}
+
+/// How one attempt's checked terminal group becomes durable: recorded into
+/// the CAS for an ordinary attempt, staged and claimed for a gated one.
+type TerminalRecording<'a> =
+    dyn FnMut(&WakingResult, Option<&ActivationFate>) -> Result<(), ObservationFailure> + 'a;
+
+/// What a fail-fast group member's attempt answers to (plan §4.8).
+///
+/// The engine's arbiter implements it; the executor knows nothing of groups,
+/// only that its Waking, its launch and its settlement each pass through
+/// here.
+pub trait SettlementGate: Sync {
+    /// Runs `admit` — the Waking's admission — unless the member's stop
+    /// claim came first, holding whatever makes that check atomic with a
+    /// stop.
+    ///
+    /// # Errors
+    ///
+    /// Returns what `admit` refused with.
+    fn admit_waking(
+        &self,
+        admit: &mut dyn FnMut() -> Result<Finalized, ExecutionRecordError>,
+    ) -> Result<WakingAdmission<Finalized>, ExecutionRecordError>;
+
+    /// The request that stops this member's running process.
+    fn stop_request(&self) -> &StopRequest;
+
+    /// Admits the member's settlement claim for `binding`, unless its stop
+    /// claim came first.
+    ///
+    /// # Errors
+    ///
+    /// Returns the storage failure that kept the claim from being admitted.
+    fn claim_settlement(
+        &self,
+        binding: &SettlementBinding,
+    ) -> Result<SettlementArbitration, giwri_store::StoreError>;
+}
+
+/// What a gated attempt came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StagedOutcome {
+    /// Its settlement won (or nothing gated it): the outcome is recorded.
+    Settled(ActivationOutcome),
+    /// A stop claim won: the member closes `cancelled` with this fate, and
+    /// nothing it made reached the CAS. `waking` is the attempt it had
+    /// started, or `None` when it was stopped before its Waking.
+    Cancelled {
+        /// The Waking the stopped member had, if it had started.
+        waking: Option<WakingId>,
+        /// The stable `cancelled` fate its stop claim names.
+        cancelled: RecordId,
+    },
+}
+
+impl StagedOutcome {
+    /// The recorded outcome, or `None` for a cancelled member.
+    #[must_use]
+    pub fn settled(self) -> Option<ActivationOutcome> {
+        match self {
+            Self::Settled(outcome) => Some(outcome),
+            Self::Cancelled { .. } => None,
+        }
+    }
+
+    /// A cancelled member's started Waking, if any, and its `cancelled`
+    /// fate; `None` for a recorded outcome.
+    #[must_use]
+    pub const fn stopped(&self) -> Option<(Option<WakingId>, RecordId)> {
+        match self {
+            Self::Settled(_) => None,
+            Self::Cancelled { waking, cancelled } => Some((*waking, *cancelled)),
+        }
     }
 }
 
@@ -1571,6 +1881,22 @@ fn kept<P: PhysicalObjectStore>(
         .preserve(DigestDomain::FileContent, bytes)
         .map_err(SlotObservationError::Storage)?
         .digest())
+}
+
+fn build_reuse_decision(
+    plan: &ActivationPlan,
+    key: Option<crate::reuse_key::ReuseKey>,
+    answer: ReuseAnswer,
+    classified: bool,
+) -> ReuseDecision {
+    let id = plan.mint_record(RecordKind::ReuseDecision);
+    match (answer, classified) {
+        (ReuseAnswer::Hit { source, witnesses }, true) => {
+            ReuseDecision::hit_with_outcome_witnesses(id, plan.activation(), key, source, witnesses)
+        }
+        (answer, _) => ReuseDecision::new(id, plan.activation(), key, answer),
+    }
+    .in_continuation(plan.continuation())
 }
 
 /// The one refusal for every way the recorded histories could not be read.
@@ -2130,6 +2456,34 @@ pub fn observed_slots(attempt: &Attempt) -> &[SlotObservation] {
     attempt.result().candidates()
 }
 
+/// The canonical JSON of each satisfied selector source of `contract`,
+/// loaded through the store that just preserved it, for classification.
+///
+/// A source that is not satisfied is left out: it is a common slot, so the
+/// classifier reports its own unsatisfied detail. A load that fails is this
+/// side failing to observe the attempt, never a contract failure.
+fn selector_values<Q: PhysicalObjectStore>(
+    target: &ContentStore<Q>,
+    contract: &crate::OutcomeContract,
+    candidates: &[SlotObservation],
+) -> Result<BTreeMap<Name, CanonicalJson>, ObservationFailure> {
+    let sources = contract.selector_sources();
+    let mut values = BTreeMap::new();
+    for candidate in candidates
+        .iter()
+        .filter(|observed| sources.contains(observed.slot()))
+        .filter_map(SlotObservation::candidate)
+    {
+        let bytes = target
+            .load(&candidate.value())
+            .map_err(SlotObservationError::Storage)?;
+        let value =
+            CanonicalJson::parse(&bytes).expect("the JSON adapter preserves only canonical JSON");
+        values.insert(candidate.slot().clone(), value);
+    }
+    Ok(values)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2139,16 +2493,16 @@ mod tests {
     use crate::resource_ceilings::{DEFAULT_CEILING, EffectiveResourceCeilings};
     use crate::reuse_decision::{MissReason, ReuseAnswer};
     use crate::runtime_fixture::any_effective_runtime;
-    use crate::scheduler::{ActivationDecider, traverse};
     use crate::terminal::{AttemptAuthority, DetailCode, DispositionDetail};
     use crate::view_assembly::{BoundScope, ViewSpec};
     use giwri_domain::{
         ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, RecordId, RecordKind,
     };
     use giwri_grammar::{
-        AmbiguousRetry, BindingKind, Name, RitualDocument, RuntimeDefinition, Summon, ViewPath,
+        AmbiguousRetry, BindingKind, ConsumerRitualDocument, ConsumerSummon, Name,
+        RuntimeDefinition, ViewPath,
     };
-    use giwri_ritual::ValidatedRitual;
+    use giwri_ritual::ValidatedConsumerRitual;
     use giwri_sandbox::{SandboxError, SandboxSpec, Unsandboxed};
     use giwri_store::AssumedDurable;
     use giwri_store::RecordTransaction as _;
@@ -2403,22 +2757,22 @@ mod tests {
 
     /// A graph whose Runtime declares `secrets`, and whose one Summon runs
     /// `script`.
-    fn secret_fixture(secrets: &str, script: &str) -> ValidatedRitual {
+    fn secret_fixture(secrets: &str, script: &str) -> ValidatedConsumerRitual {
         let document = format!(
-            "giwri_schema = \"0.5.1\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.6.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"build\"]\n[ritual.runtime.agent]\n{secrets}\
              [ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"{script}\"]\n\
              ambiguous_retry = \"unsafe\"\n"
         );
-        let ritual = RitualDocument::parse(&document)
+        let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")
             .ritual;
-        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+        ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph")
     }
 
     /// The plan and the pinned Runtime one secret fixture produces, which have
     /// to be built together because the plan borrows the graph's own Runtime.
-    fn secret_plan(graph: &ValidatedRitual) -> ActivationPlan {
+    fn secret_plan(graph: &ValidatedConsumerRitual) -> ActivationPlan {
         ActivationPlan::of_summon(
             ActivationId::generate(),
             ExecutionContinuationId::generate(),
@@ -2473,19 +2827,19 @@ mod tests {
         }
     }
 
-    fn fixture(body: &str) -> ValidatedRitual {
+    fn fixture(body: &str) -> ValidatedConsumerRitual {
         let document = format!(
-            "giwri_schema = \"0.5.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+            "giwri_schema = \"0.6.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\n{body}"
         );
-        let ritual = RitualDocument::parse(&document)
+        let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")
             .ritual;
-        ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+        ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph")
     }
 
     /// The Summon this fixture declares.
-    fn summon(body: &str) -> Summon {
+    fn summon(body: &str) -> ConsumerSummon {
         fixture(body).ritual().summons[&name("build")].clone()
     }
 
@@ -2622,16 +2976,17 @@ mod tests {
         );
 
         let document = concat!(
-            "giwri_schema = \"0.5.1\"\n\n[ritual]\n",
+            "giwri_schema = \"0.6.0\"\n\n[ritual]\n",
             "runtime.hermetic = { source = { oci = \"example.test/base:v1\" } }\n",
             "default-runtime = \"hermetic\"\nname = \"r\"\nentries = [\"only\"]\n\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
         );
-        let ritual = RitualDocument::parse(document)
+        let ritual = ConsumerRitualDocument::parse(document)
             .expect("the document parses")
             .ritual;
-        let graph = ValidatedRitual::validate(ritual).expect("the fixture is a valid graph");
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("only"))
+        let graph =
+            ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph");
+        let runtime = giwri_ritual::effective_runtime(graph.ritual(), &name("only"))
             .expect("the fixture declares this Summon");
 
         let plan = shell("printf ran > /dev/null", "");
@@ -3156,7 +3511,7 @@ mod tests {
         assert!(std::env::var_os("CARGO_PKG_NAME").is_some());
 
         let document = concat!(
-            "giwri_schema = \"0.5.1\"\n\n[ritual]\n",
+            "giwri_schema = \"0.6.0\"\n\n[ritual]\n",
             "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
             "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -3166,10 +3521,11 @@ mod tests {
             "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n",
             "slots.anchor = { path = \"/dist/anchor.txt\", kind = \"file\" }\n",
         );
-        let ritual = RitualDocument::parse(document)
+        let ritual = ConsumerRitualDocument::parse(document)
             .expect("the document parses")
             .ritual;
-        let graph = ValidatedRitual::validate(ritual).expect("the fixture is a valid graph");
+        let graph =
+            ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph");
         let summon = graph.ritual().summons[&name("build")].clone();
         let runtime = graph
             .runtime(&name("build"))
@@ -3896,15 +4252,16 @@ mod tests {
     fn the_specification_is_told_the_selected_runtimes_authored_environment() {
         let engine = engine();
         let document = concat!(
-            "giwri_schema = \"0.5.1\"\n\n[ritual]\n",
+            "giwri_schema = \"0.6.0\"\n\n[ritual]\n",
             "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
             "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",
         );
-        let ritual = RitualDocument::parse(document)
+        let ritual = ConsumerRitualDocument::parse(document)
             .expect("the document parses")
             .ritual;
-        let graph = ValidatedRitual::validate(ritual).expect("the fixture is a valid graph");
+        let graph =
+            ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph");
         let summon = graph.ritual().summons[&name("build")].clone();
         let runtime = graph
             .runtime(&name("build"))
@@ -3945,235 +4302,10 @@ mod tests {
         drop(view.discard());
     }
 
-    /// A decider that runs each Summon's Activation through the executor, so
-    /// the traversal and the lifecycle are exercised as one.
-    struct Running<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> {
-        executor: &'engine Executor<'engine, P, R, S>,
-        graph: &'engine ValidatedRitual,
-        continuation: ExecutionContinuationId,
-        attempts: Vec<Attempt>,
-        skipped: Vec<Name>,
-    }
-
-    impl<P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> ActivationDecider
-        for Running<'_, P, R, S>
-    {
-        type Error = String;
-
-        fn decide(
-            &mut self,
-            summon: &Name,
-            activation: ActivationId,
-        ) -> Result<Disposition, Self::Error> {
-            let declared = self
-                .graph
-                .ritual()
-                .summons
-                .get(summon)
-                .expect("the traversal only ever decides Summons the graph declares");
-            let scopes: Vec<BoundScope> = declared
-                .bindings
-                .iter()
-                .map(|binding| BoundScope::fresh(binding.kind, binding.path.clone()))
-                .collect();
-            let plan = ActivationPlan::of_summon(
-                activation,
-                self.continuation,
-                summon.clone(),
-                declared,
-                self.graph
-                    .runtime(summon)
-                    .expect("every declared Summon resolves to one Runtime"),
-                None,
-                RecordId::generate(RecordKind::ResolvedInputSet),
-                ViewSpec::new(scopes),
-            );
-            let runtime = giwri_ritual::effective_runtime(self.graph, summon)
-                .expect("every declared Summon resolves to one Runtime");
-            let attempt = self
-                .executor
-                .execute(&plan, runtime)
-                .map_err(|failure| failure.to_string())?
-                .expect_attempted();
-            let disposition = attempt.disposition();
-            self.attempts.push(attempt);
-            Ok(disposition)
-        }
-
-        fn skip(&mut self, summon: &Name, _activation: ActivationId) -> Result<(), Self::Error> {
-            self.skipped.push(summon.clone());
-            Ok(())
-        }
-    }
-
-    /// End to end: a two-Summon graph runs real shell commands through the
-    /// scheduler and leaves verifiable records. No network, no fixture beyond
-    /// `/bin/sh`, and nothing that needs a terminal.
+    /// An executor that refuses to stage a view returns the failure rather
+    /// than inventing a disposition for an Activation nothing decided.
     #[test]
-    fn a_two_summon_graph_executes_through_the_scheduler_into_verifiable_records() {
-        let engine = engine();
-        let registry = MemoryRecordRegistry::new();
-        let timeline: Timeline = Arc::default();
-        let sandbox = Watched::running(&timeline);
-        let executor = Executor::new(
-            &engine.store,
-            &registry,
-            &sandbox,
-            &engine.cache,
-            engine.workspace(),
-            ExecutorInstanceId::generate(),
-        );
-
-        let graph = ValidatedRitual::validate(
-            RitualDocument::parse(concat!(
-                "giwri_schema = \"0.5.1\"\n\n",
-                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
-                "[ritual.summon.build]\n",
-                "command = [\"/bin/sh\", \"-c\", \"printf hello > dist/report.txt\"]\n",
-                "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
-                "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n\n",
-                "[ritual.summon.check]\n",
-                "command = [\"/bin/sh\", \"-c\", \"printf '[1]' > out/items.json\"]\n",
-                "binding = [{ kind = \"create\", path = \"/out\" }]\n",
-                "slots.items = { path = \"/out/items.json\", kind = \"collection\" }\n",
-                "input = [{ from = \"build.report\", target = \"/in\", access = \"read\" }]\n",
-            ))
-            .expect("the document parses")
-            .ritual,
-        )
-        .expect("the graph validates");
-
-        let mut runner = Running {
-            executor: &executor,
-            graph: &graph,
-            continuation: ExecutionContinuationId::generate(),
-            attempts: Vec::new(),
-            skipped: Vec::new(),
-        };
-        let traversal = traverse(&graph, &BTreeSet::new(), &mut runner).expect("the graph runs");
-
-        assert_eq!(
-            traversal
-                .visits()
-                .iter()
-                .map(|visit| (visit.summon().as_str(), visit.disposition()))
-                .collect::<Vec<_>>(),
-            [
-                ("build", Disposition::Resolved),
-                ("check", Disposition::Resolved)
-            ]
-        );
-        assert_eq!(runner.skipped, [] as [giwri_grammar::Name; 0]);
-        assert_eq!(runner.attempts.len(), 2);
-
-        // Every record the two attempts produced is authoritative, and every
-        // value they named is in the store the records point at.
-        for attempt in &runner.attempts {
-            assert!(registry.lookup(attempt.waking().id()).unwrap().is_some());
-            assert!(registry.lookup(attempt.result().id()).unwrap().is_some());
-            let fate = attempt
-                .fate()
-                .expect("a resolved attempt settles its Activation");
-            assert!(registry.lookup(fate.id()).unwrap().is_some());
-            for value in attempt.result().referenced_values() {
-                assert!(engine.store.contains(&value).unwrap());
-            }
-            assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Removed);
-        }
-
-        // The values the processes actually wrote are the values the records
-        // name.
-        let report = ContentDigest::compute(DigestDomain::FileContent, b"hello");
-        let items = ContentDigest::compute(DigestDomain::CollectionValue, b"[1]");
-        let resolved: BTreeMap<&str, ContentDigest> = runner
-            .attempts
-            .iter()
-            .filter_map(|attempt| attempt.fate().and_then(ActivationFate::resolution))
-            .flat_map(ActivationResolution::slots)
-            .map(|candidate| (candidate.slot().as_str(), candidate.value()))
-            .collect();
-        assert_eq!(resolved["report"], report);
-        assert_eq!(resolved["items"], items);
-        assert!(engine.store.contains(&report).unwrap());
-        assert!(engine.store.contains(&items).unwrap());
-
-        assert_eq!(
-            registry.enumerate(Some(RecordKind::Waking)).unwrap().len(),
-            2,
-            "one Waking per Activation, run one at a time"
-        );
-    }
-
-    /// A failure upstream skips downstream, and a skipped Activation has no
-    /// Waking to have failed.
-    #[test]
-    fn a_failed_producer_leaves_its_consumer_skipped_with_no_waking_of_its_own() {
-        let engine = engine();
-        let registry = MemoryRecordRegistry::new();
-        let timeline: Timeline = Arc::default();
-        let sandbox = Watched::running(&timeline);
-        let executor = Executor::new(
-            &engine.store,
-            &registry,
-            &sandbox,
-            &engine.cache,
-            engine.workspace(),
-            ExecutorInstanceId::generate(),
-        );
-
-        let graph = ValidatedRitual::validate(
-            RitualDocument::parse(concat!(
-                "giwri_schema = \"0.5.1\"\n\n",
-                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"pipeline\"\nentries = [\"build\"]\n\n",
-                "[ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"exit 4\"]\n",
-                "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
-                "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n\n",
-                "[ritual.summon.check]\ncommand = [\"/bin/true\"]\n",
-                "input = [{ from = \"build.report\", target = \"/in\", access = \"read\" }]\n",
-            ))
-            .expect("the document parses")
-            .ritual,
-        )
-        .expect("the graph validates");
-
-        let mut runner = Running {
-            executor: &executor,
-            graph: &graph,
-            continuation: ExecutionContinuationId::generate(),
-            attempts: Vec::new(),
-            skipped: Vec::new(),
-        };
-        let traversal = traverse(&graph, &BTreeSet::new(), &mut runner).expect("the graph runs");
-
-        assert_eq!(
-            traversal.disposition(&name("build")),
-            Some(Disposition::ExecutionFailed)
-        );
-        assert_eq!(
-            traversal.disposition(&name("check")),
-            Some(Disposition::Skipped)
-        );
-        assert_eq!(runner.skipped, [name("check")]);
-        assert_eq!(
-            registry.enumerate(Some(RecordKind::Waking)).unwrap().len(),
-            1,
-            "a skipped Activation never had a Waking to skip"
-        );
-        assert_eq!(runner.attempts.len(), 1);
-        assert_eq!(
-            runner.attempts[0]
-                .result()
-                .classification()
-                .detail()
-                .map(DispositionDetail::code),
-            Some(DetailCode::NonzeroExit)
-        );
-    }
-
-    /// A decider whose executor refuses stops the traversal rather than
-    /// inventing a disposition for an Activation nothing decided.
-    #[test]
-    fn an_execution_failure_stops_the_traversal_rather_than_becoming_a_disposition() {
+    fn an_execution_failure_is_returned_rather_than_becoming_a_disposition() {
         let engine = engine();
         let registry = MemoryRecordRegistry::new();
         let timeline: Timeline = Arc::default();
@@ -4189,32 +4321,12 @@ mod tests {
             ExecutorInstanceId::generate(),
         );
 
-        let graph = ValidatedRitual::validate(
-            RitualDocument::parse(concat!(
-                "giwri_schema = \"0.5.1\"\n\n",
-                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"one\"\nentries = [\"build\"]\n\n",
-                "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",
-                "binding = [{ kind = \"create\", path = \"/dist\" }]\n",
-            ))
-            .expect("the document parses")
-            .ritual,
-        )
-        .expect("the graph validates");
-
-        let mut runner = Running {
-            executor: &executor,
-            graph: &graph,
-            continuation: ExecutionContinuationId::generate(),
-            attempts: Vec::new(),
-            skipped: Vec::new(),
-        };
-        let stopped = traverse(&graph, &BTreeSet::new(), &mut runner)
-            .expect_err("the view aliases engine-private storage");
-        assert!(matches!(
-            stopped,
-            crate::scheduler::TraversalError::Decision(_)
-        ));
-        assert_eq!(runner.attempts, [] as [crate::waking::Attempt; 0]);
+        assert!(
+            executor
+                .execute(&plan_of("command = [\"true\"]\n"), any_effective_runtime())
+                .is_err(),
+            "the view aliases engine-private storage"
+        );
         assert!(
             registry
                 .enumerate(Some(RecordKind::Waking))
@@ -4409,7 +4521,8 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4497,7 +4610,8 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4560,7 +4674,8 @@ mod tests {
             "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n",
             "exit 0",
         );
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         // Another attempt is authorized: the failure records alone and leaves
         // the Activation open, exactly as any other known failure would.
@@ -4627,7 +4742,8 @@ mod tests {
              $GIWRI_SECRET_FILE_GITHUB > dist/received",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4796,7 +4912,8 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4865,7 +4982,8 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -4908,7 +5026,8 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -5037,7 +5156,8 @@ mod tests {
             "exit 0",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
 
         let attempt = executor
             .execute(&plan, runtime)
@@ -5231,7 +5351,8 @@ mod tests {
             "printf leaked >&2 ; exit 3",
         );
         let plan = secret_plan(&graph);
-        let runtime = giwri_ritual::effective_runtime(&graph, &name("build")).expect("one Runtime");
+        let runtime =
+            giwri_ritual::effective_runtime(graph.ritual(), &name("build")).expect("one Runtime");
         let attempt = executor
             .execute(&plan, runtime)
             .expect("a known outcome")
@@ -6005,9 +6126,9 @@ mod tests {
                 .digest(),
         )
         .expect("a file value");
-        let routed = crate::dataflow_fixture::routed("out", "/in/source.txt", value);
-        let set = crate::dataflow_fixture::coherent_at(store, activation, &[routed])
-            .expect("one input never contradicts itself");
+        let bound = crate::dataflow_fixture::bound("out", "/in/source.txt", value);
+        let set = crate::dataflow_fixture::resolved_set_at(activation, &[bound])
+            .expect("one input never overlaps itself");
         crate::input_resolution::record_resolved_inputs(store, registry, &set)
             .expect("the set becomes durable");
         ActivationPlan::of_summon(
@@ -6068,6 +6189,18 @@ mod tests {
         key: crate::reuse_key::ReuseKey,
         value: &[u8],
     ) -> RecordId {
+        classified_source_of(store, registry, plan, key, value, None)
+    }
+
+    /// As [`source_of`], classified into `labels` by `exit_code` when given.
+    fn classified_source_of(
+        store: &Store,
+        registry: &MemoryRecordRegistry,
+        plan: &ActivationPlan,
+        key: crate::reuse_key::ReuseKey,
+        value: &[u8],
+        classification: Option<(&[&str], i32)>,
+    ) -> RecordId {
         let source_plan = ActivationPlan::of_summon(
             ActivationId::generate(),
             plan.continuation(),
@@ -6112,6 +6245,13 @@ mod tests {
                 held,
             )],
         );
+        let resolution = match classification {
+            Some((labels, exit_code)) => resolution.with_outcome_set(
+                labels.iter().map(|label| name(label)).collect(),
+                crate::OutcomeSelectionEvidence::Exit { exit_code },
+            ),
+            None => resolution,
+        };
         let body = store
             .preserve(
                 ActivationResolution::DOMAIN,
@@ -6167,6 +6307,184 @@ mod tests {
             decisions(&engine.store, &registry).is_empty(),
             "a declared `never` is explained by the keyword and this absence"
         );
+    }
+
+    fn contracted(
+        script: &str,
+        extra: &str,
+        outcomes: &[(&str, &[i32], &[&str])],
+    ) -> ActivationPlan {
+        let plan = shell(script, extra);
+        let outcomes = outcomes
+            .iter()
+            .map(|(label, codes, slots)| {
+                (
+                    name(label),
+                    giwri_grammar::GateOutcome {
+                        selector: giwri_grammar::GateSelector::Exit(
+                            codes.iter().copied().collect(),
+                        ),
+                        slots: (!slots.is_empty())
+                            .then(|| slots.iter().map(|slot| name(slot)).collect()),
+                    },
+                )
+            })
+            .collect();
+        let contract = crate::OutcomeContract::new(plan.slots(), outcomes);
+        plan.classified_by(contract)
+    }
+
+    fn outcome_of(plan: &ActivationPlan) -> Attempt {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized)
+        .execute(plan, any_effective_runtime())
+        .expect("the attempt reached a known outcome")
+        .expect_attempted()
+    }
+
+    fn outcome_set(attempt: &Attempt) -> Option<BTreeSet<Name>> {
+        match attempt.fate() {
+            Some(ActivationFate::Resolved(resolution)) => resolution.outcomes().cloned(),
+            _ => None,
+        }
+    }
+
+    /// §4.2: every matching label, the successful empty set, and a claimed
+    /// nonzero exit all resolve; an unclaimed nonzero exit does not.
+    #[test]
+    fn an_outcome_contract_classifies_the_whole_matching_label_set() {
+        let both = contracted("exit 0", "", &[("api", &[0], &[]), ("auth", &[0], &[])]);
+        let attempt = outcome_of(&both);
+        assert_eq!(
+            outcome_set(&attempt),
+            Some(BTreeSet::from([name("api"), name("auth")]))
+        );
+        let empty = contracted("exit 0", "", &[("fail", &[1], &[]), ("retry", &[75], &[])]);
+        assert_eq!(outcome_set(&outcome_of(&empty)), Some(BTreeSet::new()));
+        let claimed = contracted("exit 75", "", &[("retry", &[75], &[])]);
+        let attempt = outcome_of(&claimed);
+        assert_eq!(attempt.disposition(), Disposition::Resolved);
+        assert_eq!(outcome_set(&attempt), Some(BTreeSet::from([name("retry")])));
+        let unclaimed = contracted("exit 9", "", &[("retry", &[75], &[])]);
+        let attempt = outcome_of(&unclaimed);
+        assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
+        assert_eq!(outcome_set(&attempt), None);
+    }
+
+    /// A selected label's slot is required; an unselected label's is not.
+    #[test]
+    fn a_selected_label_requires_its_slot_and_an_unselected_one_does_not() {
+        let slots = "slots.report = { path = \"/dist/report\", kind = \"file\" }";
+        let missing = contracted(
+            "exit 1",
+            slots,
+            &[("fail", &[1], &["report"]), ("pass", &[0], &[])],
+        );
+        assert_eq!(
+            outcome_of(&missing).disposition(),
+            Disposition::ContractFailed
+        );
+        let unselected = contracted(
+            "exit 0",
+            slots,
+            &[("fail", &[1], &["report"]), ("pass", &[0], &[])],
+        );
+        let attempt = outcome_of(&unselected);
+        assert_eq!(attempt.disposition(), Disposition::Resolved);
+        assert_eq!(outcome_set(&attempt), Some(BTreeSet::from([name("pass")])));
+        let selected = contracted(
+            "printf r > dist/report; exit 1",
+            slots,
+            &[("fail", &[1], &["report"]), ("pass", &[0], &[])],
+        );
+        let attempt = outcome_of(&selected);
+        assert_eq!(outcome_set(&attempt), Some(BTreeSet::from([name("fail")])));
+        assert!(
+            matches!(attempt.fate(), Some(ActivationFate::Resolved(resolution)) if resolution.slots().len() == 1),
+            "the claimed exit resolves with its one slot"
+        );
+    }
+
+    /// A gate whose labels come from the JSON value it wrote: `go` and
+    /// `high` on the verdict's fields, `hold` also requiring `notes`.
+    fn value_gated(script: &str) -> ActivationPlan {
+        let plan = shell(
+            script,
+            concat!(
+                "slots.verdict = { path = \"/dist/verdict.json\", kind = \"json\", shape = ",
+                "{ type = \"object\", fields = { decision = { type = \"enum\", values = ",
+                "[\"go\", \"hold\"] }, score = { type = \"integer\", min = 0, max = 100 } } } }\n",
+                "slots.notes = { path = \"/dist/notes\", kind = \"file\" }\n",
+            ),
+        );
+        let gate = |text: &str| {
+            giwri_grammar::GateOutcome::from_authored(&toml::from_str(text).unwrap(), "outcome")
+                .unwrap()
+        };
+        let outcomes = BTreeMap::from([
+            (name("go"), gate("value='verdict.decision'\neq='go'")),
+            (
+                name("hold"),
+                gate("value='verdict.decision'\neq='hold'\nslots=['notes']"),
+            ),
+            (name("high"), gate("value='verdict.score'\nge=80")),
+        ]);
+        let contract = crate::OutcomeContract::new(plan.slots(), outcomes);
+        plan.classified_by(contract)
+    }
+
+    /// A value-selected gate runs, and its resolution is schema 4 with its
+    /// whole label set and value selection evidence, accepted by the
+    /// terminal group check that recorded it. A nonzero exit records an
+    /// execution failure and no resolution.
+    #[test]
+    fn a_value_selected_gate_records_its_label_set_with_value_evidence() {
+        let plan = value_gated(
+            "printf '{\\\"decision\\\":\\\"go\\\",\\\"score\\\":90}' > dist/verdict.json",
+        );
+        let attempt = outcome_of(&plan);
+        assert_eq!(attempt.disposition(), Disposition::Resolved);
+        let resolution = attempt
+            .fate()
+            .and_then(ActivationFate::resolution)
+            .expect("a resolved gate settles with a resolution");
+        let stored = crate::exec_records::ActivationResolutionFacts::decode(
+            &resolution.to_canonical_bytes(),
+        )
+        .expect("the resolution reads back");
+        assert_eq!(
+            stored.outcomes(),
+            Some(&BTreeSet::from([name("go"), name("high")]))
+        );
+        assert_eq!(
+            stored.outcome_selection(),
+            Some(crate::OutcomeSelectionEvidence::Value)
+        );
+        assert_eq!(resolution.slots().len(), 1, "only the verdict is required");
+
+        let failed = outcome_of(&value_gated(
+            "printf '{\\\"decision\\\":\\\"go\\\",\\\"score\\\":1}' > dist/verdict.json; exit 1",
+        ));
+        assert_eq!(failed.disposition(), Disposition::ExecutionFailed);
+        assert_eq!(
+            failed
+                .result()
+                .classification()
+                .detail()
+                .map(DispositionDetail::code),
+            Some(DetailCode::NonzeroExit)
+        );
+        assert!(matches!(failed.fate(), Some(ActivationFate::Terminal(_))));
     }
 
     /// One accessor answers where an Activation's values are, however it
@@ -6275,10 +6593,98 @@ mod tests {
         );
     }
 
+    /// The `exact` plan classified by `{fail: exit 1, pass: exit 0}`.
+    fn classified_exact_plan(store: &Store, registry: &MemoryRecordRegistry) -> ActivationPlan {
+        let plan = exact_plan(store, registry);
+        let exit = |code: i32| giwri_grammar::GateOutcome {
+            selector: giwri_grammar::GateSelector::Exit(BTreeSet::from([code])),
+            slots: None,
+        };
+        let contract = crate::OutcomeContract::new(
+            plan.slots(),
+            [(name("fail"), exit(1)), (name("pass"), exit(0))]
+                .into_iter()
+                .collect(),
+        );
+        plan.classified_by(contract)
+    }
+
+    /// Plan item 6.5: an outcome-classified Activation keys its selector
+    /// contract, and a hit substitutes the source's whole label set and the
+    /// exit that selected it, counting witnesses over both.
+    #[test]
+    fn a_classified_hit_substitutes_the_label_set_and_its_exit() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+        let key_of = |plan: &ActivationPlan| {
+            executor
+                .realized(plan, any_effective_runtime(), &realized("sha256:one"))
+                .expect("the attempt reached a known outcome")
+                .expect_attempted()
+                .waking()
+                .reuse_key()
+                .expect("a strong realization identifies the contract")
+        };
+        let unclassified = key_of(&exact_plan(&engine.store, &registry));
+        let first = classified_exact_plan(&engine.store, &registry);
+        let key = key_of(&first);
+        assert_ne!(key, unclassified, "the selector contract is keyed");
+        let source = classified_source_of(
+            &engine.store,
+            &registry,
+            &first,
+            key,
+            b"the prior answer",
+            Some((&["fail"], 1)),
+        );
+
+        let plan = classified_exact_plan(&engine.store, &registry);
+        let outcome = executor
+            .realized(&plan, any_effective_runtime(), &realized("sha256:one"))
+            .expect("the Activation is resolved");
+        let decision = outcome.decision().expect("a hit").clone();
+        assert_eq!(
+            decision.answer(),
+            ReuseAnswer::Hit {
+                source,
+                witnesses: 1
+            }
+        );
+        assert!(decision.uses_outcome_witnesses());
+        let resolution = outcome.resolution().expect("a resolution").clone();
+        assert_eq!(
+            resolution.basis(),
+            crate::exec_records::Basis::Substitution(source)
+        );
+        let stored = crate::exec_records::ActivationResolutionFacts::decode(
+            &resolution.to_canonical_bytes(),
+        )
+        .expect("the substituted resolution reads back");
+        assert_eq!(stored.outcomes(), Some(&BTreeSet::from([name("fail")])));
+        assert_eq!(
+            stored.outcome_selection(),
+            Some(crate::OutcomeSelectionEvidence::Exit { exit_code: 1 })
+        );
+    }
+
     /// The whole of a hit: no Waking, no `WakingResult`, no fault decision,
     /// and a current-run resolution carrying the source's values under a basis
     /// that names where they came from.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one hit is checked across every record family it must and must not admit"
+    )]
     fn an_eligible_source_resolves_the_activation_without_any_attempt() {
         let engine = engine();
         let registry = MemoryRecordRegistry::new();
@@ -6344,11 +6750,17 @@ mod tests {
             }
         );
         assert_eq!(decision.key(), Some(key));
+        assert!(!decision.uses_outcome_witnesses());
+        let recorded_decision =
+            crate::reuse_decision::ReuseDecision::decode(&decision.to_canonical_bytes())
+                .expect("the outcome-witness schema reads back");
+        assert!(!recorded_decision.uses_outcome_witnesses());
         assert_eq!(resolution.activation(), plan.activation());
         assert_eq!(
             resolution.basis(),
             crate::exec_records::Basis::Substitution(source)
         );
+        assert_eq!(resolution.outcome(), None);
         assert_eq!(
             resolution.value(&name("report")),
             Some(giwri_domain::ContentDigest::compute(
@@ -6364,6 +6776,17 @@ mod tests {
                 .expect("a lookup")
                 .is_some()
         );
+        let stored_resolution = registry
+            .lookup(resolution.id())
+            .expect("a lookup")
+            .expect("the substituted resolution is admitted");
+        let stored_bytes = engine
+            .store
+            .load(&stored_resolution.digest())
+            .expect("the substituted resolution body loads");
+        let stored_facts = crate::exec_records::ActivationResolutionFacts::decode(&stored_bytes)
+            .expect("the substituted resolution reads back");
+        assert_eq!(stored_facts.outcome(), None);
 
         // A retry never substitutes, whatever the store holds: the attempt
         // exists because the Activation is being tried again.
@@ -6717,5 +7140,518 @@ mod tests {
         };
         assert!(substituted.resolution().is_some());
         drop(substituted.expect_attempted());
+    }
+
+    // -----------------------------------------------------------------------
+    // Gated (fail-fast) attempts: staging, settlement and stop arbitration
+    // -----------------------------------------------------------------------
+
+    /// Aborts each listed registry transaction to begin, counting from one.
+    #[derive(Debug)]
+    struct AbortNth {
+        nth: Vec<u32>,
+        seen: Mutex<u32>,
+    }
+
+    impl DurabilityObserver for AbortNth {
+        fn reach_registry(&self, point: RegistryFailPoint) -> Continue {
+            if point != RegistryFailPoint::BeforeTransaction {
+                return Continue::Proceed;
+            }
+            let mut seen = self.seen.lock().expect("the count is not poisoned");
+            *seen += 1;
+            if self.nth.contains(&*seen) {
+                Continue::Abort
+            } else {
+                Continue::Proceed
+            }
+        }
+    }
+
+    fn occurrence() -> crate::GroupStopKey {
+        crate::GroupStopKey::new(
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            name("suites"),
+            Vec::new(),
+            vec![RecordId::generate(RecordKind::Activation)],
+        )
+        .unwrap()
+    }
+
+    fn member_of(plan: &ActivationPlan) -> RecordId {
+        RecordId::new(RecordKind::Activation, plan.activation().as_uuid()).unwrap()
+    }
+
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "it stands in for the stop's record writer, which can fail"
+    )]
+    fn fates(open: &[RecordId]) -> Result<Vec<RecordId>, ()> {
+        Ok(open
+            .iter()
+            .map(|_| RecordId::generate(RecordKind::TerminalDisposition))
+            .collect())
+    }
+
+    const REPORT: &str = "slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n";
+
+    /// Polls `ready` every 10 ms until it holds. A test's own wait has no
+    /// branch of its own, so its coverage never depends on how far another
+    /// thread got before the first look.
+    fn wait_until(mut ready: impl FnMut() -> bool) {
+        while !ready() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn wait_until_polls_until_its_condition_holds() {
+        let mut looks = 0;
+        wait_until(|| {
+            looks += 1;
+            looks == 3
+        });
+        assert_eq!(looks, 3);
+    }
+
+    fn staged_kinds(registry: &MemoryRecordRegistry, kind: RecordKind) -> usize {
+        registry.enumerate(Some(kind)).unwrap().len()
+    }
+
+    /// A gated attempt nobody stops stages its output, wins its settlement
+    /// claim, and only then publishes into the CAS; its staging is gone.
+    #[test]
+    fn a_gated_attempt_that_wins_its_settlement_publishes_its_staged_output() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let plan = shell("printf done > dist/report.txt", REPORT);
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let gate = crate::MemberGate::new(
+            &arbiter,
+            key,
+            member_of(&plan),
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            &engine.store,
+            &registry,
+        );
+        let staged = executor
+            .execute_staged(&plan, any_effective_runtime(), &gate)
+            .unwrap();
+        assert_eq!(staged.stopped(), None);
+        let outcome = staged.settled().expect("an unstopped member settles");
+        let resolution = outcome.resolution().expect("it resolved");
+        let value = resolution.value(&name("report")).unwrap();
+        assert!(engine.store.contains(&value).unwrap(), "published");
+        let claims = registry.enumerate(Some(RecordKind::MemberClaim)).unwrap();
+        let claim =
+            crate::MemberClaimRecord::decode(&engine.store.load(&claims[0].digest()).unwrap())
+                .unwrap();
+        let binding = claim.settlement_binding().expect("a settlement claim");
+        assert!(binding.staged().contains(&value));
+        assert_eq!(binding.result().0, outcome_result(&outcome));
+        let waking = outcome.waking().unwrap();
+        assert!(
+            !crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking).exists()
+        );
+    }
+
+    fn outcome_result(outcome: &ActivationOutcome) -> RecordId {
+        outcome.clone().expect_attempted().result().id()
+    }
+
+    /// A stop claimed while the member runs ends its process tree for real
+    /// and makes it `cancelled`: its partial slot never reaches the CAS, it
+    /// records no result, and its staging is discarded.
+    #[test]
+    fn a_stop_won_while_a_gated_member_runs_cancels_it_and_publishes_nothing() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let plan = shell("printf partial > dist/report.txt; sleep 30", REPORT);
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let gate = crate::MemberGate::new(
+            &arbiter,
+            key.clone(),
+            member_of(&plan),
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            &engine.store,
+            &registry,
+        );
+        let started = std::time::Instant::now();
+        let (outcome, stopped) = std::thread::scope(|scope| {
+            let stopping = scope.spawn(|| {
+                wait_until(|| staged_kinds(&registry, RecordKind::Waking) != 0);
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                arbiter.stop(&key, fates).unwrap()
+            });
+            let outcome = executor
+                .execute_staged(&plan, any_effective_runtime(), &gate)
+                .unwrap();
+            (outcome, stopping.join().unwrap())
+        });
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        let (waking, cancelled) = outcome.stopped().expect("a stopped member is cancelled");
+        assert_eq!(cancelled, stopped[0].1);
+        let waking = waking.expect("it had started");
+        let partial = ContentDigest::compute(DigestDomain::FileContent, b"partial");
+        assert!(!engine.store.contains(&partial).unwrap());
+        assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 0);
+        assert_eq!(staged_kinds(&registry, RecordKind::MemberClaim), 0);
+        assert!(
+            !crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking).exists()
+        );
+    }
+
+    /// A member stopped before its Waking never starts.
+    #[test]
+    fn a_gated_member_stopped_before_its_waking_never_starts() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let plan = shell("printf done > dist/report.txt", REPORT);
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let stopped = arbiter.stop(&key, fates).unwrap();
+        let gate = crate::MemberGate::new(
+            &arbiter,
+            key,
+            member_of(&plan),
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            &engine.store,
+            &registry,
+        );
+        let outcome = executor
+            .execute_staged(&plan, any_effective_runtime(), &gate)
+            .unwrap();
+        assert_eq!(
+            outcome,
+            StagedOutcome::Cancelled {
+                waking: None,
+                cancelled: stopped[0].1
+            }
+        );
+        assert_eq!(outcome.settled(), None);
+        assert_eq!(staged_kinds(&registry, RecordKind::Waking), 0);
+    }
+
+    /// The executor's own record of each crash between claim and
+    /// publication: a failed claim leaves the member open and its staging
+    /// gone; a won claim whose publication failed keeps its staging for
+    /// recovery to finish.
+    #[test]
+    fn a_failed_claim_discards_staging_and_a_failed_publication_keeps_it() {
+        for (nth, kept) in [(4, false), (5, true)] {
+            let engine = engine();
+            let registry =
+                MemoryRecordRegistry::observed_by(DurabilityObservation::by(Arc::new(AbortNth {
+                    nth: vec![nth],
+                    seen: Mutex::new(0),
+                })));
+            let sandbox = Unsandboxed::new();
+            let executor = Executor::new(
+                &engine.store,
+                &registry,
+                &sandbox,
+                &engine.cache,
+                engine.workspace(),
+                ExecutorInstanceId::generate(),
+            );
+            let plan = shell("printf done > dist/report.txt", REPORT);
+            let arbiter = crate::GroupArbiter::new();
+            let key = occurrence();
+            arbiter.dispatched(&key, member_of(&plan));
+            let gate = crate::MemberGate::new(
+                &arbiter,
+                key,
+                member_of(&plan),
+                RecordId::generate(RecordKind::ExecutionContinuation),
+                &engine.store,
+                &registry,
+            );
+            let failure = executor
+                .execute_staged(&plan, any_effective_runtime(), &gate)
+                .unwrap_err();
+            let waking = failure.ambiguous_waking().expect("the Waking was admitted");
+            assert_eq!(
+                crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking)
+                    .exists(),
+                kept,
+                "transaction {nth}"
+            );
+            assert_eq!(
+                staged_kinds(&registry, RecordKind::MemberClaim),
+                usize::from(kept)
+            );
+            assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 0);
+        }
+    }
+
+    /// A staging that cannot be created is an observation failure of an
+    /// admitted Waking, whichever sandbox would have run it.
+    #[test]
+    fn a_gated_attempt_needs_staging_and_a_stoppable_sandbox() {
+        let engine = engine();
+        std::fs::create_dir_all(engine.cache.engine_root()).unwrap();
+        std::fs::write(
+            engine.cache.engine_root().join(crate::STAGING_DIRECTORY),
+            b"x",
+        )
+        .unwrap();
+        let timeline: Timeline = Arc::default();
+        refused_gated(&engine, &Unsandboxed::new());
+        refused_gated(&engine, &Watched::running(&timeline));
+    }
+
+    fn refused_gated<S: Sandbox>(engine: &Engine, sandbox: &S) {
+        let registry = MemoryRecordRegistry::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let plan = shell("exit 0", "");
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let gate = crate::MemberGate::new(
+            &arbiter,
+            key,
+            member_of(&plan),
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            &engine.store,
+            &registry,
+        );
+        let failure = executor
+            .execute_staged(&plan, any_effective_runtime(), &gate)
+            .unwrap_err();
+        assert!(failure.may_have_executed(), "{failure}");
+    }
+
+    /// A gated attempt whose settlement claim was admitted and whose
+    /// publication was cut by the listed registry transactions (the fifth is
+    /// its publication): the member, its Waking, and its engine.
+    fn won_but_unpublished(abort: Vec<u32>) -> (Engine, MemoryRecordRegistry, RecordId, WakingId) {
+        let engine = engine();
+        let registry =
+            MemoryRecordRegistry::observed_by(DurabilityObservation::by(Arc::new(AbortNth {
+                nth: abort,
+                seen: Mutex::new(0),
+            })));
+        let sandbox = Unsandboxed::new();
+        let plan = shell("printf done > dist/report.txt", REPORT);
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let waking = {
+            let executor = Executor::new(
+                &engine.store,
+                &registry,
+                &sandbox,
+                &engine.cache,
+                engine.workspace(),
+                ExecutorInstanceId::generate(),
+            );
+            let gate = crate::MemberGate::new(
+                &arbiter,
+                key,
+                member_of(&plan),
+                RecordId::generate(RecordKind::ExecutionContinuation),
+                &engine.store,
+                &registry,
+            );
+            executor
+                .execute_staged(&plan, any_effective_runtime(), &gate)
+                .unwrap_err()
+                .ambiguous_waking()
+                .unwrap()
+        };
+        (engine, registry, member_of(&plan), waking)
+    }
+
+    fn recover(
+        engine: &Engine,
+        registry: &MemoryRecordRegistry,
+    ) -> Result<crate::MemberRecovery, crate::MemberRecoveryError> {
+        crate::recover_group_members(
+            &engine.store,
+            registry,
+            engine.cache.engine_root(),
+            &registry.enumerate(None).unwrap(),
+        )
+    }
+
+    /// Crash after the settlement claim, before its publication was
+    /// admitted: recovery publishes exactly the staged objects, discards the
+    /// staging, and a second recovery has nothing left to do.
+    #[test]
+    fn recovery_finishes_a_won_settlement_from_its_staging_once() {
+        let (engine, registry, member, waking) = won_but_unpublished(vec![5]);
+        assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 0);
+        let recovered = recover(&engine, &registry).unwrap();
+        assert_eq!(recovered.published, [member]);
+        assert!(recovered.wrote());
+        assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 1);
+        assert_eq!(staged_kinds(&registry, RecordKind::ActivationResolution), 1);
+        assert!(
+            !crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking).exists()
+        );
+        let again = recover(&engine, &registry).unwrap();
+        assert!(
+            !again.wrote(),
+            "a finished settlement is not published twice"
+        );
+    }
+
+    /// Two crashes: the attempt's publication and recovery's first
+    /// publication are both cut; the next recovery still converges.
+    #[test]
+    fn recovery_converges_across_a_second_crash() {
+        let (engine, registry, member, _) = won_but_unpublished(vec![5, 6]);
+        assert!(matches!(
+            recover(&engine, &registry),
+            Err(crate::MemberRecoveryError::HeldForRepair { member: held, .. }) if held == member
+        ));
+        assert_eq!(recover(&engine, &registry).unwrap().published, [member]);
+    }
+
+    /// Crash after publication, before the staging was removed: recovery
+    /// publishes nothing and only removes the finished staging.
+    #[test]
+    fn recovery_discards_the_staging_of_a_finished_settlement() {
+        let (engine, registry, member, waking) = won_but_unpublished(vec![5]);
+        recover(&engine, &registry).unwrap();
+        crate::SettlementStaging::create(engine.cache.engine_root(), waking).unwrap();
+        let recovered = recover(&engine, &registry).unwrap();
+        assert!(!recovered.published.contains(&member));
+        assert!(
+            !crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking).exists()
+        );
+    }
+
+    /// Missing or corrupt staging holds a won settlement for repair: it is
+    /// never converted into a cancellation, and nothing is admitted.
+    #[test]
+    fn missing_or_corrupt_staging_is_held_for_repair() {
+        let (engine, registry, member, waking) = won_but_unpublished(vec![5]);
+        let directory = crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking);
+        let objects = walk_files(&directory);
+        assert_ne!(objects.len(), 0);
+        for object in &objects {
+            std::fs::set_permissions(object, std::fs::Permissions::from_mode(0o600)).unwrap();
+            std::fs::write(object, b"not what was staged").unwrap();
+        }
+        let corrupt = recover(&engine, &registry).unwrap_err();
+        assert!(
+            matches!(corrupt, crate::MemberRecoveryError::HeldForRepair { member: held, .. } if held == member)
+        );
+        assert!(corrupt.to_string().contains("held for repair"), "{corrupt}");
+        crate::SettlementStaging::discard_for(engine.cache.engine_root(), waking).unwrap();
+        // A staging that cannot even be opened is held too.
+        std::fs::write(&directory, b"not a staging directory").unwrap();
+        let unopenable = recover(&engine, &registry).unwrap_err();
+        assert!(matches!(
+            unopenable,
+            crate::MemberRecoveryError::HeldForRepair { .. }
+        ));
+        std::fs::remove_file(&directory).unwrap();
+        let missing = recover(&engine, &registry).unwrap_err();
+        assert!(
+            missing.to_string().contains("staging is missing"),
+            "{missing}"
+        );
+        assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 0);
+        assert_eq!(staged_kinds(&registry, RecordKind::TerminalDisposition), 0);
+    }
+
+    fn walk_files(directory: &Path) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut pending = vec![directory.to_path_buf()];
+        while let Some(next) = pending.pop() {
+            for entry in std::fs::read_dir(&next).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        files
+    }
+
+    /// An attempt that would not settle its member (one permitted another
+    /// attempt) has nothing to stage: the gate refuses it as unobserved,
+    /// claims nothing, and leaves no staging behind. The 0.6 driver never
+    /// authorizes such an attempt; this pins that it fails closed.
+    #[test]
+    fn a_gated_attempt_that_does_not_settle_claims_nothing() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let plan = shell("exit 1", "").authorizing(AttemptAuthority::AnotherPermitted);
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let gate = crate::MemberGate::new(
+            &arbiter,
+            key,
+            member_of(&plan),
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            &engine.store,
+            &registry,
+        );
+        let failure = executor
+            .execute_staged(&plan, any_effective_runtime(), &gate)
+            .unwrap_err();
+        let waking = failure.ambiguous_waking().expect("its Waking was admitted");
+        assert!(
+            failure.to_string().contains("no final record to stage"),
+            "{failure}"
+        );
+        assert_eq!(staged_kinds(&registry, RecordKind::MemberClaim), 0);
+        assert!(
+            !crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking).exists()
+        );
     }
 }

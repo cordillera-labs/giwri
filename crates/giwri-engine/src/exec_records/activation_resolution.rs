@@ -1,15 +1,16 @@
 use crate::capture::CaptureRecord;
-use crate::input_conflict::TerminalDisposition;
 use crate::record_encoding::{
-    BodyReader, RecordDecodeError, activation_observation_members, body, current_timestamp, member,
-    optional_timestamp, parsed, record_identity,
+    BodyReader, RecordDecodeError, activation_observation_members, body_with_schema,
+    current_timestamp, member, optional_timestamp, parsed, record_identity, record_schema,
 };
 use crate::slot_observation::{SlotCandidate, SlotObservation};
+use crate::terminal_disposition::TerminalDisposition;
 use giwri_domain::{
     ActivationId, CanonicalJson, ContentDigest, DigestDomain, ExecutionContinuationId,
     ObservationTimestamp, RecordId, RecordKind, WakingId,
 };
 use giwri_grammar::{Disposition, Name};
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// What one recorded `ActivationResolution` says about the Activation it
@@ -22,16 +23,18 @@ use std::fmt;
 /// of the Summon's declared contract, which the pinned definition already
 /// carries, so reconstructing a [`SlotCandidate`] from the body alone would
 /// mean choosing a kind the body never stated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivationResolutionFacts {
     id: RecordId,
     activation: ActivationId,
     basis: Basis,
+    outcome: Option<Name>,
+    outcome_selection: Option<OutcomeSelectionEvidence>,
+    outcomes: Option<BTreeSet<Name>>,
     continuation: Option<ExecutionContinuationId>,
     observed_at: Option<ObservationTimestamp>,
 }
 
-// clone-accepted: the projection and full-value record intentionally share a small read API; a trait would couple distinct record views just to avoid trivial getters.
 impl ActivationResolutionFacts {
     /// The resolution facts one recorded `ActivationResolution` body states.
     ///
@@ -41,11 +44,17 @@ impl ActivationResolutionFacts {
     /// is the wrong shape, or names nothing this build admits.
     pub fn decode(bytes: &[u8]) -> Result<Self, RecordDecodeError> {
         let body = parsed(bytes)?;
-        BodyReader::of_record_projection(&body, |reader| {
+        let schema = resolution_schema(&body)?;
+        BodyReader::of_record_projection_schema(&body, schema, |reader| {
+            let (outcome, outcome_selection) = resolution_outcome(reader, schema)?;
+            let outcomes = resolution_outcome_set(reader, schema)?;
             Ok(Self {
                 id: record_identity(reader, RecordKind::ActivationResolution)?,
                 activation: reader.named("activation", |id| id.parse().ok())?,
                 basis: reader.named("basis", Basis::of_recorded)?,
+                outcome,
+                outcome_selection,
+                outcomes,
                 continuation: reader.optional_continuation()?,
                 observed_at: optional_timestamp(reader, "observed_at")?,
             })
@@ -68,6 +77,27 @@ impl ActivationResolutionFacts {
     #[must_use]
     pub const fn basis(&self) -> Basis {
         self.basis
+    }
+
+    /// The declared gate outcome selected by this resolution, absent for
+    /// legacy records and resolutions that have no named outcome.
+    #[must_use]
+    pub fn outcome(&self) -> Option<&Name> {
+        self.outcome.as_ref()
+    }
+
+    /// How the selected outcome was chosen, when schema 3 recorded it.
+    #[must_use]
+    pub const fn outcome_selection(&self) -> Option<OutcomeSelectionEvidence> {
+        self.outcome_selection
+    }
+
+    /// The canonical authored outcome set of a schema-4 classifier
+    /// resolution, possibly empty; absent for every earlier layout and for a
+    /// resolution of a Summon that declares no outcomes.
+    #[must_use]
+    pub const fn outcomes(&self) -> Option<&BTreeSet<Name>> {
+        self.outcomes.as_ref()
     }
 
     /// The continuation that owns this resolution, when recorded.
@@ -101,6 +131,18 @@ pub enum Basis {
     Waking(WakingId),
     /// The prior `ActivationResolution` these values were substituted from.
     Substitution(RecordId),
+}
+
+/// Selection evidence attached to an outcome-bearing `ActivationResolution`.
+///
+/// The exit variant retains the exact physical exit code, rather than only
+/// the outcome name shared by all codes in a selector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutcomeSelectionEvidence {
+    /// The gate selected its outcome by comparing a produced value.
+    Value,
+    /// The gate selected its outcome from this physical process exit code.
+    Exit { exit_code: i32 },
 }
 
 impl Basis {
@@ -167,15 +209,26 @@ pub struct ActivationResolution {
     id: RecordId,
     activation: ActivationId,
     basis: Basis,
+    outcome: Option<Name>,
+    outcome_selection: Option<OutcomeSelectionEvidence>,
+    outcomes: Option<BTreeSet<Name>>,
     continuation: Option<ExecutionContinuationId>,
     observed_at: Option<ObservationTimestamp>,
     slots: Vec<SlotCandidate>,
 }
 
-// clone-accepted: the projection and full-value record intentionally share a small read API; a trait would couple distinct record views just to avoid trivial getters.
 impl ActivationResolution {
     /// The identity domain this family's canonical bodies are digested in.
     pub const DOMAIN: DigestDomain = DigestDomain::ActivationResolution;
+    /// The legacy resolution layout, which has no selected outcome member.
+    pub const SCHEMA: i32 = 1;
+    /// The resolution layout that records a selected gate outcome.
+    pub const SCHEMA_WITH_OUTCOME: i32 = 2;
+    /// The resolution layout that records outcome selection evidence.
+    pub const SCHEMA_WITH_SELECTION_EVIDENCE: i32 = 3;
+    /// The 0.6 classifier layout: a canonical, possibly empty, authored
+    /// outcome *set* and the exit selection evidence that classified it.
+    pub const SCHEMA_WITH_OUTCOME_SET: i32 = 4;
 
     /// The resolution of `activation` on `basis`, exposing `slots`.
     #[must_use]
@@ -201,6 +254,9 @@ impl ActivationResolution {
             id,
             activation,
             basis,
+            outcome: None,
+            outcome_selection: None,
+            outcomes: None,
             continuation: None,
             observed_at: Some(observed_at),
             slots,
@@ -211,6 +267,49 @@ impl ActivationResolution {
     #[must_use]
     pub fn in_continuation(mut self, continuation: ExecutionContinuationId) -> Self {
         self.continuation = Some(continuation);
+        self
+    }
+
+    /// Records the selected declared outcome on this resolution.
+    #[must_use]
+    pub fn with_outcome(mut self, outcome: Name) -> Self {
+        self.outcome = Some(outcome);
+        self.outcomes = None;
+        self.outcome_selection = None;
+        self
+    }
+
+    /// Records a value-selected outcome with its selector kind.
+    #[must_use]
+    pub fn with_value_outcome(mut self, outcome: Name) -> Self {
+        self.outcome = Some(outcome);
+        self.outcomes = None;
+        self.outcome_selection = Some(OutcomeSelectionEvidence::Value);
+        self
+    }
+
+    /// Records an exit-selected outcome and the physical exit code that chose it.
+    #[must_use]
+    pub fn with_exit_outcome(mut self, outcome: Name, exit_code: i32) -> Self {
+        self.outcome = Some(outcome);
+        self.outcomes = None;
+        self.outcome_selection = Some(OutcomeSelectionEvidence::Exit { exit_code });
+        self
+    }
+
+    /// Records the complete set of authored labels a contract classified,
+    /// and how it selected them (schema 4): the physical exit code for an
+    /// exit contract, the value kind for a value contract. An empty set is a
+    /// successful classification with no label, never a failure.
+    #[must_use]
+    pub fn with_outcome_set(
+        mut self,
+        outcomes: BTreeSet<Name>,
+        selection: OutcomeSelectionEvidence,
+    ) -> Self {
+        self.outcome = None;
+        self.outcomes = Some(outcomes);
+        self.outcome_selection = Some(selection);
         self
     }
 
@@ -281,6 +380,24 @@ impl ActivationResolution {
         self.basis
     }
 
+    /// The declared gate outcome selected by this resolution, when present.
+    #[must_use]
+    pub fn outcome(&self) -> Option<&Name> {
+        self.outcome.as_ref()
+    }
+
+    /// How the selected outcome was chosen, when recorded.
+    #[must_use]
+    pub const fn outcome_selection(&self) -> Option<OutcomeSelectionEvidence> {
+        self.outcome_selection
+    }
+
+    /// The schema-4 authored outcome set, when this resolution classified one.
+    #[must_use]
+    pub const fn outcomes(&self) -> Option<&BTreeSet<Name>> {
+        self.outcomes.as_ref()
+    }
+
     /// The continuation that owns this resolution, when recorded.
     #[must_use]
     pub const fn continuation(&self) -> Option<ExecutionContinuationId> {
@@ -321,10 +438,13 @@ impl ActivationResolution {
         bytes: &[u8],
     ) -> Result<(RecordId, Vec<ContentDigest>), RecordDecodeError> {
         let parsed_body = parsed(bytes)?;
-        BodyReader::of_record(&parsed_body, |reader| {
+        let schema = resolution_schema(&parsed_body)?;
+        BodyReader::of_record_schema(&parsed_body, schema, |reader| {
             let id = record_identity(reader, RecordKind::ActivationResolution)?;
             reader.named("activation", |text| text.parse::<ActivationId>().ok())?;
             reader.named("basis", Basis::of_recorded)?;
+            resolution_outcome(reader, schema)?;
+            resolution_outcome_set(reader, schema)?;
             reader.optional_continuation()?;
             optional_timestamp(reader, "observed_at")?;
             let references = reader.object("slot", |slots| {
@@ -370,6 +490,38 @@ impl ActivationResolution {
             "basis",
             CanonicalJson::string(self.basis.to_string()),
         ));
+        if let Some(outcome) = &self.outcome {
+            members.push(member("outcome", CanonicalJson::string(outcome.as_str())));
+        }
+        if let Some(outcomes) = &self.outcomes {
+            members.push(member(
+                "outcomes",
+                CanonicalJson::array(
+                    outcomes
+                        .iter()
+                        .map(|label| CanonicalJson::string(label.as_str())),
+                ),
+            ));
+        }
+        if let Some(selection) = self.outcome_selection {
+            members.push(member(
+                "outcome_selection",
+                match selection {
+                    OutcomeSelectionEvidence::Value => CanonicalJson::object_of_distinct_members(
+                        vec![member("kind", CanonicalJson::string("value"))],
+                    ),
+                    OutcomeSelectionEvidence::Exit { exit_code } => {
+                        CanonicalJson::object_of_distinct_members(vec![
+                            member(
+                                "exit_code",
+                                CanonicalJson::saturating_integer(i128::from(exit_code)),
+                            ),
+                            member("kind", CanonicalJson::string("exit")),
+                        ])
+                    }
+                },
+            ));
+        }
         members.push(member(
             "slot",
             CanonicalJson::object_of_distinct_members(
@@ -384,18 +536,166 @@ impl ActivationResolution {
                     .collect(),
             ),
         ));
-        body(members)
+        if self.outcomes.is_some() {
+            body_with_schema(Self::SCHEMA_WITH_OUTCOME_SET, members)
+        } else if self.outcome_selection.is_some() {
+            body_with_schema(Self::SCHEMA_WITH_SELECTION_EVIDENCE, members)
+        } else if self.outcome.is_some() {
+            body_with_schema(Self::SCHEMA_WITH_OUTCOME, members)
+        } else {
+            body_with_schema(Self::SCHEMA, members)
+        }
     }
+}
+
+fn resolution_schema(body: &CanonicalJson) -> Result<i32, RecordDecodeError> {
+    let schema = record_schema(body)?;
+    match schema {
+        value if value == i64::from(ActivationResolution::SCHEMA) => {
+            Ok(ActivationResolution::SCHEMA)
+        }
+        value if value == i64::from(ActivationResolution::SCHEMA_WITH_OUTCOME) => {
+            Ok(ActivationResolution::SCHEMA_WITH_OUTCOME)
+        }
+        value if value == i64::from(ActivationResolution::SCHEMA_WITH_SELECTION_EVIDENCE) => {
+            Ok(ActivationResolution::SCHEMA_WITH_SELECTION_EVIDENCE)
+        }
+        value if value == i64::from(ActivationResolution::SCHEMA_WITH_OUTCOME_SET) => {
+            Ok(ActivationResolution::SCHEMA_WITH_OUTCOME_SET)
+        }
+        _ => Err(RecordDecodeError::UnsupportedSchema(schema)),
+    }
+}
+
+fn resolution_outcome(
+    reader: &BodyReader<'_>,
+    schema: i32,
+) -> Result<(Option<Name>, Option<OutcomeSelectionEvidence>), RecordDecodeError> {
+    let outcome = optional_outcome(reader)?;
+    let selection = optional_outcome_selection(reader)?;
+    match (schema, outcome, selection) {
+        (ActivationResolution::SCHEMA, None, None) => Ok((None, None)),
+        (ActivationResolution::SCHEMA, _, _) => Err(RecordDecodeError::Malformed(
+            "schema 1 ActivationResolution cannot state an outcome".to_owned(),
+        )),
+        (ActivationResolution::SCHEMA_WITH_OUTCOME, Some(outcome), None) => {
+            Ok((Some(outcome), None))
+        }
+        (ActivationResolution::SCHEMA_WITH_OUTCOME, _, Some(_)) => {
+            Err(RecordDecodeError::Malformed(
+                "schema 2 ActivationResolution cannot state outcome selection evidence".to_owned(),
+            ))
+        }
+        (ActivationResolution::SCHEMA_WITH_SELECTION_EVIDENCE, Some(outcome), Some(selection)) => {
+            Ok((Some(outcome), Some(selection)))
+        }
+        (ActivationResolution::SCHEMA_WITH_OUTCOME, None, None)
+        | (ActivationResolution::SCHEMA_WITH_SELECTION_EVIDENCE, None, _) => {
+            Err(RecordDecodeError::MissingMember("outcome".to_owned()))
+        }
+        (ActivationResolution::SCHEMA_WITH_SELECTION_EVIDENCE, Some(_), None)
+        | (ActivationResolution::SCHEMA_WITH_OUTCOME_SET, None, None) => Err(
+            RecordDecodeError::MissingMember("outcome_selection".to_owned()),
+        ),
+        (ActivationResolution::SCHEMA_WITH_OUTCOME_SET, None, Some(selection)) => {
+            Ok((None, Some(selection)))
+        }
+        // `resolution_schema` admits only the four schemas, so what remains
+        // is schema 4 stating one outcome.
+        _ => Err(RecordDecodeError::Malformed(
+            "schema 4 ActivationResolution states an outcome set, never one outcome".to_owned(),
+        )),
+    }
+}
+
+/// The schema-4 outcome set: required there as a strictly sorted array of
+/// distinct names, and absent from every earlier layout.
+fn resolution_outcome_set(
+    reader: &BodyReader<'_>,
+    schema: i32,
+) -> Result<Option<BTreeSet<Name>>, RecordDecodeError> {
+    if schema != ActivationResolution::SCHEMA_WITH_OUTCOME_SET {
+        if reader.optional_member("outcomes").is_some() {
+            return Err(RecordDecodeError::Malformed(format!(
+                "schema {schema} ActivationResolution cannot state an outcome set"
+            )));
+        }
+        return Ok(None);
+    }
+    let labels = reader
+        .array("outcomes")?
+        .iter()
+        .map(|value| {
+            value
+                .text()
+                .and_then(|text| Name::new(text).ok())
+                .ok_or_else(|| BodyReader::wrong_shape("outcomes", "authored outcome names"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if labels.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(BodyReader::wrong_shape(
+            "outcomes",
+            "a strictly sorted set of distinct outcome names",
+        ));
+    }
+    Ok(Some(labels.into_iter().collect()))
+}
+
+fn optional_outcome_selection(
+    reader: &BodyReader<'_>,
+) -> Result<Option<OutcomeSelectionEvidence>, RecordDecodeError> {
+    reader
+        .optional_member("outcome_selection")
+        .map(|value| {
+            BodyReader::item("outcome_selection", value, |selection| {
+                let kind = selection.text("kind")?;
+                match kind {
+                    "value" => {
+                        if selection.optional_member("exit_code").is_some() {
+                            return Err(BodyReader::wrong_shape(
+                                "exit_code",
+                                "absent for value selection",
+                            ));
+                        }
+                        Ok(OutcomeSelectionEvidence::Value)
+                    }
+                    "exit" => {
+                        let code = selection.integral("exit_code")?;
+                        let exit_code = i32::try_from(code).map_err(|_| {
+                            BodyReader::wrong_shape("exit_code", "an i32 physical exit code")
+                        })?;
+                        Ok(OutcomeSelectionEvidence::Exit { exit_code })
+                    }
+                    _ => Err(RecordDecodeError::UnreadableValue {
+                        member: "kind".to_owned(),
+                        value: kind.to_owned(),
+                    }),
+                }
+            })
+        })
+        .transpose()
+}
+
+fn optional_outcome(reader: &BodyReader<'_>) -> Result<Option<Name>, RecordDecodeError> {
+    reader
+        .optional_text("outcome")?
+        .map(|value| {
+            Name::new(value).map_err(|_| RecordDecodeError::UnreadableValue {
+                member: "outcome".to_owned(),
+                value: value.to_owned(),
+            })
+        })
+        .transpose()
 }
 
 /// The slot values one recorded `ActivationResolution` body states, by name.
 ///
 /// A second, narrower projection beside [`ActivationResolutionFacts`] rather
-/// than a widening of it: that one is `Copy` and answers the frontier's two
-/// questions, and this one answers substitution's — *what values would be
-/// copied*. Neither reconstructs a whole [`SlotCandidate`], because the body
-/// states each slot's value and not its declared kind, and choosing a kind the
-/// body never stated is exactly the invention a decoder must not perform.
+/// than a widening of it: that one answers the frontier's questions, and this
+/// one answers substitution's — *what values would be copied*. Neither
+/// reconstructs a whole [`SlotCandidate`], because the body states each
+/// slot's value and not its declared kind, and choosing a kind the body never
+/// stated is exactly the invention a decoder must not perform.
 ///
 /// # Errors
 ///
@@ -403,7 +703,9 @@ impl ActivationResolution {
 /// or names a value that is not a content identity.
 pub fn recorded_slot_values(bytes: &[u8]) -> Result<Vec<(Name, ContentDigest)>, RecordDecodeError> {
     let body = parsed(bytes)?;
-    BodyReader::of_record_projection(&body, |reader| {
+    let schema = resolution_schema(&body)?;
+    BodyReader::of_record_projection_schema(&body, schema, |reader| {
+        resolution_outcome(reader, schema)?;
         reader.object("slot", |slots| {
             slots
                 .entries()
@@ -512,5 +814,163 @@ impl ActivationFate {
                 .to_canonical_bytes()
                 .expect("an admitted CaptureRecord has a canonical authority envelope"),
         }
+    }
+}
+
+#[cfg(test)]
+mod outcome_set_tests {
+    use super::*;
+
+    fn name(text: &str) -> Name {
+        Name::new(text).unwrap()
+    }
+
+    fn resolution() -> ActivationResolution {
+        ActivationResolution::new(
+            RecordId::generate(RecordKind::ActivationResolution),
+            ActivationId::generate(),
+            Basis::Waking(WakingId::generate()),
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn a_classified_set_round_trips_as_schema_four_including_the_empty_set() {
+        for labels in [BTreeSet::new(), BTreeSet::from([name("api"), name("auth")])] {
+            let classified = resolution().with_outcome_set(
+                labels.clone(),
+                OutcomeSelectionEvidence::Exit { exit_code: 1 },
+            );
+            assert_eq!(classified.outcomes(), Some(&labels));
+            assert_eq!(classified.outcome(), None);
+            let bytes = classified.to_canonical_bytes();
+            let text = String::from_utf8(bytes.clone()).unwrap();
+            assert!(text.contains("\"schema\":4"), "{text}");
+            let facts = ActivationResolutionFacts::decode(&bytes).unwrap();
+            assert_eq!(facts.outcomes(), Some(&labels));
+            assert_eq!(facts.outcome(), None);
+            assert_eq!(
+                facts.outcome_selection(),
+                Some(OutcomeSelectionEvidence::Exit { exit_code: 1 })
+            );
+            let (id, references) =
+                ActivationResolution::content_references_from_body(&bytes).unwrap();
+            assert_eq!(id, classified.id());
+            assert_eq!(references, Vec::new());
+        }
+    }
+
+    #[test]
+    fn a_singleton_or_unclassified_layout_keeps_its_own_schema_and_no_set() {
+        let plain = resolution();
+        let facts = ActivationResolutionFacts::decode(&plain.to_canonical_bytes()).unwrap();
+        assert_eq!(facts.outcomes(), None);
+        let singleton = resolution()
+            .with_outcome_set(
+                BTreeSet::from([name("x")]),
+                OutcomeSelectionEvidence::Exit { exit_code: 0 },
+            )
+            .with_exit_outcome(name("pass"), 0);
+        assert_eq!(singleton.outcomes(), None);
+        let text = String::from_utf8(singleton.to_canonical_bytes()).unwrap();
+        assert!(text.contains("\"schema\":3"), "{text}");
+        assert_eq!(
+            resolution()
+                .with_outcome_set(
+                    BTreeSet::new(),
+                    OutcomeSelectionEvidence::Exit { exit_code: 0 }
+                )
+                .with_outcome(name("pass"))
+                .outcomes(),
+            None
+        );
+        assert_eq!(
+            resolution()
+                .with_outcome_set(
+                    BTreeSet::new(),
+                    OutcomeSelectionEvidence::Exit { exit_code: 0 }
+                )
+                .with_value_outcome(name("pass"))
+                .outcomes(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_malformed_schema_or_selection_is_refused() {
+        let classified = resolution().with_outcome_set(
+            BTreeSet::from([name("a")]),
+            OutcomeSelectionEvidence::Exit { exit_code: 7 },
+        );
+        let text = String::from_utf8(classified.to_canonical_bytes()).unwrap();
+        let decode = |from: &str, to: &str| {
+            let mutated = text.replacen(from, to, 1);
+            assert_ne!(mutated, text, "{from} is in {text}");
+            ActivationResolutionFacts::decode(mutated.as_bytes()).unwrap_err()
+        };
+        assert_eq!(
+            decode("\"schema\":4", "\"schemata\":4"),
+            RecordDecodeError::MissingMember("schema".to_owned())
+        );
+        assert_eq!(
+            decode("\"schema\":4", "\"schema\":\"4\""),
+            RecordDecodeError::UnexpectedShape {
+                member: "schema".to_owned(),
+                expected: "an integer",
+            }
+        );
+        assert_eq!(
+            decode("\"schema\":4", "\"schema\":9"),
+            RecordDecodeError::UnsupportedSchema(9)
+        );
+        assert!(matches!(
+            decode("\"outcomes\":[\"a\"]", "\"outcome\":\"a\""),
+            RecordDecodeError::Malformed(_)
+        ));
+        assert_eq!(
+            decode(
+                "\"outcome_selection\":",
+                "\"outcome\":\"a\",\"outcome_selection\":"
+            ),
+            RecordDecodeError::Malformed(
+                "schema 4 ActivationResolution states an outcome set, never one outcome".to_owned()
+            )
+        );
+        assert!(matches!(
+            decode("\"exit_code\":7", "\"exit_code\":99999999999"),
+            RecordDecodeError::UnexpectedShape { .. }
+        ));
+        assert_eq!(
+            decode("\"kind\":\"exit\"", "\"kind\":\"signal\""),
+            RecordDecodeError::UnreadableValue {
+                member: "kind".to_owned(),
+                value: "signal".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_malformed_outcome_set_is_refused() {
+        let classified = resolution().with_outcome_set(
+            BTreeSet::from([name("a"), name("b")]),
+            OutcomeSelectionEvidence::Exit { exit_code: 0 },
+        );
+        let text = String::from_utf8(classified.to_canonical_bytes()).unwrap();
+        let unsorted = text.replace("[\"a\",\"b\"]", "[\"b\",\"a\"]");
+        assert!(ActivationResolutionFacts::decode(unsorted.as_bytes()).is_err());
+        let not_names = text.replace("[\"a\",\"b\"]", "[1]");
+        assert!(ActivationResolutionFacts::decode(not_names.as_bytes()).is_err());
+        let with_outcome = text.replace("\"outcomes\"", "\"outcome\":\"a\",\"outcomes\"");
+        assert!(ActivationResolutionFacts::decode(with_outcome.as_bytes()).is_err());
+        let without_selection = text.replace(
+            ",\"outcome_selection\":{\"exit_code\":0,\"kind\":\"exit\"}",
+            "",
+        );
+        assert_ne!(without_selection, text);
+        assert!(ActivationResolutionFacts::decode(without_selection.as_bytes()).is_err());
+        let legacy = String::from_utf8(resolution().to_canonical_bytes())
+            .unwrap()
+            .replace("\"slot\"", "\"outcomes\":[],\"slot\"");
+        assert!(ActivationResolutionFacts::decode(legacy.as_bytes()).is_err());
     }
 }

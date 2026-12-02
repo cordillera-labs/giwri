@@ -8,8 +8,7 @@
 //! >    exhaustion, infrastructure error, etc.
 //! > 2. **Contract failure** — process ran but declared outputs/result contract
 //! >    were not satisfied.
-//! > 3. **Input conflict** — [decided before a Waking exists].
-//! > 4. **Declared semantic outcome** — process produced a valid result whose
+//! > 3. **Declared semantic outcome** — process produced a valid result whose
 //! >    meaning may be positive or negative.
 //!
 //! and states the consequence this module exists to enforce:
@@ -23,7 +22,7 @@
 //!
 //! # Two layers, and only one of them is open
 //!
-//! The top layer is [`Disposition`], the closed seven-class vocabulary
+//! The top layer is [`Disposition`], the closed six-class vocabulary
 //! shared from `giwri-domain`. Beneath it,
 //! `docs/gather-population-record-encoding.md` freezes a **registry** of detail
 //! codes, each with a fixed evidence shape:
@@ -36,10 +35,8 @@
 //! contract_failed   slot_missing            {"slot": <declared slot name>}
 //! contract_failed   slot_kind_mismatch      {"slot": <declared slot name>}
 //! contract_failed   slot_adapter_failed     {"slot": <declared slot name>}
-//! input_conflicted  input_conflicted        {"bindings": [{"from":…,"target":…}]}
 //! abandoned         ambiguous_retry_unsafe  null
 //! abandoned         retry_limit_exhausted   null
-//! skipped           upstream_not_activated  null
 //! execution_failed  secret_unresolved       null      <- added by M2.1
 //! ```
 //!
@@ -87,43 +84,6 @@ use std::fmt;
 
 pub use giwri_domain::{DetailCode, EvidenceShape};
 
-/// One binding that participated in an input contradiction.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConflictBinding {
-    from: String,
-    target: String,
-}
-
-impl ConflictBinding {
-    /// The binding of `from` into `target`.
-    #[must_use]
-    pub fn new(from: impl Into<String>, target: impl Into<String>) -> Self {
-        Self {
-            from: from.into(),
-            target: target.into(),
-        }
-    }
-
-    /// The input source reference.
-    #[must_use]
-    pub fn from(&self) -> &str {
-        &self.from
-    }
-
-    /// The declared target path.
-    #[must_use]
-    pub fn target(&self) -> &str {
-        &self.target
-    }
-
-    fn to_canonical_value(&self) -> CanonicalJson {
-        CanonicalJson::object_of_distinct_members(vec![
-            member("from", CanonicalJson::string(&self.from)),
-            member("target", CanonicalJson::string(&self.target)),
-        ])
-    }
-}
-
 /// The typed evidence one detail code carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalEvidence {
@@ -135,8 +95,6 @@ pub enum TerminalEvidence {
     Signal(i32),
     /// The declared slot that was not satisfied.
     Slot(Name),
-    /// Every binding that could not hold at once.
-    Bindings(Vec<ConflictBinding>),
 }
 
 impl TerminalEvidence {
@@ -148,7 +106,6 @@ impl TerminalEvidence {
             Self::ExitCode(_) => EvidenceShape::ExitCode,
             Self::Signal(_) => EvidenceShape::Signal,
             Self::Slot(_) => EvidenceShape::Slot,
-            Self::Bindings(_) => EvidenceShape::Bindings,
         }
     }
 
@@ -166,10 +123,6 @@ impl TerminalEvidence {
             Self::Slot(slot) => CanonicalJson::object_of_distinct_members(vec![member(
                 "slot",
                 CanonicalJson::string(slot.as_str()),
-            )]),
-            Self::Bindings(bindings) => CanonicalJson::object_of_distinct_members(vec![member(
-                "bindings",
-                CanonicalJson::array(bindings.iter().map(ConflictBinding::to_canonical_value)),
             )]),
         }
     }
@@ -202,6 +155,9 @@ impl TerminalEvidence {
                     )))
                 }
             }
+            EvidenceShape::GroupStop => Err(RecordDecodeError::Malformed(
+                "group-stop evidence requires the group record schema".to_owned(),
+            )),
             EvidenceShape::ExitCode => BodyReader::item(member_name, value, |evidence| {
                 Ok(Self::ExitCode(narrow(evidence, "exit_code")?))
             }),
@@ -211,19 +167,6 @@ impl TerminalEvidence {
             EvidenceShape::Slot => BodyReader::item(member_name, value, |evidence| {
                 Ok(Self::Slot(
                     evidence.named("slot", |slot| Name::new(slot).ok())?,
-                ))
-            }),
-            EvidenceShape::Bindings => BodyReader::item(member_name, value, |evidence| {
-                Ok(Self::Bindings(
-                    evidence
-                        .array("bindings")?
-                        .iter()
-                        .map(|binding| {
-                            BodyReader::item("bindings", binding, |one| {
-                                Ok(ConflictBinding::new(one.text("from")?, one.text("target")?))
-                            })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?,
                 ))
             }),
         }
@@ -324,6 +267,15 @@ impl DispositionDetail {
         }
     }
 
+    /// An exit-selected gate declared no outcome for this exact exit code.
+    #[must_use]
+    pub const fn unclaimed_exit(code: i32) -> Self {
+        Self {
+            code: DetailCode::UnclaimedExit,
+            evidence: TerminalEvidence::ExitCode(code),
+        }
+    }
+
     /// The payload was terminated by `signal`.
     #[must_use]
     pub const fn signalled(signal: i32) -> Self {
@@ -375,15 +327,6 @@ impl DispositionDetail {
         Self {
             code: DetailCode::SlotAdapterFailed,
             evidence: TerminalEvidence::Slot(slot),
-        }
-    }
-
-    /// `bindings` could not all hold in one execution view.
-    #[must_use]
-    pub const fn input_conflicted(bindings: Vec<ConflictBinding>) -> Self {
-        Self {
-            code: DetailCode::InputConflicted,
-            evidence: TerminalEvidence::Bindings(bindings),
         }
     }
 
@@ -439,11 +382,11 @@ impl DispositionDetail {
         }
     }
 
-    /// A Summon-produced incoming edge was decided as not activated.
+    /// A value gate settled without matching any declared outcome.
     #[must_use]
-    pub const fn upstream_not_activated() -> Self {
+    pub const fn outcome_unmatched() -> Self {
         Self {
-            code: DetailCode::UpstreamNotActivated,
+            code: DetailCode::OutcomeUnmatched,
             evidence: TerminalEvidence::Absent,
         }
     }
@@ -605,7 +548,7 @@ impl SecretUnavailableFromFailure for SecretUnavailable {
 }
 
 impl PreLaunchFailure {
-    /// The closed cause and subtype persisted for route predicates.
+    /// The closed cause and subtype persisted for consumer attempt tests.
     #[must_use]
     pub fn reason(&self) -> PreLaunchReason {
         match self {
@@ -798,16 +741,16 @@ impl RecordedAttempt {
     /// Evaluate one authored physical-attempt predicate. A historical
     /// pre-launch record lacking a typed cause satisfies none of them.
     #[must_use]
-    pub fn matches(self, predicate: giwri_grammar::RouteAttempt) -> bool {
+    pub fn matches(self, predicate: giwri_grammar::AttemptTest) -> bool {
         match (self, predicate) {
-            (Self::Exited(actual), giwri_grammar::RouteAttempt::Exited(expected))
-            | (Self::Signalled(actual), giwri_grammar::RouteAttempt::Signalled(expected)) => {
+            (Self::Exited(actual), giwri_grammar::AttemptTest::Exited(expected))
+            | (Self::Signalled(actual), giwri_grammar::AttemptTest::Signalled(expected)) => {
                 actual == expected
             }
-            (Self::TimedOut(_), giwri_grammar::RouteAttempt::TimedOut) => true,
+            (Self::TimedOut(_), giwri_grammar::AttemptTest::TimedOut) => true,
             (
                 Self::NeverLaunched(Some(reason)),
-                giwri_grammar::RouteAttempt::NeverLaunched(predicate),
+                giwri_grammar::AttemptTest::NeverLaunched(predicate),
             ) => predicate.matches(reason),
             _ => false,
         }
@@ -1012,7 +955,7 @@ impl fmt::Display for TerminalClassification {
 /// never ran, was killed, timed out, or chose a non-zero status has already
 /// failed physically, and asking its contract would be asking a question its
 /// outcome makes meaningless — the slots are still *observed*, because
-/// per-slot candidates are evidence a failure route may bind, but they do not
+/// per-slot candidates are evidence a consumer of the failure may bind, but they do not
 /// classify. Only a process that ran to a zero exit reaches the contract, and
 /// there the first unsatisfied slot in canonical order decides.
 #[must_use]
@@ -1141,10 +1084,10 @@ mod tests {
             fact,
             RecordedAttempt::NeverLaunched(Some(PreLaunchReason::SandboxRefused))
         );
-        assert!(fact.matches(giwri_grammar::RouteAttempt::NeverLaunched(
+        assert!(fact.matches(giwri_grammar::AttemptTest::NeverLaunched(
             giwri_grammar::PreLaunchMatch::SandboxRefused
         )));
-        assert!(!fact.matches(giwri_grammar::RouteAttempt::NeverLaunched(
+        assert!(!fact.matches(giwri_grammar::AttemptTest::NeverLaunched(
             giwri_grammar::PreLaunchMatch::SandboxSpawnFailed
         )));
         let legacy = outcome("never_launched", CanonicalJson::string("historical prose"));
@@ -1153,7 +1096,7 @@ mod tests {
             Ok(RecordedAttempt::NeverLaunched(None))
         );
         assert!(!RecordedAttempt::NeverLaunched(None).matches(
-            giwri_grammar::RouteAttempt::NeverLaunched(
+            giwri_grammar::AttemptTest::NeverLaunched(
                 giwri_grammar::PreLaunchMatch::SandboxRefused
             )
         ));
@@ -1161,13 +1104,13 @@ mod tests {
         assert!(
             RecordedAttempt::decode(&exited.to_canonical_value())
                 .unwrap()
-                .matches(giwri_grammar::RouteAttempt::Exited(2))
+                .matches(giwri_grammar::AttemptTest::Exited(2))
         );
         let signalled = AttemptOutcome::Ended(TerminalOutcome::Signalled { signal: 9 });
         assert!(
             RecordedAttempt::decode(&signalled.to_canonical_value())
                 .unwrap()
-                .matches(giwri_grammar::RouteAttempt::Signalled(9))
+                .matches(giwri_grammar::AttemptTest::Signalled(9))
         );
         let timed_out = AttemptOutcome::Ended(TerminalOutcome::TimedOut {
             limit: Duration::from_millis(37),
@@ -1175,7 +1118,7 @@ mod tests {
         assert!(
             RecordedAttempt::decode(&timed_out.to_canonical_value())
                 .unwrap()
-                .matches(giwri_grammar::RouteAttempt::TimedOut)
+                .matches(giwri_grammar::AttemptTest::TimedOut)
         );
     }
 
@@ -1316,12 +1259,6 @@ mod tests {
                 EvidenceShape::Slot,
             ),
             (
-                DetailCode::InputConflicted,
-                "input_conflicted",
-                Disposition::InputConflicted,
-                EvidenceShape::Bindings,
-            ),
-            (
                 DetailCode::AmbiguousRetryUnsafe,
                 "ambiguous_retry_unsafe",
                 Disposition::Abandoned,
@@ -1331,12 +1268,6 @@ mod tests {
                 DetailCode::RetryLimitExhausted,
                 "retry_limit_exhausted",
                 Disposition::Abandoned,
-                EvidenceShape::Absent,
-            ),
-            (
-                DetailCode::UpstreamNotActivated,
-                "upstream_not_activated",
-                Disposition::Skipped,
                 EvidenceShape::Absent,
             ),
             // Registered by M2.1 R6, additively and at the end: widening the
@@ -1362,6 +1293,24 @@ mod tests {
                 "capture_unenforceable",
                 Disposition::ExecutionFailed,
                 EvidenceShape::Absent,
+            ),
+            (
+                DetailCode::GroupStop,
+                "group_stop",
+                Disposition::Cancelled,
+                EvidenceShape::GroupStop,
+            ),
+            (
+                DetailCode::OutcomeUnmatched,
+                "outcome_unmatched",
+                Disposition::ContractFailed,
+                EvidenceShape::Absent,
+            ),
+            (
+                DetailCode::UnclaimedExit,
+                "unclaimed_exit",
+                Disposition::ExecutionFailed,
+                EvidenceShape::ExitCode,
             ),
         ];
 
@@ -1467,18 +1416,22 @@ mod tests {
             DispositionDetail::slot_missing(name("report")),
             DispositionDetail::slot_kind_mismatch(name("report")),
             DispositionDetail::slot_adapter_failed(name("report")),
-            DispositionDetail::input_conflicted(vec![ConflictBinding::new("build.out", "/app")]),
             DispositionDetail::ambiguous_retry_unsafe(),
             DispositionDetail::retry_limit_exhausted(),
-            DispositionDetail::upstream_not_activated(),
             DispositionDetail::secret_unresolved(),
             DispositionDetail::stdio_capture_limit_exceeded(),
             DispositionDetail::capture_unenforceable(),
+            DispositionDetail::outcome_unmatched(),
+            DispositionDetail::unclaimed_exit(0),
         ];
 
-        assert_eq!(details.len(), DetailCode::ALL.len());
+        let generic_codes: Vec<_> = DetailCode::ALL
+            .into_iter()
+            .filter(|code| *code != DetailCode::GroupStop)
+            .collect();
+        assert_eq!(details.len(), generic_codes.len());
         for (index, detail) in details.iter().enumerate() {
-            let code = DetailCode::ALL[index];
+            let code = generic_codes[index];
             assert_eq!(detail.code(), code);
             assert_eq!(
                 detail.evidence().shape(),
@@ -1493,11 +1446,21 @@ mod tests {
         }
         assert!(format!("{:?}", details[0]).contains("DispositionDetail"));
         assert_ne!(details[0], details[1]);
+        assert_eq!(DetailCode::GroupStop.disposition(), Disposition::Cancelled);
         assert_eq!(
-            TerminalEvidence::Bindings(Vec::new()).shape(),
-            EvidenceShape::Bindings
+            DetailCode::GroupStop.evidence_shape(),
+            EvidenceShape::GroupStop
         );
-        assert!(EvidenceShape::Absent < EvidenceShape::Bindings);
+        let group_stop = TerminalEvidence::decode(
+            EvidenceShape::GroupStop,
+            "terminal_evidence",
+            &CanonicalJson::null(),
+        );
+        assert!(
+            matches!(group_stop, Err(RecordDecodeError::Malformed(_))),
+            "GroupStop evidence belongs to its group-specific record schema"
+        );
+        assert!(EvidenceShape::Absent < EvidenceShape::GroupStop);
     }
 
     /// The envelope is exactly two always-present members, and
@@ -1521,27 +1484,11 @@ mod tests {
                 DispositionDetail::slot_missing(name("report")),
                 r#"{"code":"slot_missing","terminal_evidence":{"slot":"report"}}"#,
             ),
-            (
-                DispositionDetail::input_conflicted(vec![ConflictBinding::new(
-                    "build.out",
-                    "/app",
-                )]),
-                concat!(
-                    r#"{"code":"input_conflicted","terminal_evidence":"#,
-                    r#"{"bindings":[{"from":"build.out","target":"/app"}]}}"#
-                ),
-            ),
         ];
 
         for (detail, expected) in cases {
             assert_eq!(encoded(&detail.to_canonical_value()), expected);
         }
-
-        let binding = ConflictBinding::new("build.out", "/app");
-        assert_eq!(binding.from(), "build.out");
-        assert_eq!(binding.target(), "/app");
-        assert_eq!(binding, ConflictBinding::new("build.out", "/app"));
-        assert!(format!("{binding:?}").contains("ConflictBinding"));
     }
 
     /// The load-bearing rule: a zero exit is permission to ask the contract,

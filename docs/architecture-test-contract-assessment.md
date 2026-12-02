@@ -140,16 +140,15 @@ reference, and a rename that orphans an entry here is a documentation defect.
 - **Owner:** `state-transition-and-dataflow-semantics.md`;
   `control-execution-semantics.md` (Activation input resolution).
 - **Evidence:** `crates/giwri-engine/src/input_resolution.rs` —
-  `coherent_projections_become_one_resolved_input_set`,
-  `contradictory_projections_never_produce_a_resolved_input_set`,
+  `disjoint_projections_become_one_resolved_input_set`,
+  `overlapping_targets_never_produce_a_resolved_input_set`,
   `a_retry_executes_against_the_recorded_set_not_a_fresh_resolution`,
   `a_binding_only_accepts_the_value_it_declares`,
   `a_value_must_arrive_through_the_source_class_that_can_supply_it`,
   `a_resolved_input_set_body_is_pinned_to_exactly_these_bytes`;
-  `crates/giwri-engine/src/input_conflict.rs` —
-  `a_conflict_and_its_disposition_finalize_together_or_not_at_all`,
-  `a_group_that_would_not_be_one_truthful_fact_is_refused_before_anything_is_preserved`,
-  `a_witness_is_byte_identical_across_independent_runs`;
+  `crates/giwri-ritual/src/admission_conformance/refused_rituals.rs` —
+  `two_inputs_may_not_share_or_nest_a_target`,
+  `overlap_is_refused_whatever_alternative_or_optionality_selects`;
   `crates/giwri-engine/src/slot_observation.rs` —
   `a_file_slot_resolves_to_the_canonical_value_of_its_bytes`,
   `a_collection_slot_resolves_to_the_canonical_array_rather_than_its_bytes`;
@@ -161,7 +160,7 @@ reference, and a rename that orphans an entry here is a documentation defect.
 - **Challenge:** the contradiction and witness tests are negatives; the pinned-byte
   tests fail on any silent encoding drift.
 - **Gap:** expansion and Gather dataflow is authored-surface only (see 5.11), so
-  no runtime fixture routes an immutable value through mapped membership.
+  no runtime fixture delivers an immutable value through mapped membership.
 - **Status:** executable-conforming for the command-Summon dataflow V1 executes;
   open for mapped dataflow.
 - **Cadence:** every PR.
@@ -243,10 +242,15 @@ reference, and a rename that orphans an entry here is a documentation defect.
 - **Challenge:** identity-collision negatives in `crates/giwri-domain/src/observation.rs`
   (`independent_generation_never_collides`).
 - **Additional evidence:** `crates/giwri-cli/tests/boundary_summon_execution.rs` —
-  `the_real_binary_runs_bounded_fanout_join_carry_and_terminal_accounting`;
-  `crates/giwri-engine/src/scheduler/tests.rs` and
-  `crates/giwri-engine/src/instance_recovery/tests.rs` cover visit admission,
-  exhaustion, and recurrence lineage across resume.
+  `the_real_binary_runs_bounded_fanout_join_state_and_terminal_accounting`;
+  `crates/giwri-engine/src/consumer_admission/tests.rs`,
+  `crates/giwri-cli/tests/bounded_review_execution.rs`,
+  `crates/giwri-cli/tests/feature_loop_execution.rs`, and
+  `crates/giwri-engine/src/instance_recovery/tests.rs` cover consumer-declared
+  visit admission, exhaustion, and recurrence lineage across resume.
+  **[2026-11-27]** The producer-routed scheduler tests formerly cited here were
+  removed with the 0.5.1 surface; see
+  [`../agent-plans/2026-11-07-consumer-declared-admission.md`](../agent-plans/2026-11-07-consumer-declared-admission.md) §8.
 - **Gap:** bounded recurrence is no longer absent. The composed map-inside-cycle
   case in freeze fixture 11 remains blocked on mapped expansion, not recurrence.
 - **Status:** executable-conforming for retry/recurrence separation; composed
@@ -368,18 +372,18 @@ reference, and a rename that orphans an entry here is a documentation defect.
 - **Owner:** `control-execution-semantics.md`;
   `gather-population-record-encoding.md`;
   `gather-projection-and-materialization-semantics.md`.
-- **Evidence:** `crates/giwri-ritual/src/graph_structural.rs` —
-  `an_expansion_maps_a_declared_summon_over_a_declared_collection`,
-  `a_gather_names_its_expansion_and_a_slot_of_that_expansions_template`,
-  `a_template_is_activated_by_expansion_membership_only`,
-  `expansion_wiring_participates_in_cycle_detection`;
-  `crates/giwri-grammar/src/ritual/tests.rs` —
+- **Evidence:** the 0.6 validator's Expansion/Gather checks (the
+  `expansion.item` template input, site and Gather structure, and cohort
+  analysis); `crates/giwri-grammar/src/ritual/tests.rs` —
   `gather_slots_are_constrained_to_the_v0_0_1_population_shape`;
-  `crates/giwri-engine/src/scheduler.rs` — `an_expansion_template_is_not_visited`,
-  `a_gather_is_a_producer_this_traversal_cannot_route_through`.
+  `crates/giwri-engine/src/consumer_admission/tests.rs` —
+  `expansions_are_refused_when_the_scheduler_is_built`.
+  **[2026-11-27]** The producer-routed evidence formerly cited here
+  (`graph_structural.rs` and `scheduler.rs` tests) was removed with the 0.5.1
+  surface.
 - **Class:** pure/encoding conformance + behavioral execution fixture (refusal only).
 - **Layer:** proxy. The authored surface and the population encoding are proven;
-  the executor deliberately refuses to route through expansion at all.
+  the executor deliberately refuses to admit an Expansion at all.
 - **Environment:** portable for the surface; Linux for the scheduler refusals.
 - **Challenge:** the scheduler refusals are the anti-vacuity evidence that no
   half-implemented expansion path is silently reachable.

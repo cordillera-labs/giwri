@@ -67,9 +67,11 @@ fixture_dir=''
 if [[ "$surface" == "viewer" || "$surface" == "viewer-subdued" || "$surface" == "viewer-deranged" || "$surface" == "viewer-inspector" || "$surface" == "viewer-static-plan" || "$surface" == "selection" || "$surface" == "selection-subdued" ]]; then
     fixture_dir="$runtime_dir/viewer-project"
     mkdir -p "$fixture_dir"
+    # The viewer renders the static topology document (plan §7.4) of the
+    # shipped boundary example.
     cp "$repo_root/examples/boundary-summons/ritual.toml" "$fixture_dir/ritual.toml"
     cat >"$fixture_dir/giwri.toml" <<'EOF'
-giwri_schema = "0.5.1"
+giwri_schema = "0.6.0"
 
 [project]
 id = "0192b000-0000-7000-8000-00000000000b"

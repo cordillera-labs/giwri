@@ -473,7 +473,7 @@ edit   /app/src/
 create /app/src/
 ```
 
-is rejected rather than guessing whether the author wanted inherited state or a fresh namespace. Exact duplicate local authority declarations may likewise be diagnosed as redundant rather than treated as a precedence mechanism. Multiple immutable input projections that target one equal scope are governed separately by input-coherence semantics: they are legal declarations when their resolved values agree and yield `input_conflicted` when they do not.
+is rejected rather than guessing whether the author wanted inherited state or a fresh namespace. Exact duplicate local authority declarations may likewise be diagnosed as redundant rather than treated as a precedence mechanism. Two immutable input projections of one Summon may not target one equal scope, or one scope beneath the other: validation refuses them as `overlapping_input_targets` whatever their values (amended 2026-11-27; earlier revisions accepted agreeing values and yielded `input_conflicted` otherwise).
 
 Required examples:
 
@@ -560,7 +560,7 @@ The ordinary user/project root is not a CAS materialization and not authoritativ
 - preserving an output or recording its result never implicitly publishes it.
 - materializing an input never implicitly publishes it.
 
-The complete rules, including standalone Capture, immutable-value graph routing, `--merge`, `--force`, destination preservation, and Publish effect provenance, are normative in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md). What a tree may say about an entry's access state, and how Capture and Publish translate that to and from a real filesystem without letting any operating system's vocabulary into identity, is normative in [`portable-tree-and-effect-semantics.md`](portable-tree-and-effect-semantics.md).
+The complete rules, including standalone Capture, immutable-value graph dataflow, `--merge`, `--force`, destination preservation, and Publish effect provenance, are normative in [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md). What a tree may say about an entry's access state, and how Capture and Publish translate that to and from a real filesystem without letting any operating system's vocabulary into identity, is normative in [`portable-tree-and-effect-semantics.md`](portable-tree-and-effect-semantics.md).
 
 ---
 
@@ -582,7 +582,7 @@ module that discharges it. Milestone 2 landed all twelve.
 | 7 | slash-insensitive node-and-descendant path scopes | **DONE** | `giwri-domain::path` and `giwri-grammar::scope` |
 | 8 | binding overlap validation | **DONE** | `giwri-grammar::path_overlap`, reached through `giwri-ritual::graph_structural` and `project`, so an invalid overlap fails at definition time rather than at view assembly |
 | 9 | terminal harvesting, Preserve, and authoritative Record | **DONE** | `giwri-engine::harvest`, `slot_observation`, `terminal`, and `waking`, recording through `exec_records` as one atomic registry group |
-| 10 | resolved immutable-value dataflow between Activations | **DONE** | `giwri-engine::projection`, `input_resolution`, and `input_conflict` |
+| 10 | resolved immutable-value dataflow between Activations | **DONE** | `giwri-engine::projection` and `input_resolution`; overlapping input targets refused by `giwri-ritual` validation |
 | 11 | standalone Capture | **DONE** | `giwri-engine::capture` and `capture_walk`, with optional `git_provenance` |
 | 12 | preservation-first Publish boundary | **DONE** for the safe/create-only mode | `giwri-engine::publish`. `PublicationMode` names only `Safe`; the merge and force modes of §13, which displace destination state and therefore inherit §15's preservation obligation, are deferred |
 

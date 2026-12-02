@@ -1,57 +1,36 @@
 use super::*;
 use crate::authored_duration::AuthoredDurationError;
-use crate::document::RitualDocument;
+use crate::document::ConsumerRitualDocument;
 use crate::error::DefinitionError;
 use crate::name::{NameError, SlotRefError};
-use crate::reader::ValueReader;
 use crate::scope::ViewPathError;
 use crate::secret_requirement::{EnvironmentVariableNameError, SecretFileNameError};
+use crate::vocabulary::ritual_document::{input, stdin};
 
 fn name(value: &str) -> Name {
     Name::new(value).unwrap()
 }
 
-#[test]
-fn legacy_input_and_stdin_projections_remain_directly_decodable() {
-    let table = |text: &str| toml::Value::Table(toml::from_str(text).unwrap());
-    let input_value = table("from = 'build.output'\ntarget = '/in/output'\naccess = 'read'");
-    let legacy = InputEntry::parse(&ValueReader::new("input[0]", &input_value))
-        .expect("the edge-only input shape retains its typed projection");
-    assert_eq!(legacy.target.to_string(), "/in/output");
-
-    let evidence_value =
-        table("evidence-from = 'build.output'\ntarget = '/evidence/output'\naccess = 'read'");
-    let evidence = InputEntry::parse(&ValueReader::new("input[1]", &evidence_value))
-        .expect("the evidence edge-only shape retains its projection");
-    assert_eq!(evidence.target.to_string(), "/evidence/output");
-
-    let stdin_value = table("from = 'build.output'");
-    assert_eq!(
-        parse_legacy_stdin(&ValueReader::new("stdin", &stdin_value)).unwrap(),
-        SlotRef::parse("build.output").unwrap(),
-    );
-}
-
 /// Wraps an authored `[ritual]` body in a document that declares no
 /// Runtime of its own, for the tests whose subject *is* the Runtime
 /// declaration.
-fn bare_ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
-    let text = format!("giwri_schema = \"0.5.1\"\n[ritual]\n{body}\n");
-    RitualDocument::parse(&text).map(|document| document.ritual)
+fn bare_ritual(body: &str) -> std::result::Result<ConsumerRitual, DefinitionError> {
+    let text = format!("giwri_schema = \"0.6.0\"\n[ritual]\n{body}\n");
+    ConsumerRitualDocument::parse(&text).map(|document| document.ritual)
 }
 
 /// Wraps an authored `[ritual]` body in the smallest valid document.
-fn ritual(body: &str) -> std::result::Result<Ritual, DefinitionError> {
+fn ritual(body: &str) -> std::result::Result<ConsumerRitual, DefinitionError> {
     let text = format!(
-        "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
+        "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
     );
-    RitualDocument::parse(&text).map(|document| document.ritual)
+    ConsumerRitualDocument::parse(&text).map(|document| document.ritual)
 }
 
 /// Wraps an authored Summon body in the smallest valid document.
 /// A Ritual whose one Runtime is `agent`, so a test can state just the
 /// runtime body it is about.
-fn agent_runtime(body: &str) -> std::result::Result<Ritual, DefinitionError> {
+fn agent_runtime(body: &str) -> std::result::Result<ConsumerRitual, DefinitionError> {
     bare_ritual(&format!(
         concat!(
             "name = \"r\"\n",
@@ -66,7 +45,7 @@ fn agent_runtime(body: &str) -> std::result::Result<Ritual, DefinitionError> {
     ))
 }
 
-fn summon(body: &str) -> std::result::Result<Summon, DefinitionError> {
+fn summon(body: &str) -> std::result::Result<ConsumerSummon, DefinitionError> {
     let text = format!(
         "name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\ncommand = [\"true\"]\n{body}"
     );
@@ -79,7 +58,7 @@ fn kind_of(body: &str) -> DefinitionErrorKind {
 
 /// Wraps an authored Summon body that declares its own kind, so a
 /// boundary Summon is not silently given a `command` it must then reject.
-fn kindless_summon(body: &str) -> std::result::Result<Summon, DefinitionError> {
+fn kindless_summon(body: &str) -> std::result::Result<ConsumerSummon, DefinitionError> {
     let text = format!("name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\n{body}");
     ritual(&text).map(|parsed| parsed.summons[&name("only")].clone())
 }
@@ -379,11 +358,11 @@ fn a_summon_declaring_only_a_command_takes_every_settled_default() {
         "an unselected Runtime is the Ritual default, resolved during graph validation"
     );
     assert_eq!(parsed.timeout, None);
-    assert_eq!(parsed.inputs, [] as [crate::ritual::InputEntry; 0]);
+    assert_eq!(parsed.control.inputs, Vec::new());
     assert_eq!(parsed.bindings, [] as [crate::ritual::Binding; 0]);
     assert!(parsed.slots.is_empty());
-    assert_eq!(parsed.policy, None);
-    assert_eq!(parsed.after, [] as [crate::name::Name; 0]);
+    assert_eq!(parsed.control.when, None);
+    assert_eq!(parsed.control.after, [] as [crate::name::Name; 0]);
 }
 
 #[test]
@@ -398,9 +377,12 @@ fn ordering_only_predecessors_are_declared_by_the_consumer() {
         "after = [\"first\"]\n"
     ))
     .unwrap();
-    assert_eq!(parsed.summons[&name("second")].after, vec![name("first")]);
+    assert_eq!(
+        parsed.summons[&name("second")].control.after,
+        vec![name("first")]
+    );
     assert!(
-        parsed.summons[&name("first")].after.is_empty(),
+        parsed.summons[&name("first")].control.after.is_empty(),
         "the producer states nothing about ordering"
     );
 }
@@ -676,7 +658,7 @@ fn timeout_stays_on_the_summon_and_capabilities_may_not_be_declared_there() {
 /// rather than an inert declaration nothing can classify.
 #[test]
 fn the_capability_vocabulary_is_closed_at_exactly_network() {
-    fn runtime(capabilities: &str) -> std::result::Result<Ritual, DefinitionError> {
+    fn runtime(capabilities: &str) -> std::result::Result<ConsumerRitual, DefinitionError> {
         bare_ritual(&format!(
             concat!(
                 "name = \"r\"\n",
@@ -740,7 +722,7 @@ fn the_capability_vocabulary_is_closed_at_exactly_network() {
 /// located rejection rather than a leak.
 #[test]
 fn a_runtime_declares_secret_requirements_by_reference_and_delivery_adapter() {
-    fn runtime(secrets: &str) -> std::result::Result<Ritual, DefinitionError> {
+    fn runtime(secrets: &str) -> std::result::Result<ConsumerRitual, DefinitionError> {
         bare_ritual(&format!(
             concat!(
                 "name = \"r\"\n",
@@ -826,7 +808,7 @@ fn a_runtime_with_no_source_declares_none() {
 /// The one V1 tag, `oci`, parses into the reference the Runtime declares.
 #[test]
 fn a_runtime_declares_an_oci_source() {
-    fn runtime(source: &str) -> std::result::Result<Ritual, DefinitionError> {
+    fn runtime(source: &str) -> std::result::Result<ConsumerRitual, DefinitionError> {
         bare_ritual(&format!(
             concat!(
                 "name = \"r\"\n",
@@ -1313,39 +1295,33 @@ fn an_input_entry_declares_exactly_one_source_class() {
     ))
     .unwrap();
     assert_eq!(
-        parsed.inputs[0].source,
-        InputSource::Resolution(SlotRef::parse("build.artifacts").unwrap())
+        parsed.control.inputs[0].source,
+        crate::ConsumerInputSource::Semantic(
+            crate::AdmissionValuePath::parse("build.artifacts").unwrap()
+        )
     );
-    assert_eq!(parsed.inputs[0].source.slot_ref().slot, name("artifacts"));
-    assert!(parsed.inputs[1].source.is_evidence());
-    assert_eq!(parsed.inputs[1].source.slot_ref().producer, name("build"));
-    assert_eq!(parsed.typed_inputs.len(), 2);
     assert_eq!(
-        parsed.typed_inputs[0].source,
-        InputValueSource::Semantic(crate::ValueSource::Resolution(
-            SlotRef::parse("build.artifacts").unwrap()
-        ))
+        parsed.control.inputs[1].source,
+        crate::ConsumerInputSource::Evidence(SlotRef::parse("build.workspace").unwrap())
     );
 
-    assert_eq!(
-        kind_of(concat!(
+    for refused in [
+        concat!(
             "input = [{ from = \"a.b\", evidence-from = \"a.b\",",
             " target = \"/x\", access = \"read\" }]\n"
-        )),
-        DefinitionErrorKind::ConflictingInputSource
-    );
-    assert_eq!(
-        kind_of("input = [{ target = \"/x\", access = \"read\" }]\n"),
-        DefinitionErrorKind::MissingInputSource
-    );
-    assert_eq!(
-        kind_of("input = [{ from = \"artifacts\", target = \"/x\", access = \"read\" }]\n"),
-        DefinitionErrorKind::InvalidSlotReference(SlotRefError::MissingSeparator)
-    );
-    assert_eq!(
+        ),
+        "input = [{ target = \"/x\", access = \"read\" }]\n",
+        "input = [{ from = \"artifacts\", target = \"/x\", access = \"read\" }]\n",
+    ] {
+        assert!(
+            matches!(kind_of(refused), DefinitionErrorKind::InvalidTypedInput(_)),
+            "{refused}"
+        );
+    }
+    assert!(matches!(
         kind_of("input = [{ from = \"a.b\", access = \"read\" }]\n"),
-        DefinitionErrorKind::MissingKey
-    );
+        DefinitionErrorKind::InvalidTypedInput(_)
+    ));
     assert_eq!(
         kind_of("input = [{ from = \"a.b\", target = \"/x\", access = \"read\", n = 1 }]\n"),
         DefinitionErrorKind::UnknownKey("n".to_owned())
@@ -1360,92 +1336,21 @@ fn an_input_entry_declares_exactly_one_source_class() {
 }
 
 #[test]
-fn bounded_recurrence_example_parses_absolute_view_paths() {
-    let contract = include_str!("../../../../docs/bounded-recurrence-v1-contract.md");
-    let sample = contract
-        .split("```toml\n")
-        .nth(1)
-        .expect("the contract includes the approved TOML example")
-        .split("\n```")
-        .next()
-        .expect("the approved TOML example is fenced");
-    let document: toml::Table = toml::from_str(sample).expect("the approved sample is TOML");
-    let ritual_value = document
-        .get("ritual")
-        .expect("the sample declares its Ritual table");
-    let parsed = Ritual::parse(&ValueReader::new("ritual", ritual_value))
-        .expect("the approved bounded-recurrence syntax parses");
-
-    assert_eq!(parsed.arguments.len(), 2);
-    assert_eq!(
-        parsed.arguments[&name("model_tier")]
-            .default
-            .as_ref()
-            .unwrap()
-            .to_canonical_bytes(),
-        br#""mid""#
-    );
-    let review = &parsed.summons[&name("review")];
-    assert_eq!(review.bindings[0].path.to_string(), "/out/");
-    assert_eq!(
-        review.slots[&name("notes")].path().unwrap().to_string(),
-        "/out/notes.json"
-    );
-    assert_eq!(
-        review.max_visits.as_ref().unwrap().argument,
-        name("max_rounds")
-    );
-    assert_eq!(
-        review.carry[&name("plan")].first.to_string(),
-        "project.capture"
-    );
-    assert_eq!(review.carry[&name("plan")].next.to_string(), "fold.plan");
-    assert_eq!(review.typed_inputs.len(), 3);
-    assert!(matches!(
-        &review.typed_inputs[0].delivery,
-        InputDelivery::Materialized { target, .. } if target.to_string() == "/in/plan"
-    ));
-    assert_eq!(
-        review.typed_inputs[0].source,
-        InputValueSource::Semantic(crate::ValueSource::Visit(crate::VisitValue::Carry(name(
-            "plan"
-        ))))
-    );
-    assert!(matches!(
-        review.typed_inputs[1].delivery,
-        InputDelivery::Environment(_)
-    ));
-    assert_eq!(review.inputs.len(), 0);
-
-    let decide = &parsed.summons[&name("decide")];
-    assert!(decide.typed_inputs.iter().any(|input| matches!(
-        &input.delivery,
-        InputDelivery::Materialized { target, .. } if target.to_string() == "/in/summary.txt"
-    )));
-    assert!(decide.policy.is_none());
-    assert_eq!(decide.route.as_ref().unwrap().0.len(), 2);
-    assert!(parsed.summons[&name("review")].route.is_none());
-    assert!(parsed.summons[&name("review")].policy.is_some());
-}
-
-#[test]
-fn new_routing_is_exclusive_with_the_legacy_policy_and_source_prefixes_are_reserved() {
-    let conflict = kind_of(concat!("policy.resolved = []\n", "route = []\n"));
-    assert_eq!(conflict, DefinitionErrorKind::ConflictingSummonRouting);
-    assert_eq!(
-        kindless_summon("command = [\"true\"]\n")
-            .unwrap()
-            .typed_inputs,
-        Vec::<TypedInput>::new()
-    );
-    for reserved in ["invocation", "visit"] {
+fn retired_routing_keys_are_unknown_and_source_prefixes_are_reserved() {
+    for retired in ["policy.resolved = []\n", "route = []\n", "carry = {}\n"] {
+        assert!(
+            matches!(kind_of(retired), DefinitionErrorKind::UnknownKey(_)),
+            "{retired}"
+        );
+    }
+    for reserved in ["project", "invocation", "expansion"] {
         let body = format!("[ritual.summon.{reserved}]\ncommand = [\"true\"]\n");
         let result = bare_ritual(&format!(
             "name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\ncommand = [\"true\"]\n{body}"
         ));
         assert!(matches!(
             result.unwrap_err().kind(),
-            DefinitionErrorKind::ReservedProducerName
+            DefinitionErrorKind::ReservedConsumerName(_)
         ));
     }
 }
@@ -1505,58 +1410,6 @@ fn a_summon_slot_requires_its_observation_adapter() {
 }
 
 #[test]
-fn output_policy_maps_the_closed_disposition_vocabulary() {
-    let parsed = summon(concat!(
-        "policy.resolved         = [\"report\"]\n",
-        "policy.execution_failed = []\n",
-        "policy.contract_failed  = [\"diagnose\"]\n",
-        "policy.input_conflicted = [\"reconcile\"]\n",
-        "policy.abandoned        = [\"audit\"]\n",
-        "policy.skipped          = [\"audit\"]\n",
-        "policy.publish_ambiguous = [\"audit\"]\n"
-    ))
-    .unwrap()
-    .policy
-    .unwrap();
-    assert_eq!(
-        parsed.successors[&Disposition::Resolved],
-        vec![name("report")]
-    );
-    assert_eq!(
-        parsed.successors[&Disposition::InputConflicted],
-        vec![name("reconcile")]
-    );
-    assert!(
-        parsed.successors[&Disposition::ExecutionFailed].is_empty(),
-        "an explicitly empty class activates nothing"
-    );
-    assert_eq!(parsed.successors.len(), 7);
-
-    assert_eq!(
-        kind_of("policy.retried = [\"x\"]\n"),
-        DefinitionErrorKind::UnknownKey("retried".to_owned())
-    );
-    assert_eq!(
-        kind_of("policy.resolved = \"report\"\n"),
-        DefinitionErrorKind::UnexpectedType {
-            expected: "an array",
-            found: "string",
-        }
-    );
-    assert_eq!(
-        kind_of("policy.resolved = [\"a b\"]\n"),
-        DefinitionErrorKind::InvalidName(NameError::Whitespace)
-    );
-    assert_eq!(
-        kind_of("policy = 1\n"),
-        DefinitionErrorKind::UnexpectedType {
-            expected: "a table",
-            found: "integer",
-        }
-    );
-}
-
-#[test]
 fn unknown_summon_keys_are_rejected() {
     assert_eq!(
         kind_of("outputs = []\n"),
@@ -1572,7 +1425,7 @@ fn unknown_summon_keys_are_rejected() {
 }
 
 #[test]
-fn an_expansion_site_declares_its_template_collection_key_and_item() {
+fn an_expansion_site_declares_its_template_collection_and_key() {
     let parsed = ritual(concat!(
         "name = \"r\"\n",
         "entries = [\"only\"]\n",
@@ -1582,19 +1435,14 @@ fn an_expansion_site_declares_its_template_collection_key_and_item() {
         "template = \"only\"\n",
         "collection = \"only.scenarios\"\n",
         "key = \"scenario_id\"\n",
-        "item = { target = \"/scenario.json\", access = \"read\" }\n"
     ))
     .unwrap();
     assert_eq!(
         parsed.expansions[&name("runs")],
-        Expansion {
+        ConsumerExpansion {
             template: name("only"),
             collection: SlotRef::parse("only.scenarios").unwrap(),
             key: name("scenario_id"),
-            item: ItemBinding {
-                target: ViewPath::new("/scenario.json").unwrap(),
-                access: AccessMode::Read,
-            },
         }
     );
 }
@@ -1622,7 +1470,6 @@ fn expansion_sites_reject_missing_and_unknown_keys() {
             "template = \"only\"\n",
             "collection = \"only.s\"\n",
             "key = \"k\"\n",
-            "item = { target = \"/i\", access = \"read\" }\n",
             "mode = \"eager\"\n"
         )),
         DefinitionErrorKind::UnknownKey("mode".to_owned())
@@ -1632,24 +1479,16 @@ fn expansion_sites_reject_missing_and_unknown_keys() {
             "template = \"only\"\n",
             "collection = \"only.s\"\n",
             "key = \"k\"\n",
-            "item = { target = \"/i\", access = \"read\", copy = true }\n"
+            "item = { target = \"/i\", access = \"read\" }\n"
         )),
-        DefinitionErrorKind::UnknownKey("copy".to_owned())
-    );
-    assert_eq!(
-        expansion(concat!(
-            "template = \"only\"\n",
-            "collection = \"only.s\"\n",
-            "key = \"k\"\n",
-            "item = { access = \"read\" }\n"
-        )),
-        DefinitionErrorKind::MissingKey
+        DefinitionErrorKind::UnknownKey("item".to_owned()),
+        "a template declares how it reads its item; the site does not"
     );
 }
 
 #[test]
 fn a_gather_names_engine_produced_population_slots() {
-    fn gather(body: &str) -> std::result::Result<Ritual, DefinitionError> {
+    fn gather(body: &str) -> std::result::Result<ConsumerRitual, DefinitionError> {
         let text = format!(
             concat!(
                 "name = \"r\"\n",
@@ -1726,7 +1565,7 @@ fn a_gather_names_engine_produced_population_slots() {
 /// authored Gather surface".
 #[test]
 fn gather_slots_are_constrained_to_the_v0_0_1_population_shape() {
-    fn gather(body: &str) -> std::result::Result<Ritual, DefinitionError> {
+    fn gather(body: &str) -> std::result::Result<ConsumerRitual, DefinitionError> {
         let text = format!(
             concat!(
                 "name = \"r\"\n",
@@ -1813,7 +1652,6 @@ fn no_construct_may_claim_the_reserved_project_producer() {
         concat!(
             "[ritual.expansion.project]\ntemplate = \"only\"\n",
             "collection = \"only.s\"\nkey = \"k\"\n",
-            "item = { target = \"/i\", access = \"read\" }\n"
         ),
         concat!(
             "[ritual.gather.project]\nexpansion = \"runs\"\n",
@@ -1826,7 +1664,10 @@ fn no_construct_may_claim_the_reserved_project_producer() {
         let kind = ritual(&text).err().unwrap().kind().clone();
         assert_eq!(
             (keyed, kind),
-            (keyed, DefinitionErrorKind::ReservedProducerName)
+            (
+                keyed,
+                DefinitionErrorKind::ReservedConsumerName(name("project"))
+            )
         );
     }
 }
@@ -1874,7 +1715,7 @@ fn the_ritual_domain_rejects_unknown_and_mistyped_keys() {
         }
     );
     assert_eq!(
-        RitualDocument::parse("giwri_schema = \"0.5.1\"\nritual = 1\n")
+        ConsumerRitualDocument::parse("giwri_schema = \"0.6.0\"\nritual = 1\n")
             .err()
             .unwrap()
             .kind(),
@@ -2011,27 +1852,18 @@ fn closed_vocabularies_render_their_authored_spelling() {
 
 #[test]
 fn the_disposition_vocabulary_is_closed_and_fully_enumerated() {
-    let parsed = summon(concat!(
-        "policy.resolved         = []\n",
-        "policy.execution_failed = []\n",
-        "policy.contract_failed  = []\n",
-        "policy.input_conflicted = []\n",
-        "policy.abandoned        = []\n",
-        "policy.skipped          = []\n",
-        "policy.publish_ambiguous = []\n"
-    ))
-    .unwrap()
-    .policy
-    .unwrap();
     for disposition in Disposition::ALL {
         let key = disposition.key();
+        let parsed = summon(&format!(
+            "when = {{ producer = \"other\", disposition = \"{key}\" }}\n"
+        ));
         assert_eq!(
-            (key, parsed.successors.contains_key(&disposition)),
+            (key, parsed.is_ok()),
             (key, true),
-            "every disposition must be authorable"
+            "every disposition is nameable in a condition"
         );
     }
-    assert_eq!(parsed.successors.len(), Disposition::ALL.len());
+    assert!(summon("when = { producer = \"other\", disposition = \"finished\" }\n").is_err());
 }
 
 /// An explicit default is not the same authored fact as an omitted field.
@@ -2061,7 +1893,9 @@ fn input_and_slot_entries_are_validated_key_by_key() {
         ),
         (
             "input = [{ from = \"a.b\", target = \"/x\" }]\n",
-            DefinitionErrorKind::MissingKey,
+            DefinitionErrorKind::InvalidTypedInput(
+                "a materialized target requires access".to_owned(),
+            ),
         ),
         (
             "slots.a = { path = \"relative\", kind = \"file\" }\n",
@@ -2137,28 +1971,9 @@ fn expansion_sites_validate_every_declared_key() {
             "template = \"only\"\ncollection = \"only.s\"\n".to_owned(),
             DefinitionErrorKind::MissingKey,
         ),
-        (complete.to_owned(), DefinitionErrorKind::MissingKey),
         (
             format!("{complete}item = 1\n"),
-            DefinitionErrorKind::UnexpectedType {
-                expected: "a table",
-                found: "integer",
-            },
-        ),
-        (
-            format!("{complete}item = {{ target = \"rel\", access = \"read\" }}\n"),
-            DefinitionErrorKind::InvalidViewPath(ViewPathError::Relative),
-        ),
-        (
-            format!("{complete}item = {{ target = \"/i\" }}\n"),
-            DefinitionErrorKind::MissingKey,
-        ),
-        (
-            format!("{complete}item = {{ target = \"/i\", access = \"write\" }}\n"),
-            DefinitionErrorKind::UnknownValue {
-                value: "write".to_owned(),
-                expected: "\"read\"",
-            },
+            DefinitionErrorKind::UnknownKey("item".to_owned()),
         ),
     ] {
         assert_eq!((&body, expansion(&body)), (&body, expected));
@@ -2257,8 +2072,8 @@ fn gathers_validate_every_declared_key() {
 fn stdin_declares_one_source_as_one_table() {
     let parsed = summon("stdin = { from = \"produce.value\" }\n").unwrap();
     assert_eq!(
-        parsed.stdin,
-        Some(SlotRef::parse("produce.value").unwrap()),
+        parsed.control.stdin.map(|stdin| stdin.source),
+        Some(crate::AdmissionValuePath::parse("produce.value").unwrap()),
         "the declared source survives the parse as the reference it is"
     );
 
@@ -2275,7 +2090,7 @@ fn stdin_declares_one_source_as_one_table() {
         "the bare reference is refused so a later source class can join the table"
     );
     assert_eq!(
-        summon("").unwrap().stdin,
+        summon("").unwrap().control.stdin,
         None,
         "an omitted declaration is an empty standard input, not a defaulted one"
     );
@@ -2423,7 +2238,6 @@ fn neither_boundary_kind_nor_gather_admits_a_stream_adapter() {
         "slots.scenarios = { path = \"/m.json\", kind = \"collection\" }\n",
         "[ritual.expansion.runs]\n",
         "template = \"only\"\ncollection = \"only.scenarios\"\nkey = \"k\"\n",
-        "item = { target = \"/i.json\", access = \"read\" }\n",
         "[ritual.gather.results]\n",
         "expansion = \"runs\"\nmember-slot = \"result\"\n",
         "slots.population = { stream = \"stdout\", kind = \"collection\" }\n"
@@ -2590,7 +2404,7 @@ fn document_kind(body: &str) -> Option<DefinitionErrorKind> {
         crate::vocabulary::documents::SCHEMA_KEY,
         crate::vocabulary::documents::SCHEMA_VERSION,
     );
-    RitualDocument::parse(&text)
+    ConsumerRitualDocument::parse(&text)
         .err()
         .map(|error| error.kind().clone())
 }
@@ -2682,6 +2496,8 @@ fn the_ritual_table_claims_exactly_its_declared_keys() {
             (ritual::SUMMON, "{ only = { command = [\"true\"] } }"),
             (ritual::EXPANSION, "{}"),
             (ritual::GATHER, "{}"),
+            (ritual::GROUP, "{}"),
+            (ritual::ACKNOWLEDGE, "{}"),
         ],
         &[ritual::NAME, ritual::ENTRIES],
         |entries| document_kind(&format!("[ritual]\n{}\n", lines(entries))),
@@ -2770,14 +2586,18 @@ fn a_summon_claims_exactly_its_declared_keys() {
             (summon::INPUT, "[]"),
             (summon::BINDING, "[]"),
             (summon::SLOTS, "{}"),
-            (summon::POLICY, "{}"),
             (summon::AFTER, "[]"),
+            (summon::WHEN, "{ producer = \"only\", outcome = \"done\" }"),
+            (
+                summon::AGAIN,
+                "{ producer = \"only\", outcome = \"again\" }",
+            ),
             (summon::MAX_VISITS, "{ from = \"invocation.rounds\" }"),
             (
-                summon::CARRY,
-                "{ plan = { kind = \"tree\", first = \"only.out\", next = \"only.out\" } }",
+                summon::STATE,
+                "{ plan = { kind = \"tree\", initial = \"only.out\", previous = \"only.out\" } }",
             ),
-            (summon::ROUTE, "[]"),
+            (summon::OUTCOMES, "{ done = { exit = [0] } }"),
         ],
         &[summon::COMMAND],
         |entries| {
@@ -2816,6 +2636,8 @@ fn an_input_entry_claims_exactly_its_declared_keys() {
             (input::TARGET, "\"/in\""),
             (input::ENV, "\"MODEL_TIER\""),
             (input::ACCESS, "\"read\""),
+            (input::OPTIONAL, "true"),
+            (input::WHEN, "{ producer = \"other\", outcome = \"yes\" }"),
         ],
         &[input::FROM, input::TARGET, input::ACCESS],
         |entries| {
@@ -2935,37 +2757,12 @@ fn an_expansion_site_claims_exactly_its_declared_keys() {
             (expansion::TEMPLATE, "\"only\""),
             (expansion::COLLECTION, "\"only.out\""),
             (expansion::KEY, "\"member\""),
-            (expansion::ITEM, "{ target = \"/item\", access = \"read\" }"),
         ],
-        &[
-            expansion::TEMPLATE,
-            expansion::COLLECTION,
-            expansion::KEY,
-            expansion::ITEM,
-        ],
+        &[expansion::TEMPLATE, expansion::COLLECTION, expansion::KEY],
         |entries| {
             document_kind(&format!(
                 "{CONSTRUCT_BASE}[ritual.expansion.e]\n{}\n",
                 lines(entries)
-            ))
-        },
-    );
-}
-
-#[test]
-fn an_expansion_item_binding_claims_exactly_its_declared_keys() {
-    closed_table(
-        "expansion item",
-        item_binding::KEYS,
-        &[
-            (item_binding::TARGET, "\"/item\""),
-            (item_binding::ACCESS, "\"read\""),
-        ],
-        &[item_binding::TARGET, item_binding::ACCESS],
-        |entries| {
-            document_kind(&format!(
-                "{CONSTRUCT_BASE}[ritual.expansion.e]\ntemplate = \"only\"\ncollection = \"only.out\"\nkey = \"member\"\nitem = {{ {} }}\n",
-                inline(entries)
             ))
         },
     );

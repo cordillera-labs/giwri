@@ -246,6 +246,14 @@ impl GroupMember {
         self.child.stdin.take()
     }
 
+    /// Whether the child has ended — asked without collecting it, exactly as
+    /// [`GroupLeader::has_ended`] asks, so a caller that must keep serving
+    /// the child while it runs can tell when to stop.
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        ended(&self.child)
+    }
+
     /// Waits for the child and collects it.
     ///
     /// Consuming, so the identifier this gives up cannot be read back off a
@@ -257,6 +265,19 @@ impl GroupMember {
     pub fn reap(mut self) -> io::Result<ExitStatus> {
         self.child.wait()
     }
+}
+
+/// Whether `child` has ended, asked with `WNOWAIT` so it stays collectable.
+/// [`GroupLeader::has_ended`] states why this is not [`Child::try_wait`].
+fn ended(child: &Child) -> bool {
+    // `WEXITED` states which transition is being asked about, `WNOWAIT`
+    // leaves it standing for the collection that follows, and `WNOHANG` is
+    // what makes this a question rather than a wait.
+    let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT | WaitPidFlag::WNOHANG;
+    !matches!(
+        waitid(Id::Pid(identifier(child)), flags),
+        Ok(WaitStatus::StillAlive) | Err(Errno::EINTR)
+    )
 }
 
 /// Starts `command` as the leader of a process group of its own.
@@ -509,14 +530,7 @@ impl GroupLeader {
     /// same inheritance the paragraph above rests on.
     #[must_use]
     pub fn has_ended(&self) -> bool {
-        // `WEXITED` states which transition is being asked about, `WNOWAIT`
-        // leaves it standing for the collection that follows, and `WNOHANG` is
-        // what makes this a question rather than a wait.
-        let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT | WaitPidFlag::WNOHANG;
-        !matches!(
-            waitid(Id::Pid(identifier(&self.child)), flags),
-            Ok(WaitStatus::StillAlive) | Err(Errno::EINTR)
-        )
+        ended(&self.child)
     }
 
     /// The group this child leads, for as long as the child is not collected.
@@ -640,6 +654,19 @@ impl Drop for GroupLeader {
 pub struct ProcessGroup<'unreaped>(&'unreaped Child);
 
 impl ProcessGroup<'_> {
+    /// Requests graceful termination of every process in the group.
+    ///
+    /// This sends `SIGTERM` to the negated group identifier, so descendants a
+    /// child forked away from its parent receive the request too. The caller
+    /// keeps the group borrow — and therefore its unreaped leader — across any
+    /// grace period, then may use [`Self::end`] as the forced-kill step. A
+    /// group that has already ended is not reported: an ending race is
+    /// ordinary, and the caller decides how to classify it.
+    pub fn terminate(&self) {
+        let group = identifier(self.0);
+        let _ = kill(Pid::from_raw(-group.as_raw()), Signal::SIGTERM);
+    }
+
     /// Kills everything in the group.
     ///
     /// Addressed to the negated group identifier rather than to the child, so a
@@ -837,6 +864,22 @@ mod tests {
     fn ended_from_outside(member: GroupMember) {
         kill(member_identifier(&member), Signal::SIGKILL).unwrap();
         member.reap().unwrap();
+    }
+
+    #[test]
+    fn a_member_says_when_it_has_ended_and_is_still_collectable() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "sleep 0.2; exit 4"])
+            .stdin(std::process::Stdio::null());
+        let member = start(&mut command).unwrap();
+        assert!(!member.has_ended());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !member.has_ended() {
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(member.reap().unwrap().code(), Some(4));
     }
 
     #[test]

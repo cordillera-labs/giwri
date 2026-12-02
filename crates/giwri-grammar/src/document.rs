@@ -12,13 +12,15 @@
 
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::fault_overlay::FaultOverlay;
+use crate::name::Name;
 use crate::reader::{Result, TableReader, ValueReader, parse_document};
-use crate::ritual::Ritual;
+use crate::ritual::ConsumerRitual;
 use crate::vocabulary::documents::SCHEMA_KEY;
 use crate::vocabulary::ritual_document::document;
 use std::fmt;
 
-/// The only authored `giwri_schema` this build accepts.
+/// The authored `giwri_schema` this build executes, and the one it only
+/// validates.
 ///
 /// Defined once, with the rest of the authored grammar, in
 /// [`crate::vocabulary::documents`]; re-exported here because the surface
@@ -140,8 +142,8 @@ pub struct DomainSchemas {
 /// construction.
 ///
 /// The table is history, not an acceptance list: it records what each
-/// published constant selected, and a build accepts exactly the newest row —
-/// see [`read_schema_version`].
+/// published constant selected. A build executes exactly the row
+/// [`SCHEMA_VERSION`] names — see [`read_schema_version`].
 const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
     (
         "0.0.1",
@@ -463,12 +465,35 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
             },
         },
     ),
+    // Consumer-declared admission replaces producer-side routing: a breaking
+    // Ritual-only change, so the authored minor advances. The project and
+    // fault-overlay domains are untouched.
+    (
+        "0.6.0",
+        DomainSchemas {
+            ritual: SchemaVersion {
+                major: 0,
+                minor: 4,
+                patch: 0,
+            },
+            fault_overlay: SchemaVersion {
+                major: 0,
+                minor: 0,
+                patch: 1,
+            },
+            project: SchemaVersion {
+                major: 0,
+                minor: 3,
+                patch: 0,
+            },
+        },
+    ),
 ];
 
-/// The domain versions [`SCHEMA_VERSION`] selects: the newest row of
-/// [`SCHEMA_TABLE`], resolved at compile time.
+/// The domain versions [`SCHEMA_VERSION`] selects, resolved at compile time:
+/// the newest row.
 ///
-/// That the newest row is the one [`SCHEMA_VERSION`] names is pinned by
+/// That this row is the one [`SCHEMA_VERSION`] names is pinned by
 /// `the_schema_table_pins_what_each_authored_version_selects`, so the accepted
 /// version's resolution needs no runtime search and cannot fail.
 const CURRENT_SCHEMAS: DomainSchemas = SCHEMA_TABLE[SCHEMA_TABLE.len() - 1].1;
@@ -498,53 +523,57 @@ pub(crate) fn read_schema_version(
     Ok((version, CURRENT_SCHEMAS))
 }
 
+/// Reads the two domains beside `[ritual]`, which every surface shares.
+fn read_other_domains(
+    mut reader: TableReader<'_>,
+    is_summon: &dyn Fn(&Name) -> bool,
+) -> std::result::Result<(Option<FaultOverlay>, Option<toml::Table>), DefinitionError> {
+    let fault_overlay = match reader.optional(document::FAULT_OVERLAY) {
+        Some(entry) => Some(FaultOverlay::parse(&entry, is_summon)?),
+        None => None,
+    };
+    let metadata = match reader.optional(document::METADATA) {
+        Some(entry) => Some(entry.raw_table()?),
+        None => None,
+    };
+    reader.finish()?;
+    Ok((fault_overlay, metadata))
+}
+
 /// A parsed Ritual root document.
 #[derive(Debug, Clone, PartialEq)]
-pub struct RitualDocument {
+pub struct ConsumerRitualDocument {
     /// The authored `giwri_schema`, exactly as declared.
     pub schema_version: SchemaVersion,
-    /// The per-domain versions [`Self::schema_version`] selects. Held beside
-    /// the authored constant rather than looked up again, so that every
-    /// consumer of a parsed document reads the same resolution the parse
-    /// accepted.
+    /// The per-domain versions [`Self::schema_version`] selects.
     pub schemas: DomainSchemas,
-    pub ritual: Ritual,
+    pub ritual: ConsumerRitual,
     /// Absent when the Ritual is unfaulted.
     pub fault_overlay: Option<FaultOverlay>,
-    /// Descriptive only, never execution-affecting, and therefore preserved
-    /// as an opaque table rather than constrained by this surface.
+    /// Descriptive only, and preserved as an opaque table.
     pub metadata: Option<toml::Table>,
 }
 
-impl RitualDocument {
+impl ConsumerRitualDocument {
     /// Parses a Ritual root document.
     ///
     /// This is parse plus local validation: names, paths, closed
-    /// vocabularies, and per-construct shape. Cross-construct graph validation
-    /// — reachability, cycles, derived edges, and binding overlap — is graph
-    /// elaboration and is deliberately not performed here.
+    /// vocabularies, and per-construct shape. Cross-construct validation —
+    /// the dependency graph, loops, cohorts, and reachable-state analysis —
+    /// is `giwri-ritual`'s and is deliberately not performed here.
     ///
     /// # Errors
     ///
-    /// Returns [`DefinitionError`] locating the first authored key that is not
-    /// well-formed TOML, is unknown, is missing, has the wrong type, or
+    /// Returns [`DefinitionError`] locating the first authored key that
     /// violates a local rule of the authored surface.
     pub fn parse(text: &str) -> std::result::Result<Self, DefinitionError> {
         let document = parse_document("ritual document", text)?;
         let mut reader = TableReader::new("", &document);
         let (schema_version, schemas) = read_schema_version(&reader.required(SCHEMA_KEY)?)?;
-
-        let ritual = Ritual::parse(&reader.required(document::RITUAL)?)?;
-        let fault_overlay = match reader.optional(document::FAULT_OVERLAY) {
-            Some(entry) => Some(FaultOverlay::parse(&entry, &ritual)?),
-            None => None,
-        };
-        let metadata = match reader.optional(document::METADATA) {
-            Some(entry) => Some(entry.raw_table()?),
-            None => None,
-        };
-        reader.finish()?;
-
+        let entry = reader.required(document::RITUAL)?;
+        let ritual = ConsumerRitual::from_authored(entry.value(), entry.location())?;
+        let (fault_overlay, metadata) =
+            read_other_domains(reader, &|name| ritual.summons.contains_key(name))?;
         Ok(Self {
             schema_version,
             schemas,
@@ -559,10 +588,9 @@ impl RitualDocument {
 mod tests {
     use super::*;
     use crate::authored_duration::AuthoredDuration;
-    use crate::name::{Name, SlotRef};
     use crate::ritual::{
-        AccessMode, AmbiguousRetry, BindingKind, Capability, Disposition, GatherSlot, InputSource,
-        ReusePolicy, SlotKind,
+        AccessMode, AmbiguousRetry, BindingKind, Capability, Disposition, GatherSlot, ReusePolicy,
+        SlotKind,
     };
     use crate::worked_example::WORKED_EXAMPLE;
 
@@ -602,14 +630,15 @@ mod tests {
             document::FAULT_OVERLAY,
             document::METADATA,
         );
-        let parsed = RitualDocument::parse(&text).expect("every declared domain is claimed");
+        let parsed =
+            ConsumerRitualDocument::parse(&text).expect("every declared domain is claimed");
         assert!(parsed.fault_overlay.is_some());
         assert!(parsed.metadata.is_some());
     }
 
     #[test]
     fn one_undeclared_top_level_key_is_refused() {
-        let error = RitualDocument::parse(&format!(
+        let error = ConsumerRitualDocument::parse(&format!(
             "{SCHEMA_KEY} = \"{SCHEMA_VERSION}\"\nstray = 1\n[{}]\nname = \"r\"\nentries = [\"only\"]\n[{}.summon.only]\ncommand = [\"true\"]\n",
             document::RITUAL,
             document::RITUAL,
@@ -625,7 +654,7 @@ mod tests {
     /// not constrain, so it has no declared key set to hold it to.
     #[test]
     fn the_metadata_table_admits_any_authored_key() {
-        let parsed = RitualDocument::parse(&minimal(&format!(
+        let parsed = ConsumerRitualDocument::parse(&minimal(&format!(
             "[{}]\nan-unenumerated-key = {{ nested = true }}\n",
             document::METADATA
         )))
@@ -641,7 +670,7 @@ mod tests {
     fn minimal(extra: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.5.1\"\n",
+                "giwri_schema = \"0.6.0\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
                 "entries = [\"only\"]\n",
@@ -657,7 +686,7 @@ mod tests {
     fn with_root_key(entry: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.5.1\"\n",
+                "giwri_schema = \"0.6.0\"\n",
                 "{}\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
@@ -674,7 +703,9 @@ mod tests {
     /// network authority selecting the Runtime that grants it.
     #[test]
     fn the_worked_example_declares_its_authority_on_named_runtimes() {
-        let ritual = RitualDocument::parse(WORKED_EXAMPLE).unwrap().ritual;
+        let ritual = ConsumerRitualDocument::parse(WORKED_EXAMPLE)
+            .unwrap()
+            .ritual;
 
         assert_eq!(ritual.default_runtime, Some(name("offline")));
         let fetch = &ritual.summons[&name("fetch-sources")];
@@ -704,7 +735,7 @@ mod tests {
 
     #[test]
     fn the_worked_example_parses_into_three_separate_domains() {
-        let document = RitualDocument::parse(WORKED_EXAMPLE).unwrap();
+        let document = ConsumerRitualDocument::parse(WORKED_EXAMPLE).unwrap();
         assert_eq!(document.schema_version.to_string(), SCHEMA_VERSION);
 
         let ritual = &document.ritual;
@@ -713,10 +744,6 @@ mod tests {
         assert_eq!(ritual.summons.len(), 12);
         assert_eq!(ritual.expansions.len(), 1);
         assert_eq!(ritual.gathers.len(), 1);
-        assert!(ritual.declares_producer(&name("run-scenario")));
-        assert!(ritual.declares_producer(&name("scenario-runs")));
-        assert!(ritual.declares_producer(&name("scenario-results")));
-        assert!(!ritual.declares_producer(&name("project")));
 
         let fetch = &ritual.summons[&name("fetch-sources")];
         assert_eq!(fetch.command, vec!["scripts/fetch-sources.sh".to_owned()]);
@@ -732,23 +759,30 @@ mod tests {
         );
         assert_eq!(fetch.bindings[0].path.as_node(), "/config/sources.lock");
         assert_eq!(fetch.bindings[1].path.to_authored(), "/workspace/");
+        let input = &fetch.control.inputs[0];
         assert_eq!(
-            fetch.inputs[0].source,
-            InputSource::Resolution(SlotRef::parse("project.capture").unwrap()),
+            input.source,
+            crate::ConsumerInputSource::Semantic(
+                crate::AdmissionValuePath::parse("project.capture").unwrap()
+            ),
             "the reserved project producer is referenceable but not declarable"
         );
-        assert_eq!(fetch.inputs[0].target.to_authored(), "/config/");
-        assert_eq!(fetch.inputs[0].access, AccessMode::Read);
+        assert_eq!(
+            input
+                .delivery
+                .materialized()
+                .map(|(target, access)| (target.to_authored(), access)),
+            Some(("/config/".to_owned(), AccessMode::Read))
+        );
         assert_eq!(fetch.slots[&name("sources")].kind, SlotKind::Tree);
         assert_eq!(
             fetch.slots[&name("sources")].path().unwrap().to_authored(),
             "/workspace/"
         );
         assert!(
-            fetch.policy.is_none(),
-            "omitted policy is not an empty policy"
+            fetch.control.when.is_none() && fetch.control.after.is_empty(),
+            "an entry declares no condition"
         );
-        assert_eq!(fetch.after, [] as [crate::name::Name; 0]);
 
         assert_eq!(
             ritual.summons[&name("build")].reuse,
@@ -756,34 +790,25 @@ mod tests {
         );
 
         let unit_tests = &ritual.summons[&name("unit-tests")];
-        let policy = unit_tests.policy.as_ref().expect("policy is declared");
-        assert_eq!(
-            policy.successors[&Disposition::Resolved],
-            vec![name("report"), name("audit-log")]
-        );
-        assert_eq!(
-            policy.successors[&Disposition::ContractFailed],
-            vec![name("diagnose"), name("audit-log")]
-        );
-        assert_eq!(
-            policy.successors.keys().copied().collect::<Vec<_>>(),
-            vec![
-                Disposition::Resolved,
-                Disposition::ExecutionFailed,
-                Disposition::ContractFailed,
-                Disposition::Abandoned,
-                Disposition::Skipped,
-            ]
-        );
         assert_eq!(unit_tests.slots[&name("test-report")].kind, SlotKind::File);
 
         let diagnose = &ritual.summons[&name("diagnose")];
-        assert!(diagnose.inputs[0].source.is_evidence());
         assert_eq!(
-            diagnose.inputs[0].source.slot_ref().to_string(),
-            "unit-tests.workspace"
+            diagnose.control.when,
+            Some(crate::AdmissionPredicate::Atom(
+                crate::AdmissionAtom::Disposition {
+                    producer: name("unit-tests"),
+                    disposition: Disposition::ContractFailed,
+                    detail: None,
+                    attempt: None,
+                }
+            )),
+            "the repair names the result it handles; the producer names nothing"
         );
-        assert!(!unit_tests.inputs[0].source.is_evidence());
+        assert!(matches!(
+            &diagnose.control.inputs[0].source,
+            crate::ConsumerInputSource::Evidence(slot) if slot.to_string() == "unit-tests.workspace"
+        ));
 
         assert!(ritual.summons[&name("audit-log")].slots.is_empty());
         assert_eq!(
@@ -794,15 +819,20 @@ mod tests {
 
     #[test]
     fn the_worked_example_maps_expansions_gathers_and_the_other_domains() {
-        let document = RitualDocument::parse(WORKED_EXAMPLE).unwrap();
+        let document = ConsumerRitualDocument::parse(WORKED_EXAMPLE).unwrap();
         let ritual = &document.ritual;
 
         let expansion = &ritual.expansions[&name("scenario-runs")];
         assert_eq!(expansion.template, name("run-scenario"));
         assert_eq!(expansion.collection.to_string(), "list-scenarios.scenarios");
         assert_eq!(expansion.key, name("scenario_id"));
-        assert_eq!(expansion.item.target.to_authored(), "/scenario.json");
-        assert_eq!(expansion.item.access, AccessMode::Read);
+        assert_eq!(
+            ritual.summons[&name("run-scenario")].control.inputs[0].source,
+            crate::ConsumerInputSource::Semantic(
+                crate::AdmissionValuePath::parse("expansion.item").unwrap()
+            ),
+            "the template, not the site, declares how it reads its item"
+        );
 
         let gather = &ritual.gathers[&name("scenario-results")];
         assert_eq!(gather.expansion, name("scenario-runs"));
@@ -841,11 +871,11 @@ mod tests {
 
     #[test]
     fn parsed_documents_are_plain_comparable_values() {
-        let document = RitualDocument::parse(WORKED_EXAMPLE).unwrap();
+        let document = ConsumerRitualDocument::parse(WORKED_EXAMPLE).unwrap();
         let copy = document.clone();
         assert_eq!(document, copy);
         assert_eq!(
-            RitualDocument::parse(WORKED_EXAMPLE).unwrap(),
+            ConsumerRitualDocument::parse(WORKED_EXAMPLE).unwrap(),
             document,
             "parsing is deterministic"
         );
@@ -867,21 +897,23 @@ mod tests {
             "kind = \"file\"\n"
         ));
         assert_eq!(
-            RitualDocument::parse(&keyed).unwrap(),
-            RitualDocument::parse(&expanded).unwrap()
+            ConsumerRitualDocument::parse(&keyed).unwrap(),
+            ConsumerRitualDocument::parse(&expanded).unwrap()
         );
     }
 
     #[test]
     fn optional_domains_are_absent_rather_than_defaulted() {
-        let document = RitualDocument::parse(&minimal("")).unwrap();
+        let document = ConsumerRitualDocument::parse(&minimal("")).unwrap();
         assert_eq!(document.fault_overlay, None);
         assert_eq!(document.metadata, None);
     }
 
     #[test]
     fn document_syntax_errors_are_reported_as_toml_errors() {
-        let error = RitualDocument::parse("giwri_schema = ").err().unwrap();
+        let error = ConsumerRitualDocument::parse("giwri_schema = ")
+            .err()
+            .unwrap();
         assert_eq!(error.location(), "ritual document");
         assert!(error.to_string().contains("invalid TOML"));
     }
@@ -892,7 +924,7 @@ mod tests {
             "{}[ritual.summon.only]\ncommand = [\"true\"]\n",
             minimal("")
         );
-        let error = RitualDocument::parse(&text).err().unwrap();
+        let error = ConsumerRitualDocument::parse(&text).err().unwrap();
         assert!(error.to_string().contains("invalid TOML: duplicate key"),);
     }
 
@@ -1146,6 +1178,26 @@ mod tests {
                         },
                     }
                 ),
+                (
+                    "0.6.0",
+                    DomainSchemas {
+                        ritual: SchemaVersion {
+                            major: 0,
+                            minor: 4,
+                            patch: 0
+                        },
+                        fault_overlay: SchemaVersion {
+                            major: 0,
+                            minor: 0,
+                            patch: 1
+                        },
+                        project: SchemaVersion {
+                            major: 0,
+                            minor: 3,
+                            patch: 0
+                        },
+                    }
+                ),
             ]
         );
 
@@ -1164,7 +1216,7 @@ mod tests {
         // an explicit allowlist — moves only the project surface too, for the
         // same reason and with the same consequence. The eleventh — bounded
         // recurrence and typed routing — moves only the Ritual surface.
-        assert_eq!(SCHEMA_TABLE.len(), 12);
+        assert_eq!(SCHEMA_TABLE.len(), 13);
         let (
             first,
             second,
@@ -1287,10 +1339,16 @@ mod tests {
             (twelfth.fault_overlay, twelfth.project),
             "bounded recurrence and typed routing move only the Ritual surface"
         );
+        let consumer = SCHEMA_TABLE[12];
+        assert_ne!(twelfth.ritual, consumer.1.ritual);
         assert_eq!(
-            SCHEMA_TABLE.last().unwrap().0,
-            SCHEMA_VERSION,
-            "the accepted constant is the table's newest row"
+            (twelfth.fault_overlay, twelfth.project),
+            (consumer.1.fault_overlay, consumer.1.project),
+            "consumer-declared admission moves only the Ritual surface"
+        );
+        assert_eq!(
+            consumer.0, SCHEMA_VERSION,
+            "the accepted constant is the newest row"
         );
 
         let row = SCHEMA_TABLE[0].1;
@@ -1298,9 +1356,8 @@ mod tests {
         assert_eq!(copied, row);
         assert!(format!("{row:?}").contains("fault_overlay"));
         assert_eq!(
-            CURRENT_SCHEMAS,
-            SCHEMA_TABLE.last().unwrap().1,
-            "the accepted version resolves to the newest row, with no runtime search"
+            CURRENT_SCHEMAS, consumer.1,
+            "the accepted version resolves to its own row, with no runtime search"
         );
     }
 
@@ -1331,7 +1388,7 @@ mod tests {
         };
 
         assert_eq!(
-            RitualDocument::parse(&authored(SCHEMA_VERSION))
+            ConsumerRitualDocument::parse(&authored(SCHEMA_VERSION))
                 .unwrap()
                 .schemas,
             CURRENT_SCHEMAS,
@@ -1349,9 +1406,11 @@ mod tests {
             "the precondition of the next assertion: history retains the row"
         );
         for version in [
-            "0.0.0", "0.0.1", "0.0.2", "0.2.2", "0.2.3", "0.5.0", "1.0.0",
+            "0.0.0", "0.0.1", "0.0.2", "0.2.2", "0.2.3", "0.5.0", "0.5.1", "1.0.0",
         ] {
-            let rejected = RitualDocument::parse(&authored(version)).err().unwrap();
+            let rejected = ConsumerRitualDocument::parse(&authored(version))
+                .err()
+                .unwrap();
             assert_eq!(
                 (version, rejected.kind()),
                 (
@@ -1368,9 +1427,52 @@ mod tests {
         }
     }
 
+    const CONSUMER: &str = concat!(
+        "giwri_schema = \"0.6.0\"\n",
+        "[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
+        "[ritual.summon.only]\ncommand = [\"true\"]\n",
+    );
+
+    #[test]
+    fn a_consumer_declared_document_parses_into_its_own_type() {
+        let document = ConsumerRitualDocument::parse(&format!(
+            "{CONSUMER}[metadata]\nnote = \"x\"\n[fault_overlay]\nroot_seed = \"b7f2\"\nderivation = \"giwri-fault-prng-v1\"\n[[fault_overlay.rule]]\ntarget = \"only\"\nfamily = \"process-kill\"\nprobability = 0.5\n"
+        ))
+        .unwrap();
+        assert_eq!(document.schema_version.to_string(), SCHEMA_VERSION);
+        assert_eq!(document.schemas, CURRENT_SCHEMAS);
+        assert_eq!(document.ritual.summons.len(), 1);
+        assert_eq!(document.fault_overlay.unwrap().rules.len(), 1);
+        assert_eq!(document.metadata.unwrap().len(), 1);
+        let plain = ConsumerRitualDocument::parse(CONSUMER).unwrap();
+        assert_eq!((plain.fault_overlay, plain.metadata), (None, None));
+    }
+
+    #[test]
+    fn a_document_without_a_ritual_or_a_readable_version_is_refused() {
+        for text in [
+            "giwri_schema = ",
+            "",
+            "giwri_schema = 6",
+            "giwri_schema = \"0.6.0\"",
+        ] {
+            assert!(ConsumerRitualDocument::parse(text).is_err(), "{text}");
+        }
+        for (from, to, location) in [
+            ("0.6.0", "0.6", "giwri_schema"),
+            ("[ritual]", "stray = 1\n[ritual]", "stray"),
+            ("[ritual]", "metadata = 1\n[ritual]", "metadata"),
+            ("[ritual]", "fault_overlay = 1\n[ritual]", "fault_overlay"),
+            ("command", "unknown", "ritual.summon.only"),
+        ] {
+            let error = ConsumerRitualDocument::parse(&CONSUMER.replace(from, to)).unwrap_err();
+            assert!(error.location().starts_with(location), "{error}");
+        }
+    }
+
     #[test]
     fn the_schema_version_is_required_typed_and_pinned() {
-        let missing = RitualDocument::parse(
+        let missing = ConsumerRitualDocument::parse(
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         )
         .err()
@@ -1378,7 +1480,9 @@ mod tests {
         assert_eq!(missing.location(), "giwri_schema");
         assert_eq!(missing.kind(), &DefinitionErrorKind::MissingKey);
 
-        let mistyped = RitualDocument::parse("giwri_schema = 1\n").err().unwrap();
+        let mistyped = ConsumerRitualDocument::parse("giwri_schema = 1\n")
+            .err()
+            .unwrap();
         assert_eq!(
             mistyped.kind(),
             &DefinitionErrorKind::UnexpectedType {
@@ -1387,7 +1491,7 @@ mod tests {
             }
         );
 
-        let unsupported = RitualDocument::parse("giwri_schema = \"0.0.2\"\n")
+        let unsupported = ConsumerRitualDocument::parse("giwri_schema = \"0.0.2\"\n")
             .err()
             .unwrap();
         assert_eq!(
@@ -1396,7 +1500,7 @@ mod tests {
         );
         assert_eq!(unsupported.location(), "giwri_schema");
 
-        let malformed = RitualDocument::parse("giwri_schema = \"one\"\n")
+        let malformed = ConsumerRitualDocument::parse("giwri_schema = \"one\"\n")
             .err()
             .unwrap();
         assert_eq!(
@@ -1482,13 +1586,13 @@ mod tests {
 
     #[test]
     fn the_ritual_domain_is_required_and_the_others_must_be_tables() {
-        let missing = RitualDocument::parse("giwri_schema = \"0.5.1\"\n")
+        let missing = ConsumerRitualDocument::parse("giwri_schema = \"0.6.0\"\n")
             .err()
             .unwrap();
         assert_eq!(missing.location(), "ritual");
         assert_eq!(missing.kind(), &DefinitionErrorKind::MissingKey);
 
-        let overlay = RitualDocument::parse(&with_root_key("fault_overlay = 1"))
+        let overlay = ConsumerRitualDocument::parse(&with_root_key("fault_overlay = 1"))
             .err()
             .unwrap();
         assert_eq!(overlay.location(), "fault_overlay");
@@ -1500,7 +1604,7 @@ mod tests {
             }
         );
 
-        let metadata = RitualDocument::parse(&with_root_key("metadata = 1"))
+        let metadata = ConsumerRitualDocument::parse(&with_root_key("metadata = 1"))
             .err()
             .unwrap();
         assert_eq!(metadata.location(), "metadata");
@@ -1515,7 +1619,7 @@ mod tests {
 
     #[test]
     fn unknown_top_level_keys_are_rejected() {
-        let error = RitualDocument::parse(&with_root_key("extras = 1"))
+        let error = ConsumerRitualDocument::parse(&with_root_key("extras = 1"))
             .err()
             .unwrap();
         assert_eq!(error.location(), "extras");

@@ -1,4 +1,4 @@
-giwri_schema = "0.5.1"
+giwri_schema = "0.6.0"
 
 [ritual]
 name = "least-authority"
@@ -47,3 +47,11 @@ command = ["/bin/sh", "-c", "cat /in/report.txt > /out/published.txt; printf 'pu
 input = [{ from = "offline-test.report", target = "/in/report.txt", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.published = { path = "/out/published.txt", kind = "file" }
+
+# What this Ritual leaves unhandled on purpose: a failed Summon ends its
+# path as a failure leaf, and nothing repairs it. `giwri check` marks these
+# reports acknowledged, and `giwri check --strict` fails on any other.
+[ritual.acknowledge]
+offline-test = { unhandled_failure = ["contract_failed", "execution_failed"] }
+publish = { unhandled_failure = ["contract_failed", "execution_failed"] }
+repair = { unhandled_failure = ["contract_failed", "execution_failed"] }

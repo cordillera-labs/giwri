@@ -3,11 +3,11 @@ use crate::activation::ReuseOutcome;
 use crate::materialization_cache::{CopyMechanism, MaterializationCache};
 use crate::runtime_fixture::any_obtained_runtime;
 use crate::slot_observation::SlotFailure;
-use crate::terminal::{DispositionDetail, TerminalClassification};
+use crate::terminal::{DispositionDetail, RecordedAttempt, TerminalClassification};
 use crate::view_assembly::{BoundScope, MaterializationSource, ViewSpec, assemble};
 use giwri_domain::{ClockQuality, ExecutionContinuationId, TreeEntry, TreeRecord};
-use giwri_grammar::{RitualDocument, RuntimeDefinition, Summon};
-use giwri_ritual::ValidatedRitual;
+use giwri_grammar::{ConsumerRitualDocument, ConsumerSummon, RuntimeDefinition};
+use giwri_ritual::ValidatedConsumerRitual;
 use giwri_sandbox::TerminalOutcome;
 use giwri_store::AssumedDurable;
 use giwri_store::{
@@ -337,19 +337,19 @@ fn encoded(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).expect("canonical bytes are UTF-8")
 }
 
-fn fixture(body: &str) -> ValidatedRitual {
+fn fixture(body: &str) -> ValidatedConsumerRitual {
     let document = format!(
-        "giwri_schema = \"0.5.1\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+        "giwri_schema = \"0.6.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
     );
-    let ritual = RitualDocument::parse(&document)
+    let ritual = ConsumerRitualDocument::parse(&document)
         .expect("the document parses")
         .ritual;
-    ValidatedRitual::validate(ritual).expect("the fixture is a valid graph")
+    ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph")
 }
 
 /// The Summon this fixture declares.
-fn summon(body: &str) -> Summon {
+fn summon(body: &str) -> ConsumerSummon {
     fixture(body).ritual().summons[&name("build")].clone()
 }
 
@@ -806,6 +806,310 @@ fn a_resolution_states_whether_it_was_attempted_or_substituted() {
         RecordDecodeError::UnreadableValue { .. }
     ));
     assert!(recorded_slot_values(b"{").is_err());
+}
+
+#[test]
+fn a_resolution_preserves_its_selected_gate_outcome_and_reads_legacy_absence() {
+    let plan = planned();
+    let resolution = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        WakingId::generate(),
+        &[candidate("report", b"an answer")],
+    )
+    .with_outcome(name("pass"));
+    let bytes = resolution.to_canonical_bytes();
+    assert!(encoded(bytes.clone()).contains(r#""schema":2"#));
+    let facts = ActivationResolutionFacts::decode(&bytes)
+        .expect("selected outcome is part of the resolution projection");
+    assert_eq!(facts.outcome().map(Name::as_str), Some("pass"));
+    assert_eq!(
+        facts.outcome_selection(),
+        None,
+        "schema 2 lacks selector evidence"
+    );
+    assert!(encoded(bytes.clone()).contains(r#""outcome":"pass""#));
+    assert_eq!(
+        recorded_slot_values(&bytes).expect("reuse lookup reads schema 2"),
+        vec![(name("report"), digest(b"an answer"))]
+    );
+    let malformed =
+        encoded(bytes.clone()).replace(r#""outcome":"pass""#, r#""outcome":"bad name""#);
+    assert!(
+        ActivationResolutionFacts::decode(malformed.as_bytes()).is_err(),
+        "an outcome outside the authored Name vocabulary is rejected"
+    );
+    assert!(recorded_slot_values(malformed.as_bytes()).is_err());
+    let wrong_shape = encoded(bytes.clone()).replace(r#""outcome":"pass""#, r#""outcome":7"#);
+    assert!(ActivationResolutionFacts::decode(wrong_shape.as_bytes()).is_err());
+    assert!(recorded_slot_values(wrong_shape.as_bytes()).is_err());
+    assert!(ActivationResolution::content_references_from_body(wrong_shape.as_bytes()).is_err());
+    assert!(
+        ActivationResolution::content_references_from_body(&bytes).is_ok(),
+        "the CAS-reference walk accepts schema 2"
+    );
+
+    let legacy_resolution = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        WakingId::generate(),
+        &[candidate("report", b"legacy answer")],
+    );
+    let legacy = legacy_resolution.to_canonical_bytes();
+    assert!(encoded(legacy.clone()).contains(r#""schema":1"#));
+    assert_eq!(
+        ActivationResolutionFacts::decode(&legacy)
+            .expect("legacy resolutions have no selected outcome")
+            .outcome(),
+        None
+    );
+    assert!(ActivationResolution::content_references_from_body(&legacy).is_ok());
+
+    let schema_one_with_outcome = encoded(bytes.clone()).replace(r#""schema":2"#, r#""schema":1"#);
+    assert!(ActivationResolutionFacts::decode(schema_one_with_outcome.as_bytes()).is_err());
+    assert!(recorded_slot_values(schema_one_with_outcome.as_bytes()).is_err());
+    assert!(
+        ActivationResolution::content_references_from_body(schema_one_with_outcome.as_bytes())
+            .is_err()
+    );
+
+    let schema_two_without_outcome = without_record_member(&bytes, "outcome");
+    assert!(ActivationResolutionFacts::decode(&schema_two_without_outcome).is_err());
+    assert!(recorded_slot_values(&schema_two_without_outcome).is_err());
+
+    let unsupported_schema = encoded(bytes.clone()).replace(r#""schema":2"#, r#""schema":3"#);
+    assert!(ActivationResolutionFacts::decode(unsupported_schema.as_bytes()).is_err());
+    assert!(
+        ActivationResolution::content_references_from_body(unsupported_schema.as_bytes()).is_err()
+    );
+}
+
+#[test]
+fn schema_three_resolution_round_trips_typed_selection_evidence() {
+    let plan = planned();
+    let exit = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        WakingId::generate(),
+        &[candidate("report", b"an answer")],
+    )
+    .with_exit_outcome(name("partial"), 7);
+    let exit_bytes = exit.to_canonical_bytes();
+    assert!(encoded(exit_bytes.clone()).contains(r#""schema":3"#));
+    assert!(encoded(exit_bytes.clone()).contains(r#""exit_code":7"#));
+    let facts =
+        ActivationResolutionFacts::decode(&exit_bytes).expect("schema 3 exit evidence decodes");
+    assert_eq!(facts.outcome().map(Name::as_str), Some("partial"));
+    assert_eq!(
+        facts.outcome_selection(),
+        Some(OutcomeSelectionEvidence::Exit { exit_code: 7 })
+    );
+    assert_eq!(
+        recorded_slot_values(&exit_bytes).expect("schema 3 slots remain readable"),
+        vec![(name("report"), digest(b"an answer"))]
+    );
+    assert!(ActivationResolution::content_references_from_body(&exit_bytes).is_ok());
+
+    let outcome_only = exit.clone().with_outcome(name("unproven"));
+    assert!(encoded(outcome_only.to_canonical_bytes()).contains(r#""schema":2"#));
+    assert_eq!(outcome_only.outcome_selection(), None);
+    assert_eq!(
+        ActivationResolutionFacts::decode(&outcome_only.to_canonical_bytes())
+            .expect("the outcome-only compatibility form remains readable")
+            .outcome_selection(),
+        None,
+        "with_outcome must clear selector evidence from an earlier builder"
+    );
+
+    let value = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        WakingId::generate(),
+        &[candidate("report", b"a value answer")],
+    )
+    .with_value_outcome(name("value_pass"));
+    let value_bytes = value.to_canonical_bytes();
+    let value_facts =
+        ActivationResolutionFacts::decode(&value_bytes).expect("schema 3 value evidence decodes");
+    assert_eq!(
+        value_facts.outcome_selection(),
+        Some(OutcomeSelectionEvidence::Value)
+    );
+
+    let missing_evidence = without_record_member(&exit_bytes, "outcome_selection");
+    assert!(ActivationResolutionFacts::decode(&missing_evidence).is_err());
+    assert!(recorded_slot_values(&missing_evidence).is_err());
+    let schema_two_with_evidence =
+        encoded(exit_bytes.clone()).replace(r#""schema":3"#, r#""schema":2"#);
+    assert!(ActivationResolutionFacts::decode(schema_two_with_evidence.as_bytes()).is_err());
+
+    let missing_exit_code =
+        encoded(exit_bytes.clone()).replace(r#""exit_code":7,"kind":"exit""#, r#""kind":"exit""#);
+    assert!(
+        ActivationResolutionFacts::decode(missing_exit_code.as_bytes()).is_err(),
+        "an exit-selected outcome requires the physical exit code"
+    );
+    let too_wide =
+        encoded(exit_bytes.clone()).replace(r#""exit_code":7"#, r#""exit_code":2147483648"#);
+    assert!(ActivationResolutionFacts::decode(too_wide.as_bytes()).is_err());
+    let value_with_exit_code =
+        encoded(value_bytes).replace(r#""kind":"value""#, r#""kind":"value","exit_code":0"#);
+    assert!(ActivationResolutionFacts::decode(value_with_exit_code.as_bytes()).is_err());
+}
+
+#[test]
+fn record_terminal_accepts_a_resolved_nonzero_exit_gate_outcome() {
+    let store = store();
+    let registry = MemoryRecordRegistry::new();
+    let admissions = WakingAdmissions::new();
+    let plan = planned();
+    let waking_id = WakingId::generate();
+    let waking = waking_of(&plan, waking_id);
+    record_waking(&store, &registry, &admissions, &waking, None)
+        .expect("the attempt is authorized");
+
+    let result = result_for_attempt(
+        plan.mint_record(RecordKind::WakingResult),
+        waking_id,
+        plan.activation(),
+        TerminalClassification::resolved(),
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 7 }),
+    );
+    let resolution = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        waking_id,
+        &[],
+    )
+    .with_exit_outcome(name("partial"), 7);
+    let fate = ActivationFate::Resolved(resolution);
+
+    record_terminal(&store, &registry, &admissions, &result, Some(&fate))
+        .expect("a claimed nonzero exit can be a resolved terminal result");
+    let admitted = registry
+        .lookup(result.id())
+        .expect("the result lookup answers")
+        .expect("the terminal result is admitted");
+    let bytes = store
+        .load(&admitted.digest())
+        .expect("the WakingResult body loads");
+    WakingResult::validate_body(&bytes)
+        .expect("the canonical body validator accepts resolved plus nonzero exit");
+    assert_eq!(
+        WakingResultConditionFacts::decode(&bytes)
+            .expect("routing facts decode")
+            .attempt(),
+        RecordedAttempt::Exited(7)
+    );
+}
+
+#[test]
+fn terminal_writer_binds_schema_three_selection_to_the_physical_exit() {
+    let mismatched = record_terminal_with_selection(
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 8 }),
+        Some(OutcomeSelectionEvidence::Exit { exit_code: 7 }),
+        false,
+    )
+    .expect_err("an exit selection cannot disagree with the attempt");
+    assert!(mismatched.to_string().contains("exit code"));
+
+    let signalled = record_terminal_with_selection(
+        AttemptOutcome::Ended(TerminalOutcome::Signalled { signal: 9 }),
+        Some(OutcomeSelectionEvidence::Exit { exit_code: 7 }),
+        false,
+    )
+    .expect_err("a signal cannot prove an exit-selected gate outcome");
+    assert!(signalled.to_string().contains("did not exit"));
+
+    let value_on_nonzero = record_terminal_with_selection(
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 7 }),
+        Some(OutcomeSelectionEvidence::Value),
+        false,
+    )
+    .expect_err("value selection is defined only for physical exit zero");
+    assert!(value_on_nonzero.to_string().contains("exit code 0"));
+
+    record_terminal_with_selection(
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
+        Some(OutcomeSelectionEvidence::Value),
+        false,
+    )
+    .expect("a value-selected outcome may resolve after physical exit zero");
+
+    record_terminal_with_selection(
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 7 }),
+        None,
+        true,
+    )
+    .expect("schema-2 outcome-only records retain their historical writer behavior");
+}
+
+fn record_terminal_with_selection(
+    outcome: AttemptOutcome,
+    selection: Option<OutcomeSelectionEvidence>,
+    legacy_outcome_only: bool,
+) -> Result<(), ExecutionRecordError> {
+    let store = store();
+    let registry = MemoryRecordRegistry::new();
+    let admissions = WakingAdmissions::new();
+    let plan = planned();
+    let waking_id = WakingId::generate();
+    let waking = waking_of(&plan, waking_id);
+    record_waking(&store, &registry, &admissions, &waking, None)
+        .expect("the attempt is authorized");
+    let result = result_for_attempt(
+        plan.mint_record(RecordKind::WakingResult),
+        waking_id,
+        plan.activation(),
+        TerminalClassification::resolved(),
+        outcome,
+    );
+    let resolution = ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        waking_id,
+        &[],
+    );
+    let resolution = match selection {
+        Some(OutcomeSelectionEvidence::Value) => resolution.with_value_outcome(name("selected")),
+        Some(OutcomeSelectionEvidence::Exit { exit_code }) => {
+            resolution.with_exit_outcome(name("selected"), exit_code)
+        }
+        None if legacy_outcome_only => resolution.with_outcome(name("selected")),
+        None => resolution,
+    };
+    record_terminal(
+        &store,
+        &registry,
+        &admissions,
+        &result,
+        Some(&ActivationFate::Resolved(resolution)),
+    )
+    .map(|_| ())
+}
+
+fn result_for_attempt(
+    id: RecordId,
+    waking: WakingId,
+    activation: ActivationId,
+    classification: TerminalClassification,
+    outcome: AttemptOutcome,
+) -> WakingResult {
+    WakingResult::new(
+        id,
+        waking,
+        activation,
+        classification,
+        outcome,
+        Vec::new(),
+        StdioFacts::undrained(),
+        EvidenceRetention::Always,
+        Vec::new(),
+        CleanupOutcome::Removed,
+        SecretDeliveryProvenance::default(),
+        ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+        ObservationDuration::from_millis(9_000),
+    )
 }
 
 /// A resolution reached without any attempt has no place in a terminal
@@ -1640,7 +1944,7 @@ fn a_group_whose_records_disagree_is_refused_and_preserves_nothing() {
 #[test]
 fn capture_fates_expose_their_record_identity_domain_and_canonical_body() {
     let config = giwri_grammar::ProjectConfig::parse(
-        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n[capture]\ninclude = []\n",
+        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n[capture]\ninclude = []\n",
     )
     .unwrap();
     let source = crate::SourceRootEvidence::new(
@@ -2508,9 +2812,9 @@ fn a_recorded_environment_provenance_this_build_cannot_read_is_refused() {
 #[test]
 fn a_waking_result_carries_the_non_secret_provenance_of_its_secret_delivery() {
     let plan = planned();
-    let graph = giwri_ritual::ValidatedRitual::validate(
-        giwri_grammar::RitualDocument::parse(
-            "giwri_schema = \"0.5.1\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+    let graph = giwri_ritual::ValidatedConsumerRitual::validate(
+        giwri_grammar::ConsumerRitualDocument::parse(
+            "giwri_schema = \"0.6.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
                  name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n\
                  secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\
                  [ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -2614,7 +2918,7 @@ fn a_waking_result_body_is_validated_whole_before_any_projection_is_believed() {
     );
     let mismatched = written.replace(
         r#""disposition":"execution_failed""#,
-        r#""disposition":"skipped""#,
+        r#""disposition":"cancelled""#,
     );
 
     for (why, body) in [
@@ -2666,11 +2970,11 @@ fn structured_prelaunch_reason_must_agree_with_terminal_detail() {
         Err(crate::RecordDecodeError::UnexpectedShape { member, .. })
             if member == "outcome.reason"
     ));
-    assert!(WakingResultRoutingFacts::decode(&contradictory.to_canonical_bytes()).is_err());
+    assert!(WakingResultConditionFacts::decode(&contradictory.to_canonical_bytes()).is_err());
 }
 
 #[test]
-fn route_projection_reads_validated_attempt_without_reconstructing_sandbox_error() {
+fn condition_facts_read_the_validated_attempt_without_reconstructing_sandbox_error() {
     let plan = planned();
     let outcome = AttemptOutcome::NeverLaunched(crate::PreLaunchFailure::Sandbox(
         giwri_sandbox::SandboxError::Refused("free-form host text".to_owned()),
@@ -2692,7 +2996,7 @@ fn route_projection_reads_validated_attempt_without_reconstructing_sandbox_error
     );
     let bytes = result.to_canonical_bytes();
     assert!(!String::from_utf8_lossy(&bytes).contains("free-form host text"));
-    let facts = WakingResultRoutingFacts::decode(&bytes).unwrap();
+    let facts = WakingResultConditionFacts::decode(&bytes).unwrap();
     assert_eq!(facts.id(), result.id());
     assert_eq!(facts.activation(), plan.activation());
     assert_eq!(
@@ -2741,10 +3045,6 @@ fn every_registered_evidence_and_harvested_shape_is_held_to_the_shape_it_registe
         DispositionDetail::signalled(9),
         DispositionDetail::timeout(),
         DispositionDetail::slot_missing(name("report")),
-        DispositionDetail::input_conflicted(vec![crate::ConflictBinding::new(
-            "build.artifacts",
-            "/in",
-        )]),
     ] {
         let outcome = outcome_for_evidence_shape(detail.code());
         let shaped = WakingResult::new(
@@ -2821,9 +3121,7 @@ fn outcome_for_evidence_shape(code: DetailCode) -> AttemptOutcome {
         DetailCode::Timeout => TerminalOutcome::TimedOut {
             limit: std::time::Duration::from_millis(1),
         },
-        DetailCode::SlotMissing | DetailCode::InputConflicted => {
-            TerminalOutcome::Exited { code: 0 }
-        }
+        DetailCode::SlotMissing => TerminalOutcome::Exited { code: 0 },
         _ => unreachable!("the fixture enumerates only these registered detail codes"),
     };
     AttemptOutcome::Ended(terminal)
@@ -3090,5 +3388,112 @@ fn two_removals_join_to_the_worse_of_them() {
         failed.clone().merged(other),
         failed,
         "and the first failure is the one that is kept, so the answer is stable"
+    );
+}
+
+/// A staged terminal group is checked exactly as a recorded one is, lands
+/// only in the staging store, and publishes into the CAS only through the
+/// claim's binding: every staged object first, then both records together.
+/// Publishing again after a crash anywhere in it converges.
+#[test]
+fn a_staged_terminal_publishes_only_through_its_binding_and_converges() {
+    let cas = store();
+    let staging = store();
+    let registry = MemoryRecordRegistry::new();
+    let plan = planned();
+    let waking_id = WakingId::generate();
+    let waking = waking_of(&plan, waking_id);
+    record_waking(&cas, &registry, &WakingAdmissions::new(), &waking, None).unwrap();
+    let slot = staging
+        .preserve(DigestDomain::FileContent, b"partial")
+        .unwrap()
+        .digest();
+    let result = result_of(
+        &plan,
+        waking_id,
+        TerminalClassification::resolved(),
+        vec![SlotObservation::satisfied(SlotCandidate::new(
+            name("report"),
+            giwri_grammar::SlotKind::File,
+            slot,
+        ))],
+    );
+    let fate = ActivationFate::Resolved(ActivationResolution::of_candidates(
+        plan.mint_record(RecordKind::ActivationResolution),
+        plan.activation(),
+        waking_id,
+        result.candidates(),
+    ));
+
+    let unsettled = stage_terminal(
+        &cas,
+        &staging,
+        &registry,
+        &WakingAdmissions::new(),
+        &result,
+        None,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        unsettled,
+        ExecutionRecordError::Group(TerminalGroupError::UnsettledStage { attempt }) if attempt == waking_id
+    ));
+    assert!(unsettled.to_string().contains("no final record to stage"));
+
+    let (result_body, fate_body) = stage_terminal(
+        &cas,
+        &staging,
+        &registry,
+        &WakingAdmissions::new(),
+        &result,
+        Some(&fate),
+    )
+    .unwrap();
+    assert!(staging.contains(&result_body).unwrap());
+    assert!(
+        !cas.contains(&slot).unwrap(),
+        "staging never touches the CAS"
+    );
+    assert!(!cas.contains(&result_body).unwrap());
+    assert!(registry.lookup(result.id()).unwrap().is_none());
+
+    let binding = crate::SettlementBinding::new(
+        waking_id,
+        (result.id(), result_body),
+        (fate.id(), fate_body),
+        [slot, result_body, fate_body],
+    )
+    .unwrap();
+    let interrupted = ContentStore::observed_by(
+        AssumedDurable::new(MemoryObjectStore::new()),
+        DurabilityObservation::unobserved(),
+    );
+    let crashing = MemoryRecordRegistry::observed_by(DurabilityObservation::by(StopOnce::at(
+        RegistryFailPoint::MidTransaction,
+    )));
+    assert!(publish_staged_terminal(&interrupted, &staging, &crashing, &binding).is_err());
+    assert!(crashing.lookup(result.id()).unwrap().is_none());
+    assert!(
+        interrupted.contains(&slot).unwrap(),
+        "the values went first"
+    );
+
+    for _ in 0..2 {
+        assert_eq!(
+            publish_staged_terminal(&cas, &staging, &registry, &binding)
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+    assert!(cas.contains(&slot).unwrap());
+    assert!(registry.lookup(fate.id()).unwrap().is_some());
+
+    let empty = store();
+    let missing = publish_staged_terminal(&store(), &empty, &MemoryRecordRegistry::new(), &binding)
+        .unwrap_err();
+    assert!(
+        missing.to_string().contains("no preserved value"),
+        "{missing}"
     );
 }

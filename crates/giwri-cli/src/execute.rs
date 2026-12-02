@@ -31,21 +31,16 @@
 // The rendering convention this module owns: reports and diagnostics written
 // to stdout/stderr tolerate a closed pipe — `giwri ... | head` must not turn a
 // completed command into a failure — so their write results are deliberately
-// discarded. Machine-consumed streams (`--events`) live elsewhere and do NOT
-// share this exemption: their writes propagate.
+// discarded.
 #![cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
 
 use crate::capture_warning_report::{capture_warnings, warning_line};
-use crate::cli::{Cli, Command, LocalObjectsForm, StaticQuestion, StoreCommand, WhyTarget};
+use crate::cli::{Cli, Command, LocalObjectsForm, StoreCommand, WhyTarget};
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::document_loading::{load, load_project};
 use crate::error_code;
-use crate::inspect_command::{inspect_payload, render_table as render_inspect_table};
 use crate::ritual_command;
 use crate::validate_command::{summary_line, validate_payload};
-use crate::why_command::{
-    explain_edge, explain_skipped_if, explain_summon, render_edge, render_skipped_if, render_summon,
-};
 use clap::Parser;
 use giwri_protocol::{MachineEnvelope, MachineError, MachineErrorEnvelope, MachineWarning};
 use serde::Serialize;
@@ -54,9 +49,16 @@ use std::io::{BufRead, IsTerminal as _, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// Why `--events` is refused: no event stream is defined for a
+/// consumer-declared run yet (`DEFERRED.md`), and writing nothing under the
+/// flag would let a caller mistake silence for a run with no facts.
+const EVENTS_UNSUPPORTED: &str = "--events is not supported: this build defines no event stream for a run yet; use --json and `giwri why activation`";
+
 const EXIT_SUCCESS: u8 = 0;
 const EXIT_FAILURE: u8 = 1;
 const EXIT_USAGE: u8 = 2;
+/// `check --strict` over an accepted Ritual with an unacknowledged report.
+const EXIT_UNACKNOWLEDGED: u8 = 3;
 
 /// Parses the real process arguments and runs the resulting command against
 /// the real process stdout and stderr.
@@ -70,6 +72,7 @@ const EXIT_USAGE: u8 = 2;
 /// non-UTF-8 argument is rejected gracefully here, before [`execute`] or
 /// clap ever sees it: a located message on stderr and exit 2, the same
 /// usage-error shape clap itself uses for a bad flag.
+#[must_use = "the exit code is the process's outcome"]
 pub fn run() -> ExitCode {
     run_os(
         std::env::args_os(),
@@ -219,23 +222,17 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             action: StoreCommand::Stats,
         } => return dispatch_store_stats(&cli, out, err),
         Command::Validate { file } => (file, DocumentCommand::Validate),
-        Command::Inspect { file } => (file, DocumentCommand::Inspect),
-        // The `why` family splits here rather than downstream. A
-        // recorded-history question names no Ritual document and reads
-        // `--project` as the project root the engine substrate lives beneath,
-        // exactly as `awaken`/`capture`/`publish` do; a static question names
-        // one document and reads `--project` as a `giwri.toml`. Those are two
-        // different flags wearing one spelling, so they are told apart before
-        // either is resolved.
-        Command::Why { file, question } => match question.target() {
-            WhyTarget::Recorded(recorded, id) => {
-                return dispatch_recorded_why(&cli, recorded, id, out, err);
+        Command::Graph { file, summon } => match file.record_id() {
+            Some(recorded) => {
+                return dispatch_overlay_or_refuse(&cli, recorded, summon.as_ref(), out, err);
             }
-            WhyTarget::Workflow(workflow, id) => {
-                return dispatch_workflow_why(&cli, workflow, id, out, err);
-            }
-            WhyTarget::Static(question) => (file, DocumentCommand::Why(question)),
+            None => (file, DocumentCommand::Graph(summon.clone())),
         },
+        Command::Check { file, strict } => (file, DocumentCommand::Check { strict: *strict }),
+        // Every `why` question names no Ritual document and reads
+        // `--project` as the project root the engine substrate lives beneath,
+        // exactly as `awaken`/`capture`/`publish` do.
+        Command::Why { question } => return dispatch_why(&cli, question, out, err),
     };
 
     dispatch_document_command(&cli, file, &document_command, out, err)
@@ -245,7 +242,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
 fn dispatch_document_command(
     cli: &Cli,
     file: &crate::document_loading::FileArgs,
-    command: &DocumentCommand<'_>,
+    command: &DocumentCommand,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
@@ -271,29 +268,32 @@ fn dispatch_document_command(
     }
 
     match run_command(command, cli.json, &path, warnings.clone()) {
-        Ok(report) => {
+        Ok((report, sound)) => {
             let _ = writeln!(out, "{report}");
-            ExitCode::from(EXIT_SUCCESS)
+            ExitCode::from(if sound {
+                EXIT_SUCCESS
+            } else {
+                EXIT_UNACKNOWLEDGED
+            })
         }
         Err(error) => report_error(&error, cli.json, warnings, out, err),
     }
 }
 
-/// The three document-analysis subcommands, narrowed away from
+/// The document-analysis subcommands, narrowed away from
 /// [`Command::Ritual`] the moment it has been handled and returned from —
 /// downstream code that only ever runs once we already know it is not
 /// `Ritual` should not have to match it again.
-enum DocumentCommand<'a> {
+enum DocumentCommand {
     Validate,
-    Inspect,
-    Why(StaticQuestion<'a>),
+    /// With `--summon`, one Summon's neighbourhood.
+    Graph(Option<String>),
+    Check {
+        strict: bool,
+    },
 }
 
-/// Executes a Ritual and reports it, streaming NDJSON events as each
-/// authoritative fact is recorded when `events` was given.
-///
-/// `--events` implies the machine-readable envelope for its final line, so
-/// one flag decides both the stream and the terminal rendering.
+/// Executes a Ritual and reports it.
 #[expect(
     clippy::too_many_arguments,
     reason = "this is the `awaken` invocation itself: the project root, the document, the \
@@ -307,7 +307,6 @@ fn report_awaken(
     path: &Path,
     entry: &[String],
     argument: &[String],
-    events: bool,
     max_in_flight: u8,
     unsandboxed: bool,
     secret: &[String],
@@ -315,7 +314,6 @@ fn report_awaken(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    let render_json = json || events;
     let mut warnings = Vec::new();
     // For the execution surface `--project` is the project root, not a
     // configuration file — and a root only reaches here after resolution by its
@@ -331,7 +329,6 @@ fn report_awaken(
     // checked. It also owns the authored-narrowing warnings, seeded from that
     // same reading before anything can fail, so each is reported exactly once
     // and none is lost to a failure earlier than admission.
-    let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
     let mut choose = |question: &crate::history_association::AssociationQuestion| {
         prompt_history_association(question, err)
     };
@@ -345,10 +342,9 @@ fn report_awaken(
         usize::from(max_in_flight),
         association_request,
         &mut choose,
-        events_sink,
         &mut warnings,
     );
-    render_awaken_result(render_json, result, warnings, out, err)
+    render_awaken_result(json, result, warnings, out, err)
 }
 
 /// Runs one `ritual` operation against the definition-revision store and
@@ -448,6 +444,60 @@ fn dispatch_recorded_why(
     report_recorded_why(cli.json, &anchored, recorded, id, out, err)
 }
 
+/// Narrows a `why` question to the half of the family that answers it.
+fn dispatch_why(
+    cli: &Cli,
+    question: &crate::cli::WhyQuestion,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    match question.target() {
+        WhyTarget::Recorded(recorded, id) => dispatch_recorded_why(cli, recorded, id, out, err),
+        WhyTarget::Workflow(workflow, id) => dispatch_workflow_why(cli, workflow, id, out, err),
+        WhyTarget::Explained(question) => dispatch_explained_why(cli, question, out, err),
+    }
+}
+
+/// `graph` of a recorded identity or digest renders its runtime overlay;
+/// `--summon` renders one Summon of a Ritual document, so it is refused
+/// with one.
+fn dispatch_overlay_or_refuse(
+    cli: &Cli,
+    graph_instance: &str,
+    summon: Option<&String>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    if summon.is_some() {
+        let _ = writeln!(
+            err,
+            "error: '--summon' renders one Summon of a Ritual document; \
+             name the document, not a recorded identity or digest"
+        );
+        return ExitCode::from(EXIT_USAGE);
+    }
+    dispatch_overlay(cli, graph_instance, out, err)
+}
+
+/// Answers one execution-understanding `why` question about a recorded run.
+fn dispatch_explained_why(
+    cli: &Cli,
+    question: crate::why_execution_command::ExplainedQuestion<'_>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
+        Err(reported) => return reported,
+    };
+    report_rendered(
+        crate::why_execution_command::run_explained_anchored(cli.json, &anchored, question),
+        cli.json,
+        out,
+        err,
+    )
+}
+
 /// Answers one immutable Ritual workflow-history `why` question.
 fn dispatch_workflow_why(
     cli: &Cli,
@@ -492,8 +542,8 @@ fn dispatch_awaken(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    if cli.json && events {
-        let _ = writeln!(err, "--json and --events cannot both be given");
+    if events {
+        let _ = writeln!(err, "{EVENTS_UNSUPPORTED}");
         return ExitCode::from(EXIT_USAGE);
     }
     let anchored = match resolved_project(cli, out, err) {
@@ -524,7 +574,6 @@ fn dispatch_awaken(
         path,
         entry,
         argument,
-        events,
         max_in_flight,
         unsandboxed,
         secret,
@@ -546,8 +595,8 @@ fn dispatch_resume(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    if cli.json && events {
-        let _ = writeln!(err, "--json and --events cannot both be given");
+    if events {
+        let _ = writeln!(err, "{EVENTS_UNSUPPORTED}");
         return ExitCode::from(EXIT_USAGE);
     }
     let continuation = match continuation.parse::<giwri_domain::RecordId>() {
@@ -581,23 +630,33 @@ fn dispatch_resume(
         Ok(anchored) => anchored,
         Err(reported) => return reported,
     };
-    let render_json = cli.json || events;
     let mut warnings = Vec::new();
-    let events_sink: Option<&mut dyn Write> = if events { Some(&mut *out) } else { None };
     let result = crate::awaken_command::run_resume_anchored_with_pool(
         &anchored,
         continuation,
         secret,
         usize::from(max_in_flight),
-        events_sink,
         &mut warnings,
     );
-    render_awaken_result(render_json, result, warnings, out, err)
+    render_awaken_result(cli.json, result, warnings, out, err)
 }
 
-fn dispatch_report(
+fn dispatch_report(cli: &Cli, id: &str, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let answer = crate::why_execution_command::run_report_anchored;
+    dispatch_recorded_instance(cli, id, answer, out, err)
+}
+
+fn dispatch_overlay(cli: &Cli, id: &str, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let answer = crate::why_execution_command::run_graph_overlay_anchored;
+    dispatch_recorded_instance(cli, id, answer, out, err)
+}
+
+/// `report` and `graph <graph-instance>`: one question about a recorded
+/// `GraphInstance`, read from the project root.
+fn dispatch_recorded_instance(
     cli: &Cli,
     graph_instance: &str,
+    answer: fn(bool, &giwri_engine::ProjectAnchor, &str) -> Result<String, GiwriError>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
@@ -605,7 +664,7 @@ fn dispatch_report(
         Ok(anchored) => anchored,
         Err(reported) => return reported,
     };
-    match crate::why_execution_command::run_report_anchored(cli.json, &anchored, graph_instance) {
+    match answer(cli.json, &anchored, graph_instance) {
         Ok(rendered) => {
             let _ = writeln!(out, "{rendered}");
             ExitCode::from(EXIT_SUCCESS)
@@ -963,51 +1022,27 @@ pub(crate) fn render_success<T: Serialize>(
     }
 }
 
+/// The command's output, and whether it succeeded: only `check --strict`
+/// can render and still fail.
 fn run_command(
-    command: &DocumentCommand<'_>,
+    command: &DocumentCommand,
     json: bool,
     path: &Path,
     warnings: Vec<MachineWarning>,
-) -> Result<String, GiwriError> {
-    match command {
+) -> Result<(String, bool), GiwriError> {
+    let rendered = match command {
+        DocumentCommand::Check { strict } => {
+            return crate::graph_command::check(path, json, *strict, warnings);
+        }
         DocumentCommand::Validate => {
-            let loaded = load(path)?;
-            let payload = validate_payload(&loaded);
-            Ok(render_success(json, warnings, payload, |payload| {
-                summary_line(payload)
-            }))
+            let payload = validate_payload(&load(path)?);
+            Ok(render_success(json, warnings, payload, summary_line))
         }
-        DocumentCommand::Inspect => {
-            let loaded = load(path)?;
-            let payload = inspect_payload(&loaded);
-            Ok(render_success(json, warnings, payload, |payload| {
-                render_inspect_table(payload)
-            }))
+        DocumentCommand::Graph(summon) => {
+            crate::graph_command::graph(path, json, warnings, summon.as_deref())
         }
-        DocumentCommand::Why(question) => {
-            let loaded = load(path)?;
-            match question {
-                StaticQuestion::Edge { producer, consumer } => {
-                    let answer = explain_edge(&loaded.graph, producer, consumer)?;
-                    Ok(render_success(json, warnings, answer, |answer| {
-                        render_edge(answer)
-                    }))
-                }
-                StaticQuestion::Summon(name) => {
-                    let answer = explain_summon(&loaded.graph, &loaded.plan, name)?;
-                    Ok(render_success(json, warnings, answer, |answer| {
-                        render_summon(answer)
-                    }))
-                }
-                StaticQuestion::SkippedIf(name) => {
-                    let answer = explain_skipped_if(&loaded.graph, name)?;
-                    Ok(render_success(json, warnings, answer, |answer| {
-                        render_skipped_if(answer)
-                    }))
-                }
-            }
-        }
-    }
+    };
+    rendered.map(|report| (report, true))
 }
 
 #[cfg(test)]
@@ -1273,12 +1308,12 @@ mod tests {
         let ritual = project.path().join("r.toml");
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n",
+            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n",
         )
         .unwrap();
         std::fs::write(
             &ritual,
-            "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n[ritual.summon.build]\ncommand = [\"true\"]\n",
+            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n[ritual.summon.build]\ncommand = [\"true\"]\n",
         )
         .unwrap();
         let wrong_family = giwri_domain::RecordId::generate(giwri_domain::RecordKind::Activation);
@@ -1306,7 +1341,10 @@ mod tests {
     fn validate_reports_a_human_summary_on_success() {
         let file = fixture(WORKED_EXAMPLE);
         let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
-        assert!(stdout.starts_with("valid: 12 summon(s)"));
+        assert!(
+            stdout.starts_with("valid: schema 0.6.0, 12 summon(s)"),
+            "{stdout}"
+        );
         assert_eq!(stderr, "");
     }
 
@@ -1341,79 +1379,53 @@ mod tests {
     }
 
     #[test]
-    fn inspect_reports_a_table_and_a_machine_envelope() {
-        let file = fixture(WORKED_EXAMPLE);
-        let (stdout, _) = run_args(&["giwri", "inspect", file.path().to_str().unwrap()]);
-        assert!(stdout.contains("plan:"));
-
-        let (json_stdout, _) =
-            run_args(&["giwri", "--json", "inspect", file.path().to_str().unwrap()]);
-        let value: serde_json::Value = serde_json::from_str(&json_stdout).unwrap();
-        assert!(value["payload"]["plan"].is_array());
-    }
-
-    #[test]
-    fn why_edge_summon_and_skipped_if_all_report_successfully() {
-        let file = fixture(WORKED_EXAMPLE);
+    fn a_consumer_declared_ritual_is_validated_and_run_but_not_explained() {
+        let text = concat!(
+            "giwri_schema = \"0.6.0\"\n",
+            "[ritual]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "[ritual.runtime.local]\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        );
+        let file = fixture(text);
         let path = file.path().to_str().unwrap();
-
-        let (edge_stdout, _) = run_args(&["giwri", "why", path, "edge", "build", "unit-tests"]);
-        assert!(edge_stdout.contains("build -> unit-tests"));
-
-        let (summon_stdout, _) = run_args(&["giwri", "why", path, "summon", "report"]);
-        assert!(summon_stdout.contains("rank"));
-
-        let (skipped_stdout, _) = run_args(&["giwri", "why", path, "skipped-if", "report"]);
-        assert!(skipped_stdout.contains("skipped"));
-    }
-
-    #[test]
-    fn why_edge_reports_a_located_error_for_an_unknown_name() {
-        let file = fixture(WORKED_EXAMPLE);
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().to_str().unwrap();
+        run_args(&["giwri", "--project", root, "init"]);
+        let inside = project.path().join("ritual.toml");
+        std::fs::write(&inside, text).unwrap();
+        let (stdout, stderr) = run_args(&["giwri", "validate", path]);
+        assert!(
+            stdout.starts_with("valid: schema 0.6.0"),
+            "{stdout}{stderr}"
+        );
         let (stdout, stderr) = run_args(&[
             "giwri",
-            "why",
-            file.path().to_str().unwrap(),
-            "edge",
-            "absent",
-            "build",
+            "--json",
+            "--project",
+            root,
+            "awaken",
+            inside.to_str().unwrap(),
+            "--unsandboxed",
+            "--unlinked",
         ]);
-        assert_eq!(stdout, "");
-        assert!(stderr.contains("no Summon, expansion site, or gather named 'absent'"));
-    }
-
-    #[test]
-    fn a_broken_document_fails_inspect_and_every_why_question() {
-        let file = fixture("giwri_schema = ");
-        let path = file.path().to_str().unwrap();
-
-        let (stdout, stderr) = run_args(&["giwri", "inspect", path]);
-        assert_eq!(stdout, "");
-        assert!(stderr.contains("invalid TOML"));
-
-        let (stdout, stderr) = run_args(&["giwri", "why", path, "summon", "a"]);
-        assert_eq!(stdout, "");
-        assert!(stderr.contains("invalid TOML"));
-    }
-
-    #[test]
-    fn why_summon_and_skipped_if_report_located_errors_for_unknown_names() {
-        let file = fixture(WORKED_EXAMPLE);
-        let path = file.path().to_str().unwrap();
-
-        let (stdout, stderr) = run_args(&["giwri", "why", path, "summon", "absent"]);
-        assert_eq!(stdout, "");
-        assert!(stderr.contains("no Summon named 'absent' is declared"));
-
-        let (stdout, stderr) = run_args(&["giwri", "why", path, "skipped-if", "absent"]);
-        assert_eq!(stdout, "");
-        assert!(stderr.contains("no Summon named 'absent' is declared"));
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(value["error"].is_null(), "{stdout}{stderr}");
+        assert_eq!(value["payload"]["outcome"]["failures"], 0, "{stdout}");
+        let refused = fixture(&text.replace("[\"only\"]", "[\"other\"]"));
+        let (stdout, _) = run_args(&[
+            "giwri",
+            "--json",
+            "validate",
+            refused.path().to_str().unwrap(),
+        ]);
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "invalid_entry");
     }
 
     #[test]
     fn a_project_flag_is_validated_before_the_command_runs() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let broken_project = fixture("giwri_schema = \"0.5.1\"\n");
+        let broken_project = fixture("giwri_schema = \"0.6.0\"\n");
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -1429,7 +1441,7 @@ mod tests {
     fn a_valid_project_flag_lets_the_command_run() {
         let ritual = fixture(WORKED_EXAMPLE);
         let project = fixture(
-            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
+            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
         );
         let (stdout, stderr) = run_args(&[
             "giwri",
@@ -1445,7 +1457,7 @@ mod tests {
     /// A `giwri.toml` whose first `exclude` entry is already covered by its
     /// second: valid path-scope algebra that removes nothing further.
     const USELESS_NARROWING: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
         "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n",
     );
 
@@ -1470,7 +1482,10 @@ mod tests {
                 "exclude 'docs/' and removes nothing further\n"
             )
         );
-        assert!(stdout.starts_with("valid: 12 summon(s)"));
+        assert!(
+            stdout.starts_with("valid: schema 0.6.0, 12 summon(s)"),
+            "{stdout}"
+        );
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
@@ -1540,7 +1555,7 @@ mod tests {
     #[test]
     fn a_failure_with_no_warnings_carries_no_warnings_array() {
         let effective = concat!(
-            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (stdout, _, _) = run_failing_with_project(effective, true);
@@ -1551,7 +1566,7 @@ mod tests {
     #[test]
     fn an_effective_capture_narrowing_adds_no_warning_in_either_mode() {
         let effective = concat!(
-            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (_, stderr, _) = run_with_project(effective, false);
@@ -1882,11 +1897,8 @@ mod tests {
         let path = file.path().to_str().unwrap();
 
         assert_usage_error(&["giwri", "validate", path, "--file", path], "both");
-        assert_usage_error(&["giwri", "inspect", path, "--file", path], "both");
-        assert_usage_error(
-            &["giwri", "why", path, "--file", path, "summon", "a"],
-            "both",
-        );
+        assert_usage_error(&["giwri", "graph", path, "--file", path], "both");
+        assert_usage_error(&["giwri", "check", path, "--file", path], "both");
         assert_usage_error(&["giwri", "validate"], "no Ritual document was named");
     }
 
@@ -1945,7 +1957,10 @@ mod tests {
             .map(OsString::from)
             .collect();
         let (stdout, stderr) = run_os_args(args_os);
-        assert!(stdout.starts_with("valid: 12 summon(s)"));
+        assert!(
+            stdout.starts_with("valid: schema 0.6.0, 12 summon(s)"),
+            "{stdout}"
+        );
         assert_eq!(stderr, "");
     }
 
@@ -1991,11 +2006,11 @@ mod tests {
         let directory = tempfile::TempDir::new().unwrap();
         std::fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
+            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.5.1\"\n\n",
+            "giwri_schema = \"0.6.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );
@@ -2033,7 +2048,7 @@ mod tests {
         std::fs::write(
             &ritual,
             concat!(
-                "giwri_schema = \"0.5.1\"\n\n",
+                "giwri_schema = \"0.6.0\"\n\n",
                 "[ritual]\nruntime.local.capabilities = []\n",
                 "default-runtime = \"local\"\nname = \"args\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\ncommand = [\"true\"]\n\n",
@@ -2143,22 +2158,6 @@ mod tests {
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
         );
-
-        let (stdout, stderr, status) = run_args_with_status(&[
-            "giwri",
-            "--project",
-            project.path().to_str().unwrap(),
-            "resume",
-            &root_id,
-            "--events",
-        ]);
-        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert_eq!(envelope["payload"]["resume"]["no_work"], true, "{envelope}");
-        assert_eq!(stderr, "");
-        assert_eq!(
-            format!("{status:?}"),
-            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
-        );
     }
 
     #[test]
@@ -2182,21 +2181,33 @@ mod tests {
         );
         assert_eq!(wrong_family.1, "");
         assert_eq!(wrong_family.2, ExitCode::from(EXIT_FAILURE));
+    }
 
+    /// `--events` is refused, before any project is resolved or any record
+    /// read: this build defines no event stream for a run, so `awaken` and
+    /// `resume` each say so and exit with the usage status, with or without
+    /// `--json`, rather than streaming anything.
+    #[test]
+    fn events_is_refused_as_a_usage_error_by_awaken_and_resume() {
         let continuation =
-            giwri_domain::RecordId::generate(giwri_domain::RecordKind::ExecutionContinuation);
-        let (stdout, stderr, status) = run_args_with_status(&[
-            "giwri",
-            "--json",
-            "--project",
-            ".",
-            "resume",
-            &continuation.to_string(),
-            "--events",
-        ]);
-        assert_eq!(stdout, "");
-        assert!(stderr.contains("--json and --events cannot both be given"));
-        assert_eq!(status, ExitCode::from(EXIT_USAGE));
+            giwri_domain::RecordId::generate(giwri_domain::RecordKind::ExecutionContinuation)
+                .to_string();
+        for json in [false, true] {
+            for command in [
+                vec!["awaken", "absent-ritual.toml", "--events"],
+                vec!["resume", continuation.as_str(), "--events"],
+            ] {
+                let mut args = vec!["giwri", "--project", "/nonexistent-giwri-project"];
+                if json {
+                    args.insert(1, "--json");
+                }
+                args.extend(command);
+                let (stdout, stderr, status) = run_args_with_status(&args);
+                assert_eq!(stdout, "", "{args:?}");
+                assert_eq!(stderr, format!("{EVENTS_UNSUPPORTED}\n"), "{args:?}");
+                assert_eq!(status, ExitCode::from(EXIT_USAGE), "{args:?}");
+            }
+        }
     }
 
     #[test]
@@ -2319,7 +2330,7 @@ mod tests {
             entries: vec!["build".to_owned()],
             sandbox: "linux-namespaces".to_owned(),
             visits: Vec::new(),
-            outcome: None,
+            outcome: crate::awaken_command::OutcomeReport::of_consumer_branches(&[]),
             resume: None,
         };
 
@@ -2396,61 +2407,15 @@ mod tests {
     }
 
     #[test]
-    fn awaken_streams_ndjson_events_and_ends_with_the_terminal_envelope() {
-        let (project, ritual) = awaken_project();
-        let (stdout, _, status) = run_args_with_status(&[
-            "giwri",
-            "--project",
-            project.path().to_str().unwrap(),
-            "awaken",
-            &ritual,
-            "--unsandboxed",
-            "--unlinked",
-            "--events",
-        ]);
-        // Exactly one NDJSON event line, then the pretty-printed terminal
-        // envelope: `--events` uses the same `--json`-shaped envelope for
-        // its last line, and a pretty envelope spans several lines.
-        let (first_line, rest) = stdout.split_once('\n').expect("at least two lines");
-        let event: serde_json::Value = serde_json::from_str(first_line).unwrap();
-        assert_eq!(event["kind"], "waking_terminal");
-        let envelope: serde_json::Value = serde_json::from_str(rest).unwrap();
-        assert_eq!(envelope["protocol_version"], 1);
-        assert_eq!(envelope["payload"]["visits"][0]["disposition"], "resolved");
-        assert_eq!(
-            format!("{status:?}"),
-            format!("{:?}", ExitCode::from(EXIT_SUCCESS))
-        );
-    }
-
-    #[test]
-    fn awaken_refuses_json_and_events_together_as_a_usage_error() {
-        let (project, ritual) = awaken_project();
-        assert_usage_error(
-            &[
-                "giwri",
-                "--project",
-                project.path().to_str().unwrap(),
-                "--json",
-                "awaken",
-                &ritual,
-                "--unlinked",
-                "--events",
-            ],
-            "--json and --events",
-        );
-    }
-
-    #[test]
     fn awaken_reports_a_machine_error_envelope_and_exits_failure_when_a_summon_does_not_resolve() {
         let project = tempfile::TempDir::new().unwrap();
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
+            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.5.1\"\n\n",
+            "giwri_schema = \"0.6.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
         );
@@ -2538,30 +2503,18 @@ mod tests {
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_FAILURE))
         );
-
-        let (conflict, _, _) = run_args_with_status(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "why",
-            "input-conflict",
-            "not-an-identity",
-        ]);
-        let value: serde_json::Value = serde_json::from_str(&conflict).unwrap();
-        assert_eq!(value["error"]["code"], "malformed_observation_id");
     }
 
     /// One recorded-history question answered successfully, all the way
     /// through the argument parser and the ordinary success report.
     ///
-    /// The identity it asks about comes from the streamed execution events, so
-    /// the test names nothing the run did not itself record.
+    /// The identity it asks about is read back from the run's own records,
+    /// so the test names nothing the run did not itself record.
     #[test]
     fn why_over_recorded_facts_answers_through_the_command_surface() {
         let (project, ritual) = awaken_project();
         let root = project.path().to_str().unwrap();
-        let (events, _, _) = run_args_with_status(&[
+        let (_, _, awakened) = run_args_with_status(&[
             "giwri",
             "--project",
             root,
@@ -2569,21 +2522,29 @@ mod tests {
             &ritual,
             "--unsandboxed",
             "--unlinked",
-            "--events",
         ]);
-        let first_line = events.split_once('\n').expect("at least one event").0;
-        let activation =
-            serde_json::from_str::<serde_json::Value>(first_line).unwrap()["detail"]["activation"]
-                .as_str()
-                .expect("the event names the Activation it reports")
-                .to_owned();
+        assert_eq!(awakened, ExitCode::from(EXIT_SUCCESS));
+        let objects = giwri_store::LocalObjectStore::create(project.path()).unwrap();
+        let content = std::sync::Arc::new(giwri_store::ContentStore::new(objects));
+        let registry =
+            giwri_store::DurableRecordRegistry::create(project.path(), content.clone()).unwrap();
+        let activations = giwri_engine::recorded_family(
+            content.as_ref(),
+            &registry,
+            giwri_domain::RecordKind::Activation,
+            giwri_engine::ActivationRecord::decode,
+        )
+        .unwrap();
+        let activation = activations[0].activation_id().to_string();
+        drop(registry);
+        drop(content);
 
         let (stdout, stderr, status) =
             run_args_with_status(&["giwri", "--project", root, "why", "activation", &activation]);
         assert!(stderr.is_empty(), "stderr was {stderr:?}");
         assert!(
-            stdout.starts_with(&format!("activation {activation}:")),
-            "{stdout}"
+            stdout.starts_with(&format!("activation activation:{activation}:")),
+            "a bare UUID is accepted and the answer prints it typed: {stdout}"
         );
         assert!(stdout.contains("frontier state 'resolved'"), "{stdout}");
         assert_eq!(
@@ -3135,22 +3096,50 @@ mod tests {
             assert!(!project.path().join(".giwri").exists());
         }
 
-        let wrong_family = "bloodline:01920000-0000-7000-8000-000000000099";
-        let (wrong, _, status) = run_args_with_status(&[
-            "giwri",
-            "--json",
-            "--project",
-            root,
-            "why",
-            "grimoire",
-            wrong_family,
-        ]);
-        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&wrong).unwrap()["error"]["code"],
-            "record_kind_mismatch"
-        );
-        assert!(!project.path().join(".giwri").exists());
+        // A typed identity of another family is refused by the one parser
+        // every `why` question shares, with the code every other question
+        // uses, before any store is opened.
+        for (entity, wrong_family, found, asked) in [
+            (
+                "grimoire",
+                "bloodline:01920000-0000-7000-8000-000000000099",
+                "bloodline",
+                "a Grimoire",
+            ),
+            (
+                "ritual-revision",
+                "grimoire:01920000-0000-7000-8000-000000000099",
+                "grimoire",
+                "a RitualRevision",
+            ),
+            (
+                "bloodline",
+                "activation:01920000-0000-7000-8000-000000000099",
+                "activation",
+                "a Bloodline",
+            ),
+        ] {
+            let (wrong, _, status) = run_args_with_status(&[
+                "giwri",
+                "--json",
+                "--project",
+                root,
+                "why",
+                entity,
+                wrong_family,
+            ]);
+            assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+            let error = &serde_json::from_str::<serde_json::Value>(&wrong).unwrap()["error"];
+            assert_eq!(error["code"], "id_kind_mismatch", "{wrong}");
+            assert!(
+                error["message"].as_str().unwrap().contains(&format!(
+                    "'{wrong_family}' spells the {found} family, and this question is about \
+                     {asked}"
+                )),
+                "{wrong}"
+            );
+            assert!(!project.path().join(".giwri").exists());
+        }
 
         let (absent, _, status) = run_args_with_status(&[
             "giwri",
@@ -3355,7 +3344,7 @@ mod tests {
         std::fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.5.1\"\n",
+                "giwri_schema = \"0.6.0\"\n",
                 "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"known/\"]\n",
             ),
@@ -3388,7 +3377,7 @@ mod tests {
         std::fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.5.1\"\n",
+                "giwri_schema = \"0.6.0\"\n",
                 "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"known/\"]\nunmapped = \"refuse\"\n",
             ),
@@ -3425,7 +3414,7 @@ mod tests {
         std::fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.5.1\"\n",
+                "giwri_schema = \"0.6.0\"\n",
                 "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = []\n",
             ),
@@ -3475,7 +3464,7 @@ mod tests {
         std::fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.5.1\"\n",
+                "giwri_schema = \"0.6.0\"\n",
                 "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"known/\"]\n",
             ),
@@ -3646,7 +3635,7 @@ mod tests {
             std::fs::write(
                 project.path().join("giwri.toml"),
                 concat!(
-                    "giwri_schema = \"0.5.1\"\n",
+                    "giwri_schema = \"0.6.0\"\n",
                     "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                     "[capture]\ninclude = []\n",
                 ),
@@ -3783,11 +3772,11 @@ mod tests {
         let project = tempfile::TempDir::new().unwrap();
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
+            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.5.1\"\n\n",
+            "giwri_schema = \"0.6.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );

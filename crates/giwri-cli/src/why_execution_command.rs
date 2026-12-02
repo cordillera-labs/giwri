@@ -1,9 +1,7 @@
-//! `giwri why waking|activation|input-conflict`: causal explanation over
+//! `giwri why waking|activation|boundary|…`: causal explanation over
 //! recorded execution facts, and nothing else.
 //!
-//! The static half of the `why` family ([`crate::why_command`]) explains a
-//! validated graph. This half explains what actually happened, and the
-//! difference is the whole point: every claim rendered here traces to a
+//! It explains what actually happened: every claim rendered here traces to a
 //! decoded record body, or to the frontier classification
 //! [`giwri_engine::reconstruct`] derives from those same bodies. Nothing here
 //! re-executes anything, inspects a filesystem, or re-elaborates a definition
@@ -38,7 +36,9 @@
 //! `ambiguous_retry` policy the Waking itself recorded, and never as a
 //! failure, a timeout, or an attempt that did not run.
 
-use crate::awaken_command::{GraphInstanceOutcomeReport, LeafOutcomeReport};
+use crate::awaken_command::{
+    GraphInstanceOutcomeReport, LeafOutcomeReport, consumer_branch_outcome,
+};
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use crate::publish_transition::PublishTransition;
@@ -48,19 +48,15 @@ use giwri_domain::{
 };
 use giwri_domain::{assurance_keyword, principal_kind_keyword, selection_source_keyword};
 use giwri_engine::{
-    ActivationOrigin, ActivationRecord, ActivationResolutionFacts, BoundaryFailure, CaptureRecord,
-    EdgeBindingDestination, EdgeBindingSourceReference, EdgeObligationOrigin, EdgeObligationRecord,
-    EvaluatedRouteFact, ExecutionContinuationRecord, ExecutionFrontier, GraphInstanceRecord,
-    GraphInstanceSource, InputConflictFact, InvocationValuesRecord, JoinDecisionRecord,
-    LoopCarryStage, LoopCarryValueOrigin, LoopVisitRecord, ProjectAnchor, ProviderFacts,
-    PublishAttempt, RealizationIdentity, RecordedSlot, ResolutionOutcome, ResolvedInput,
-    ResolvedInputSet, ReuseDecision, RouteDecisionMatch, RouteDecisionRecord, RouteValueSelector,
-    RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition,
-    TerminalOccurrenceCause, TerminalOccurrencePath, TerminalOccurrenceRecord, Waking,
-    WakingResultEvidence, relation_keyword,
+    ActivationRecord, ActivationResolutionFacts, BoundaryFailure, CaptureRecord,
+    ExecutionContinuationRecord, ExecutionFrontier, GraphInstanceRecord, GraphInstanceSource,
+    InvocationValuesRecord, LoopVisitRecord, ProjectAnchor, ProviderFacts, PublishAttempt,
+    RealizationIdentity, RecordedSlot, ResolutionOutcome, ResolvedInput, ResolvedInputSet,
+    ReuseDecision, RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition,
+    Waking, WakingResultEvidence,
 };
+use giwri_engine::{AdmissionRecord, ExhaustionRecord, GroupResultRecord, MemberClaimRecord};
 use giwri_history::{HistoryClosure, HistoryIdentity, RitualRevisionId};
-use giwri_ritual::ProducerKind;
 use giwri_store::{
     ContentStore, DurableRecordRegistry, LocalObjectStore, Promised, RecordRegistry,
     RegisteredRecord,
@@ -70,19 +66,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// One question about recorded execution history, narrowed away from the
-/// static `why` questions the moment the argument parser has told them apart.
-///
-/// Separating them here is what keeps this module free of any arm for a
-/// question it cannot answer: a static question names a Ritual document and
-/// reads no record at all, so it never reaches this surface.
+/// workflow-history questions the moment the argument parser has told them
+/// apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordedQuestion {
     /// What the recorded facts of one physical attempt say.
     Waking,
     /// Where the recorded facts leave one Activation.
     Activation,
-    /// The deterministic witness of one Activation's input contradiction.
-    InputConflict,
     /// What one engine-side boundary crossing did at the mutable filesystem.
     Boundary,
     /// What one Runtime-provider operation recorded.
@@ -92,14 +83,13 @@ pub enum RecordedQuestion {
 }
 
 impl RecordedQuestion {
-    /// Where a rejection of this question is located, in the same
-    /// `why.<question>` style the static half already uses.
+    /// Where a rejection of this question is located, in the
+    /// `why.<question>` style.
     #[must_use]
     pub const fn location(self) -> &'static str {
         match self {
             Self::Waking => "why.waking",
             Self::Activation => "why.activation",
-            Self::InputConflict => "why.input-conflict",
             Self::Boundary => "why.boundary",
             Self::RuntimeResolution => "why.runtime-resolution",
             Self::GraphInstance => "why.graph-instance",
@@ -552,10 +542,6 @@ pub struct WhyActivation {
     /// — which is what a `reuse = "never"` Summon looks like.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reuse: Option<WhyReuse>,
-    /// The contradiction that terminalized it, present only for an
-    /// `input_conflicted` Activation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conflict: Option<WhyConflictSummary>,
     /// The durable run and scheduler origin, when this Activation belongs to
     /// a provenance-bearing `GraphInstance`. Older histories omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -568,139 +554,33 @@ pub struct WhyActivationProvenance {
     pub graph_instance: String,
     pub continuation: String,
     pub summon: String,
-    /// `entry` or `incoming_edges`.
-    pub origin: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selected: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selection: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub incoming_edges: Vec<WhyActivationEdge>,
-    /// The exact admitted path identities that authorized this Activation.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub obligations: Vec<WhyActivationObligation>,
-    /// The AND-join decision that admitted this Activation, if it was joined.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub join_decision: Option<String>,
-    /// Bounded-cycle visit and carry lineage for a repeated Activation.
+    /// The `AdmissionDecision` that admitted this Activation.
+    pub decision: String,
+    /// The bounded-loop visit a repeated Activation lives in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loop_visit: Option<WhyLoopVisit>,
-    /// Back-edge requests that were refused at this Activation's visit ceiling.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub exhaustions: Vec<WhyRouteExhaustion>,
+    /// The Activation's recorded admission, as its decision states it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission: Option<admission::WhyAdmission>,
 }
 
-/// One durable edge claim, with the route decision that admitted it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyActivationObligation {
-    pub record: String,
-    pub source: Option<String>,
-    pub target: String,
-    pub visit: Option<String>,
-    pub cohort: Option<String>,
-    pub bindings: Vec<WhyObligationBinding>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub route_decision: Option<WhyRouteDecision>,
-}
-
-/// One exact source-to-destination binding fixed by an edge obligation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyObligationBinding {
-    pub destination: String,
-    pub source: String,
-}
-
-/// The immutable scheduler decision behind an admitted route edge.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyRouteDecision {
-    pub record: String,
-    pub route_site: String,
-    pub terminal_fate: String,
-    pub matching: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub disposition: Option<String>,
-    pub matched_rules: Vec<serde_json::Value>,
-    pub evaluated_facts: Vec<WhyEvaluatedRouteFact>,
-    pub requested_targets: Vec<String>,
-    pub admitted_targets: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub waking_result: Option<String>,
-}
-
-/// A typed selector consulted by one `RouteDecision`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyEvaluatedRouteFact {
-    pub kind: String,
-    pub source: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub member: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub selector: Option<String>,
-}
-
-/// The cycle visit that scoped a repeated Activation, including carry origins.
+/// The loop visit that scoped a repeated Activation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WhyLoopVisit {
     pub record: String,
+    /// The lineage root the visit is keyed under.
     pub scope_continuation: String,
     pub cycle_entry: String,
+    /// The enclosing loop's visit, absent at the root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     pub ordinal: u32,
     pub budget: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_visit: Option<String>,
+    /// The `again` admission that minted this visit from the previous one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub back_edge_decision: Option<String>,
-    pub carries: Vec<WhyLoopCarry>,
-}
-
-/// A durable back-edge request that could not be admitted under its visit cap.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyRouteExhaustion {
-    pub terminal_occurrence: String,
-    pub route_decision: String,
-    pub route_site: String,
-    pub requested_target: String,
-    pub cycle_entry: String,
-    pub visit: u32,
-    pub max_visits: u32,
-}
-
-/// One immutable carry value and the first/next fact that supplied it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyLoopCarry {
-    pub name: String,
-    pub value: String,
-    pub stage: String,
-    pub origin: WhyLoopCarryOrigin,
-}
-
-/// The closed source family behind a carried value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum WhyLoopCarryOrigin {
-    ProjectCapture {
-        graph_instance: String,
-        capture: String,
-    },
-    InvocationArgument {
-        invocation_values: String,
-        argument: String,
-    },
-    ActivationResolution {
-        resolution: String,
-        slot: String,
-        visit: String,
-    },
-}
-
-/// One declared predecessor in the scheduler's recorded AND-join.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyActivationEdge {
-    pub producer: String,
-    pub producer_kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_activation: Option<String>,
-    pub activated: bool,
+    pub again_decision: Option<String>,
 }
 
 /// One exact source or effective-configuration value pinned by a run root.
@@ -747,7 +627,6 @@ pub struct WhyGraphInstance {
     pub normalized_fault_overlay: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normalized_run_metadata: Option<String>,
-    pub elaborated_graph: String,
     pub effective_configuration: WhyPinnedContent,
     /// Canonical JSON values frozen by the root `InvocationValues` fact.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -910,57 +789,14 @@ pub struct WhyBoundary {
 ///
 /// `docs/boundary-summon-semantics.md` §6: there is no automatic replay and no
 /// automatic cleanup, and a second Publish must never be triggered from
-/// `publish_ambiguous` as a retry shortcut. Control policy may route
-/// diagnosis, Capture, notification, or human review — and the graph layer
-/// refuses to author a Publish successor at all.
+/// `publish_ambiguous` as a retry shortcut. A Summon that declares the
+/// outcome may claim it for diagnosis, Capture, notification, or human
+/// review — and validation refuses a Publish that claims it at all.
 const AMBIGUITY_GUIDANCE: &str = "the destination may differ from both its prior state and the \
                                   complete intended state; there is no automatic replay and no \
-                                  automatic cleanup — route diagnosis, a Capture of the \
-                                  destination, notification, or human review, never a second \
-                                  Publish";
-
-/// The short form of a contradiction: which record witnesses it, and which
-/// nodes disagree. The whole witness is `why input-conflict`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyConflictSummary {
-    pub record: String,
-    pub nodes: Vec<String>,
-    /// Advisory wall-clock observation; absent on legacy conflict records.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub observed_at_utc_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clock_quality: Option<String>,
-}
-
-/// One contradicting pair of the deterministic overlap witness.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyOverlap {
-    pub first: WhyInput,
-    pub second: WhyInput,
-    pub relation: String,
-    pub node: String,
-    pub disagreement: String,
-    /// What the containing projection holds at the node, absent when it holds
-    /// nothing there at all.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub held: Option<WhyValue>,
-    pub asserted: WhyValue,
-    /// The engine's own account of the disagreement.
-    pub statement: String,
-}
-
-/// The answer to `why input-conflict <activation-id>`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhyInputConflict {
-    pub activation: String,
-    pub record: String,
-    /// Advisory wall-clock observation; absent on legacy conflict records.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub observed_at_utc_ms: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clock_quality: Option<String>,
-    pub overlaps: Vec<WhyOverlap>,
-}
+                                  automatic cleanup — a Summon may claim it for diagnosis, a \
+                                  Capture of the destination, notification, or human review, \
+                                  never a second Publish";
 
 /// The answer to `why runtime-resolution <record-id>`: what one authoritative
 /// Runtime-provider operation recorded, distinct from either Waking class —
@@ -1010,7 +846,6 @@ pub struct Recorded {
     wakings: Vec<Waking>,
     evidence: Vec<WakingResultEvidence>,
     resolutions: Vec<ActivationResolutionFacts>,
-    conflicts: Vec<InputConflictFact>,
     input_sets: Vec<ResolvedInputSet>,
     runtime_resolutions: Vec<RuntimeResolution>,
     runtime_resolution_results: Vec<RuntimeResolutionResult>,
@@ -1042,10 +877,12 @@ pub struct Recorded {
     continuations: Vec<ExecutionContinuationRecord>,
     activations: Vec<ActivationRecord>,
     loop_visits: Vec<LoopVisitRecord>,
-    edge_obligations: Vec<EdgeObligationRecord>,
-    route_decisions: Vec<RouteDecisionRecord>,
-    join_decisions: Vec<JoinDecisionRecord>,
-    terminal_occurrences: Vec<TerminalOccurrenceRecord>,
+    /// The consumer-declared (0.6) families `why activation` renders.
+    admission_decisions: Vec<AdmissionRecord>,
+    exhaustions: Vec<ExhaustionRecord>,
+    group_results: Vec<GroupResultRecord>,
+    member_claims: Vec<MemberClaimRecord>,
+    group_stops: Vec<giwri_engine::GroupStopRecord>,
     snapshot: Vec<RegisteredRecord>,
     frontier: ExecutionFrontier,
     definition_history: HistoryClosure,
@@ -1178,7 +1015,6 @@ impl Recorded {
         let evidence = reads.family(RecordKind::WakingResult, validated_waking_result)?;
         let facts = ActivationResolutionFacts::decode;
         let resolutions = reads.family(RecordKind::ActivationResolution, facts)?;
-        let conflicts = reads.family(RecordKind::InputConflict, InputConflictFact::decode)?;
         let input_sets = reads.family(RecordKind::ResolvedInputSet, ResolvedInputSet::decode)?;
         let runtime_resolutions =
             reads.family(RecordKind::RuntimeResolution, RuntimeResolution::decode)?;
@@ -1216,15 +1052,13 @@ impl Recorded {
         )?;
         let activations = reads.family(RecordKind::Activation, ActivationRecord::decode)?;
         let loop_visits = reads.family(RecordKind::LoopVisit, LoopVisitRecord::decode)?;
-        let edge_obligations =
-            reads.family(RecordKind::EdgeObligation, EdgeObligationRecord::decode)?;
-        let route_decisions =
-            reads.family(RecordKind::RouteDecision, RouteDecisionRecord::decode)?;
-        let join_decisions = reads.family(RecordKind::JoinDecision, JoinDecisionRecord::decode)?;
-        let terminal_occurrences = reads.family(
-            RecordKind::TerminalOccurrence,
-            TerminalOccurrenceRecord::decode,
-        )?;
+        let admission_decisions =
+            reads.family(RecordKind::AdmissionDecision, AdmissionRecord::decode)?;
+        let exhaustions = reads.family(RecordKind::Exhaustion, ExhaustionRecord::decode)?;
+        let group_results = reads.family(RecordKind::GroupResult, GroupResultRecord::decode)?;
+        let member_claims = reads.family(RecordKind::MemberClaim, MemberClaimRecord::decode)?;
+        let group_stops =
+            reads.family(RecordKind::GroupStop, giwri_engine::GroupStopRecord::decode)?;
         let definition_history = giwri_history::load_history(reads.content, &registry)
             .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
         Ok(Self {
@@ -1232,7 +1066,6 @@ impl Recorded {
             wakings,
             evidence,
             resolutions,
-            conflicts,
             input_sets,
             runtime_resolutions,
             runtime_resolution_results,
@@ -1247,10 +1080,11 @@ impl Recorded {
             continuations,
             activations,
             loop_visits,
-            edge_obligations,
-            route_decisions,
-            join_decisions,
-            terminal_occurrences,
+            admission_decisions,
+            exhaustions,
+            group_results,
+            member_claims,
+            group_stops,
             snapshot,
             frontier,
             definition_history,
@@ -1318,26 +1152,42 @@ impl Recorded {
 /// One durable observation identity, read as both of the families a `why`
 /// question can be asked about.
 ///
-/// A durable observation is a `UUIDv7` and nothing else — the identity does
-/// not say which family admitted it — so text naming one names a candidate of
-/// every family, and only the recorded facts can say which family it actually
-/// belongs to. That is what makes a family mismatch answerable at all rather
-/// than indistinguishable from an unrecorded identity.
-fn observation(value: &str) -> Option<(WakingId, ActivationId)> {
-    let waking: WakingId = value.parse().ok()?;
-    let activation = ActivationId::from_uuid(waking.as_uuid()).ok()?;
-    Some((waking, activation))
+/// A bare durable observation is a `UUIDv7` and nothing else — the identity
+/// does not say which family admitted it — so text naming one names a
+/// candidate of every family, and only the recorded facts can say which
+/// family it actually belongs to. That is what makes a family mismatch
+/// answerable at all rather than indistinguishable from an unrecorded
+/// identity. A typed `kind:uuid` identity of another family is refused
+/// before that, by the shared parser ([`typed_id`]).
+fn observation(
+    accepts: &typed_id::Accepts,
+    location: &str,
+    expected: &'static str,
+    value: &str,
+) -> Result<(RecordId, WakingId, ActivationId), GiwriError> {
+    let id = accepts.parse(value).map_err(|refused| match refused {
+        typed_id::Refused::Malformed(_) => malformed(location, expected, value),
+        typed_id::Refused::Mismatch(found) => accepts.mismatch(location, value, found),
+    })?;
+    let uuid = id.as_uuid();
+    Ok((
+        id,
+        WakingId::from_uuid(uuid).expect("a record identity is a UUIDv7"),
+        ActivationId::from_uuid(uuid).expect("a record identity is a UUIDv7"),
+    ))
 }
 
 /// The attempt `value` names, or a located rejection saying whether it is
 /// unreadable, unrecorded, or a fact of the family the question is not about.
+/// A typed `waking:<uuid>` names the attempt or its `Waking` record.
 fn resolve_waking(recorded: &Recorded, value: &str) -> Result<WakingId, GiwriError> {
     let location = RecordedQuestion::Waking.location();
-    let Some((waking, activation)) = observation(value) else {
-        return Err(malformed(location, "Waking", value));
-    };
+    let (id, waking, activation) = observation(&typed_id::WAKING, location, "Waking", value)?;
     if recorded.names_waking(waking) {
         return Ok(waking);
+    }
+    if let Some(record) = recorded.wakings.iter().find(|record| record.id() == id) {
+        return Ok(record.waking());
     }
     if recorded.names_activation(activation) {
         return Err(mismatched(location, value, "Waking", "Activation"));
@@ -1348,15 +1198,14 @@ fn resolve_waking(recorded: &Recorded, value: &str) -> Result<WakingId, GiwriErr
     )))
 }
 
-/// As [`resolve_waking`], for the two questions asked about an Activation.
+/// As [`resolve_waking`], for the questions asked about an Activation.
 fn resolve_activation(
     recorded: &Recorded,
     location: &'static str,
     value: &str,
 ) -> Result<ActivationId, GiwriError> {
-    let Some((waking, activation)) = observation(value) else {
-        return Err(malformed(location, "Activation", value));
-    };
+    let (_, waking, activation) =
+        observation(&typed_id::ACTIVATION, location, "Activation", value)?;
     if recorded.names_activation(activation) {
         return Ok(activation);
     }
@@ -1428,12 +1277,15 @@ fn resolve_runtime_resolution<'a>(
                 .ok_or_else(unknown)?;
             Ok((resolution, Some(result)))
         }
-        other => Err(mismatched(
-            location,
-            value,
-            "RuntimeResolution",
-            other.keyword(),
-        )),
+        other => Err(typed_id::Accepts {
+            kinds: &[
+                RecordKind::RuntimeResolution,
+                RecordKind::RuntimeResolutionResult,
+            ],
+            bare: None,
+            asked: "a RuntimeResolution",
+        }
+        .mismatch(location, value, other)),
     }
 }
 
@@ -1938,11 +1790,11 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
         observation_timestamp_parts(input_set_observed_at);
     let authorized_at = waking.authorized_at();
     Ok(WhyWaking {
-        waking: id.to_string(),
+        waking: id.typed().to_string(),
         record: waking.id().to_string(),
-        activation: waking.activation().to_string(),
+        activation: waking.activation().typed().to_string(),
         summon: waking.summon().as_str().to_owned(),
-        continuation: waking.continuation().to_string(),
+        continuation: waking.continuation().typed().to_string(),
         executor: waking.executor().to_string(),
         authorized_at_utc_ms: Some(authorized_at.utc_ms()),
         authorization_clock_quality: Some(clock_quality_keyword(authorized_at.clock()).to_owned()),
@@ -1952,7 +1804,7 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
         previous_waking: waking
             .coordinates()
             .previous()
-            .map(|previous| previous.to_string()),
+            .map(|previous| previous.typed().to_string()),
         resolved_input_set: resolved.to_string(),
         resolved_input_set_observed_at_utc_ms,
         resolved_input_set_clock_quality,
@@ -1974,28 +1826,6 @@ pub fn explain_waking(recorded: &Recorded, value: &str) -> Result<WhyWaking, Giw
     })
 }
 
-fn conflict_summary(recorded: &Recorded, activation: ActivationId) -> Option<WhyConflictSummary> {
-    recorded
-        .conflicts
-        .iter()
-        .find(|conflict| conflict.activation() == activation)
-        .map(|conflict| {
-            let (observed_at_utc_ms, clock_quality) =
-                observation_timestamp_parts(conflict.observed_at());
-            WhyConflictSummary {
-                record: conflict.id().to_string(),
-                nodes: conflict
-                    .witness()
-                    .overlaps()
-                    .iter()
-                    .map(|overlap| overlap.overlap().node().as_node().to_owned())
-                    .collect(),
-                observed_at_utc_ms,
-                clock_quality,
-            }
-        })
-}
-
 /// Answers `why activation <activation-id>`: the frontier row its recorded
 /// facts place it on, and every attempt beneath it.
 ///
@@ -2010,7 +1840,7 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
         .activations
         .iter()
         .find(|activation| activation.activation_id() == id);
-    let observed_at = activation_record.and_then(ActivationRecord::observed_at);
+    let observed_at = activation_record.map(ActivationRecord::observed_at);
     let terminal_observed_at = recorded
         .terminals
         .iter()
@@ -2022,7 +1852,7 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
         .map(|activation| activation_provenance(recorded, activation))
         .transpose()?;
     Ok(WhyActivation {
-        activation: id.to_string(),
+        activation: id.typed().to_string(),
         observed_at_utc_ms: observed_at.map(ObservationTimestamp::utc_ms),
         clock_quality: observed_at.map(|time| clock_quality_keyword(time.clock()).to_owned()),
         terminal_observed_at_utc_ms,
@@ -2036,7 +1866,7 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
             .into_iter()
             .map(|waking| WhyAttempt {
                 ordinal: waking.coordinates().ordinal(),
-                waking: waking.waking().to_string(),
+                waking: waking.waking().typed().to_string(),
                 authorized_at_utc_ms: Some(waking.authorized_at().utc_ms()),
                 authorization_clock_quality: Some(
                     clock_quality_keyword(waking.authorized_at().clock()).to_owned(),
@@ -2050,7 +1880,7 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
                 previous_waking: waking
                     .coordinates()
                     .previous()
-                    .map(|previous| previous.to_string()),
+                    .map(|previous| previous.typed().to_string()),
                 disposition: recorded
                     .evidence_of(waking.waking())
                     .map(|evidence| evidence.disposition().key().to_owned()),
@@ -2066,7 +1896,10 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
                 WhyResolution {
                     record: resolution.id().to_string(),
                     basis_kind: resolution.basis().keyword().to_owned(),
-                    basis: resolution.basis().to_string(),
+                    basis: match resolution.basis() {
+                        giwri_engine::Basis::Waking(waking) => waking.typed().to_string(),
+                        giwri_engine::Basis::Substitution(source) => source.to_string(),
+                    },
                     observed_at_utc_ms,
                     clock_quality,
                 }
@@ -2076,7 +1909,6 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
             .iter()
             .find(|decision| decision.activation() == id)
             .map(why_reuse),
-        conflict: conflict_summary(recorded, id),
         provenance,
     })
 }
@@ -2098,370 +1930,16 @@ fn activation_provenance(
         .ok_or_else(|| {
             corrupt_provenance("why.activation", "continuation names no GraphInstance")
         })?;
-    let convert_edge = |edge: &giwri_engine::ActivationEdgeOrigin| WhyActivationEdge {
-        producer: edge.producer().as_str().to_owned(),
-        producer_kind: match edge.producer_kind() {
-            ProducerKind::Summon => "summon",
-            ProducerKind::Gather => "gather",
-        }
-        .to_owned(),
-        source_activation: edge.source_activation().map(|source| source.to_string()),
-        activated: edge.activated(),
-    };
-    let (origin, selected, selection, incoming_edges) = match activation.origin() {
-        ActivationOrigin::Entry {
-            selected,
-            selection,
-        } => (
-            "entry",
-            Some(*selected),
-            Some(
-                match selection {
-                    giwri_engine::EntrySelectionSource::Explicit => "explicit",
-                    giwri_engine::EntrySelectionSource::AutomaticSoleEntry => {
-                        "automatic_sole_entry"
-                    }
-                }
-                .to_owned(),
-            ),
-            Vec::new(),
-        ),
-        ActivationOrigin::IncomingEdges(edges) => (
-            "incoming_edges",
-            None,
-            None,
-            edges.iter().map(convert_edge).collect(),
-        ),
-    };
-    if let ActivationOrigin::IncomingEdges(edges) = activation.origin() {
-        for edge in edges {
-            if let Some(source) = edge.source_activation()
-                && !recorded.activations.iter().any(|candidate| {
-                    candidate.activation_id() == source
-                        && recorded.continuations.iter().any(|candidate_continuation| {
-                            candidate_continuation.id() == candidate.continuation()
-                                && candidate_continuation.graph_instance() == instance_id
-                        })
-                })
-            {
-                return Err(corrupt_provenance(
-                    "why.activation",
-                    "incoming edge names no predecessor Activation in this continuation",
-                ));
-            }
-        }
-    }
     Ok(WhyActivationProvenance {
         graph_instance: graph_instance.id().to_string(),
         continuation: continuation.id().to_string(),
         summon: activation.summon().as_str().to_owned(),
-        origin: origin.to_owned(),
-        selected,
-        selection,
-        incoming_edges,
-        obligations: activation
-            .obligations()
-            .iter()
-            .map(|id| why_activation_obligation(recorded, *id))
-            .collect::<Result<_, _>>()?,
-        join_decision: recorded.join_decisions.iter().find_map(|decision| {
-            matches!(
-                decision.outcome(),
-                giwri_engine::JoinDecisionOutcome::Eligible { activation: joined }
-                    if *joined == activation.activation_id()
-            )
-            .then(|| decision.id().to_string())
-        }),
+        decision: activation.decision().to_string(),
         loop_visit: activation
             .loop_visit()
             .map(|id| why_loop_visit(recorded, id))
             .transpose()?,
-        exhaustions: why_route_exhaustions(recorded, activation.activation_id())?,
-    })
-}
-
-fn why_activation_obligation(
-    recorded: &Recorded,
-    id: RecordId,
-) -> Result<WhyActivationObligation, GiwriError> {
-    let obligation = recorded
-        .edge_obligations
-        .iter()
-        .find(|obligation| obligation.id() == id)
-        .ok_or_else(|| {
-            corrupt_provenance("why.activation", "Activation names no EdgeObligation")
-        })?;
-    let route_decision = match obligation.origin() {
-        EdgeObligationOrigin::InitialEntry { .. } => None,
-        EdgeObligationOrigin::RouteDecision { decision } => {
-            let decision = recorded
-                .route_decisions
-                .iter()
-                .find(|candidate| candidate.id() == decision)
-                .ok_or_else(|| {
-                    corrupt_provenance("why.activation", "EdgeObligation names no RouteDecision")
-                })?;
-            Some(why_route_decision(decision)?)
-        }
-    };
-    Ok(WhyActivationObligation {
-        record: obligation.id().to_string(),
-        source: obligation.source().map(|source| source.as_str().to_owned()),
-        target: obligation.target().as_str().to_owned(),
-        visit: obligation.visit().map(|visit| visit.to_string()),
-        cohort: obligation.cohort().map(|cohort| cohort.to_string()),
-        bindings: obligation
-            .bindings()
-            .iter()
-            .map(|binding| WhyObligationBinding {
-                destination: match binding.destination() {
-                    EdgeBindingDestination::View { target, access } => {
-                        format!("{} {target}", access.keyword())
-                    }
-                    EdgeBindingDestination::Environment(name) => {
-                        format!("environment {name}")
-                    }
-                    EdgeBindingDestination::Stdin => "stdin".to_owned(),
-                },
-                source: match binding.source() {
-                    EdgeBindingSourceReference::InvocationArgument {
-                        invocation_values,
-                        argument,
-                    } => format!("invocation argument {argument} ({invocation_values})"),
-                    EdgeBindingSourceReference::VisitValue { visit, value } => {
-                        format!("visit {visit} value {value:?}")
-                    }
-                    EdgeBindingSourceReference::ActivationResolution { resolution, slot } => {
-                        format!("resolution {resolution} slot {slot}")
-                    }
-                    EdgeBindingSourceReference::Capture { capture } => {
-                        format!("Capture {capture}")
-                    }
-                    EdgeBindingSourceReference::Evidence {
-                        waking_result,
-                        slot,
-                    } => format!("WakingResult {waking_result} evidence slot {slot}"),
-                },
-            })
-            .collect(),
-        route_decision,
-    })
-}
-
-fn why_route_decision(decision: &RouteDecisionRecord) -> Result<WhyRouteDecision, GiwriError> {
-    let (matching, disposition, matched_rules) = match decision.matching() {
-        RouteDecisionMatch::Rules(rules) => ("rules", None, decode_rule_identities(rules)?),
-        RouteDecisionMatch::Fallback(rule) => (
-            "fallback",
-            None,
-            decode_rule_identities(std::slice::from_ref(rule))?,
-        ),
-        RouteDecisionMatch::NoMatch => ("no_match", None, Vec::new()),
-        RouteDecisionMatch::PolicyDisposition {
-            disposition,
-            targets: _,
-        } => (
-            "policy_disposition",
-            Some(disposition.key().to_owned()),
-            Vec::new(),
-        ),
-    };
-    Ok(WhyRouteDecision {
-        record: decision.id().to_string(),
-        route_site: decision.route_site().as_str().to_owned(),
-        terminal_fate: decision.terminal_fate().to_string(),
-        matching: matching.to_owned(),
-        disposition,
-        matched_rules,
-        evaluated_facts: decision
-            .evaluated_facts()
-            .iter()
-            .map(why_evaluated_route_fact)
-            .collect(),
-        requested_targets: decision
-            .requested_targets()
-            .iter()
-            .map(|name| name.as_str().to_owned())
-            .collect(),
-        admitted_targets: decision
-            .admitted_targets()
-            .iter()
-            .map(|name| name.as_str().to_owned())
-            .collect(),
-        waking_result: decision.waking_result().map(|id| id.to_string()),
-    })
-}
-
-fn why_route_exhaustions(
-    recorded: &Recorded,
-    source: ActivationId,
-) -> Result<Vec<WhyRouteExhaustion>, GiwriError> {
-    let mut source_decision_keys = std::collections::HashSet::new();
-    for decision in recorded
-        .route_decisions
-        .iter()
-        .filter(|decision| decision.source_activation() == source)
-    {
-        if !source_decision_keys.insert(decision.causal_key()) {
-            return Err(corrupt_provenance(
-                "why.activation",
-                "source Activation has competing RouteDecision claims for one causal key",
-            ));
-        }
-    }
-    recorded
-        .terminal_occurrences
-        .iter()
-        .filter_map(|occurrence| {
-            let TerminalOccurrenceCause::ExhaustedRoute { decision } = occurrence.cause() else {
-                return None;
-            };
-            Some((occurrence, decision))
-        })
-        .filter_map(|(occurrence, decision_id)| {
-            let decision = recorded
-                .route_decisions
-                .iter()
-                .find(|decision| decision.id() == decision_id);
-            match decision {
-                Some(decision) if decision.source_activation() == source => {
-                    Some(Ok((occurrence, decision)))
-                }
-                Some(_) => None,
-                None => Some(Err(corrupt_provenance(
-                    "why.activation",
-                    "exhaustion occurrence names no RouteDecision",
-                ))),
-            }
-        })
-        .map(|result| {
-            let (occurrence, decision) = result?;
-            let requested_target = match occurrence.path() {
-                TerminalOccurrencePath::RequestedEdge {
-                    decision: path_decision,
-                    target,
-                } if *path_decision == decision.id() => target,
-                _ => {
-                    return Err(corrupt_provenance(
-                        "why.activation",
-                        "exhaustion occurrence has no matching requested back edge",
-                    ));
-                }
-            };
-            let visit_id = occurrence.visit().ok_or_else(|| {
-                corrupt_provenance("why.activation", "exhaustion occurrence has no LoopVisit")
-            })?;
-            let visit = recorded
-                .loop_visits
-                .iter()
-                .find(|visit| visit.id() == visit_id)
-                .ok_or_else(|| {
-                    corrupt_provenance("why.activation", "exhaustion occurrence names no LoopVisit")
-                })?;
-            if decision.visit() != Some(visit_id)
-                || requested_target != visit.cycle_entry()
-                || occurrence.category() != giwri_engine::TerminalOccurrenceCategory::Exhausted
-            {
-                return Err(corrupt_provenance(
-                    "why.activation",
-                    "exhaustion occurrence disagrees with its RouteDecision or visit ceiling",
-                ));
-            }
-            Ok(WhyRouteExhaustion {
-                terminal_occurrence: occurrence.id().to_string(),
-                route_decision: decision.id().to_string(),
-                route_site: decision.route_site().as_str().to_owned(),
-                requested_target: requested_target.as_str().to_owned(),
-                cycle_entry: visit.cycle_entry().as_str().to_owned(),
-                visit: visit.ordinal(),
-                max_visits: visit.budget(),
-            })
-        })
-        .collect()
-}
-
-fn decode_rule_identities(
-    identities: &[giwri_engine::CanonicalRouteRuleIdentity],
-) -> Result<Vec<serde_json::Value>, GiwriError> {
-    identities
-        .iter()
-        .map(|identity| {
-            // `CanonicalRouteRuleIdentity` has private bytes and every
-            // constructor parses, canonicalizes, and validates them. A
-            // decode failure here would mean that type's invariant was
-            // broken inside this process, not malformed persisted history;
-            // the record decoder already refuses malformed bytes.
-            Ok(serde_json::from_slice(identity.as_bytes())
-                .expect("a canonical route-rule identity is valid JSON"))
-        })
-        .collect()
-}
-
-fn why_evaluated_route_fact(fact: &EvaluatedRouteFact) -> WhyEvaluatedRouteFact {
-    match fact {
-        EvaluatedRouteFact::Disposition { fate } => WhyEvaluatedRouteFact {
-            kind: "disposition".to_owned(),
-            source: fate.to_string(),
-            member: None,
-            selector: None,
-        },
-        EvaluatedRouteFact::TerminalDetail { source, member } => WhyEvaluatedRouteFact {
-            kind: "terminal_detail".to_owned(),
-            source: source.to_string(),
-            member: member.map(|member| format!("{member:?}")),
-            selector: None,
-        },
-        EvaluatedRouteFact::Attempt { waking_result } => WhyEvaluatedRouteFact {
-            kind: "attempt".to_owned(),
-            source: waking_result.to_string(),
-            member: None,
-            selector: None,
-        },
-        EvaluatedRouteFact::Value(selector) => {
-            let (kind, source, selector) = match selector {
-                RouteValueSelector::Invocation {
-                    invocation_values,
-                    argument,
-                    fields,
-                } => (
-                    "invocation_value",
-                    invocation_values.to_string(),
-                    format!("{argument}{}", display_fields(fields)),
-                ),
-                RouteValueSelector::Visit {
-                    visit,
-                    value,
-                    fields,
-                } => (
-                    "visit_value",
-                    visit.to_string(),
-                    format!("{value:?}{}", display_fields(fields)),
-                ),
-                RouteValueSelector::Resolution {
-                    resolution,
-                    slot,
-                    fields,
-                } => (
-                    "resolution_value",
-                    resolution.to_string(),
-                    format!("{slot}{}", display_fields(fields)),
-                ),
-            };
-            WhyEvaluatedRouteFact {
-                kind: kind.to_owned(),
-                source,
-                member: None,
-                selector: Some(selector),
-            }
-        }
-    }
-}
-
-fn display_fields(fields: &[giwri_grammar::Name]) -> String {
-    fields.iter().fold(String::new(), |mut path, field| {
-        path.push('.');
-        path.push_str(field.as_str());
-        path
+        admission: recorded.admission_of(activation.id()),
     })
 }
 
@@ -2476,51 +1954,11 @@ fn why_loop_visit(recorded: &Recorded, id: RecordId) -> Result<WhyLoopVisit, Giw
         record: visit.id().to_string(),
         scope_continuation: visit.scope_continuation().to_string(),
         cycle_entry: visit.cycle_entry().as_str().to_owned(),
+        parent: visit.parent().visit().map(|parent| parent.to_string()),
         ordinal: visit.ordinal(),
         budget: visit.budget(),
         previous_visit: previous.map(|previous| previous.visit().to_string()),
-        back_edge_decision: previous.map(|previous| previous.back_edge_decision().to_string()),
-        carries: visit
-            .carries()
-            .iter()
-            .map(|carry| {
-                let origin = match carry.origin().source() {
-                    LoopCarryValueOrigin::ProjectCapture {
-                        graph_instance,
-                        capture,
-                    } => WhyLoopCarryOrigin::ProjectCapture {
-                        graph_instance: graph_instance.to_string(),
-                        capture: capture.to_string(),
-                    },
-                    LoopCarryValueOrigin::InvocationArgument {
-                        invocation_values,
-                        argument,
-                    } => WhyLoopCarryOrigin::InvocationArgument {
-                        invocation_values: invocation_values.to_string(),
-                        argument: argument.as_str().to_owned(),
-                    },
-                    LoopCarryValueOrigin::ActivationResolution {
-                        resolution,
-                        slot,
-                        visit,
-                    } => WhyLoopCarryOrigin::ActivationResolution {
-                        resolution: resolution.to_string(),
-                        slot: slot.as_str().to_owned(),
-                        visit: visit.to_string(),
-                    },
-                };
-                WhyLoopCarry {
-                    name: carry.name().as_str().to_owned(),
-                    value: carry.value().to_string(),
-                    stage: match carry.origin().stage() {
-                        LoopCarryStage::First => "first",
-                        LoopCarryStage::Next => "next",
-                    }
-                    .to_owned(),
-                    origin,
-                }
-            })
-            .collect(),
+        again_decision: previous.map(|previous| previous.decision().to_string()),
     })
 }
 
@@ -2597,7 +2035,6 @@ pub fn explain_graph_instance(
         normalized_ritual: instance.normalized_ritual().to_string(),
         normalized_fault_overlay: digest_spelling(instance.normalized_fault_overlay()),
         normalized_run_metadata: digest_spelling(instance.normalized_run_metadata()),
-        elaborated_graph: instance.elaborated_graph().to_string(),
         effective_configuration: WhyPinnedContent {
             identity: instance.effective_configuration().to_string(),
             content: configuration_text,
@@ -2618,8 +2055,45 @@ pub fn explain_graph_instance(
 pub fn explain_graph_instance_outcome(
     recorded: &Recorded,
     value: &str,
+    project_root: &std::path::Path,
 ) -> Result<GraphInstanceOutcomeReport, GiwriError> {
-    let location = "report.graph-instance";
+    let (id, _, branches) = instance_branches(recorded, value, "report.graph-instance")?;
+    // Plan §6: a branch's leaves and frontier are derived from its facts
+    // under the pinned plan.
+    let mut leaf_outcomes = Vec::with_capacity(branches.len());
+    let content = recorded.content.as_ref();
+    for branch in &branches {
+        let outcome = consumer_branch_outcome(content, branch, project_root)?;
+        leaf_outcomes.push(LeafOutcomeReport {
+            leaf_continuation: continuation_record_id(branch.continuation()).to_string(),
+            outcome,
+        });
+    }
+    let outcomes: Vec<_> = leaf_outcomes
+        .iter()
+        .map(|leaf| leaf.outcome.clone())
+        .collect();
+    Ok(GraphInstanceOutcomeReport {
+        graph_instance: id.to_string(),
+        outcome: crate::awaken_command::OutcomeReport::of_consumer_branches(&outcomes),
+        branches: leaf_outcomes,
+    })
+}
+
+/// One named `GraphInstance`, checked as `report` checks it, and every
+/// selected leaf branch of it from the one snapshot `recorded` read.
+fn instance_branches<'a>(
+    recorded: &'a Recorded,
+    value: &str,
+    location: &str,
+) -> Result<
+    (
+        RecordId,
+        &'a GraphInstanceRecord,
+        Vec<giwri_engine::BranchRecovery>,
+    ),
+    GiwriError,
+> {
     let (id, instance) = resolve_graph_instance(recorded, value, location)?;
     validate_revision_association(recorded, instance, location)?;
     let _ = graph_instance_links(recorded, id, instance, location)?;
@@ -2630,18 +2104,7 @@ pub fn explain_graph_instance_outcome(
         &Promised::nothing(),
     )
     .map_err(|error| unreadable(location, &error))?;
-    let leaf_outcomes = branches
-        .iter()
-        .map(|branch| LeafOutcomeReport {
-            leaf_continuation: continuation_record_id(branch.continuation()).to_string(),
-            outcome: crate::awaken_command::OutcomeReport::from_branch(branch),
-        })
-        .collect();
-    Ok(GraphInstanceOutcomeReport {
-        graph_instance: id.to_string(),
-        outcome: crate::awaken_command::OutcomeReport::from_branches(&branches),
-        branches: leaf_outcomes,
-    })
+    Ok((id, instance, branches))
 }
 
 fn graph_instance_continuations(
@@ -2729,6 +2192,15 @@ fn load_graph_instance_invocation_arguments(
     )
 }
 
+mod admission;
+mod overlay;
+mod pins;
+pub(crate) mod typed_id;
+mod understanding;
+pub(crate) use overlay::run_graph_overlay_anchored;
+pub use understanding::ExplainedQuestion;
+pub(crate) use understanding::run_explained_anchored;
+
 #[expect(
     clippy::manual_map,
     reason = "the explicit Some/None match keeps both persisted optional digest shapes in coverage"
@@ -2745,23 +2217,20 @@ fn resolve_graph_instance<'a>(
     value: &str,
     location: &str,
 ) -> Result<(RecordId, &'a GraphInstanceRecord), GiwriError> {
-    let id = value.parse::<RecordId>().map_err(|error| {
-        GiwriError::from(ExecError::new(
-            location,
-            ExecErrorKind::MalformedGraphInstanceId {
-                value: value.to_owned(),
-                detail: error.to_string(),
-            },
-        ))
-    })?;
-    if id.kind() != RecordKind::GraphInstance {
-        return Err(mismatched(
-            location,
-            value,
-            "GraphInstance",
-            id.kind().keyword(),
-        ));
-    }
+    let id = typed_id::GRAPH_INSTANCE
+        .parse(value)
+        .map_err(|refused| match refused {
+            typed_id::Refused::Malformed(detail) => GiwriError::from(ExecError::new(
+                location,
+                ExecErrorKind::MalformedGraphInstanceId {
+                    value: value.to_owned(),
+                    detail,
+                },
+            )),
+            typed_id::Refused::Mismatch(found) => {
+                typed_id::GRAPH_INSTANCE.mismatch(location, value, found)
+            }
+        })?;
     let instance = recorded
         .graph_instances
         .iter()
@@ -2789,8 +2258,16 @@ fn validate_revision_association(
             .ok_or_else(|| {
                 corrupt_provenance(location, "GraphInstance names no admitted RitualRevision")
             })?;
+        // The pinned text must still be the text the instance names, so a
+        // damaged store is reported as damaged history here, before any
+        // association is claimed for it.
+        let pinned =
+            crate::awaken_command::pinned_document(&recorded.content, instance.definition_text())
+                .map_err(|detail| corrupt_provenance(location, &detail))?
+                .0;
         let normalized = revision.normalized();
-        if normalized.ritual() != instance.normalized_ritual()
+        if pinned.normalized_definition() != instance.normalized_ritual()
+            || normalized.ritual() != instance.normalized_ritual()
             || normalized.fault_overlay() != instance.normalized_fault_overlay()
             || normalized.run_metadata() != instance.normalized_run_metadata()
         {
@@ -2879,10 +2356,8 @@ fn graph_instance_branch(
                 .of(activation.activation_id())
                 .keyword()
                 .to_owned(),
-            observed_at_utc_ms: activation.observed_at().map(ObservationTimestamp::utc_ms),
-            clock_quality: activation
-                .observed_at()
-                .map(|time| clock_quality_keyword(time.clock()).to_owned()),
+            observed_at_utc_ms: Some(activation.observed_at().utc_ms()),
+            clock_quality: Some(clock_quality_keyword(activation.observed_at().clock()).to_owned()),
             provenance,
         });
     }
@@ -3328,60 +2803,6 @@ pub fn render_boundary(answer: &WhyBoundary) -> String {
     lines.join("\n")
 }
 
-/// Answers `why input-conflict <activation-id>`: the whole deterministic
-/// witness §4.2 preserves for exactly this question.
-///
-/// # Errors
-///
-/// Returns [`GiwriError`] when the identity is unreadable, names no recorded
-/// Activation, names a recorded fact of another family, or names an
-/// Activation no contradiction terminalized.
-pub fn explain_input_conflict(
-    recorded: &Recorded,
-    value: &str,
-) -> Result<WhyInputConflict, GiwriError> {
-    let id = resolve_activation(recorded, RecordedQuestion::InputConflict.location(), value)?;
-    let conflict = recorded
-        .conflicts
-        .iter()
-        .find(|conflict| conflict.activation() == id)
-        .ok_or_else(|| {
-            GiwriError::from(ExecError::new(
-                RecordedQuestion::InputConflict.location(),
-                ExecErrorKind::ActivationNotConflicted {
-                    activation: id.to_string(),
-                    state: recorded.frontier.of(id).keyword(),
-                },
-            ))
-        })?;
-    Ok(WhyInputConflict {
-        activation: id.to_string(),
-        record: conflict.id().to_string(),
-        observed_at_utc_ms: conflict.observed_at().map(ObservationTimestamp::utc_ms),
-        clock_quality: conflict
-            .observed_at()
-            .map(|time| clock_quality_keyword(time.clock()).to_owned()),
-        overlaps: conflict
-            .witness()
-            .overlaps()
-            .iter()
-            .map(|witnessed| {
-                let overlap = witnessed.overlap();
-                WhyOverlap {
-                    first: input_of(witnessed.first()),
-                    second: input_of(witnessed.second()),
-                    relation: relation_keyword(overlap.relation()).to_owned(),
-                    node: overlap.node().as_node().to_owned(),
-                    disagreement: overlap.disagreement().keyword().to_owned(),
-                    held: overlap.held().map(value_of),
-                    asserted: value_of(overlap.asserted()),
-                    statement: overlap.to_string(),
-                }
-            })
-            .collect(),
-    })
-}
-
 /// One stream's line in the effective envelope: what the payload itself could
 /// observe of that stream, and the ceiling it was enforced under.
 fn render_stream_envelope(
@@ -3465,7 +2886,7 @@ pub fn render_waking(answer: &WhyWaking) -> String {
     ));
     match &answer.inputs {
         Some(inputs) if inputs.is_empty() => lines.push(format!(
-            "  inputs: resolved input set {} routes no value",
+            "  inputs: resolved input set {} holds no value",
             answer.resolved_input_set
         )),
         Some(inputs) => {
@@ -3712,21 +3133,6 @@ pub fn render_activation(answer: &WhyActivation) -> String {
             reuse.clock_quality.as_deref(),
         );
     }
-    if let Some(conflict) = &answer.conflict {
-        lines.push(format!(
-            "  input conflict {} witnesses {} contradicting pair(s) at: {}",
-            conflict.record,
-            conflict.nodes.len(),
-            conflict.nodes.join(", ")
-        ));
-        append_observation_time(
-            &mut lines,
-            "  ",
-            "input conflict",
-            conflict.observed_at_utc_ms,
-            conflict.clock_quality.as_deref(),
-        );
-    }
     if let Some(provenance) = &answer.provenance {
         render_activation_provenance(provenance, &mut lines);
     }
@@ -3767,132 +3173,31 @@ fn render_activation_attempts(lines: &mut Vec<String>, attempts: &[WhyAttempt]) 
     }
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "one activation explanation keeps entry, edge, route, and recurrence provenance together"
-)]
 fn render_activation_provenance(provenance: &WhyActivationProvenance, lines: &mut Vec<String>) {
     lines.push(format!(
         "  belongs to GraphInstance {} through continuation {}",
         provenance.graph_instance, provenance.continuation
     ));
-    if provenance.origin == "entry" {
-        lines.push(format!(
-            "  entry '{}' was {} ({})",
-            provenance.summon,
-            if provenance.selected == Some(true) {
-                "selected"
-            } else {
-                "not selected"
-            },
-            provenance
-                .selection
-                .as_deref()
-                .unwrap_or("unknown selection rule")
-        ));
-    } else {
-        lines.push("  incoming AND-join edges:".to_owned());
-        for edge in &provenance.incoming_edges {
-            let source = edge.source_activation.as_deref().map_or_else(
-                || "no predecessor Activation".to_owned(),
-                |id| format!("Activation {id}"),
-            );
-            lines.push(format!(
-                "    {} ({}) via {source}: {}",
-                edge.producer,
-                edge.producer_kind,
-                if edge.activated {
-                    "satisfied the join"
-                } else {
-                    "did not satisfy the join"
-                }
-            ));
-        }
+    lines.push(format!(
+        "  admitted by AdmissionDecision {}",
+        provenance.decision
+    ));
+    if let Some(admission) = &provenance.admission {
+        admission::render(admission, lines);
     }
     if let Some(visit) = &provenance.loop_visit {
         lines.push(format!(
-            "  bounded cycle '{}' visit {} of {} (LoopVisit {})",
+            "  loop '{}' visit {} of {} (LoopVisit {})",
             visit.cycle_entry, visit.ordinal, visit.budget, visit.record
         ));
         if let (Some(previous), Some(decision)) = (
             visit.previous_visit.as_deref(),
-            visit.back_edge_decision.as_deref(),
+            visit.again_decision.as_deref(),
         ) {
             lines.push(format!(
-                "    follows visit {previous}, admitted by back-edge RouteDecision {decision}"
+                "    follows visit {previous}, admitted again by AdmissionDecision {decision}"
             ));
         }
-        for carry in &visit.carries {
-            lines.push(format!(
-                "    carry '{}' = {} from {} source {:?}",
-                carry.name, carry.value, carry.stage, carry.origin
-            ));
-        }
-    }
-    for obligation in &provenance.obligations {
-        lines.push(format!(
-            "  EdgeObligation {} admits {} -> {}{}",
-            obligation.record,
-            obligation.source.as_deref().unwrap_or("entry"),
-            obligation.target,
-            obligation
-                .visit
-                .as_deref()
-                .map_or_else(String::new, |visit| { format!(" in visit {visit}") })
-        ));
-        for binding in &obligation.bindings {
-            lines.push(format!(
-                "    binds {} from {}",
-                binding.destination, binding.source
-            ));
-        }
-        if let Some(decision) = &obligation.route_decision {
-            lines.push(format!(
-                "    RouteDecision {} at '{}' matched {}{}",
-                decision.record,
-                decision.route_site,
-                decision.matching,
-                decision
-                    .disposition
-                    .as_deref()
-                    .map_or_else(String::new, |value| format!(" ({value})"))
-            ));
-            for rule in &decision.matched_rules {
-                lines.push(format!("      matched rule {rule}"));
-            }
-            for fact in &decision.evaluated_facts {
-                lines.push(format!(
-                    "      evaluated {} from {}{}{}",
-                    fact.kind,
-                    fact.source,
-                    fact.member
-                        .as_deref()
-                        .map_or_else(String::new, |member| format!(" member {member}")),
-                    fact.selector
-                        .as_deref()
-                        .map_or_else(String::new, |selector| format!(" selector {selector}"))
-                ));
-            }
-            lines.push(format!(
-                "      requested [{}], admitted [{}]",
-                decision.requested_targets.join(", "),
-                decision.admitted_targets.join(", ")
-            ));
-        }
-    }
-    if let Some(decision) = &provenance.join_decision {
-        lines.push(format!("  admitted by AND-join decision {decision}"));
-    }
-    for exhaustion in &provenance.exhaustions {
-        lines.push(format!(
-            "  bounded-cycle exhaustion: RouteDecision {} at '{}' requested back edge to '{}' on visit {} of {}; no next Activation or Waking was admitted (TerminalOccurrence {})",
-            exhaustion.route_decision,
-            exhaustion.route_site,
-            exhaustion.requested_target,
-            exhaustion.visit,
-            exhaustion.max_visits,
-            exhaustion.terminal_occurrence
-        ));
     }
 }
 
@@ -3994,8 +3299,8 @@ fn render_graph_instance_overview(answer: &WhyGraphInstance) -> Vec<String> {
         ));
     }
     lines.push(format!(
-        "  Ritual {}, graph {}, effective configuration {}",
-        answer.normalized_ritual, answer.elaborated_graph, answer.effective_configuration.identity
+        "  Ritual {}, effective configuration {}",
+        answer.normalized_ritual, answer.effective_configuration.identity
     ));
     for argument in &answer.invocation_arguments {
         lines.push(format!(
@@ -4032,8 +3337,16 @@ fn render_graph_instance_activation(
     activation: &WhyGraphInstanceActivation,
     indent: &str,
 ) {
+    // The visit path is the one its recorded admission states; a root
+    // Activation has none.
+    let at = activation
+        .provenance
+        .admission
+        .as_ref()
+        .filter(|admission| !admission.scope.is_empty())
+        .map_or_else(String::new, |admission| format!(" at {}", admission.scope));
     lines.push(format!(
-        "{indent}{} '{}' is '{}' (created by {})",
+        "{indent}{} '{}'{at} is '{}' (created by {})",
         activation.activation, activation.summon, activation.state, activation.continuation
     ));
     if let (Some(utc_ms), Some(quality)) = (
@@ -4044,64 +3357,10 @@ fn render_graph_instance_activation(
             "{indent}  observed at {utc_ms} ms UTC ({quality}; advisory, not causal order)"
         ));
     }
-    match activation.provenance.origin.as_str() {
-        "entry" => lines.push(format!(
-            "{indent}  entry root: {} ({})",
-            if activation.provenance.selected == Some(true) {
-                "selected"
-            } else {
-                "not selected"
-            },
-            activation
-                .provenance
-                .selection
-                .as_deref()
-                .unwrap_or("unknown selection rule")
-        )),
-        _ => {
-            for edge in &activation.provenance.incoming_edges {
-                lines.push(format!(
-                    "{indent}  <- {} ({}) {}",
-                    edge.producer,
-                    edge.producer_kind,
-                    if edge.activated {
-                        "satisfied the AND-join"
-                    } else {
-                        "did not satisfy the AND-join"
-                    }
-                ));
-            }
-        }
-    }
-}
-
-/// Renders the human-readable answer to `why input-conflict`.
-#[must_use]
-pub fn render_input_conflict(answer: &WhyInputConflict) -> String {
-    let mut lines = vec![format!(
-        "activation {} was terminalized 'input_conflicted' by {}",
-        answer.activation, answer.record
-    )];
-    append_observation_time(
-        &mut lines,
-        "  ",
-        "input conflict",
-        answer.observed_at_utc_ms,
-        answer.clock_quality.as_deref(),
-    );
     lines.push(format!(
-        "  {} contradicting pair(s):",
-        answer.overlaps.len()
+        "{indent}  admitted by AdmissionDecision {}",
+        activation.provenance.decision
     ));
-    for overlap in &answer.overlaps {
-        lines.push(format!("    {}", overlap.first.statement));
-        lines.push(format!("    {}", overlap.second.statement));
-        lines.push(format!(
-            "      {} [{}]",
-            overlap.statement, overlap.relation
-        ));
-    }
-    lines.join("\n")
 }
 
 /// Runs one recorded-history `why` question against the project beneath
@@ -4169,11 +3428,6 @@ pub(crate) fn run_anchored(
         RecordedQuestion::Activation => {
             answered(json, explain_activation(&recorded, id)?, render_activation)
         }
-        RecordedQuestion::InputConflict => answered(
-            json,
-            explain_input_conflict(&recorded, id)?,
-            render_input_conflict,
-        ),
         RecordedQuestion::Boundary => {
             answered(json, explain_boundary(&recorded, id)?, render_boundary)
         }
@@ -4196,7 +3450,7 @@ pub(crate) fn run_report_anchored(
     graph_instance: &str,
 ) -> Result<String, GiwriError> {
     let recorded = Recorded::read("report.graph-instance", anchored)?;
-    let answer = explain_graph_instance_outcome(&recorded, graph_instance)?;
+    let answer = explain_graph_instance_outcome(&recorded, graph_instance, anchored.path())?;
     Ok(answered(
         json,
         answer,
@@ -4227,387 +3481,6 @@ fn answered<T: serde::Serialize>(
 mod tests {
     use super::*;
     use std::path::Path;
-
-    #[test]
-    fn one_fallback_route_rule_decodes_through_the_singleton_iterator() {
-        let rule = giwri_grammar::RouteRule {
-            when: giwri_grammar::RouteWhen::Otherwise,
-            targets: std::collections::BTreeSet::from([
-                giwri_grammar::Name::new("recover").unwrap()
-            ]),
-        };
-        let identity = giwri_ritual::normalized_route_rule_identity(&rule).unwrap();
-        let canonical =
-            giwri_engine::CanonicalRouteRuleIdentity::from_rule_identity(&identity).unwrap();
-
-        assert_eq!(
-            decode_rule_identities(std::slice::from_ref(&canonical))
-                .unwrap()
-                .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn route_rule_identities_decode_empty_and_multiple_iterators() {
-        let identity = |target: &str| {
-            let rule = giwri_grammar::RouteRule {
-                targets: std::collections::BTreeSet::from([
-                    giwri_grammar::Name::new(target).unwrap()
-                ]),
-                when: giwri_grammar::RouteWhen::Otherwise,
-            };
-            let normalized = giwri_ritual::normalized_route_rule_identity(&rule).unwrap();
-            giwri_engine::CanonicalRouteRuleIdentity::from_rule_identity(&normalized).unwrap()
-        };
-        let success = identity("success");
-        let failure = identity("failure");
-
-        assert_eq!(decode_rule_identities(&[]).unwrap().len(), 0);
-        let identities = [success, failure];
-        let decoded = decode_rule_identities(&identities).unwrap();
-        assert_eq!(decoded.len(), 2);
-        assert!(decoded.iter().all(serde_json::Value::is_object));
-    }
-
-    #[test]
-    fn route_decision_explanation_retains_its_optional_waking_result() {
-        let (root, ritual) = project(CROSSINGS);
-        fs::create_dir(root.path().join("incoming")).unwrap();
-        fs::write(root.path().join("incoming/note.txt"), b"note\n").unwrap();
-        assert!(awaken(root.path(), &ritual, &[]));
-        let recorded = reopen(root.path());
-        let source = recorded
-            .activations
-            .iter()
-            .find(|activation| activation.summon().as_str() == "observe")
-            .expect("the Capture Summon was activated");
-        let capture = recorded
-            .captures
-            .iter()
-            .find(|capture| {
-                matches!(
-                    capture.authority().invocation(),
-                    InvocationCause::Boundary { activation, .. }
-                        if *activation == source.activation_id()
-                )
-            })
-            .expect("the Capture observation belongs to the source Activation")
-            .clone();
-        let fate = giwri_engine::ActivationFate::Capture {
-            activation: source.activation_id(),
-            record: Box::new(capture),
-        };
-        let waking_result = RecordId::generate(RecordKind::WakingResult);
-        let decision = RouteDecisionRecord::new(
-            RecordId::generate(RecordKind::RouteDecision),
-            source,
-            &fate,
-            None,
-            None,
-            Some(waking_result),
-            vec![EvaluatedRouteFact::Attempt { waking_result }],
-            RouteDecisionMatch::NoMatch,
-            Vec::new(),
-            Vec::new(),
-        )
-        .unwrap();
-
-        let explanation = why_route_decision(&decision).unwrap();
-        assert_eq!(explanation.waking_result, Some(waking_result.to_string()));
-        assert_eq!(explanation.evaluated_facts[0].kind, "attempt");
-    }
-
-    #[test]
-    fn fallback_route_decision_explains_its_canonical_fallback_rule() {
-        let (_root, recorded) = recorded_with_invocation_argument();
-        let source = recorded.activations.first().unwrap();
-        let terminal = TerminalDisposition::new(
-            RecordId::generate(RecordKind::TerminalDisposition),
-            source.activation_id(),
-            giwri_grammar::Disposition::Resolved,
-        );
-        let fate = giwri_engine::ActivationFate::Terminal(terminal);
-        let fallback = giwri_grammar::RouteRule {
-            when: giwri_grammar::RouteWhen::Otherwise,
-            targets: std::collections::BTreeSet::from([
-                giwri_grammar::Name::new("recover").unwrap()
-            ]),
-        };
-        let normalized = giwri_ritual::normalized_route_rule_identity(&fallback).unwrap();
-        let identity =
-            giwri_engine::CanonicalRouteRuleIdentity::from_rule_identity(&normalized).unwrap();
-        let target = giwri_grammar::Name::new("recover").unwrap();
-        let decision = RouteDecisionRecord::new(
-            RecordId::generate(RecordKind::RouteDecision),
-            source,
-            &fate,
-            None,
-            None,
-            None,
-            Vec::new(),
-            RouteDecisionMatch::Fallback(identity),
-            vec![target.clone()],
-            vec![target],
-        )
-        .unwrap();
-
-        let explanation = why_route_decision(&decision).unwrap();
-
-        assert_eq!(explanation.matching, "fallback");
-        assert_eq!(explanation.matched_rules.len(), 1);
-        assert_eq!(explanation.requested_targets, vec!["recover"]);
-    }
-
-    #[test]
-    fn evaluated_terminal_detail_retains_its_typed_member() {
-        let fact = EvaluatedRouteFact::TerminalDetail {
-            source: RecordId::generate(RecordKind::WakingResult),
-            member: Some(giwri_engine::RouteDetailEvidenceMember::Slot),
-        };
-
-        let explanation = why_evaluated_route_fact(&fact);
-
-        assert_eq!(explanation.kind, "terminal_detail");
-        assert_eq!(explanation.member.as_deref(), Some("Slot"));
-        assert_eq!(explanation.selector, None);
-    }
-
-    #[test]
-    fn evaluated_route_value_facts_render_each_typed_source_selector() {
-        let invocation = EvaluatedRouteFact::Value(RouteValueSelector::Invocation {
-            invocation_values: RecordId::generate(RecordKind::InvocationValues),
-            argument: giwri_grammar::Name::new("tier").unwrap(),
-            fields: vec![giwri_grammar::Name::new("model").unwrap()],
-        });
-        let visit = EvaluatedRouteFact::Value(RouteValueSelector::Visit {
-            visit: RecordId::generate(RecordKind::LoopVisit),
-            value: giwri_engine::VisitValueSelector::Carry(
-                giwri_grammar::Name::new("plan").unwrap(),
-            ),
-            fields: vec![giwri_grammar::Name::new("review").unwrap()],
-        });
-        let resolution = EvaluatedRouteFact::Value(RouteValueSelector::Resolution {
-            resolution: RecordId::generate(RecordKind::ActivationResolution),
-            slot: giwri_grammar::Name::new("result").unwrap(),
-            fields: vec![giwri_grammar::Name::new("status").unwrap()],
-        });
-
-        let invocation = why_evaluated_route_fact(&invocation);
-        let visit = why_evaluated_route_fact(&visit);
-        let resolution = why_evaluated_route_fact(&resolution);
-
-        assert_eq!(invocation.kind, "invocation_value");
-        assert!(
-            invocation
-                .selector
-                .as_deref()
-                .unwrap()
-                .ends_with("tier.model")
-        );
-        assert_eq!(visit.kind, "visit_value");
-        let visit_selector = visit.selector.as_deref().unwrap();
-        assert!(visit_selector.contains("Carry"));
-        assert!(visit_selector.ends_with(".review"));
-        assert_eq!(resolution.kind, "resolution_value");
-        assert!(
-            resolution
-                .selector
-                .as_deref()
-                .unwrap()
-                .ends_with("result.status")
-        );
-    }
-
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one recorded invocation tests all typed binding sources and destination renderings against the same obligation"
-    )]
-    fn activation_obligation_renders_each_typed_binding_destination_and_source() {
-        let (_root, mut recorded) = recorded_with_invocation_argument();
-        let continuation = recorded
-            .continuations
-            .iter()
-            .find(|continuation| continuation.parent().is_none())
-            .unwrap();
-        let invocation_values = recorded.invocation_values[0].id();
-        let graph_instance = recorded
-            .graph_instances
-            .iter()
-            .find(|instance| instance.id() == continuation.graph_instance())
-            .unwrap();
-        let visit = LoopVisitRecord::first(
-            RecordId::generate(RecordKind::LoopVisit),
-            graph_instance,
-            continuation,
-            giwri_grammar::Name::new("review").unwrap(),
-            2,
-            Vec::new(),
-        )
-        .unwrap();
-        let mut bindings = vec![
-            giwri_engine::EdgeBindingReference::new(
-                EdgeBindingDestination::View {
-                    target: giwri_grammar::ViewPath::new("/in/argument").unwrap(),
-                    access: giwri_grammar::AccessMode::Read,
-                },
-                EdgeBindingSourceReference::InvocationArgument {
-                    invocation_values,
-                    argument: giwri_grammar::Name::new("region").unwrap(),
-                },
-            )
-            .unwrap(),
-            giwri_engine::EdgeBindingReference::new(
-                EdgeBindingDestination::Environment(
-                    giwri_grammar::EnvironmentVariableName::new("MODEL_TIER").unwrap(),
-                ),
-                EdgeBindingSourceReference::VisitValue {
-                    visit: visit.id(),
-                    value: giwri_engine::VisitValueReference::Number,
-                },
-            )
-            .unwrap(),
-            giwri_engine::EdgeBindingReference::new(
-                EdgeBindingDestination::View {
-                    target: giwri_grammar::ViewPath::new("/in/resolution").unwrap(),
-                    access: giwri_grammar::AccessMode::Read,
-                },
-                EdgeBindingSourceReference::ActivationResolution {
-                    resolution: RecordId::generate(RecordKind::ActivationResolution),
-                    slot: giwri_grammar::Name::new("result").unwrap(),
-                },
-            )
-            .unwrap(),
-            giwri_engine::EdgeBindingReference::new(
-                EdgeBindingDestination::View {
-                    target: giwri_grammar::ViewPath::new("/in/capture").unwrap(),
-                    access: giwri_grammar::AccessMode::Read,
-                },
-                EdgeBindingSourceReference::Capture {
-                    capture: RecordId::generate(RecordKind::Capture),
-                },
-            )
-            .unwrap(),
-            giwri_engine::EdgeBindingReference::new(
-                EdgeBindingDestination::Stdin,
-                EdgeBindingSourceReference::Evidence {
-                    waking_result: RecordId::generate(RecordKind::WakingResult),
-                    slot: giwri_grammar::Name::new("diagnostic").unwrap(),
-                },
-            )
-            .unwrap(),
-        ];
-        bindings.sort_by_key(|binding| match binding.destination() {
-            EdgeBindingDestination::View { target, .. } => format!("view:{}", target.as_node()),
-            EdgeBindingDestination::Environment(name) => format!("env:{name}"),
-            EdgeBindingDestination::Stdin => "stdin".to_owned(),
-        });
-        let obligation = EdgeObligationRecord::new(
-            RecordId::generate(RecordKind::EdgeObligation),
-            continuation,
-            EdgeObligationOrigin::InitialEntry { invocation_values },
-            None,
-            giwri_grammar::Name::new("review").unwrap(),
-            Some(visit.id()),
-            None,
-            bindings,
-        )
-        .unwrap();
-        let id = obligation.id();
-        recorded.edge_obligations.push(obligation);
-
-        let explanation = why_activation_obligation(&recorded, id).unwrap();
-
-        assert_eq!(explanation.route_decision, None);
-        assert_eq!(explanation.bindings.len(), 5);
-        assert!(explanation.bindings.iter().any(|binding| {
-            binding.destination.starts_with("read ")
-                && binding.source.starts_with("invocation argument region")
-        }));
-        assert!(
-            explanation
-                .bindings
-                .iter()
-                .any(|binding| binding.destination == "environment MODEL_TIER")
-        );
-        assert!(
-            explanation
-                .bindings
-                .iter()
-                .any(|binding| binding.destination == "stdin")
-        );
-        assert!(
-            explanation
-                .bindings
-                .iter()
-                .any(|binding| binding.source.starts_with("visit "))
-        );
-        assert!(
-            explanation
-                .bindings
-                .iter()
-                .any(|binding| binding.source.starts_with("resolution "))
-        );
-        assert!(
-            explanation
-                .bindings
-                .iter()
-                .any(|binding| binding.source.starts_with("Capture "))
-        );
-        assert!(
-            explanation
-                .bindings
-                .iter()
-                .any(|binding| binding.source.contains("evidence slot diagnostic"))
-        );
-    }
-
-    #[test]
-    fn activation_provenance_renders_optional_route_fact_member() {
-        let provenance = WhyActivationProvenance {
-            graph_instance: "graph".to_owned(),
-            continuation: "continuation".to_owned(),
-            summon: "summon".to_owned(),
-            origin: "incoming_edges".to_owned(),
-            selected: None,
-            selection: None,
-            incoming_edges: Vec::new(),
-            obligations: vec![WhyActivationObligation {
-                record: "obligation".to_owned(),
-                source: Some("source".to_owned()),
-                target: "target".to_owned(),
-                visit: None,
-                cohort: None,
-                bindings: Vec::new(),
-                route_decision: Some(WhyRouteDecision {
-                    record: "decision".to_owned(),
-                    route_site: "route".to_owned(),
-                    terminal_fate: "terminal".to_owned(),
-                    matching: "all_match".to_owned(),
-                    disposition: None,
-                    matched_rules: Vec::new(),
-                    evaluated_facts: vec![WhyEvaluatedRouteFact {
-                        kind: "terminal_detail".to_owned(),
-                        source: "fate".to_owned(),
-                        member: Some("Signal".to_owned()),
-                        selector: None,
-                    }],
-                    requested_targets: Vec::new(),
-                    admitted_targets: Vec::new(),
-                    waking_result: None,
-                }),
-            }],
-            join_decision: None,
-            loop_visit: None,
-            exhaustions: Vec::new(),
-        };
-        let mut lines = Vec::new();
-
-        render_activation_provenance(&provenance, &mut lines);
-
-        assert!(lines.iter().any(|line| line.contains("member Signal")));
-    }
 
     #[test]
     fn recorded_storage_failures_keep_the_project_location() {
@@ -4669,13 +3542,13 @@ mod tests {
     use tempfile::TempDir;
 
     const LINEAR: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"sh\", \"-c\", \"echo hi > dist/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/dist/\" }]\n",
         "slots.artifacts = { path = \"/dist/\", kind = \"tree\" }\n",
-        "policy.resolved = [\"report\"]\n\n",
-        "[ritual.summon.report]\n",
+        "\n",
+        "[ritual.summon.report]\nafter = [\"build\"]\n",
         "command = [\"sh\", \"-c\", \"cat in/out.txt > out/report.txt\"]\n",
         "input = [{ from = \"build.artifacts\", target = \"/in/\", access = \"read\" }]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -4685,7 +3558,7 @@ mod tests {
     /// A Capture crossing followed by a Publish of the same subtree, so one
     /// project records both directions of the boundary.
     const CROSSINGS: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"ci\"\nentries = [\"observe\"]\n\n",
         "[ritual.summon.observe]\n",
@@ -4699,7 +3572,7 @@ mod tests {
     /// One Summon whose declared contract is only half satisfied: the attempt
     /// writes one declared slot and not the other.
     const PARTIAL_CONTRACT: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"partial\"]\n\n",
         "[ritual.summon.partial]\ncommand = [\"sh\", \"-c\", \"echo hi > out/present.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -4709,46 +3582,15 @@ mod tests {
 
     /// A payload that outlives its authored ceiling.
     const TIMES_OUT: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"slow\"]\n\n",
         "[ritual.summon.slow]\ncommand = [\"sleep\", \"30\"]\n",
         "timeout = \"1s\"\n",
     );
 
-    /// Two independent contradictions at once: two file values asserted at one
-    /// node, and a file asserted inside a tree that holds nothing there.
-    const CONTRADICTS: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
-        "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\", \"c\", \"d\"]\n\n",
-        "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
-        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
-        "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
-        "policy.resolved = [\"consume\"]\n\n",
-        "[ritual.summon.b]\ncommand = [\"sh\", \"-c\", \"echo b > out/out.txt\"]\n",
-        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
-        "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
-        "policy.resolved = [\"consume\"]\n\n",
-        "[ritual.summon.c]\n",
-        "command = [\"sh\", \"-c\", \"mkdir -p tree/held && echo x > tree/held/f.txt\"]\n",
-        "binding = [{ kind = \"create\", path = \"/tree/\" }]\n",
-        "slots.forest = { path = \"/tree/\", kind = \"tree\" }\n",
-        "policy.resolved = [\"consume\"]\n\n",
-        "[ritual.summon.d]\ncommand = [\"sh\", \"-c\", \"echo d > out/out.txt\"]\n",
-        "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
-        "slots.result = { path = \"/out/out.txt\", kind = \"file\" }\n",
-        "policy.resolved = [\"consume\"]\n\n",
-        "[ritual.summon.consume]\ncommand = [\"true\"]\n",
-        "input = [\n",
-        "  { from = \"a.result\", target = \"/shared.txt\", access = \"read\" },\n",
-        "  { from = \"b.result\", target = \"/shared.txt\", access = \"read\" },\n",
-        "  { from = \"c.forest\", target = \"/t/\", access = \"read\" },\n",
-        "  { from = \"d.result\", target = \"/t/missing.txt\", access = \"read\" },\n",
-        "]\n",
-    );
-
     /// One Summon whose author refuses automatic replay of an unknown outcome.
     const UNSAFE_REPLAY: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"effectful\"]\n\n",
         "[ritual.summon.effectful]\ncommand = [\"true\"]\n",
         "ambiguous_retry = \"unsafe\"\n",
@@ -4770,7 +3612,7 @@ mod tests {
     /// measure Nix. The realizations are stated as the durable facts the real
     /// adapter states, and read back through the one decode path.
     const NIX_SOURCED: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nname = \"ci\"\ndefault-runtime = \"env\"\nentries = [\"build\"]\n\n",
         "[ritual.runtime.env]\n",
         "source = { nix = \"github:NixOS/nixpkgs/24.05#hello\" }\n",
@@ -4784,7 +3626,7 @@ mod tests {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"incoming\", \"out\", \"r.toml\", \"released\"]\n",
+            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"incoming\", \"out\", \"r.toml\", \"released\"]\n",
         )
         .unwrap();
         let path = directory.path().join("r.toml");
@@ -4797,15 +3639,15 @@ mod tests {
     fn awaken(root: &Path, ritual: &Path, entries: &[&str]) -> bool {
         let selected: Vec<String> = entries.iter().map(|entry| (*entry).to_owned()).collect();
         let (payload, sound) =
-            crate::awaken_command::run(root, ritual, &selected, true, &[], None, &mut Vec::new())
+            crate::awaken_command::run(root, ritual, &selected, true, &[], &mut Vec::new())
                 .expect("the executor composes over a valid document");
         assert!(!payload.visits.is_empty(), "the run visited something");
         sound
     }
 
-    fn recorded_with_invocation_argument() -> (TempDir, Recorded) {
+    fn recorded_with_invocation_argument() -> (TempDir, Reopened) {
         const WITH_ARGUMENT: &str = concat!(
-            "giwri_schema = \"0.5.1\"\n\n",
+            "giwri_schema = \"0.6.0\"\n\n",
             "[ritual]\nruntime.local.capabilities = []\n",
             "default-runtime = \"local\"\nname = \"argument\"\nentries = [\"build\"]\n\n",
             "[ritual.argument.region]\nkind = \"json\"\n",
@@ -4825,7 +3667,6 @@ mod tests {
             &arguments,
             true,
             &[],
-            None,
             &mut Vec::new(),
         )
         .unwrap();
@@ -4846,8 +3687,39 @@ mod tests {
     }
 
     /// Reopens the project and reads back everything it recorded.
-    fn reopen(root: &Path) -> Recorded {
-        Recorded::read("test", &held(root)).expect("a project this test itself wrote is readable")
+    /// A project's history together with the anchor it was read through.
+    ///
+    /// `Recorded` keeps reading its store through the anchor's descriptor
+    /// path, which names nothing once the anchor is dropped — and names some
+    /// other file once its descriptor number is reused. Fields drop in
+    /// declaration order, so the history goes before its anchor.
+    struct Reopened {
+        recorded: Recorded,
+        _anchor: ProjectAnchor,
+    }
+
+    impl std::ops::Deref for Reopened {
+        type Target = Recorded;
+
+        fn deref(&self) -> &Recorded {
+            &self.recorded
+        }
+    }
+
+    impl std::ops::DerefMut for Reopened {
+        fn deref_mut(&mut self) -> &mut Recorded {
+            &mut self.recorded
+        }
+    }
+
+    fn reopen(root: &Path) -> Reopened {
+        let anchor = held(root);
+        let recorded =
+            Recorded::read("test", &anchor).expect("a project this test itself wrote is readable");
+        Reopened {
+            recorded,
+            _anchor: anchor,
+        }
     }
 
     fn assert_timestamp(observed_at_utc_ms: Option<i64>, clock_quality: Option<&str>) {
@@ -4977,32 +3849,6 @@ mod tests {
             .activation_id()
     }
 
-    fn activation_with_origin(
-        activation: &ActivationRecord,
-        origin: &giwri_domain::CanonicalJson,
-    ) -> ActivationRecord {
-        let original =
-            giwri_domain::CanonicalJson::parse(&activation.to_canonical_bytes()).unwrap();
-        let members = original
-            .members()
-            .unwrap()
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.clone(),
-                    if name == "origin" {
-                        origin.clone()
-                    } else {
-                        value.clone()
-                    },
-                )
-            })
-            .collect();
-        let changed =
-            giwri_domain::CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
-        ActivationRecord::decode(&changed).unwrap()
-    }
-
     fn rebuild_graph_instance(
         old: &GraphInstanceRecord,
         definition_text: giwri_domain::ContentDigest,
@@ -5016,7 +3862,6 @@ mod tests {
             old.normalized_ritual(),
             old.normalized_fault_overlay(),
             old.normalized_run_metadata(),
-            old.elaborated_graph(),
             effective_configuration,
             old.admission_capture(),
             admission_tree,
@@ -5069,8 +3914,8 @@ mod tests {
     ) -> WakingId {
         let loaded = crate::document_loading::load(ritual).unwrap();
         let name = giwri_grammar::Name::new(summon).unwrap();
-        let declared = loaded.graph.ritual().summons.get(&name).unwrap();
-        let runtime = loaded.graph.runtime(&name).unwrap();
+        let declared = loaded.ritual.ritual().summons.get(&name).unwrap();
+        let runtime = loaded.ritual.runtime(&name).unwrap();
         let plan = ActivationPlan::of_summon(
             activation,
             ExecutionContinuationId::generate(),
@@ -5130,8 +3975,8 @@ mod tests {
     ) -> WakingId {
         let loaded = crate::document_loading::load(ritual).unwrap();
         let name = giwri_grammar::Name::new(summon).unwrap();
-        let declared = loaded.graph.ritual().summons.get(&name).unwrap();
-        let runtime = loaded.graph.runtime(&name).unwrap();
+        let declared = loaded.ritual.ritual().summons.get(&name).unwrap();
+        let runtime = loaded.ritual.runtime(&name).unwrap();
         let plan = ActivationPlan::of_summon(
             activation,
             ExecutionContinuationId::generate(),
@@ -5364,10 +4209,10 @@ mod tests {
         assert_eq!(serde_json::from_str::<WhyWaking>(&json).unwrap(), answer);
     }
 
-    /// An entry Summon routes nothing, and its recorded set says exactly that
+    /// An entry Summon reads nothing, and its recorded set says exactly that
     /// rather than being absent.
     #[test]
-    fn an_entry_waking_renders_a_recorded_set_that_routes_no_value() {
+    fn an_entry_waking_renders_a_recorded_set_that_holds_no_value() {
         let (root, ritual) = project(LINEAR);
         assert!(
             awaken(root.path(), &ritual, &[]),
@@ -5378,7 +4223,7 @@ mod tests {
         let answer = explain_waking(&recorded, &waking_of(&recorded, "build").to_string()).unwrap();
         assert_eq!(answer.inputs, Some(Vec::new()));
         let rendered = render_waking(&answer);
-        assert!(rendered.contains("routes no value"), "{rendered}");
+        assert!(rendered.contains("holds no value"), "{rendered}");
         assert!(
             rendered.contains(&format!(
                 "payload identity: uid {} gid {} ({})",
@@ -5513,7 +4358,7 @@ mod tests {
     #[test]
     fn a_waking_reports_its_secret_requirements_without_values() {
         let (root, ritual) = project(concat!(
-            "giwri_schema = \"0.5.1\"\n\n",
+            "giwri_schema = \"0.6.0\"\n\n",
             "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
             "[ritual.runtime.agent]\ncapabilities = []\n",
             "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
@@ -5526,7 +4371,6 @@ mod tests {
             &selected,
             true,
             &["agent-api=CARGO_PKG_NAME".to_owned()],
-            None,
             &mut Vec::new(),
         )
         .expect("the executor composes over a valid document");
@@ -5565,7 +4409,7 @@ mod tests {
     #[test]
     fn an_unconfigured_secret_renders_as_never_launched() {
         let (root, ritual) = project(concat!(
-            "giwri_schema = \"0.5.1\"\n\n",
+            "giwri_schema = \"0.6.0\"\n\n",
             "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
             "[ritual.runtime.agent]\ncapabilities = []\n",
             "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
@@ -5607,7 +4451,7 @@ mod tests {
         );
         let loaded = crate::document_loading::load(&ritual).unwrap();
         let name = giwri_grammar::Name::new("build").unwrap();
-        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
+        let runtime = giwri_ritual::effective_runtime(loaded.ritual.ritual(), &name).unwrap();
 
         let objects = LocalObjectStore::create(root.path()).unwrap();
         let content = Arc::new(ContentStore::new(objects));
@@ -5765,7 +4609,7 @@ mod tests {
         );
         let loaded = crate::document_loading::load(&ritual).unwrap();
         let name = giwri_grammar::Name::new("build").unwrap();
-        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
+        let runtime = giwri_ritual::effective_runtime(loaded.ritual.ritual(), &name).unwrap();
 
         let objects = LocalObjectStore::create(root.path()).unwrap();
         let content = Arc::new(ContentStore::new(objects));
@@ -5876,7 +4720,7 @@ mod tests {
         );
         let loaded = crate::document_loading::load(&ritual).unwrap();
         let name = giwri_grammar::Name::new("build").unwrap();
-        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
+        let runtime = giwri_ritual::effective_runtime(loaded.ritual.ritual(), &name).unwrap();
         let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
         let request = giwri_engine::ResolutionRequest::new(
             runtime,
@@ -6185,7 +5029,7 @@ mod tests {
 
         let mut resolutions = Vec::new();
         for (code, facts) in codes {
-            let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
+            let runtime = giwri_ritual::effective_runtime(loaded.ritual.ritual(), &name).unwrap();
             let request = giwri_engine::ResolutionRequest::new(
                 runtime,
                 ExecutionContinuationId::generate(),
@@ -6273,7 +5117,7 @@ mod tests {
         );
         let loaded = crate::document_loading::load(&ritual).unwrap();
         let name = giwri_grammar::Name::new("build").unwrap();
-        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
+        let runtime = giwri_ritual::effective_runtime(loaded.ritual.ritual(), &name).unwrap();
         let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
 
         let objects = LocalObjectStore::create(root.path()).unwrap();
@@ -6488,7 +5332,7 @@ mod tests {
         let (root, ritual) = project(NIX_SOURCED);
         let loaded = crate::document_loading::load(&ritual).unwrap();
         let name = giwri_grammar::Name::new("build").unwrap();
-        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
+        let runtime = giwri_ritual::effective_runtime(loaded.ritual.ritual(), &name).unwrap();
         let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
 
         let objects = LocalObjectStore::create(root.path()).unwrap();
@@ -6819,7 +5663,7 @@ mod tests {
 
         let resolution_of = |content: &ContentStore<LocalObjectStore>,
                              registry: &DurableRecordRegistry| {
-            let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
+            let runtime = giwri_ritual::effective_runtime(loaded.ritual.ritual(), &name).unwrap();
             let request = giwri_engine::ResolutionRequest::new(
                 runtime,
                 ExecutionContinuationId::generate(),
@@ -6875,7 +5719,7 @@ mod tests {
             &failed.to_canonical_bytes(),
         );
         let resultless = resolution_of(&content, &registry);
-        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
+        let runtime = giwri_ritual::effective_runtime(loaded.ritual.ritual(), &name).unwrap();
         let output = "/nix/store/05zqk1m9wq2q3p9x8m4b6vy7hs0d1n2c-giwri-runtime";
         let (_, used) = admit_resolved_runtime_resolution(
             &content,
@@ -6994,7 +5838,7 @@ mod tests {
         let aaa = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         let bbb = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
+        let runtime = giwri_ritual::effective_runtime(loaded.ritual.ritual(), &name).unwrap();
         let (first_resolution, first_result) = admit_resolved_runtime_resolution(
             &content,
             &registry,
@@ -7003,7 +5847,7 @@ mod tests {
             oci_realization_facts(aaa, source, None),
             observed_at,
         );
-        let runtime = giwri_ritual::effective_runtime(&loaded.graph, &name).unwrap();
+        let runtime = giwri_ritual::effective_runtime(loaded.ritual.ritual(), &name).unwrap();
         let (second_resolution, second_result) = admit_resolved_runtime_resolution(
             &content,
             &registry,
@@ -7127,13 +5971,13 @@ mod tests {
             "unknown_runtime_resolution"
         );
 
+        // A typed identity of another family is refused by the family it
+        // spells (plan 2026-11-28 §3.6), before anything is looked up.
         let real_waking = recorded.wakings.first().expect("a real Waking exists");
         let wrong_family =
             explain_runtime_resolution(&recorded, &real_waking.id().to_string()).unwrap_err();
-        assert_eq!(
-            crate::error_code::code(&wrong_family),
-            "record_kind_mismatch"
-        );
+        assert_eq!(crate::error_code::code(&wrong_family), "id_kind_mismatch");
+        assert!(wrong_family.to_string().contains("waking family"));
     }
 
     /// An attempt that recorded no result is potentially executed, and is
@@ -7261,7 +6105,6 @@ mod tests {
             resolution.basis_kind, "waking",
             "a reader routing on which kind of basis this is reads a field that says so"
         );
-        assert!(answer.conflict.is_none());
         assert!(
             answer.reuse.is_none(),
             "a `never` Summon records no decision, and that absence is the explanation"
@@ -7291,347 +6134,6 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<WhyActivation>(&json).unwrap(),
             answer
-        );
-    }
-
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one real bounded-cycle execution verifies both repeated-visit lineage and the exact exhausted back-edge explanation"
-    )]
-    fn a_repeated_activation_explains_its_obligation_route_and_carry_lineage() {
-        const BOUNDED: &str = concat!(
-            "giwri_schema = \"0.5.1\"\n\n",
-            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
-            "name = \"why-bounded\"\nentries = [\"review\"]\n\n",
-            "[ritual.argument.rounds]\nkind = \"json\"\n",
-            "shape = { type = \"integer\", min = 1, max = 2 }\ndefault = 2\n\n",
-            "[ritual.summon.review]\ncommand = [\"true\"]\n",
-            "max_visits = { from = \"invocation.rounds\" }\n",
-            "carry.plan = { kind = \"tree\", first = \"project.capture\", next = \"fold.plan\" }\n",
-            "carry.rounds = { kind = \"json\", first = \"invocation.rounds\", next = \"fold.assessment\" }\n",
-            "input = [{ from = \"visit.plan\", target = \"/in/plan\", access = \"read\" }]\n",
-            "policy.resolved = [\"check\"]\n\n",
-            "[ritual.summon.check]\ncommand = [\"true\"]\n",
-            "policy.resolved = [\"fold\"]\n\n",
-            "[ritual.summon.fold]\ncommand = [\"sh\", \"-c\", \"mkdir -p out/plan && echo next > out/plan/plan.txt && printf '{\\\"again\\\":true}' > out/assessment.json\"]\n",
-            "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
-            "slots.plan = { path = \"/out/plan\", kind = \"tree\" }\n",
-            "slots.assessment = { path = \"/out/assessment.json\", kind = \"json\", shape = { type = \"object\", fields = { again = { type = \"boolean\" } } } }\n",
-            "input = [{ from = \"visit.plan\", target = \"/in/plan\", access = \"read\" }]\n",
-            "route = [{ when = { output = \"assessment.again\", eq = true }, to = [\"review\"] }]\n",
-        );
-        let (root, ritual) = project(BOUNDED);
-        let _ = awaken(root.path(), &ritual, &[]);
-        let mut recorded = reopen(root.path());
-        let graph_instance = recorded.graph_instances[0].id().to_string();
-        let instance = run(
-            true,
-            root.path(),
-            RecordedQuestion::GraphInstance,
-            &graph_instance,
-        )
-        .expect("the bounded run explains its pinned invocation arguments");
-        let instance: serde_json::Value = serde_json::from_str(&instance).unwrap();
-        assert_eq!(
-            instance["payload"]["invocation_arguments"][0]["name"],
-            "rounds"
-        );
-        assert_eq!(instance["payload"]["invocation_arguments"][0]["json"], "2");
-
-        let first_check = recorded
-            .activations
-            .iter()
-            .find(|activation| activation.summon().as_str() == "check")
-            .expect("the resolved review policy admits its check successor");
-        let policy_explanation =
-            explain_activation(&recorded, &first_check.activation_id().to_string())
-                .expect("the admitted successor explains its legacy policy decision");
-        let policy_route = policy_explanation
-            .provenance
-            .as_ref()
-            .and_then(|provenance| {
-                provenance
-                    .obligations
-                    .iter()
-                    .find_map(|obligation| obligation.route_decision.as_ref())
-            })
-            .expect("the entry obligation retains its source RouteDecision");
-        assert_eq!(policy_route.route_site, "review");
-        assert_eq!(policy_route.matching, "policy_disposition");
-        assert_eq!(policy_route.disposition.as_deref(), Some("resolved"));
-        assert_eq!(policy_route.requested_targets, ["check"]);
-        assert_eq!(policy_route.admitted_targets, ["check"]);
-        let policy_rendered = render_activation(&policy_explanation);
-        assert!(policy_rendered.contains("matched policy_disposition (resolved)"));
-        assert!(policy_rendered.contains("requested [check], admitted [check]"));
-
-        let second_visit = recorded
-            .loop_visits
-            .iter()
-            .find(|visit| visit.cycle_entry().as_str() == "review" && visit.ordinal() == 2)
-            .expect("visit two is recorded");
-        let first_visit = recorded
-            .loop_visits
-            .iter()
-            .find(|visit| visit.cycle_entry().as_str() == "review" && visit.ordinal() == 1)
-            .expect("visit one is recorded");
-        let first_visit_answer = why_loop_visit(&recorded, first_visit.id())
-            .expect("the first visit explains its invocation-origin carry");
-        assert!(first_visit_answer.carries.iter().any(|carry| {
-            carry.name == "rounds"
-                && carry.stage == "first"
-                && matches!(
-                    &carry.origin,
-                    WhyLoopCarryOrigin::InvocationArgument { argument, .. }
-                        if argument == "rounds"
-                )
-        }));
-        let activation = recorded
-            .activations
-            .iter()
-            .find(|activation| {
-                activation.summon().as_str() == "review"
-                    && activation.loop_visit() == Some(second_visit.id())
-            })
-            .expect("the repeated entry Activation names visit two");
-
-        let answer = explain_activation(&recorded, &activation.activation_id().to_string())
-            .expect("the recorded route and visit lineage explain the Activation");
-        let provenance = answer
-            .provenance
-            .as_ref()
-            .expect("run provenance is present");
-        let visit = provenance
-            .loop_visit
-            .as_ref()
-            .expect("cycle visit is present");
-        assert_eq!(visit.ordinal, 2);
-        assert_eq!(visit.budget, 2);
-        assert!(visit.previous_visit.is_some());
-        assert!(visit.back_edge_decision.is_some());
-        let previous_visit = visit.previous_visit.as_ref().unwrap();
-        assert!(visit.carries.iter().any(|carry| {
-            carry.name == "plan"
-                && carry.stage == "next"
-                && matches!(
-                    &carry.origin,
-                    WhyLoopCarryOrigin::ActivationResolution {
-                        slot,
-                        visit: source_visit,
-                        ..
-                    } if slot == "plan" && source_visit == previous_visit
-                )
-        }));
-        assert!(visit.carries.iter().any(|carry| {
-            carry.name == "rounds"
-                && carry.stage == "next"
-                && matches!(
-                    &carry.origin,
-                    WhyLoopCarryOrigin::ActivationResolution { slot, .. }
-                        if slot == "assessment"
-                )
-        }));
-        let edge = provenance
-            .obligations
-            .iter()
-            .find(|obligation| obligation.target == "review")
-            .expect("the repeated Activation owns its admitted back-edge obligation");
-        let route = edge
-            .route_decision
-            .as_ref()
-            .expect("the obligation names the route that admitted it");
-        assert_eq!(route.route_site, "fold");
-        assert_eq!(route.matching, "rules");
-        assert_eq!(route.matched_rules.len(), 1);
-        assert!(route.evaluated_facts.iter().any(|fact| {
-            fact.kind == "resolution_value" && fact.selector.as_deref() == Some("assessment.again")
-        }));
-
-        let rendered = render_activation(&answer);
-        assert!(
-            rendered.contains("bounded cycle 'review' visit 2 of 2"),
-            "{rendered}"
-        );
-        assert!(rendered.contains("back-edge RouteDecision"), "{rendered}");
-        assert!(rendered.contains("carry 'plan'"), "{rendered}");
-        assert!(rendered.contains("RouteDecision"), "{rendered}");
-        assert!(rendered.contains("matched rule"), "{rendered}");
-        assert!(rendered.contains("selector assessment.again"), "{rendered}");
-
-        let exhausted_source = recorded
-            .activations
-            .iter()
-            .find(|activation| {
-                activation.summon().as_str() == "fold"
-                    && activation.loop_visit() == Some(second_visit.id())
-            })
-            .expect("the final visit's fold Activation requests another visit");
-        let exhaustion =
-            explain_activation(&recorded, &exhausted_source.activation_id().to_string())
-                .expect("the terminal request is explained from its durable facts");
-        let provenance = exhaustion.provenance.as_ref().unwrap();
-        assert_eq!(provenance.exhaustions.len(), 1);
-        assert_eq!(provenance.exhaustions[0].route_site, "fold");
-        assert_eq!(provenance.exhaustions[0].requested_target, "review");
-        assert_eq!(provenance.exhaustions[0].cycle_entry, "review");
-        assert_eq!(provenance.exhaustions[0].visit, 2);
-        assert_eq!(provenance.exhaustions[0].max_visits, 2);
-
-        // Persisted record decoders check each fact's shape, while the query
-        // still fails closed if a selected history is missing the typed link
-        // that gives an exhaustion its cycle scope.
-        let exhaustion_occurrence = recorded
-            .terminal_occurrences
-            .iter()
-            .find(|occurrence| {
-                occurrence.category() == giwri_engine::TerminalOccurrenceCategory::Exhausted
-            })
-            .expect("the refused back edge has an exhaustion occurrence")
-            .clone();
-        let continuation = recorded
-            .continuations
-            .iter()
-            .find(|continuation| continuation.id() == exhaustion_occurrence.continuation())
-            .expect("the exhaustion belongs to the root continuation")
-            .clone();
-
-        // Competing durable claims for one source/site key are rejected
-        // before selecting an exhaustion, even when one claim looks usable.
-        let decision = recorded
-            .route_decisions
-            .iter()
-            .find(|decision| {
-                decision.source_activation() == exhausted_source.activation_id()
-                    && decision.route_site().as_str() == "fold"
-                    && decision.visit() == Some(second_visit.id())
-                    && decision
-                        .requested_targets()
-                        .iter()
-                        .any(|target| target.as_str() == "review")
-                    && !decision
-                        .admitted_targets()
-                        .contains(&giwri_grammar::Name::new("review").unwrap())
-            })
-            .expect("the occurrence names its governing route decision")
-            .clone();
-        let exhausted_decision = decision.id();
-        assert_eq!(
-            exhaustion_occurrence.cause(),
-            TerminalOccurrenceCause::ExhaustedRoute {
-                decision: exhausted_decision,
-            }
-        );
-        recorded.route_decisions.push(decision.clone());
-        let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
-        assert!(error.to_string().contains("competing RouteDecision claims"));
-        recorded.route_decisions.pop();
-
-        let decision_index = recorded
-            .route_decisions
-            .iter()
-            .position(|candidate| candidate.id() == decision.id())
-            .unwrap();
-        let removed = recorded.route_decisions.remove(decision_index);
-        let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("exhaustion occurrence names no RouteDecision")
-        );
-        recorded.route_decisions.insert(decision_index, removed);
-
-        let mismatched_path = TerminalOccurrenceRecord::new(
-            exhaustion_occurrence.id(),
-            &continuation,
-            TerminalOccurrencePath::ClosedRoute {
-                decision: decision.id(),
-            },
-            TerminalOccurrenceCause::ExhaustedRoute {
-                decision: decision.id(),
-            },
-            exhaustion_occurrence.visit(),
-            exhaustion_occurrence.cohort(),
-            exhaustion_occurrence.category(),
-        )
-        .expect("the persisted record validates the typed path and cause members");
-        recorded.terminal_occurrences = vec![mismatched_path];
-        let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("no matching requested back edge")
-        );
-
-        let without_visit = TerminalOccurrenceRecord::new(
-            exhaustion_occurrence.id(),
-            &continuation,
-            exhaustion_occurrence.path().clone(),
-            exhaustion_occurrence.cause(),
-            None,
-            exhaustion_occurrence.cohort(),
-            exhaustion_occurrence.category(),
-        )
-        .unwrap();
-        recorded.terminal_occurrences = vec![without_visit];
-        let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("exhaustion occurrence has no LoopVisit")
-        );
-
-        let unknown_visit = RecordId::generate(RecordKind::LoopVisit);
-        let with_unknown_visit = TerminalOccurrenceRecord::new(
-            exhaustion_occurrence.id(),
-            &continuation,
-            exhaustion_occurrence.path().clone(),
-            exhaustion_occurrence.cause(),
-            Some(unknown_visit),
-            exhaustion_occurrence.cohort(),
-            exhaustion_occurrence.category(),
-        )
-        .unwrap();
-        recorded.terminal_occurrences = vec![with_unknown_visit];
-        let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("exhaustion occurrence names no LoopVisit")
-        );
-
-        let wrong_target = TerminalOccurrenceRecord::new(
-            exhaustion_occurrence.id(),
-            &continuation,
-            TerminalOccurrencePath::RequestedEdge {
-                decision: decision.id(),
-                target: giwri_grammar::Name::new("not-review").unwrap(),
-            },
-            exhaustion_occurrence.cause(),
-            exhaustion_occurrence.visit(),
-            exhaustion_occurrence.cohort(),
-            exhaustion_occurrence.category(),
-        )
-        .unwrap();
-        recorded.terminal_occurrences = vec![wrong_target];
-        let error = why_route_exhaustions(&recorded, exhausted_source.activation_id()).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("disagrees with its RouteDecision or visit ceiling")
-        );
-
-        let error = why_loop_visit(&recorded, unknown_visit).unwrap_err();
-        assert!(error.to_string().contains("Activation names no LoopVisit"));
-
-        let rendered = render_activation(&exhaustion);
-        assert!(
-            rendered.contains("requested back edge to 'review' on visit 2 of 2"),
-            "{rendered}"
-        );
-        assert!(
-            rendered.contains("no next Activation or Waking was admitted"),
-            "{rendered}"
         );
     }
 
@@ -7790,79 +6292,6 @@ mod tests {
     }
 
     #[test]
-    fn activation_renderer_includes_route_and_join_admission_details() {
-        let answer = WhyActivation {
-            activation: "activation".to_owned(),
-            observed_at_utc_ms: None,
-            clock_quality: None,
-            terminal_observed_at_utc_ms: None,
-            terminal_clock_quality: None,
-            state: "resolved".to_owned(),
-            statement: "resolved".to_owned(),
-            terminal: true,
-            authorizes_attempt: false,
-            attempts: Vec::new(),
-            resolution: None,
-            reuse: None,
-            conflict: None,
-            provenance: Some(WhyActivationProvenance {
-                graph_instance: "graph".to_owned(),
-                continuation: "continuation".to_owned(),
-                summon: "join".to_owned(),
-                origin: "incoming_edges".to_owned(),
-                selected: None,
-                selection: None,
-                incoming_edges: Vec::new(),
-                obligations: vec![
-                    WhyActivationObligation {
-                        record: "edge".to_owned(),
-                        source: Some("route".to_owned()),
-                        target: "join".to_owned(),
-                        visit: None,
-                        cohort: None,
-                        bindings: Vec::new(),
-                        route_decision: Some(WhyRouteDecision {
-                            record: "route-decision".to_owned(),
-                            route_site: "route".to_owned(),
-                            terminal_fate: "terminal".to_owned(),
-                            matching: "rules".to_owned(),
-                            disposition: Some("resolved".to_owned()),
-                            matched_rules: vec![serde_json::json!({"rule": "success"})],
-                            evaluated_facts: vec![WhyEvaluatedRouteFact {
-                                kind: "output_value".to_owned(),
-                                source: "resolution".to_owned(),
-                                member: Some("slot".to_owned()),
-                                selector: Some("result.ok".to_owned()),
-                            }],
-                            requested_targets: vec!["join".to_owned()],
-                            admitted_targets: vec!["join".to_owned()],
-                            waking_result: None,
-                        }),
-                    },
-                    WhyActivationObligation {
-                        record: "legacy-edge".to_owned(),
-                        source: None,
-                        target: "join".to_owned(),
-                        visit: None,
-                        cohort: None,
-                        bindings: Vec::new(),
-                        route_decision: None,
-                    },
-                ],
-                join_decision: Some("join-decision".to_owned()),
-                loop_visit: None,
-                exhaustions: Vec::new(),
-            }),
-        };
-
-        let rendered = render_activation(&answer);
-
-        assert!(rendered.contains("matched rule {\"rule\":\"success\"}"));
-        assert!(rendered.contains("selector result.ok"));
-        assert!(rendered.contains("admitted by AND-join decision join-decision"));
-    }
-
-    #[test]
     fn legacy_observation_times_stay_absent_from_activation_why() {
         let answer = WhyActivation {
             activation: "activation".to_owned(),
@@ -7893,19 +6322,13 @@ mod tests {
                 observed_at_utc_ms: None,
                 clock_quality: None,
             }),
-            conflict: Some(WhyConflictSummary {
-                record: "conflict".to_owned(),
-                nodes: Vec::new(),
-                observed_at_utc_ms: None,
-                clock_quality: None,
-            }),
             provenance: None,
         };
 
         let machine = serde_json::to_value(&answer).unwrap();
         assert!(machine.get("observed_at_utc_ms").is_none());
         assert!(machine.get("terminal_observed_at_utc_ms").is_none());
-        for fact in ["resolution", "reuse", "conflict"] {
+        for fact in ["resolution", "reuse"] {
             assert!(machine[fact].get("observed_at_utc_ms").is_none());
             assert!(machine[fact].get("clock_quality").is_none());
         }
@@ -7951,7 +6374,7 @@ mod tests {
         assert_eq!(answer.attempts[0].previous_waking, None);
         assert_eq!(
             answer.attempts[1].previous_waking,
-            Some(previous.to_string())
+            Some(previous.typed().to_string())
         );
         assert_eq!(answer.attempts[1].disposition, None);
         let machine = serde_json::to_value(&answer).unwrap();
@@ -7964,7 +6387,7 @@ mod tests {
 
         let later = explain_waking(&recorded, &second.to_string()).unwrap();
         assert_eq!(later.attempt_ordinal, 1);
-        assert_eq!(later.previous_waking, Some(previous.to_string()));
+        assert_eq!(later.previous_waking, Some(previous.typed().to_string()));
         let rendered = render_waking(&later);
         assert!(
             rendered.contains("attempt 1, following waking "),
@@ -7972,116 +6395,222 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_input_conflicted_activation_renders_its_whole_deterministic_witness() {
-        let (root, ritual) = project(CONTRADICTS);
+    /// Every typed identity in `text`, and a failure for any UUID that is not
+    /// the body of one: a `<kind>:<uuid>` that parses as a [`RecordId`] of the
+    /// kind it spells. `exempt` names UUIDs that identify no record at all
+    /// (an executor instance), which have no typed form.
+    fn typed_identities_in(what: &str, text: &str, exempt: &[String]) -> Vec<RecordId> {
+        const SHAPE: usize = 36;
+        let is_uuid = |candidate: &str| {
+            candidate.char_indices().all(|(at, c)| match at {
+                8 | 13 | 18 | 23 => c == '-',
+                _ => c.is_ascii_hexdigit(),
+            })
+        };
+        let mut found = Vec::new();
+        let mut at = 0;
+        while let Some(candidate) = text.get(at..at + SHAPE) {
+            let preceded_by_hex = text[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_hexdigit() || c == '-');
+            if preceded_by_hex || !is_uuid(candidate) {
+                at += text[at..].chars().next().map_or(1, char::len_utf8);
+                continue;
+            }
+            if !exempt.iter().any(|uuid| uuid == candidate) {
+                let kind = text[..at]
+                    .strip_suffix(':')
+                    .map(|before| {
+                        let start = before
+                            .rfind(|c: char| !(c.is_ascii_lowercase() || c == '_'))
+                            .map_or(0, |end| end + 1);
+                        &before[start..]
+                    })
+                    .unwrap_or_default();
+                let typed = format!("{kind}:{candidate}");
+                let id = typed.parse::<RecordId>();
+                assert!(
+                    id.is_ok(),
+                    "{what} prints the bare identity {candidate}: {text}"
+                );
+                found.extend(id);
+            }
+            at += SHAPE;
+        }
+        found
+    }
+
+    /// Every identity `printed` holds is typed ([`typed_identities_in`]),
+    /// and each Activation or Waking among them answers its own question.
+    fn assert_identities_paste_back(
+        recorded: &Recorded,
+        what: &str,
+        printed: &str,
+        exempt: &[String],
+    ) {
+        let ids = typed_identities_in(what, printed, exempt);
+        assert!(!ids.is_empty(), "{what}: {printed}");
+        for id in ids {
+            match id.kind() {
+                RecordKind::Activation => {
+                    explain_activation(recorded, &id.to_string()).unwrap();
+                }
+                RecordKind::Waking => {
+                    explain_waking(recorded, &id.to_string()).unwrap();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A linear run whose `build` Activation is retried once after it
+    /// resolved, beside an Activation whose one attempt never reported:
+    /// `(root, recorded, built, previous, retried, unreported, lost)`.
+    fn retried_and_ambiguous_attempts() -> (
+        TempDir,
+        Reopened,
+        ActivationId,
+        WakingId,
+        WakingId,
+        ActivationId,
+        WakingId,
+    ) {
+        let (root, ritual) = project(LINEAR);
         assert!(
-            !awaken(root.path(), &ritual, &["a", "b", "c", "d"]),
-            "an Activation whose inputs contradict does not resolve"
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let first = reopen(root.path());
+        let built = first
+            .wakings
+            .iter()
+            .find(|waking| waking.summon().as_str() == "build")
+            .unwrap()
+            .activation();
+        let previous = waking_of(&first, "build");
+        let retried = record_further_waking(
+            root.path(),
+            &ritual,
+            "build",
+            built,
+            AttemptCoordinates::after(1, previous),
+        );
+        let unreported = ActivationId::generate();
+        let lost = record_further_waking(
+            root.path(),
+            &ritual,
+            "build",
+            unreported,
+            AttemptCoordinates::first(),
         );
         let recorded = reopen(root.path());
-        let activation = activation_on(&recorded, "input_conflicted");
+        (root, recorded, built, previous, retried, unreported, lost)
+    }
 
-        let row = explain_activation(&recorded, &activation.to_string()).unwrap();
-        assert_eq!(row.state, "input_conflicted");
-        assert!(row.terminal);
-        assert!(!row.authorizes_attempt);
-        assert!(
-            row.attempts.is_empty(),
-            "an input conflict is decided before any Waking exists"
-        );
-        assert!(row.resolution.is_none());
-        let summary = row.conflict.as_ref().expect("a witnessed contradiction");
-        assert_eq!(summary.nodes, vec!["/shared.txt", "/t/missing.txt"]);
-        assert_timestamp(summary.observed_at_utc_ms, summary.clock_quality.as_deref());
-        assert_timestamp(
-            row.terminal_observed_at_utc_ms,
-            row.terminal_clock_quality.as_deref(),
-        );
-        let rendered_row = render_activation(&row);
-        assert!(
-            rendered_row.contains("no Waking was ever authorized for it"),
-            "{rendered_row}"
-        );
-        assert!(
-            rendered_row
-                .contains("witnesses 2 contradicting pair(s) at: /shared.txt, /t/missing.txt"),
-            "{rendered_row}"
-        );
-        assert_timestamp_rendering(&rendered_row, &["input conflict", "terminal disposition"]);
+    /// §3.6: `why activation` and `why waking` print every record identity in
+    /// the typed `<kind>:<uuid>` form — in their JSON fields and in the
+    /// statements and text they render — so each printed Activation or Waking
+    /// identity pastes back into the question about it.
+    #[test]
+    fn why_activation_and_why_waking_print_only_typed_identities() {
+        let (_root, recorded, built, previous, retried, unreported, lost) =
+            retried_and_ambiguous_attempts();
+        let executors = recorded
+            .wakings
+            .iter()
+            .map(|waking| waking.executor().to_string())
+            .collect::<Vec<_>>();
 
-        let row_json = serde_json::to_string(&row).unwrap();
-        let row_machine: serde_json::Value = serde_json::from_str(&row_json).unwrap();
-        assert_timestamp_json(
-            &row_machine,
-            "terminal_observed_at_utc_ms",
-            "terminal_clock_quality",
+        let typed_activation = |id: ActivationId| {
+            RecordId::new(RecordKind::Activation, id.as_uuid())
+                .unwrap()
+                .to_string()
+        };
+        let typed_waking = |id: WakingId| {
+            RecordId::new(RecordKind::Waking, id.as_uuid())
+                .unwrap()
+                .to_string()
+        };
+
+        // An ambiguous attempt: the statement names its attempt and Activation.
+        let held = explain_activation(&recorded, &unreported.to_string()).unwrap();
+        assert_eq!(held.state, "ambiguous");
+        assert_eq!(held.activation, typed_activation(unreported));
+        assert_eq!(held.attempts[0].waking, typed_waking(lost));
+        assert!(
+            held.statement.contains(&typed_waking(lost))
+                && held.statement.contains(&typed_activation(unreported)),
+            "{}",
+            held.statement
         );
-        assert_timestamp_json(
-            &row_machine["conflict"],
-            "observed_at_utc_ms",
-            "clock_quality",
-        );
+        let ambiguous = explain_waking(&recorded, &lost.to_string()).unwrap();
+        assert_eq!(ambiguous.waking, typed_waking(lost));
+        assert_eq!(ambiguous.activation, typed_activation(unreported));
+        let statement = &ambiguous.ambiguity.as_ref().unwrap().statement;
+        assert!(statement.contains(&typed_waking(lost)), "{statement}");
+
+        // A resolved Activation retried once: its basis is the attempt that
+        // resolved it, and the retry names the attempt it follows.
+        let resolved = explain_activation(&recorded, &built.to_string()).unwrap();
+        assert_eq!(resolved.state, "resolved");
+        assert_eq!(resolved.activation, typed_activation(built));
+        assert_eq!(resolved.attempts[0].waking, typed_waking(previous));
+        assert_eq!(resolved.attempts[1].waking, typed_waking(retried));
         assert_eq!(
-            serde_json::from_str::<WhyActivation>(&row_json).unwrap(),
-            row
+            resolved.attempts[1].previous_waking,
+            Some(typed_waking(previous))
         );
-
-        let answer = explain_input_conflict(&recorded, &activation.to_string()).unwrap();
-        assert_eq!(answer.record, summary.record);
-        assert_eq!(answer.overlaps.len(), 2);
-        assert_timestamp(answer.observed_at_utc_ms, answer.clock_quality.as_deref());
-
-        let same_node = &answer.overlaps[0];
-        assert_eq!(same_node.relation, "equal");
-        assert_eq!(same_node.node, "/shared.txt");
-        assert_eq!(same_node.disagreement, "content");
-        assert_eq!(same_node.first.target, "/shared.txt");
-        assert_eq!(same_node.second.target, "/shared.txt");
-        assert_eq!(same_node.first.access, "read");
-        assert_eq!(same_node.first.source, "resolution");
-        let held = same_node.held.as_ref().expect("the node holds a value");
-        assert_eq!(held.kind, "file");
-        assert_ne!(held.content, same_node.asserted.content);
-
-        let inside_tree = &answer.overlaps[1];
-        assert_eq!(inside_tree.relation, "contains");
-        assert_eq!(inside_tree.node, "/t/missing.txt");
-        assert_eq!(inside_tree.disagreement, "absent");
+        let basis = resolved.resolution.as_ref().unwrap();
+        assert_eq!(basis.basis, typed_waking(previous));
         assert!(
-            inside_tree.held.is_none(),
-            "a witness must not spell absence as a value"
+            resolved.statement.contains(&basis.basis),
+            "{}",
+            resolved.statement
         );
-        assert_eq!(inside_tree.first.value.kind, "directory");
-
-        let rendered = render_input_conflict(&answer);
+        let later = explain_waking(&recorded, &retried.to_string()).unwrap();
+        assert_eq!(later.waking, typed_waking(retried));
+        assert_eq!(later.activation, typed_activation(built));
+        assert_eq!(later.previous_waking, Some(typed_waking(previous)));
+        let report =
+            explain_waking(&recorded, &waking_of(&recorded, "report").to_string()).unwrap();
         assert!(
-            rendered.starts_with(&format!("activation {activation} was terminalized")),
-            "{rendered}"
-        );
-        assert!(rendered.contains("2 contradicting pair(s):"), "{rendered}");
-        assert!(rendered.contains("[equal]"), "{rendered}");
-        assert!(rendered.contains("[contains]"), "{rendered}");
-        assert_timestamp_rendering(&rendered, &["input conflict"]);
-        assert!(rendered.contains("holds nothing but"), "{rendered}");
-
-        let json = serde_json::to_string(&answer).unwrap();
-        let machine: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_timestamp_json(&machine, "observed_at_utc_ms", "clock_quality");
-        assert_eq!(
-            serde_json::from_str::<WhyInputConflict>(&json).unwrap(),
-            answer
+            report.continuation.starts_with("execution_continuation:"),
+            "{}",
+            report.continuation
         );
 
-        let surface = run(
-            true,
-            root.path(),
-            RecordedQuestion::InputConflict,
-            &activation.to_string(),
-        )
-        .unwrap();
-        let value: serde_json::Value = serde_json::from_str(&surface).unwrap();
-        assert_eq!(value["payload"]["overlaps"][1]["disagreement"], "absent");
+        for (what, json, text) in [
+            (
+                "why activation (ambiguous)",
+                serde_json::to_string(&held).unwrap(),
+                render_activation(&held),
+            ),
+            (
+                "why activation (resolved)",
+                serde_json::to_string(&resolved).unwrap(),
+                render_activation(&resolved),
+            ),
+            (
+                "why waking (ambiguous)",
+                serde_json::to_string(&ambiguous).unwrap(),
+                render_waking(&ambiguous),
+            ),
+            (
+                "why waking (retry)",
+                serde_json::to_string(&later).unwrap(),
+                render_waking(&later),
+            ),
+            (
+                "why waking (resolved)",
+                serde_json::to_string(&report).unwrap(),
+                render_waking(&report),
+            ),
+        ] {
+            for printed in [json, text] {
+                assert_identities_paste_back(&recorded, what, &printed, &executors);
+            }
+        }
     }
 
     /// Recording a value and publishing it are separate facts with separate
@@ -8163,9 +6692,6 @@ mod tests {
             crate::error_code::code(&activation),
             "malformed_observation_id"
         );
-
-        let conflict = explain_input_conflict(&recorded, "not-an-identity").unwrap_err();
-        assert_eq!(conflict.location(), "why.input-conflict");
     }
 
     #[test]
@@ -8214,13 +6740,6 @@ mod tests {
             "{asked_activation}"
         );
 
-        let asked_conflict = explain_input_conflict(&recorded, &waking).unwrap_err();
-        assert_eq!(asked_conflict.location(), "why.input-conflict");
-        assert_eq!(
-            crate::error_code::code(&asked_conflict),
-            "record_kind_mismatch"
-        );
-
         let asked_waking = explain_waking(&recorded, &activation).unwrap_err();
         assert_eq!(
             crate::error_code::code(&asked_waking),
@@ -8230,21 +6749,6 @@ mod tests {
             asked_waking.to_string().contains("Activation family"),
             "{asked_waking}"
         );
-    }
-
-    #[test]
-    fn asking_for_a_conflict_an_activation_never_had_names_the_row_it_is_on() {
-        let (root, ritual) = project(LINEAR);
-        assert!(
-            awaken(root.path(), &ritual, &[]),
-            "a linear Ritual resolves"
-        );
-        let recorded = reopen(root.path());
-        let activation = activation_on(&recorded, "resolved");
-
-        let error = explain_input_conflict(&recorded, &activation.to_string()).unwrap_err();
-        assert_eq!(crate::error_code::code(&error), "activation_not_conflicted");
-        assert!(error.to_string().contains("leave it 'resolved'"), "{error}");
     }
 
     /// Both halves of the substrate are opened before any question is asked,
@@ -8399,39 +6903,6 @@ mod tests {
     }
 
     #[test]
-    fn an_undecodable_terminal_occurrence_is_a_located_error() {
-        let (root, ritual) = project(LINEAR);
-        assert!(
-            awaken(root.path(), &ritual, &[]),
-            "a linear Ritual resolves"
-        );
-
-        let objects = LocalObjectStore::create(root.path()).unwrap();
-        let content = Arc::new(ContentStore::new(objects));
-        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
-        let preserved = content
-            .preserve(TerminalOccurrenceRecord::DOMAIN, b"not a canonical body")
-            .unwrap();
-        let mut transaction = registry.begin().unwrap();
-        transaction
-            .admit(
-                RecordId::generate(RecordKind::TerminalOccurrence),
-                preserved,
-            )
-            .unwrap();
-        transaction.finalize().unwrap();
-        drop(registry);
-        drop(content);
-
-        let error = Recorded::read("why.activation", &held(root.path())).unwrap_err();
-        assert_eq!(
-            crate::error_code::code(&error),
-            "unreadable_recorded_history"
-        );
-        assert_eq!(error.location(), "why.activation");
-    }
-
-    #[test]
     fn an_undecodable_execution_continuation_is_a_located_error() {
         let (root, ritual) = project(LINEAR);
         assert!(
@@ -8577,18 +7048,6 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&row_json).unwrap();
         assert_eq!(value["payload"]["state"], "resolved");
 
-        let refused = run(
-            true,
-            root.path(),
-            RecordedQuestion::InputConflict,
-            &activation,
-        )
-        .unwrap_err();
-        assert_eq!(
-            crate::error_code::code(&refused),
-            "activation_not_conflicted"
-        );
-
         let waking_record = recorded
             .wakings
             .iter()
@@ -8634,8 +7093,10 @@ mod tests {
         )
         .unwrap();
         assert!(graph_human.contains(&format!("graph instance {graph_instance}")));
-        assert!(graph_human.contains("entry root: selected (automatic_sole_entry)"));
-        assert!(graph_human.contains("<- build (summon) satisfied the AND-join"));
+        assert!(
+            graph_human.contains("admitted by AdmissionDecision"),
+            "{graph_human}"
+        );
 
         let graph_machine = run(
             true,
@@ -8676,8 +7137,8 @@ mod tests {
             .unwrap();
         assert!(root_activation["observed_at_utc_ms"].is_number());
         assert_eq!(root_activation["clock_quality"], "unknown");
-        assert_eq!(root_activation["provenance"]["origin"], "entry");
-        assert_eq!(root_activation["provenance"]["selected"], true);
+        assert!(root_activation["provenance"]["decision"].is_string());
+        assert!(root_activation["provenance"]["loop_visit"].is_null());
         let activation_id = root_activation["activation"].as_str().unwrap();
         let activation_machine = run(
             true,
@@ -8705,15 +7166,10 @@ mod tests {
             .iter()
             .find(|row| row["summon"] == "report")
             .unwrap();
-        assert_eq!(consumer["provenance"]["origin"], "incoming_edges");
-        assert_eq!(
-            consumer["provenance"]["incoming_edges"][0]["producer"],
-            "build"
-        );
-        assert_eq!(
-            consumer["provenance"]["incoming_edges"][0]["activated"],
-            true
-        );
+        let admission = &consumer["provenance"]["admission"];
+        assert_eq!(admission["kind"], "when");
+        assert_eq!(admission["decision"], consumer["provenance"]["decision"]);
+        assert_eq!(admission["anchors"].as_array().unwrap().len(), 1);
     }
 
     #[test]
@@ -8784,6 +7240,28 @@ mod tests {
             .len(),
             0
         );
+    }
+
+    /// A `Recorded` reads its store through the descriptor path of the anchor
+    /// it was opened by, so the anchor must outlive it. Opening a regular file
+    /// right after `reopen` takes the lowest free descriptor — the anchor's,
+    /// had it been dropped — and a later read through a dropped anchor would
+    /// then fail with `Not a directory` rather than load what is preserved.
+    #[test]
+    fn a_reopened_history_reads_through_its_own_anchor() {
+        let (root, recorded) = recorded_with_invocation_argument();
+        let squatter = fs::File::open(root.path().join("r.toml")).unwrap();
+
+        let arguments = load_graph_instance_invocation_arguments(
+            &recorded,
+            Some(&recorded.invocation_values[0]),
+            RecordedQuestion::GraphInstance.location(),
+        )
+        .unwrap();
+
+        drop(squatter);
+        assert_eq!(arguments.len(), 1);
+        assert_eq!(arguments[0].json, "\"west\"");
     }
 
     #[test]
@@ -8938,10 +7416,13 @@ mod tests {
                 .map(|branch| branch["outcome"]["successes"].as_u64().unwrap())
                 .sum::<u64>(),
             2,
-            "each leaf reports its composed lineage, while the instance total deduplicates the shared terminal occurrence"
+            "each leaf reports its composed lineage, while the instance total deduplicates the shared leaf"
         );
         let human = run_report_anchored(false, &held(root.path()), &graph_instance).unwrap();
-        assert!(human.contains("ritual succeeded: 1 successes out of 1 terminal occurrence"));
+        assert!(
+            human.contains("ritual succeeded: 1 successes out of 1"),
+            "{human}"
+        );
         assert_eq!(human.matches("branch succeeded:").count(), 2);
         let rendered = run(
             true,
@@ -9144,7 +7625,6 @@ mod tests {
             existing.normalized_ritual(),
             existing.normalized_fault_overlay(),
             existing.normalized_run_metadata(),
-            existing.elaborated_graph(),
             existing.effective_configuration(),
             existing.admission_capture(),
             existing.admission_tree(),
@@ -9333,7 +7813,6 @@ mod tests {
             old.normalized_ritual(),
             old.normalized_fault_overlay(),
             old.normalized_run_metadata(),
-            old.elaborated_graph(),
             old.effective_configuration(),
             standalone.id(),
             standalone.tree(),
@@ -9380,7 +7859,7 @@ mod tests {
         fs::write(
             root.path().join("giwri.toml"),
             format!(
-                "giwri_schema = \"0.5.1\"\n[project]\nid = \"{}\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n[ritual.ci]\npath = \"r.toml\"\ngrimoire = \"{grimoire}\"\ndefault_bloodline = \"{bloodline}\"\n",
+                "giwri_schema = \"0.6.0\"\n[project]\nid = \"{}\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n[ritual.ci]\npath = \"r.toml\"\ngrimoire = \"{grimoire}\"\ndefault_bloodline = \"{bloodline}\"\n",
                 manifest.project.id
             ),
         )
@@ -9403,7 +7882,6 @@ mod tests {
                 &[],
                 crate::history_association::AssociationRequest::Automatic,
                 &mut unexpected_question,
-                None,
                 &mut Vec::new(),
             )
             .unwrap()
@@ -9420,7 +7898,6 @@ mod tests {
             ),
             old.normalized_fault_overlay(),
             old.normalized_run_metadata(),
-            old.elaborated_graph(),
             old.effective_configuration(),
             old.admission_capture(),
             old.admission_tree(),
@@ -9458,95 +7935,22 @@ mod tests {
         );
     }
 
+    /// A fact whose continuation is not recorded is corrupt provenance to
+    /// the execution-understanding questions too, never a panic.
     #[test]
-    fn activation_provenance_explains_unselected_roots_and_skipped_and_joins() {
-        let (root, ritual) = project(CONTRADICTS);
-        assert!(
-            !awaken(root.path(), &ritual, &["a"]),
-            "the selected path has a terminal input conflict"
-        );
-        let recorded = reopen(root.path());
-        let unselected = recorded
-            .activations
-            .iter()
-            .find(|activation| activation.summon().as_str() == "b")
-            .expect("all declared entry roots are durably visited")
-            .activation_id();
-
-        let answer = explain_activation(&recorded, &unselected.to_string()).unwrap();
-        assert_eq!(answer.state, "no_attempt_authorized");
-        let provenance = answer.provenance.as_ref().expect("durable origin");
-        assert_eq!(provenance.origin, "entry");
-        assert_eq!(provenance.selected, Some(false));
-        assert_eq!(provenance.selection.as_deref(), Some("explicit"));
-        let rendered = render_activation(&answer);
-        assert!(rendered.contains("entry 'b' was not selected (explicit)"));
-
-        let join = recorded
-            .activations
-            .iter()
-            .find(|activation| activation.summon().as_str() == "consume")
-            .expect("the downstream AND-join is visited")
-            .activation_id();
-        let joined = explain_activation(&recorded, &join.to_string()).unwrap();
-        assert_eq!(joined.state, "no_attempt_authorized");
-        let edges = &joined.provenance.as_ref().unwrap().incoming_edges;
-        assert_eq!(edges.len(), 4);
-        assert!(
-            edges
-                .iter()
-                .any(|edge| edge.producer == "b" && !edge.activated)
-        );
-        let rendered = render_activation(&joined);
-        assert!(rendered.contains("incoming AND-join edges"));
-        assert!(rendered.contains("b (summon) via Activation"));
-        assert!(rendered.contains("did not satisfy the join"));
-    }
-
-    #[test]
-    fn activation_provenance_names_the_decision_that_admitted_a_successful_join() {
-        const JOIN: &str = concat!(
-            "giwri_schema = \"0.5.1\"\n\n",
-            "[ritual]\nruntime.local.capabilities = []\n",
-            "default-runtime = \"local\"\nname = \"join\"\nentries = [\"fork\"]\n\n",
-            "[ritual.summon.fork]\ncommand = [\"true\"]\n",
-            "route = [{ when = \"otherwise\", to = [\"left\", \"right\"] }]\n\n",
-            "[ritual.summon.left]\ncommand = [\"true\"]\nafter = [\"fork\"]\n\n",
-            "[ritual.summon.right]\ncommand = [\"true\"]\nafter = [\"fork\"]\n\n",
-            "[ritual.summon.merge]\ncommand = [\"true\"]\nafter = [\"left\", \"right\"]\n",
-        );
-        let (root, ritual) = project(JOIN);
+    fn a_fact_question_refuses_a_fact_with_no_recorded_continuation() {
+        let (root, ritual) = project(LINEAR);
         assert!(awaken(root.path(), &ritual, &[]));
-        let recorded = reopen(root.path());
-        let activation = activation_for(&recorded, "merge");
-
-        let answer = explain_activation(&recorded, &activation.to_string()).unwrap();
-        let decision = recorded
-            .join_decisions
-            .iter()
-            .find(|decision| {
-                matches!(
-                    decision.outcome(),
-                    giwri_engine::JoinDecisionOutcome::Eligible { activation: joined }
-                        if *joined == activation
-                )
-            })
-            .expect("the successful fan-in is admitted by a durable JoinDecision");
-        let expected_decision = decision.id().to_string();
-        assert_eq!(
-            answer
-                .provenance
-                .as_ref()
-                .and_then(|provenance| provenance.join_decision.as_deref()),
-            Some(expected_decision.as_str())
-        );
+        let mut missing = reopen(root.path());
+        let build = activation_for(&missing, "build");
+        missing.continuations.clear();
+        let error = understanding::explain_fact(&missing, &build.to_string(), None, root.path())
+            .unwrap_err();
         assert!(
-            answer
-                .provenance
-                .as_ref()
-                .and_then(|provenance| provenance.join_decision.as_ref())
-                .is_some(),
-            "the successful fan-in is admitted by a durable JoinDecision"
+            error
+                .to_string()
+                .contains("a fact names no recorded continuation"),
+            "{error}"
         );
     }
 
@@ -9574,117 +7978,40 @@ mod tests {
                 .to_string()
                 .contains("continuation names no GraphInstance")
         );
-
-        let mut missing_predecessor = reopen(root.path());
-        let predecessor = activation_for(&missing_predecessor, "build");
-        let consumer = activation_for(&missing_predecessor, "report");
-        missing_predecessor
-            .activations
-            .retain(|activation| activation.activation_id() != predecessor);
-        let error = explain_activation(&missing_predecessor, &consumer.to_string()).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("incoming edge names no predecessor Activation")
-        );
     }
 
+    /// A repeated Activation names the visit it lives in, and a history that
+    /// lost that visit cannot explain it.
     #[test]
-    fn activation_obligation_explanation_refuses_missing_obligation_and_route_decision() {
-        let (root, ritual) = project(LINEAR);
-        assert!(awaken(root.path(), &ritual, &[]));
+    fn a_looped_activation_without_its_visit_is_refused() {
+        const LOOP: &str = concat!(
+            "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"retry\"\nentries = [\"attempt\"]\n",
+            "default-runtime = \"local\"\n[ritual.runtime.local]\n",
+            "[ritual.argument.limit]\nkind = \"json\"\nshape = { type = \"integer\", min = 1, max = 4 }\ndefault = 2\n",
+            "[ritual.summon.attempt]\ncommand = [\"sh\", \"-c\", \"exit 75\"]\n",
+            "max_visits = { from = \"invocation.limit\" }\n",
+            "again = { producer = \"attempt\", outcome = \"retry\" }\n",
+            "outcomes.ok = { exit = 0 }\noutcomes.retry = { exit = 75 }\n",
+        );
+        let (root, ritual) = project(LOOP);
+        awaken(root.path(), &ritual, &[]);
         let mut recorded = reopen(root.path());
-        let missing_obligation = RecordId::generate(RecordKind::EdgeObligation);
-        let error = why_activation_obligation(&recorded, missing_obligation).unwrap_err();
+        let looped = activation_for(&recorded, "attempt");
+        assert!(explain_activation(&recorded, &looped.to_string()).is_ok());
+        recorded.loop_visits.clear();
+        let error = explain_activation(&recorded, &looped.to_string()).unwrap_err();
         assert!(
-            error
-                .to_string()
-                .contains("Activation names no EdgeObligation")
+            error.to_string().contains("Activation names no LoopVisit"),
+            "{error}"
         );
-
-        let continuation = recorded
-            .continuations
-            .first()
-            .expect("the run admitted a root continuation")
-            .clone();
-        let missing_decision = RecordId::generate(RecordKind::RouteDecision);
-        let obligation = EdgeObligationRecord::new(
-            missing_obligation,
-            &continuation,
-            giwri_engine::EdgeObligationOrigin::RouteDecision {
-                decision: missing_decision,
-            },
-            Some(giwri_grammar::Name::new("build").unwrap()),
-            giwri_grammar::Name::new("report").unwrap(),
-            None,
-            None,
-            Vec::new(),
-        )
-        .unwrap();
-        recorded.edge_obligations.push(obligation);
-        let error = why_activation_obligation(&recorded, missing_obligation).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("EdgeObligation names no RouteDecision")
-        );
-    }
-
-    #[test]
-    fn activation_provenance_retains_gather_edges_without_summon_ancestry() {
-        let (root, ritual) = project(LINEAR);
-        assert!(awaken(root.path(), &ritual, &[]));
-        let mut gather_origin = reopen(root.path());
-        let consumer = activation_for(&gather_origin, "report");
-        let row = gather_origin
-            .activations
-            .iter_mut()
-            .find(|activation| activation.activation_id() == consumer)
-            .unwrap();
-        *row = activation_with_origin(
-            row,
-            &giwri_domain::CanonicalJson::object_of_distinct_members(vec![
-                (
-                    "edges".to_owned(),
-                    giwri_domain::CanonicalJson::array([
-                        giwri_domain::CanonicalJson::object_of_distinct_members(vec![
-                            (
-                                "activated".to_owned(),
-                                giwri_domain::CanonicalJson::boolean(false),
-                            ),
-                            (
-                                "producer".to_owned(),
-                                giwri_domain::CanonicalJson::string("results"),
-                            ),
-                            (
-                                "producer_kind".to_owned(),
-                                giwri_domain::CanonicalJson::string("gather"),
-                            ),
-                        ]),
-                    ]),
-                ),
-                (
-                    "kind".to_owned(),
-                    giwri_domain::CanonicalJson::string("incoming_edges"),
-                ),
-            ]),
-        );
-        let answer = explain_activation(&gather_origin, &consumer.to_string()).unwrap();
-        let edge = &answer.provenance.as_ref().unwrap().incoming_edges[0];
-        assert_eq!(edge.producer_kind, "gather");
-        assert_eq!(edge.source_activation, None);
-        assert!(!edge.activated);
-        let rendered = render_activation(&answer);
-        assert!(rendered.contains("results (gather) via no predecessor Activation"));
-        assert!(rendered.contains("did not satisfy the join"));
     }
 
     #[test]
     #[expect(
         clippy::too_many_lines,
-        reason = "this renderer contract pins both empty and skipped execution states, including their machine-readable and human-readable forms, in one end-to-end fixture"
+        reason = "one renderer contract over an empty, an argument-bearing, a root-only and a branched instance"
     )]
-    fn graph_instance_renderer_explains_empty_and_skipped_execution_states() {
+    fn graph_instance_renderer_explains_empty_root_only_and_branched_instances() {
         fn answer(activations: Vec<WhyGraphInstanceActivation>) -> WhyGraphInstance {
             WhyGraphInstance {
                 graph_instance: "graph".to_owned(),
@@ -9705,7 +8032,6 @@ mod tests {
                 normalized_ritual: "ritual".to_owned(),
                 normalized_fault_overlay: None,
                 normalized_run_metadata: None,
-                elaborated_graph: "graph".to_owned(),
                 effective_configuration: WhyPinnedContent {
                     identity: "configuration".to_owned(),
                     content: "{}".to_owned(),
@@ -9740,56 +8066,28 @@ mod tests {
                 .contains("invocation argument region (default) = \"west\"")
         );
 
-        let skipped_entry = WhyGraphInstanceActivation {
+        let admitted = WhyGraphInstanceActivation {
             continuation: "continuation".to_owned(),
             activation: "entry-activation".to_owned(),
-            summon: "unused".to_owned(),
-            state: "no_attempt_authorized".to_owned(),
+            summon: "build".to_owned(),
+            state: "resolved".to_owned(),
             observed_at_utc_ms: Some(1_724_700_000_001),
             clock_quality: Some("unknown".to_owned()),
             provenance: WhyActivationProvenance {
                 graph_instance: "graph".to_owned(),
                 continuation: "continuation".to_owned(),
-                summon: "unused".to_owned(),
-                origin: "entry".to_owned(),
-                selected: Some(false),
-                selection: None,
-                incoming_edges: Vec::new(),
-                obligations: Vec::new(),
-                join_decision: None,
+                summon: "build".to_owned(),
+                decision: "admission-decision:1".to_owned(),
                 loop_visit: None,
-                exhaustions: Vec::new(),
+                admission: None,
             },
         };
-        let skipped_join = WhyGraphInstanceActivation {
-            continuation: "continuation".to_owned(),
-            activation: "join-activation".to_owned(),
-            summon: "report".to_owned(),
-            state: "no_attempt_authorized".to_owned(),
-            observed_at_utc_ms: None,
-            clock_quality: None,
-            provenance: WhyActivationProvenance {
-                graph_instance: "graph".to_owned(),
-                continuation: "continuation".to_owned(),
-                summon: "report".to_owned(),
-                origin: "incoming_edges".to_owned(),
-                selected: None,
-                selection: None,
-                incoming_edges: vec![WhyActivationEdge {
-                    producer: "unused".to_owned(),
-                    producer_kind: "summon".to_owned(),
-                    source_activation: None,
-                    activated: false,
-                }],
-                obligations: Vec::new(),
-                join_decision: None,
-                loop_visit: None,
-                exhaustions: Vec::new(),
-            },
-        };
-        let rendered = render_graph_instance(&answer(vec![skipped_entry, skipped_join]));
-        assert!(rendered.contains("entry root: not selected (unknown selection rule)"));
-        assert!(rendered.contains("did not satisfy the AND-join"));
+        let rendered = render_graph_instance(&answer(vec![admitted]));
+        assert!(rendered.contains("  Activations:"), "{rendered}");
+        assert!(
+            rendered.contains("admitted by AdmissionDecision admission-decision:1"),
+            "{rendered}"
+        );
         assert!(
             rendered
                 .contains("observed at 1724700000001 ms UTC (unknown; advisory, not causal order)")
@@ -9813,69 +8111,38 @@ mod tests {
                 parent: Some("root".to_owned()),
                 frontier: Some(vec!["activation:root".to_owned()]),
             },
-            WhyGraphInstanceContinuation {
-                continuation: "right".to_owned(),
-                max_in_flight: None,
-                observed_at_utc_ms: None,
-                clock_quality: None,
-                parent: Some("root".to_owned()),
-                frontier: Some(vec!["activation:root".to_owned()]),
-            },
         ];
+        siblings.branches = vec![WhyGraphInstanceBranch {
+            leaf: "left".to_owned(),
+            lineage: vec!["root".to_owned(), "left".to_owned()],
+            segments: vec![
+                WhyContinuationSegment {
+                    continuation: "root".to_owned(),
+                    records: vec!["activation:root".to_owned()],
+                    activations: vec!["activation:root".to_owned()],
+                    wakings: Vec::new(),
+                },
+                WhyContinuationSegment {
+                    continuation: "left".to_owned(),
+                    records: vec!["waking:left".to_owned()],
+                    activations: Vec::new(),
+                    wakings: vec!["waking:left".to_owned()],
+                },
+            ],
+            activations: Vec::new(),
+        }];
         let rendered = render_graph_instance(&siblings);
-        assert!(
-            rendered
-                .contains("observed at 1724700000002 ms UTC (unknown; advisory, not causal order)")
-        );
-        assert!(rendered.contains("worker cap: 2 Awakening(s) in flight"));
-        siblings.branches = vec![
-            WhyGraphInstanceBranch {
-                leaf: "left".to_owned(),
-                lineage: vec!["root".to_owned(), "left".to_owned()],
-                segments: vec![
-                    WhyContinuationSegment {
-                        continuation: "root".to_owned(),
-                        records: vec!["activation:root".to_owned()],
-                        activations: vec!["activation:root".to_owned()],
-                        wakings: Vec::new(),
-                    },
-                    WhyContinuationSegment {
-                        continuation: "left".to_owned(),
-                        records: vec!["waking:left".to_owned()],
-                        activations: Vec::new(),
-                        wakings: vec!["waking:left".to_owned()],
-                    },
-                ],
-                activations: Vec::new(),
-            },
-            WhyGraphInstanceBranch {
-                leaf: "right".to_owned(),
-                lineage: vec!["root".to_owned(), "right".to_owned()],
-                segments: vec![
-                    WhyContinuationSegment {
-                        continuation: "root".to_owned(),
-                        records: vec!["activation:root".to_owned()],
-                        activations: vec!["activation:root".to_owned()],
-                        wakings: Vec::new(),
-                    },
-                    WhyContinuationSegment {
-                        continuation: "right".to_owned(),
-                        records: vec!["waking:right".to_owned()],
-                        activations: Vec::new(),
-                        wakings: vec!["waking:right".to_owned()],
-                    },
-                ],
-                activations: Vec::new(),
-            },
-        ];
-        let rendered = render_graph_instance(&siblings);
-        assert!(rendered.contains("left is a child of root"));
-        assert!(rendered.contains("right is a child of root"));
-        assert!(rendered.contains("branch leaf left through [root -> left]"));
-        assert!(rendered.contains("branch leaf right through [root -> right]"));
-        assert!(rendered.contains("Wakings: waking:left"));
-        assert!(rendered.contains("Wakings: waking:right"));
-        assert!(!rendered.contains("root -> left -> right"));
+        for expected in [
+            "worker cap: 2 Awakening(s) in flight",
+            "left is a child of root",
+            "parent cut: 1 direct record(s) [activation:root]",
+            "branch leaf left through [root -> left]",
+            "Activations: activation:root",
+            "Wakings: waking:left",
+            "no Activation visits were recorded on this branch",
+        ] {
+            assert!(rendered.contains(expected), "{expected}: {rendered}");
+        }
     }
 
     #[test]
@@ -9883,7 +8150,6 @@ mod tests {
         for (question, location) in [
             (RecordedQuestion::Waking, "why.waking"),
             (RecordedQuestion::Activation, "why.activation"),
-            (RecordedQuestion::InputConflict, "why.input-conflict"),
             (
                 RecordedQuestion::RuntimeResolution,
                 "why.runtime-resolution",
@@ -9899,7 +8165,6 @@ mod tests {
         let locations = [
             RecordedQuestion::Waking.location(),
             RecordedQuestion::Activation.location(),
-            RecordedQuestion::InputConflict.location(),
             RecordedQuestion::RuntimeResolution.location(),
             RecordedQuestion::GraphInstance.location(),
         ];
@@ -9924,12 +8189,11 @@ mod tests {
         let unknown = explain_graph_instance(&recorded, &unknown).unwrap_err();
         assert_eq!(crate::error_code::code(&unknown), "unknown_graph_instance");
 
+        // A typed identity of another family is refused by the family it
+        // spells (plan 2026-11-28 §3.6).
         let capture = recorded.captures[0].id().to_string();
         let wrong_family = explain_graph_instance(&recorded, &capture).unwrap_err();
-        assert_eq!(
-            crate::error_code::code(&wrong_family),
-            "record_kind_mismatch"
-        );
+        assert_eq!(crate::error_code::code(&wrong_family), "id_kind_mismatch");
         assert!(wrong_family.to_string().contains("capture family"));
     }
 
@@ -10125,8 +8389,7 @@ mod tests {
 
     /// An ambiguous Publish is the one crossing whose failure can have
     /// established something. Whatever it established is the
-    /// `docs/boundary-summon-semantics.md` §6 progress facts an operator routes
-    /// diagnosis on, so the record keeps exactly the attempt's list — neither a
+    /// `docs/boundary-summon-semantics.md` §6 progress facts a diagnosis reads, so the record keeps exactly the attempt's list — neither a
     /// summary of it nor a second walk's idea of it.
     #[test]
     fn an_ambiguous_publish_records_exactly_the_paths_it_established() {
@@ -10669,12 +8932,12 @@ mod tests {
             ExecutionContinuationId::generate(),
             name.clone(),
             loaded
-                .graph
+                .ritual
                 .ritual()
                 .summons
                 .get(&name)
                 .expect("the Summon"),
-            loaded.graph.runtime(&name).expect("its Runtime"),
+            loaded.ritual.runtime(&name).expect("its Runtime"),
             None,
             RecordId::generate(RecordKind::ResolvedInputSet),
             ViewSpec::new(Vec::new()),

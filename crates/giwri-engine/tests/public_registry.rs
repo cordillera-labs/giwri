@@ -38,8 +38,8 @@ use giwri_engine::{
     ActivationPlan, BoundScope, Executor, MaterializationCache, ProviderOperation,
     ProviderOperationState, RealizationIdentity, ViewSpec, provider_operations,
 };
-use giwri_grammar::{Name, RitualDocument};
-use giwri_ritual::ValidatedRitual;
+use giwri_grammar::{ConsumerRitualDocument, Name};
+use giwri_ritual::ValidatedConsumerRitual;
 use giwri_sandbox::Unsandboxed;
 use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry};
 
@@ -47,16 +47,16 @@ use giwri_store::{AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordR
 /// as an index over several architectures — the spike's own probe.
 const PUBLIC_REFERENCE: &str = "docker.io/library/busybox:latest";
 
-fn graph(source: &str) -> ValidatedRitual {
-    let document = RitualDocument::parse(&format!(
-        "giwri_schema = \"0.5.1\"\n[ritual]\n\
+fn graph(source: &str) -> ValidatedConsumerRitual {
+    let document = ConsumerRitualDocument::parse(&format!(
+        "giwri_schema = \"0.6.0\"\n[ritual]\n\
          runtime.base = {{ source = {{ oci = \"{source}\" }} }}\n\
          default-runtime = \"base\"\nname = \"r\"\nentries = [\"only\"]\n\
          [ritual.summon.only]\ncommand = [\"/bin/true\"]\n"
     ))
     .expect("the fixture parses")
     .ritual;
-    ValidatedRitual::validate(document).expect("the fixture validates")
+    ValidatedConsumerRitual::validate(document).expect("the fixture validates")
 }
 
 /// Runs one Summon's whole lifecycle and answers every recorded provider
@@ -92,7 +92,9 @@ fn resolved(source: &str) -> Vec<ProviderOperation> {
         continuation,
         summon.clone(),
         declared,
-        graph.runtime(&summon).expect("one pinned Runtime"),
+        giwri_ritual::effective_runtime(graph.ritual(), &summon)
+            .expect("one pinned Runtime")
+            .definition(),
         None,
         RecordId::generate(RecordKind::ResolvedInputSet),
         ViewSpec::new(
@@ -108,7 +110,7 @@ fn resolved(source: &str) -> Vec<ProviderOperation> {
     // recorded by the time this returns.
     drop(executor.execute(
         &plan,
-        giwri_ritual::effective_runtime(&graph, &summon).expect("declared Summon"),
+        giwri_ritual::effective_runtime(graph.ritual(), &summon).expect("declared Summon"),
     ));
     provider_operations(&content, &records).expect("recorded provider history reads")
 }

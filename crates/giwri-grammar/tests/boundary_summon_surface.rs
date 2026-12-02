@@ -1,11 +1,11 @@
 use giwri_grammar::{
-    BoundarySummon, CapturePattern, DefinitionErrorKind, Name, RitualDocument, SlotKind,
+    BoundarySummon, CapturePattern, ConsumerRitualDocument, DefinitionErrorKind, Name, SlotKind,
 };
 
 fn document(summon_body: &str) -> String {
     format!(
         concat!(
-            "giwri_schema = \"0.5.1\"\n",
+            "giwri_schema = \"0.6.0\"\n",
             "[ritual]\n",
             "name = \"boundary-surface\"\n",
             "entries = [\"only\"]\n",
@@ -17,7 +17,7 @@ fn document(summon_body: &str) -> String {
 }
 
 fn kind(summon_body: &str) -> DefinitionErrorKind {
-    RitualDocument::parse(&document(summon_body))
+    ConsumerRitualDocument::parse(&document(summon_body))
         .expect_err("fixture is intentionally invalid")
         .kind()
         .clone()
@@ -34,11 +34,11 @@ fn snapshot() -> Name {
 #[test]
 fn boundary_summon_kinds_are_exactly_three_and_mutually_exclusive() {
     let only = only();
-    let command = RitualDocument::parse(&document("command = [\"true\"]"))
+    let command = ConsumerRitualDocument::parse(&document("command = [\"true\"]"))
         .expect("command remains an authored Summon kind");
     assert!(command.ritual.summons[&only].boundary.is_none());
 
-    let capture = RitualDocument::parse(&document(concat!(
+    let capture = ConsumerRitualDocument::parse(&document(concat!(
         "capture = { source = \"external-results/\" }\n",
         "slots.snapshot = { kind = \"tree\" }"
     )))
@@ -48,7 +48,7 @@ fn boundary_summon_kinds_are_exactly_three_and_mutually_exclusive() {
         Some(BoundarySummon::Capture(_))
     ));
 
-    let publish = RitualDocument::parse(&document(
+    let publish = ConsumerRitualDocument::parse(&document(
         "publish = { from = \"build.artifacts\", destination = \"dist/\" }",
     ))
     .expect("Publish is an authored Summon kind");
@@ -86,7 +86,7 @@ fn boundary_summon_kinds_are_exactly_three_and_mutually_exclusive() {
 #[test]
 fn boundary_summon_fields_parse_into_the_exact_typed_contract() {
     let only = only();
-    let capture = RitualDocument::parse(&document(concat!(
+    let capture = ConsumerRitualDocument::parse(&document(concat!(
         "capture = { source = \"external-results/\", include = [\"reports/\", \"raw.json\"], exclude = [\"reports/tmp/\"] }\n",
         "slots.snapshot = { kind = \"tree\" }"
     )))
@@ -113,7 +113,7 @@ fn boundary_summon_fields_parse_into_the_exact_typed_contract() {
         ["reports/tmp/"]
     );
 
-    let publish = RitualDocument::parse(&document(
+    let publish = ConsumerRitualDocument::parse(&document(
         "publish = { from = \"build.artifacts\", destination = \"dist/\" }",
     ))
     .expect("Publish fields form one typed boundary declaration");
@@ -203,7 +203,7 @@ fn capture_slot_shape_and_publish_sink_shape_are_closed() {
 
     let only = only();
     let snapshot = snapshot();
-    let file = RitualDocument::parse(&document(concat!(
+    let file = ConsumerRitualDocument::parse(&document(concat!(
         "capture = { source = \"external-result.json\" }\n",
         "slots.snapshot = { kind = \"file\" }"
     )))
@@ -248,7 +248,7 @@ fn retired_effect_binding_and_old_schema_are_ordinarily_refused() {
 
     let old = document("command = [\"true\"]").replace(giwri_grammar::SCHEMA_VERSION, "0.2.3");
     assert_eq!(
-        RitualDocument::parse(&old)
+        ConsumerRitualDocument::parse(&old)
             .expect_err("this build refuses the retired authored surface")
             .kind(),
         &DefinitionErrorKind::UnsupportedSchemaVersion("0.2.3".to_owned())

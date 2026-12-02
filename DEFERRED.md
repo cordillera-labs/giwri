@@ -10,6 +10,62 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending | Completed | Cancelled
 -->
 
+## Fail-fast group execution in the 0.6 runtime (2026-11-25)
+- **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 6.4; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (the two 2026-11-25 entries).
+- **What remains:**
+  - *`GroupStop`-aware reclamation.* `AdmissionDecision`, `Exhaustion` and `GroupStop` are still refused with `UnsupportedRecordFamily`. Their bodies carry no payload references, so typed decoders are straightforward. But `record_reference_tests.rs` (the typed-body loop and `unsupported_families_and_decoder_fallback_guards_fail_closed`) pins the refusal, so it waits for an owner decision to change those tests. Until then a 0.6 project is not reclaimable at all, which is fail-closed.
+  - *A contradicting unit test.* `a_fail_fast_stop_cancels_queued_members_and_resumes_settled` (`giwri-cli/src/awaken_command/consumer/tests.rs:435`) still asserts that `--max-in-flight 2` is refused, and should drop that final assertion.
+  - Everything else in 6.4 has landed: stop and settlement claims under serialized arbitration, durable private staging published only after a won claim, real cancellation of running members (sandboxed and unsandboxed), recovery with claim/fate cross-checks, and `GroupResult`/`MemberClaim` reclamation. The target `fail_fast_partial_artifact` passes.
+- **Why deferred:** The owed reclamation change contradicts existing tests that may not be edited without the owner.
+- **Status:** Completed (2026-11-25): the owner approved typed reclamation for the three families, and the contradicting assertion now expects the concurrent run to succeed.
+
+## Expansion/Gather runtime parts of the consumer-admission plan (2026-11-28)
+- **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` items 1.1 (fixture 16), 1.3 (the schema-2 Gather round trip), 2.3 and 5.5; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-28 "Checklist reconciliation (PR 157)" entry).
+- **What remains:**
+  - *GatherPopulation schema 2* (item 2.3). Specify it in `docs/gather-population-record-encoding.md` with schema 1 kept frozen and readable, then add its record round trip and owner placement across sibling resumes (the item 1.3 remainder).
+  - *Fixture 16* (item 1.1): the Expansion/Gather fixture, as a real-binary test.
+  - *Runtime population ceiling* (item 5.5): validation bounds an expansion's declared population, but the 1,000-member population must also be enforced when a population is materialized.
+  - The `examples/feature-loop` fan-out restoration is tracked separately, under "`feature-loop` fan-out waiting on runtime Expansion/Gather".
+- **Why deferred:** The plan's §13 makes runtime Expansion/Gather a non-goal ("only its contract and authored surface are in scope"); each of these needs the runtime that materializes populations.
+- **Status:** Pending
+
+## `feature-loop` fan-out waiting on runtime Expansion/Gather (2026-11-27)
+- **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 8.2; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-27 phase 8 entry).
+- **What remains:**
+  - `examples/feature-loop` reviews with a static group (`review_api`, `review_core`, group `code_reviews`) where §2.3 has `split`, the `code_reviews` Expansion and the `code_review_results` Gather. Restore them when runtime Expansion/Gather lands.
+- **Why deferred:** Runtime Expansion/Gather is outside phase 8; the example keeps the specimen's control flow without it. (The value-selector half of this entry was closed by `agent-plans/2026-11-29-value-selector-outcomes-runtime.md`: both examples select their gate labels from JSON verdicts again.)
+- **Status:** Pending
+
+## `--events` and a GraphInstance handle for 0.6 runs (2026-11-27)
+- **Deferred from:** phase 8 of `agent-plans/2026-11-07-consumer-declared-admission.md` (found while migrating the examples); decision log 2026-11-27 phase 8 entry; narrowed by the push-model removal (plan item 6.6, 2026-11-27).
+- **What remains:** An NDJSON event stream for consumer-declared runs. The push-model removal made `giwri awaken --events` and `giwri resume --events` refuse with a usage error (exit 2, before any project is resolved) rather than silently write nothing: the plan defines no 0.6 event kinds, and the 0.5.1 kinds (`waking_terminal`, `boundary_terminal`) were removed with the producer-routed driver. Define admission/settlement event kinds, then accept the flag again. Separately, the awaken payload names no GraphInstance, and `why activation` takes a bare UUID while every outcome `fact` is a typed `activation:<uuid>` id, so a leaf cannot be pasted back as given.
+- **Why deferred:** It is a CLI-surface contract the plan does not define; refusing is the fail-closed answer until it does.
+- **Status:** Pending
+
+## Drop the retired GatherPopulation schema-1 classes (2026-11-28)
+- **Deferred from:** PR 157 slice 9 (static overlap refusal); owner decision 2026-11-28 in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-27 slice 9 entry, "Owner answers").
+- **What remains:** When the schema-1 population encoder is first implemented, remove `input_conflicted` (its detail row, the `null`-slot rule and conformance obligation 4) and `skipped` (`upstream_not_activated`) from `docs/gather-population-record-encoding.md`, replace the worked example's `skipped` member, and recompute its canonical bytes and digest.
+- **Why deferred:** No encoder exists yet; editing the frozen byte example without an encoder to check it against would risk an unverified pin.
+- **Status:** Pending
+
+## Cross-schema Ritual lineage and explicit schema migration (2026-11-27)
+- **Deferred from:** the push-model removal (plan item 6.6 of `agent-plans/2026-11-07-consumer-declared-admission.md`), owner decision 2026-11-27.
+- **What remains:** Each `RitualRevision` records the normalization schema that produced it, and this build has one normalizer (`giwri_ritual::NORMALIZATION_SCHEMA`, `0.6.0`), so a revision recorded under any other schema fails `verify` closed (`unsupported_normalization_schema`). Two things are hypothetical and not built: (1) a build that keeps more than one normalizer, so a Bloodline can span a schema change and each revision verifies under its own schema; (2) an explicit, recorded schema-migration operation that records a *new* revision of an old one under the newer schema, linked to the original by an ancestry edge, and never rewrites the original record.
+- **Why deferred:** No released history exists under another schema, and the owner chose fail-closed over keeping the 0.5.1 normalizer alive.
+- **Status:** Pending
+
+## IDE graph view of Ritual topology and runs (2026-11-07)
+- **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` §7.4, which defines the static topology document and the runtime overlay document as versioned `giwri-protocol` contracts.
+- **What remains:**
+  - A desktop IDE view (`apps/giwri-desktop`) that renders the static document as a graph: loops as nested regions, with roles, back-edge dependencies, claimants per outcome, cohorts, and diagnostics in place, plus jump-to-source.
+  - The runtime overlay on that graph: the visit tree, live classes, resolved inputs, and leaves.
+  - Layout belongs to the view.
+  - Optionally, later: streaming overlay updates instead of re-reading a snapshot.
+  - *Added 2026-11-27 (item 7.2):* both contracts now exist: `giwri graph <path> --json` (`StaticTopology`) and `giwri graph graph_instance:<uuid> --json` (`RuntimeOverlay`, which carries its static document). The view can be built on them.
+  - *Added 2026-11-27 (phase 8; resolved by the push-model removal):* the desktop viewer rendered the producer-routed static plan. Its definition probe now reads the static topology document (`giwri_cli::static_topology`), ranking nodes by longest forward-dependency path and typing each edge as a value or an order dependency, and `scripts/desktop-screenshot.sh` photographs `examples/boundary-summons/ritual.toml` again; the frozen 0.5.1 copy is gone.
+- **Why deferred:** The engine has to compute and publish the topology first, and that is what the admission plan does. The view is a consumer of the contract and adds no control semantics. Building it before the contract and the scheduler land would mean rendering a model that doesn't exist yet.
+- **Status:** Pending
+
 ## Dynamic argv delivery of typed Summon inputs (2026-10-02)
 - **Deferred from:** `docs/typed-value-flow-design.md` §“One semantic input boundary, three delivery adapters,” building on `docs/semantic-value-and-slot-model.md`, `docs/authored-surface-schema.md`, and `docs/state-transition-and-dataflow-semantics.md`.
 - **What remains:** Add an authored argv-element binding adapter: one constrained scalar value becomes exactly one argument; an explicitly ordered, typed collection may expand to several arguments under declared cardinality and byte ceilings. Preserve exact source/value provenance in the Waking and exact-reuse contract. Reject NUL, ambiguous/unordered expansion, secret values, and interpolation into shell command text; keep the executable selection separately pinned. Validate authored ceilings before launch, classify any operating-system `E2BIG` as a known non-launch, and test option-like values, zero elements, and shell-invoking commands.
@@ -475,7 +531,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 
 ## Per-question readers for recorded execution history (2026-09-04)
 - **Deferred from:** PR #65's round-3 review finding BSC-M2; full context in `agent-plans/2026-09-04-pr65-residual-review-fixes.md`.
-- **What was decided:** `why_execution_command::Recorded::read` keeps loading every record family — Waking, WakingResult, ActivationResolution, InputConflict, ResolvedInputSet, RuntimeResolution, RuntimeResolutionResult, Capture, PublishAttempt, TerminalDisposition, BoundaryFailure — and reconstructing the frontier, before it dispatches to the question actually asked. A decode failure in any family therefore refuses every question.
+- **What was decided:** `why_execution_command::Recorded::read` keeps loading every record family — Waking, WakingResult, ActivationResolution, ResolvedInputSet, RuntimeResolution, RuntimeResolutionResult, Capture, PublishAttempt, TerminalDisposition, BoundaryFailure — and reconstructing the frontier, before it dispatches to the question actually asked. A decode failure in any family therefore refuses every question.
 - **What remains:** Query-specific read models, so `why activation` is not blocked by an unrelated family this build cannot decode, and so the aggregate stops growing with every new record family.
 - **Why deferred:** The whole-history read is deliberate rather than accidental: a `why` answer is a statement about history, and answering one question out of a history that does not decode whole would present a partial reading as an authoritative one. Narrowing that has to decide which questions may be answered from an unverified history and which may not, which is a semantic decision about what a recorded explanation asserts — not a refactor. Making it now would settle that question by implementation convenience.
 - **Prerequisite:** A stated rule for which recorded-history answers survive an undecodable neighbouring family, in `docs/` rather than in the reader.

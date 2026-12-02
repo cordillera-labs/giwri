@@ -1,12 +1,8 @@
 use super::*;
 use crate::record_encoding::{body, body_with_schema, member, timestamp_value};
 use crate::{
-    ActivationFate, ActivationRecord, ActivationResolution, CaptureRetention, EdgeObligationOrigin,
-    EdgeObligationRecord, EffectiveConfigurationSnapshot, EntrySelectionSource,
-    GraphInstanceSource, JoinBranchEvidence, JoinDecisionOutcome, JoinDecisionRecord,
-    JoinPathClosure, JoinRequiredBranch, RouteDecisionMatch, RouteDecisionRecord, SlotCandidate,
-    SlotObservation, StdioFacts, StdioFragment, StreamFact, TerminalOccurrenceCategory,
-    TerminalOccurrenceCause, TerminalOccurrencePath, TerminalOccurrenceRecord,
+    ActivationResolution, CaptureRetention, EffectiveConfigurationSnapshot, EntrySelectionSource,
+    GraphInstanceSource, SlotCandidate, SlotObservation, StdioFacts, StdioFragment, StreamFact,
 };
 use giwri_domain::{
     ActivationId, AuthorityContext, CanonicalJson, CaptureObservationId, ClockQuality,
@@ -69,62 +65,6 @@ fn assert_no_references(
     );
 }
 
-#[test]
-fn every_record_family_refuses_malformed_bodies_at_its_typed_decoder() {
-    let supported = [
-        RecordKind::Grimoire,
-        RecordKind::RitualRevision,
-        RecordKind::TetherResolution,
-        RecordKind::Bloodline,
-        RecordKind::BloodlineAdvance,
-        RecordKind::GrimoireDerivation,
-        RecordKind::GraphInstance,
-        RecordKind::InvocationValues,
-        RecordKind::LoopVisit,
-        RecordKind::RouteDecision,
-        RecordKind::EdgeObligation,
-        RecordKind::JoinDecision,
-        RecordKind::TerminalOccurrence,
-        RecordKind::ExecutionContinuation,
-        RecordKind::Activation,
-        RecordKind::ResolvedInputSet,
-        RecordKind::InputConflict,
-        RecordKind::RuntimeResolution,
-        RecordKind::RuntimeResolutionResult,
-        RecordKind::Waking,
-        RecordKind::WakingResult,
-        RecordKind::ActivationResolution,
-        RecordKind::TerminalDisposition,
-        RecordKind::Capture,
-        RecordKind::PublishAttempt,
-        RecordKind::BoundaryFailure,
-        RecordKind::StdioFragment,
-        RecordKind::ReuseDecision,
-    ];
-
-    for kind in supported {
-        let id = RecordId::generate(kind);
-        assert!(
-            decode_typed_body(id, kind, b"{").is_err(),
-            "{kind:?} must reject malformed bytes through its owning decoder"
-        );
-    }
-
-    for kind in [
-        RecordKind::ExpansionInstance,
-        RecordKind::MappedOccurrence,
-        RecordKind::Promotion,
-        RecordKind::Interment,
-        RecordKind::Resurrection,
-    ] {
-        let id = RecordId::generate(kind);
-        assert!(matches!(
-            decode_typed_body(id, kind, b"{}"),
-            Err(LocalCasReclamationError::UnsupportedRecordFamily(actual)) if actual == kind
-        ));
-    }
-}
-
 fn text<T: ToString + ?Sized>(value: &T) -> CanonicalJson {
     CanonicalJson::string(value.to_string())
 }
@@ -167,10 +107,6 @@ fn graph_instance(source: GraphInstanceSource) -> GraphInstanceRecord {
             DigestDomain::NormalizedRunMetadata,
             b"identity only: metadata",
         )),
-        digest(
-            DigestDomain::ElaboratedGraph,
-            b"identity only: elaborated graph",
-        ),
         configuration.digest(),
         RecordId::generate(RecordKind::Capture),
         digest(DigestDomain::Tree, b"admission tree"),
@@ -196,32 +132,6 @@ fn graph_with_continuation() -> (GraphInstanceRecord, crate::ExecutionContinuati
 }
 
 #[test]
-fn edge_obligation_is_decoded_by_its_typed_family_traversal() {
-    let (_root, content) = local_store();
-    let (_instance, continuation) = graph_with_continuation();
-    let obligation = EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        &continuation,
-        EdgeObligationOrigin::InitialEntry {
-            invocation_values: RecordId::generate(RecordKind::InvocationValues),
-        },
-        None,
-        "entry".parse::<Name>().unwrap(),
-        None,
-        None,
-        vec![],
-    )
-    .unwrap();
-
-    assert_no_references(
-        &content,
-        obligation.id(),
-        EdgeObligationRecord::DOMAIN,
-        &obligation.to_canonical_bytes(),
-    );
-}
-
-#[test]
 fn loop_visit_is_decoded_by_its_typed_family_traversal() {
     let (_root, content) = local_store();
     let (instance, continuation) = graph_with_continuation();
@@ -229,9 +139,11 @@ fn loop_visit_is_decoded_by_its_typed_family_traversal() {
         RecordId::generate(RecordKind::LoopVisit),
         &instance,
         &continuation,
+        continuation.id(),
         "entry".parse::<Name>().unwrap(),
+        None,
         2,
-        vec![],
+        crate::record_encoding::current_timestamp(),
     )
     .unwrap();
 
@@ -240,136 +152,6 @@ fn loop_visit_is_decoded_by_its_typed_family_traversal() {
         visit.id(),
         crate::LoopVisitRecord::DOMAIN,
         &visit.to_canonical_bytes(),
-    );
-}
-
-#[test]
-fn terminal_occurrence_is_decoded_by_its_typed_family_traversal() {
-    let (_root, content) = local_store();
-    let (_instance, continuation) = graph_with_continuation();
-    let occurrence = TerminalOccurrenceRecord::new(
-        RecordId::generate(RecordKind::TerminalOccurrence),
-        &continuation,
-        TerminalOccurrencePath::Obligation {
-            obligation: RecordId::generate(RecordKind::EdgeObligation),
-        },
-        TerminalOccurrenceCause::ResolvedActivation {
-            activation: RecordId::generate(RecordKind::Activation),
-            resolution: RecordId::generate(RecordKind::ActivationResolution),
-        },
-        None,
-        None,
-        TerminalOccurrenceCategory::Success,
-    )
-    .unwrap();
-
-    assert_no_references(
-        &content,
-        occurrence.id(),
-        TerminalOccurrenceRecord::DOMAIN,
-        &occurrence.to_canonical_bytes(),
-    );
-}
-
-#[test]
-fn join_decision_is_decoded_by_its_typed_family_traversal() {
-    let (_root, content) = local_store();
-    let (_instance, continuation) = graph_with_continuation();
-    let closed_path = RecordId::generate(RecordKind::EdgeObligation);
-    let blocked_path = RecordId::generate(RecordKind::EdgeObligation);
-    let mut branches = vec![
-        JoinRequiredBranch::closed(
-            closed_path,
-            "inspect_draft".parse::<Name>().unwrap(),
-            None,
-            JoinPathClosure::RouteDecision {
-                decision: RecordId::generate(RecordKind::RouteDecision),
-            },
-        ),
-        JoinRequiredBranch::blocked(
-            blocked_path,
-            "inspect_revision".parse::<Name>().unwrap(),
-            None,
-            closed_path,
-        ),
-    ];
-    branches.sort_by_key(|branch| branch.fork_obligation().to_string());
-    let blocked_paths = branches
-        .iter()
-        .filter_map(|branch| match branch.evidence() {
-            JoinBranchEvidence::Blocked { .. } => Some(branch.fork_obligation()),
-            _ => None,
-        })
-        .collect();
-    let decision = JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &continuation,
-        "choose".parse::<Name>().unwrap(),
-        RecordId::generate(RecordKind::RouteDecision),
-        None,
-        branches,
-        JoinDecisionOutcome::Skipped { blocked_paths },
-    )
-    .unwrap();
-
-    assert_no_references(
-        &content,
-        decision.id(),
-        JoinDecisionRecord::DOMAIN,
-        &decision.to_canonical_bytes(),
-    );
-}
-
-#[test]
-fn route_decision_uses_typed_fact_references_without_claiming_duplicate_cas_values() {
-    let (_root, content) = local_store();
-    let continuation = RecordId::generate(RecordKind::ExecutionContinuation);
-    let activation_record_id = RecordId::generate(RecordKind::Activation);
-    let activation = ActivationRecord::decode(&body(vec![
-        member("id", text(&activation_record_id)),
-        member("continuation", text(&continuation)),
-        member("summon", text("review")),
-        member(
-            "origin",
-            CanonicalJson::object_of_distinct_members(vec![
-                member("kind", text("entry")),
-                member("selected", CanonicalJson::boolean(true)),
-                member("selection", text("explicit")),
-            ]),
-        ),
-    ]))
-    .unwrap();
-    let resolution = ActivationResolution::new(
-        RecordId::generate(RecordKind::ActivationResolution),
-        ActivationId::from_uuid(activation_record_id.as_uuid()).unwrap(),
-        crate::Basis::Waking(WakingId::generate()),
-        vec![],
-    )
-    .in_continuation(ExecutionContinuationId::from_uuid(continuation.as_uuid()).unwrap());
-    let fate = ActivationFate::Resolved(resolution);
-    let route = RouteDecisionRecord::new(
-        RecordId::generate(RecordKind::RouteDecision),
-        &activation,
-        &fate,
-        None,
-        None,
-        None,
-        vec![crate::EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::NoMatch,
-        vec![],
-        vec![],
-    )
-    .unwrap();
-
-    assert_eq!(
-        decode_body(
-            &content,
-            route.id(),
-            RouteDecisionRecord::DOMAIN,
-            &route.to_canonical_bytes(),
-        )
-        .unwrap(),
-        [] as [ContentDigest; 0]
     );
 }
 
@@ -418,7 +200,6 @@ fn graph_instance_pins_captured_file_and_tree_values_but_not_identity_digests() 
             instance
                 .normalized_run_metadata()
                 .expect("metadata identity"),
-            instance.elaborated_graph(),
         ] {
             assert!(!references.contains(&identity_only));
         }
@@ -429,7 +210,7 @@ fn graph_instance_pins_captured_file_and_tree_values_but_not_identity_digests() 
 fn capture_record_directly_roots_its_tree() {
     let (_root, content) = local_store();
     let config = giwri_grammar::ProjectConfig::parse(concat!(
-        "giwri_schema = \"0.5.1\"\n",
+        "giwri_schema = \"0.6.0\"\n",
         "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n",
         "[capture]\ninclude = []\n"
     ))
@@ -528,51 +309,6 @@ fn json_input_reference_keeps_semantic_and_projected_file_content() {
     assert_eq!(
         decode_body(&content, id, ResolvedInputSet::DOMAIN, &bytes).unwrap(),
         vec![file, json]
-    );
-}
-
-#[test]
-fn input_conflict_witness_keeps_both_operands_and_all_overlap_values() {
-    let (_root, content) = local_store();
-    let id = RecordId::generate(RecordKind::InputConflict);
-    let capture = RecordId::generate(RecordKind::Capture);
-    let first_value = digest(DigestDomain::FileContent, b"first operand");
-    let second_value = digest(DigestDomain::FileContent, b"second operand");
-    let held_value = digest(DigestDomain::FileContent, b"held overlap");
-    let asserted_value = digest(DigestDomain::FileContent, b"asserted overlap");
-    let overlap = CanonicalJson::object_of_distinct_members(vec![
-        member(
-            "asserted",
-            immutable_value(TreeEntryKind::File, asserted_value),
-        ),
-        member("disagreement", text("content")),
-        member("held", immutable_value(TreeEntryKind::File, held_value)),
-        member("node", text("/workspace/conflict.txt")),
-        member("relation", text("equal")),
-    ]);
-    let bytes = body(vec![
-        member("activation", text(&ActivationId::generate())),
-        member("id", text(&id)),
-        member(
-            "witness",
-            CanonicalJson::array([CanonicalJson::object_of_distinct_members(vec![
-                member(
-                    "first",
-                    resolved_input(capture, "first", "/one", first_value),
-                ),
-                member("overlap", overlap),
-                member(
-                    "second",
-                    resolved_input(capture, "second", "/two", second_value),
-                ),
-            ])]),
-        ),
-    ]);
-
-    assert_eq!(
-        decode_body(&content, id, InputConflictFact::DOMAIN, &bytes)
-            .expect("the complete conflict witness is valid"),
-        vec![first_value, second_value, held_value, asserted_value]
     );
 }
 
@@ -836,19 +572,16 @@ fn provenance_decoders_ignore_record_identity_edges() {
     let continuation_id = RecordId::generate(RecordKind::ExecutionContinuation);
     let activation_record_id = RecordId::new(RecordKind::Activation, activation.as_uuid())
         .expect("the ActivationId is a UUIDv7 record identity");
-    let activation_body = body(vec![
-        member("continuation", text(&continuation_id)),
-        member("id", text(&activation_record_id)),
-        member(
-            "origin",
-            CanonicalJson::object_of_distinct_members(vec![
-                member("kind", text("entry")),
-                member("selected", CanonicalJson::boolean(true)),
-                member("selection", text("automatic_sole_entry")),
-            ]),
-        ),
-        member("summon", text("build")),
-    ]);
+    let activation_body = crate::ActivationRecord::admitted(
+        activation_record_id,
+        continuation_id,
+        "build".parse::<Name>().unwrap(),
+        RecordId::generate(RecordKind::AdmissionDecision),
+        None,
+        crate::record_encoding::current_timestamp(),
+    )
+    .unwrap()
+    .to_canonical_bytes();
     assert_no_references(
         &content,
         activation_record_id,
@@ -967,7 +700,7 @@ fn boundary_and_reuse_record_decoders_have_no_cas_payload_edges() {
     let disposition = crate::TerminalDisposition::new(
         RecordId::generate(RecordKind::TerminalDisposition),
         ActivationId::generate(),
-        giwri_grammar::Disposition::Skipped,
+        giwri_grammar::Disposition::Cancelled,
     );
     assert_no_references(
         &content,
@@ -1045,6 +778,39 @@ fn unsupported_families_and_decoder_fallback_guards_fail_closed() {
         );
     }
 
+    // The 0.6 families are decoded by their owning decoders, so a body
+    // that is not one is refused as malformed, never skipped.
+    for (kind, domain, body) in [
+        (
+            RecordKind::AdmissionDecision,
+            DigestDomain::AdmissionDecision,
+            &b"not a decision"[..],
+        ),
+        (
+            RecordKind::Exhaustion,
+            DigestDomain::Exhaustion,
+            b"not an exhaustion",
+        ),
+        (
+            RecordKind::GroupStop,
+            DigestDomain::GroupStop,
+            b"not a group stop",
+        ),
+    ] {
+        let stored = content
+            .preserve(domain, body)
+            .expect("stores a malformed body");
+        let error = decode_record_references(
+            &content,
+            RegisteredRecord::new(RecordId::generate(kind), stored.digest()),
+        )
+        .expect_err("a malformed 0.6 body blocks reclamation");
+        assert!(
+            matches!(error, LocalCasReclamationError::MalformedRecordBody { kind: found, .. } if found == kind),
+            "{kind}: {error}"
+        );
+    }
+
     let id = RecordId::generate(RecordKind::GraphInstance);
     for error in [
         super::decode_typed_body(id, RecordKind::Promotion, &[]).expect_err("unsupported family"),
@@ -1055,6 +821,8 @@ fn unsupported_families_and_decoder_fallback_guards_fail_closed() {
             .expect_err("execution fallback guard"),
         super::decode_boundary(RecordKind::GraphInstance, &[])
             .expect_err("boundary fallback guard"),
+        super::decode_consumer_control(RecordKind::GraphInstance, &[])
+            .expect_err("consumer-control fallback guard"),
     ] {
         assert!(matches!(
             error,
@@ -1207,4 +975,58 @@ fn admitted_record_body_identity_and_digest_domain_are_both_checked() {
             actual: DigestDomain::FileContent,
         } if record == instance.id()
     ));
+}
+
+#[test]
+fn every_record_family_refuses_malformed_bodies_at_its_typed_decoder() {
+    let supported = [
+        RecordKind::Grimoire,
+        RecordKind::RitualRevision,
+        RecordKind::TetherResolution,
+        RecordKind::Bloodline,
+        RecordKind::BloodlineAdvance,
+        RecordKind::GrimoireDerivation,
+        RecordKind::GraphInstance,
+        RecordKind::InvocationValues,
+        RecordKind::LoopVisit,
+        RecordKind::ExecutionContinuation,
+        RecordKind::Activation,
+        RecordKind::ResolvedInputSet,
+        RecordKind::RuntimeResolution,
+        RecordKind::RuntimeResolutionResult,
+        RecordKind::Waking,
+        RecordKind::WakingResult,
+        RecordKind::ActivationResolution,
+        RecordKind::TerminalDisposition,
+        RecordKind::Capture,
+        RecordKind::PublishAttempt,
+        RecordKind::BoundaryFailure,
+        RecordKind::StdioFragment,
+        RecordKind::ReuseDecision,
+        RecordKind::AdmissionDecision,
+        RecordKind::Exhaustion,
+        RecordKind::GroupStop,
+    ];
+
+    for kind in supported {
+        let id = RecordId::generate(kind);
+        assert!(
+            decode_typed_body(id, kind, b"{").is_err(),
+            "{kind:?} must reject malformed bytes through its owning decoder"
+        );
+    }
+
+    for kind in [
+        RecordKind::ExpansionInstance,
+        RecordKind::MappedOccurrence,
+        RecordKind::Promotion,
+        RecordKind::Interment,
+        RecordKind::Resurrection,
+    ] {
+        let id = RecordId::generate(kind);
+        assert!(matches!(
+            decode_typed_body(id, kind, b"{}"),
+            Err(LocalCasReclamationError::UnsupportedRecordFamily(actual)) if actual == kind
+        ));
+    }
 }

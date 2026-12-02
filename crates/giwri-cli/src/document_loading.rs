@@ -1,43 +1,36 @@
 //! Reads, parses, and validates one Ritual root document from disk.
 //!
 //! Every `giwri` subcommand needs the same pipeline first: read the file,
-//! parse it, graph-validate it, and derive its content identities and a
-//! deterministic static plan. This module is that pipeline, so each command
-//! only adds what it reports on top of an already-[`Loaded`] document.
+//! parse it, validate it, and derive its content identities. This module is
+//! that pipeline, so each command only adds what it reports on top of an
+//! already-[`Loaded`] document.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use giwri_grammar::ProjectConfig;
-use giwri_ritual::{DocumentIdentity, StaticPlan, ValidatedRitual};
+use giwri_ritual::{DocumentIdentity, ValidatedConsumerRitual};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A Ritual root document read from disk, parsed, graph-validated, and
-/// resolved into the derived facts every command reports on.
+/// A Ritual root document read from disk, parsed, validated, and resolved
+/// into the identities every command reports on.
 #[derive(Debug)]
 pub struct Loaded {
-    pub graph: ValidatedRitual,
+    pub ritual: ValidatedConsumerRitual,
     pub identity: DocumentIdentity,
-    pub plan: StaticPlan,
     /// The exact source text read for this invocation, retained so execution
     /// provenance can preserve it only after project admission succeeds.
     pub source_text: String,
 }
 
-/// Reads `path`, parses it, and validates its graph.
+/// Reads `path`, parses it, and validates it.
 ///
 /// # Errors
 ///
 /// Returns [`GiwriError`] locating the first failure: the file could not be
 /// read, the document does not parse, one of its domains has no canonical
-/// identity, or its graph does not validate.
+/// identity, or the Ritual does not validate.
 pub fn load(path: &Path) -> Result<Loaded, GiwriError> {
-    let text = fs::read_to_string(path).map_err(|source| {
-        CliError::new(
-            path.display().to_string(),
-            CliErrorKind::UnreadableFile(source.to_string()),
-        )
-    })?;
-    load_text(text)
+    load_text(read(path)?)
 }
 
 /// Parses and validates a Ritual document from already-pinned source text.
@@ -48,18 +41,34 @@ pub fn load(path: &Path) -> Result<Loaded, GiwriError> {
 ///
 /// # Errors
 ///
-/// Returns [`GiwriError`] locating the first parse, normalization, or graph
+/// Returns [`GiwriError`] locating the first parse, normalization, or
 /// validation failure in the pinned document.
 pub(crate) fn load_text(text: String) -> Result<Loaded, GiwriError> {
     let (identity, document) = DocumentIdentity::compute(&text)?;
-    let graph = ValidatedRitual::validate(document.ritual)?;
-    let plan = StaticPlan::compute(&graph);
+    let ritual = ValidatedConsumerRitual::validate(document.ritual)?;
     Ok(Loaded {
-        graph,
+        ritual,
         identity,
-        plan,
         source_text: text,
     })
+}
+
+/// The exact source text of `path`, before any surface is chosen.
+///
+/// # Errors
+///
+/// As [`load`], for an unreadable file.
+pub(crate) fn read_source(path: &Path) -> Result<String, GiwriError> {
+    read(path)
+}
+
+fn read(path: &Path) -> Result<String, GiwriError> {
+    Ok(fs::read_to_string(path).map_err(|source| {
+        CliError::new(
+            path.display().to_string(),
+            CliErrorKind::UnreadableFile(source.to_string()),
+        )
+    })?)
 }
 
 /// Reads and parses `path` as a `giwri.toml` project configuration.
@@ -73,13 +82,7 @@ pub(crate) fn load_text(text: String) -> Result<Loaded, GiwriError> {
 /// Returns [`GiwriError`] locating the failure: the file could not be read,
 /// or the document does not parse.
 pub fn load_project(path: &Path) -> Result<ProjectConfig, GiwriError> {
-    let text = fs::read_to_string(path).map_err(|source| {
-        CliError::new(
-            path.display().to_string(),
-            CliErrorKind::UnreadableFile(source.to_string()),
-        )
-    })?;
-    Ok(ProjectConfig::parse(&text)?)
+    Ok(ProjectConfig::parse(&read(path)?)?)
 }
 
 /// The Ritual document path named either positionally or with `--file`,
@@ -96,6 +99,26 @@ pub struct FileArgs {
 }
 
 impl FileArgs {
+    /// The positional argument, when it is a typed record identity or a
+    /// `DefinitionText` digest rather than a path: `graph` overlays a
+    /// recorded `GraphInstance` named this way, or renders the stored
+    /// definition text. `--file` always names a document.
+    #[must_use]
+    pub fn record_id(&self) -> Option<&str> {
+        self.path
+            .as_deref()
+            .and_then(std::path::Path::to_str)
+            .filter(|value| {
+                self.file.is_none()
+                    && (value.parse::<giwri_domain::RecordId>().is_ok()
+                        || value
+                            .parse::<giwri_domain::ContentDigest>()
+                            .is_ok_and(|digest| {
+                                digest.domain() == giwri_domain::DigestDomain::DefinitionText
+                            }))
+            })
+    }
+
     /// Resolves the one Ritual document path this invocation named.
     ///
     /// # Errors
@@ -131,7 +154,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n",
+        "giwri_schema = \"0.6.0\"\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"r\"\n",
         "entries = [\"only\"]\n",
@@ -143,16 +166,14 @@ mod tests {
     fn a_valid_document_loads_every_derived_fact() {
         let file = write_fixture(MINIMAL);
         let loaded = load(file.path()).unwrap();
-        assert_eq!(loaded.graph.summons().len(), 1);
-        assert_eq!(loaded.plan.order().len(), 1);
+        assert_eq!(loaded.ritual.ritual().summons.len(), 1);
         assert!(loaded.identity.normalized_fault_overlay().is_none());
     }
 
     #[test]
     fn pinned_source_text_loads_without_consulting_a_path() {
         let loaded = load_text(MINIMAL.to_owned()).unwrap();
-        assert_eq!(loaded.graph.summons().len(), 1);
-        assert_eq!(loaded.plan.order().len(), 1);
+        assert_eq!(loaded.ritual.ritual().summons.len(), 1);
         assert_eq!(loaded.source_text, MINIMAL);
     }
 
@@ -164,7 +185,7 @@ mod tests {
     fn layer(error: &GiwriError) -> &'static str {
         match error {
             GiwriError::Definition(_) => "definition",
-            GiwriError::Graph(_) => "graph",
+            GiwriError::Admission(_) => "admission",
             GiwriError::Normalization(_) => "normalization",
             GiwriError::Cli(_) => "cli",
             GiwriError::Lore(_) => "lore",
@@ -191,6 +212,34 @@ mod tests {
     }
 
     #[test]
+    fn a_validation_refusal_names_its_layer() {
+        let text = MINIMAL.replace("entries = [\"only\"]", "entries = [\"other\"]");
+        let error = load(write_fixture(&text).path()).unwrap_err();
+        assert_eq!(
+            (layer(&error), error.location()),
+            ("admission", "ritual.entries")
+        );
+        assert!(error.to_string().contains("'other'"));
+    }
+
+    /// The producer-routed surface is gone: a `0.5.1` document is an
+    /// unsupported schema, not a second surface.
+    #[test]
+    fn a_producer_routed_document_is_an_unsupported_schema() {
+        let text = MINIMAL.replace("0.6.0", "0.5.1");
+        let error = load(write_fixture(&text).path()).unwrap_err();
+        assert_eq!(
+            (layer(&error), error.location()),
+            ("definition", "giwri_schema")
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("unsupported schema version '0.5.1'")
+        );
+    }
+
+    #[test]
     fn a_missing_file_is_a_located_cli_error() {
         let error = load(Path::new("/nonexistent/giwri-cli-fixture.toml")).unwrap_err();
         assert_eq!(layer(&error), "cli");
@@ -207,7 +256,7 @@ mod tests {
     #[test]
     fn an_unrepresentable_domain_surfaces_as_a_normalization_error() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         ));
@@ -217,38 +266,9 @@ mod tests {
     }
 
     #[test]
-    fn a_graph_error_surfaces_as_a_graph_error() {
-        let file = write_fixture(concat!(
-            "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
-            "[ritual.summon.a]\ncommand = [\"true\"]\n",
-            "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
-            "[ritual.summon.b]\ncommand = [\"true\"]\n",
-            "input = [{ from = \"a.out\", target = \"/in\", access = \"read\" }]\n"
-        ));
-        let error = load(file.path()).unwrap_err();
-        assert_eq!(layer(&error), "graph");
-    }
-
-    #[test]
-    fn an_unsatisfiable_routing_error_surfaces_through_the_cli_loader() {
-        let file = write_fixture(concat!(
-            "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\"]\n",
-            "[ritual.summon.a]\ncommand = [\"true\"]\n",
-            "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
-            "policy.contract_failed = [\"b\"]\n",
-            "[ritual.summon.b]\ncommand = [\"true\"]\n",
-            "input = [{ from = \"a.out\", target = \"/in\", access = \"read\" }]\n"
-        ));
-        let error = load(file.path()).unwrap_err();
-        assert_eq!(layer(&error), "graph");
-        assert_eq!(error.location(), "ritual.summon.b.input[0].from");
-        assert!(error.to_string().contains("contract_failed"));
-    }
-
-    #[test]
     fn an_orphaned_fault_rule_target_surfaces_as_a_located_definition_error() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[fault_overlay]\n",
             "root_seed = \"b7f2\"\nderivation = \"giwri-fault-prng-v1\"\n",
@@ -268,12 +288,12 @@ mod tests {
     #[test]
     fn a_project_configuration_loads_and_rejects_the_same_way_as_a_ritual() {
         let file = write_fixture(
-            "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"anywhere\", \"below\", \"examples\", \"ritual.toml\"]\n",
+            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"anywhere\", \"below\", \"examples\", \"ritual.toml\"]\n",
         );
         let config = load_project(file.path()).unwrap();
         assert_eq!(config.project.name, "p");
 
-        let broken = write_fixture("giwri_schema = \"0.5.1\"\n");
+        let broken = write_fixture("giwri_schema = \"0.6.0\"\n");
         let error = load_project(broken.path()).unwrap_err();
         assert_eq!(layer(&error), "definition");
 
@@ -318,7 +338,8 @@ mod tests {
     /// bump that regenerates every test fixture would otherwise rot them
     /// silently: nothing else in the workspace reads them. Every
     /// `examples/*/ritual.toml` must load — parse, carry canonical domain
-    /// identities, and validate as a graph — at the current schema.
+    /// identities, and validate as a graph — at the current schema, which
+    /// for an authored Ritual is the consumer-declared `0.6.0` surface.
     #[test]
     fn every_shipped_example_loads_at_the_current_schema() {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -375,7 +396,7 @@ mod tests {
             loaded += 1;
         }
         assert!(
-            loaded >= 3,
+            loaded >= 6,
             "the shipped examples were found and loaded, not silently skipped: {loaded}"
         );
     }

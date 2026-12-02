@@ -233,20 +233,20 @@ mod tests {
     use giwri_domain::{
         ClockQuality, ExecutionContinuationId, ExecutorInstanceId, ObservationTimestamp,
     };
-    use giwri_grammar::RitualDocument;
-    use giwri_ritual::{ValidatedRitual, effective_runtime};
+    use giwri_grammar::ConsumerRitualDocument;
+    use giwri_ritual::{ValidatedConsumerRitual, effective_runtime};
     use giwri_store::AssumedDurable;
     use giwri_store::{ContentStore, MemoryObjectStore, MemoryRecordRegistry};
     use std::cell::Cell;
 
-    fn graph() -> ValidatedRitual {
-        let document = "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\n\
+    fn graph() -> ValidatedConsumerRitual {
+        let document = "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n";
-        let ritual = RitualDocument::parse(document)
+        let ritual = ConsumerRitualDocument::parse(document)
             .expect("the fixture parses")
             .ritual;
-        ValidatedRitual::validate(ritual).expect("the fixture validates")
+        ValidatedConsumerRitual::validate(ritual).expect("the fixture validates")
     }
 
     /// The authority one authoritative resolution grants a provider, built
@@ -255,12 +255,12 @@ mod tests {
     /// that admission requires.
     fn authorize<'g, H: HostObservation>(
         provider: &BootstrapProvider<H>,
-        graph: &'g ValidatedRitual,
+        graph: &'g ValidatedConsumerRitual,
     ) -> ProviderAuthority<'g> {
         let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let registry = MemoryRecordRegistry::new();
         let request = ResolutionRequest::new(
-            effective_runtime(graph, &fixture_name("only")).expect("declared Summon"),
+            effective_runtime(graph.ritual(), &fixture_name("only")).expect("declared Summon"),
             ExecutionContinuationId::generate(),
             ExecutorInstanceId::generate(),
         );

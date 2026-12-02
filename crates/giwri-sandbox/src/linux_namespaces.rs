@@ -17,12 +17,12 @@
 //! been wedged cannot hold a Waking open forever. In the ordinary case the
 //! helper's own report arrives first and is what gets recorded.
 
-use crate::boundary::{Sandbox, SandboxHandle, SandboxKind};
+use crate::boundary::{Sandbox, SandboxHandle, SandboxKind, StopRequest};
 use crate::failure::{SandboxError, SetupStage, Unavailability, UnavailableReason};
 use crate::installation::{HelperTrust, InstalledHelper};
-use crate::protocol::encode_request;
+use crate::protocol::{STOP_REQUEST_GRACE, encode_request, encode_stop_control_request};
 use crate::spec::SandboxSpec;
-use crate::supervision::Supervised;
+use crate::supervision::{StopDelivery, Supervised};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -110,6 +110,24 @@ impl LinuxNamespaceSandbox {
     pub fn helper(&self) -> &Path {
         &self.helper
     }
+
+    /// The stage-1 helper's command, before its request is written.
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.helper);
+        command
+            // Protocol version 2 hands the request over this pipe rather than
+            // as `argv[1]`, because a request may now carry ephemeral secret
+            // delivery and `/proc/<pid>/cmdline` is world-readable.
+            .stdin(Stdio::piped())
+            // The payload's own streams are routed by stage 2, from inside the
+            // sandbox and against paths resolved before the pivot. What flows
+            // on this pipe is one payload-started marker and one bounded
+            // report line, and nothing else.
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .env_clear();
+        command
+    }
 }
 
 impl Sandbox for LinuxNamespaceSandbox {
@@ -130,24 +148,40 @@ impl Sandbox for LinuxNamespaceSandbox {
         // anything is spawned — makes every producer of a specification,
         // including the availability probe, reach the helper the same way.
         spec.prepare_root()?;
-        let mut command = Command::new(&self.helper);
-        command
-            // Protocol version 2 hands the request over this pipe rather than
-            // as `argv[1]`, because a request may now carry ephemeral secret
-            // delivery and `/proc/<pid>/cmdline` is world-readable.
-            .stdin(Stdio::piped())
-            // The payload's own streams are routed by stage 2, from inside the
-            // sandbox and against paths resolved before the pivot. What flows
-            // on this pipe is one payload-started marker and one bounded
-            // report line, and nothing else.
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .env_clear();
+        let supervised = Supervised::start_telling(
+            self.command(),
+            spec.timeout() + BACKSTOP_GRACE,
+            Some(&request),
+        )
+        .map_err(|error| SandboxError::unstartable(&self.helper.display().to_string(), &error))?;
+        Ok(SandboxHandle::of_helper(supervised, spec.timeout()))
+    }
+
+    /// The same sandbox, over the v7 framed request so its standard input
+    /// stays open for one `control stop` frame. Stage 1 relays it to stage
+    /// 2, which terminates every process in the namespace, waits out
+    /// [`STOP_REQUEST_GRACE`] and kills them. Should the helper not have
+    /// ended by that grace plus [`BACKSTOP_GRACE`], the engine kills the
+    /// helper's own group, which collapses the namespace with it.
+    fn launch_stoppable(
+        &self,
+        spec: &SandboxSpec,
+        stop: &StopRequest,
+    ) -> Result<SandboxHandle, SandboxError> {
+        let request = encode_stop_control_request(spec, SetupStage::NamespaceCreation)?;
+        spec.prepare_root()?;
+        let unstartable = |error: &std::io::Error| {
+            SandboxError::unstartable(&self.helper.display().to_string(), error)
+        };
+        let (supervised, control) = Supervised::start_controlled(
+            self.command(),
+            spec.timeout() + BACKSTOP_GRACE,
+            request.as_bytes(),
+        )
+        .and_then(|(supervised, control)| Ok((supervised, StopDelivery::frame(control)?)))
+        .map_err(|error| unstartable(&error))?;
         let supervised =
-            Supervised::start_telling(command, spec.timeout() + BACKSTOP_GRACE, Some(&request))
-                .map_err(|error| {
-                    SandboxError::unstartable(&self.helper.display().to_string(), &error)
-                })?;
+            supervised.stoppable(stop.clone(), control, STOP_REQUEST_GRACE + BACKSTOP_GRACE);
         Ok(SandboxHandle::of_helper(supervised, spec.timeout()))
     }
 }
@@ -533,6 +567,34 @@ pub(crate) mod tests {
             unavailability
                 .diagnosis()
                 .contains("before any payload started")
+        );
+    }
+
+    /// A stoppable launch hands the helper the framed v7 request, keeps its
+    /// standard input open, and delivers one `control stop` frame on request.
+    #[test]
+    fn a_stoppable_launch_relays_one_stop_frame_to_the_helper() {
+        let scratch = tempfile::tempdir().unwrap();
+        let sandbox = stand_in(&format!(
+            "IFS= read -r header; case \"$header\" in *' 7 '*) ;; *) exit 3 ;; esac; while IFS= read -r line; do [ \"$line\" = 'control stop' ] && break; done; printf '%s%s' '{}' '{}'",
+            encode_payload_started(),
+            encode_report(&HelperReport::Signalled { signal: 15 })
+        ));
+        let stop = StopRequest::new();
+        let handle = sandbox
+            .launch_stoppable(&spec(scratch.path()), &stop)
+            .unwrap();
+        stop.request();
+        assert_eq!(
+            handle.wait().unwrap(),
+            TerminalOutcome::Signalled { signal: 15 }
+        );
+
+        let missing = LinuxNamespaceSandbox::unconfined_at(scratch.path().join("absent"));
+        assert!(
+            missing
+                .launch_stoppable(&spec(scratch.path()), &stop)
+                .is_err()
         );
     }
 

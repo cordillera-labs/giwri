@@ -1,0 +1,724 @@
+{
+  "ceilings": {
+    "activations": {
+      "limit": 100000,
+      "nodes": [
+        {
+          "count": 5,
+          "id": "attempt"
+        },
+        {
+          "count": 5,
+          "id": "code"
+        },
+        {
+          "count": 1,
+          "id": "plan"
+        },
+        {
+          "count": 1,
+          "id": "plan_check"
+        },
+        {
+          "count": 5,
+          "id": "review"
+        },
+        {
+          "count": 1,
+          "id": "ship"
+        }
+      ],
+      "total": 18
+    },
+    "expansion_population": {
+      "limit": 1000
+    },
+    "loop_depth": {
+      "deepest": 1,
+      "limit": 8
+    }
+  },
+  "claimants": [
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "code",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "attempt"
+    },
+    {
+      "cases": [
+        {
+          "case": "exhaustion",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "exhausted",
+          "name": "exhausted"
+        }
+      ],
+      "producer": "attempt.exhaustion"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "read",
+              "claimant": "code",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "review",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "ship",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "code"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "attempt",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "plan_check",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "plan"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "attempt",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "ready"
+        },
+        {
+          "case": "outcome",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "rework"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "plan_check"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "continuation",
+              "claimant": "attempt",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "exhaustion",
+              "claimant": "attempt.exhaustion",
+              "covers": "all"
+            },
+            {
+              "by": "read",
+              "claimant": "code",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "changes"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "ship",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "done"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "review"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "ship"
+    }
+  ],
+  "cohorts": [],
+  "diagnostics": [
+    {
+      "code": "unhandled_exhaustion",
+      "edges": [],
+      "location": "ritual.summon.attempt.max_visits",
+      "message": "the exhaustion of 'attempt' is handled by nothing and ends as an exhausted leaf",
+      "nodes": [
+        "attempt.exhaustion"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.attempt",
+      "message": "results of 'attempt' ending contract_failed are handled by nothing and end as a failure leaf; code required it",
+      "nodes": [
+        "attempt"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.attempt",
+      "message": "results of 'attempt' ending execution_failed are handled by nothing and end as a failure leaf; code required it",
+      "nodes": [
+        "attempt"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.code",
+      "message": "results of 'code' ending contract_failed are handled by nothing and end as a failure leaf; review, ship required it",
+      "nodes": [
+        "code"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.code",
+      "message": "results of 'code' ending execution_failed are handled by nothing and end as a failure leaf; review, ship required it",
+      "nodes": [
+        "code"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.plan",
+      "message": "results of 'plan' ending contract_failed are handled by nothing and end as a failure leaf; attempt, plan_check required it",
+      "nodes": [
+        "plan"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.plan",
+      "message": "results of 'plan' ending execution_failed are handled by nothing and end as a failure leaf; attempt, plan_check required it",
+      "nodes": [
+        "plan"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.plan_check",
+      "message": "results of 'plan_check' ending execution_failed are handled by nothing and end as a failure leaf; attempt required it",
+      "nodes": [
+        "plan_check"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.review",
+      "message": "results of 'review' ending contract_failed are handled by nothing and end as a failure leaf; ship required it",
+      "nodes": [
+        "review"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.review",
+      "message": "results of 'review' ending execution_failed are handled by nothing and end as a failure leaf; ship required it",
+      "nodes": [
+        "review"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.ship",
+      "message": "results of 'ship' ending execution_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "ship"
+      ]
+    },
+    {
+      "code": "unhandled_outcome",
+      "edges": [],
+      "location": "ritual.summon.plan_check.outcomes.rework",
+      "message": "results of 'plan_check' resolving 'rework' are claimed by nothing and end as a success leaf",
+      "nodes": [
+        "plan_check"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "attempt.context",
+      "source": "attempt",
+      "target": "code"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "attempt.iteration.number",
+      "source": "attempt",
+      "target": "code"
+    },
+    {
+      "back_edge": true,
+      "kind": "previous_visit_input",
+      "reads": "code.work",
+      "source": "code",
+      "target": "code"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "code.work",
+      "source": "code",
+      "target": "review"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "code.work",
+      "source": "code",
+      "target": "ship"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "plan.draft",
+      "source": "plan",
+      "target": "attempt"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "plan.draft",
+      "source": "plan",
+      "target": "plan_check"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "ready"
+        ],
+        "producer": "plan_check",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "plan_check",
+      "target": "attempt"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": true,
+      "condition": {
+        "any_of": [
+          "changes"
+        ],
+        "producer": "review",
+        "test": "outcome"
+      },
+      "kind": "again",
+      "source": "review",
+      "target": "attempt"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "changes"
+        ],
+        "producer": "review",
+        "test": "outcome"
+      },
+      "kind": "exhaustion",
+      "source": "review",
+      "target": "attempt.exhaustion"
+    },
+    {
+      "back_edge": true,
+      "kind": "previous_visit_input",
+      "reads": "review.notes",
+      "source": "review",
+      "target": "code"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "done"
+        ],
+        "producer": "review",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "review",
+      "target": "ship"
+    }
+  ],
+  "giwri_schema": "0.6.0",
+  "loops": [
+    {
+      "again": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "changes"
+              ],
+              "producer": "review",
+              "test": "outcome"
+            }
+          ],
+          "decision_point": [
+            "review"
+          ],
+          "frontier": [
+            "review"
+          ]
+        }
+      ],
+      "back_edges": [
+        2,
+        8,
+        10
+      ],
+      "budget": {
+        "argument": "attempts",
+        "maximum": 5
+      },
+      "continuation_only": [],
+      "entry": "attempt",
+      "exits": [
+        {
+          "alternative": 0,
+          "anchors": [
+            {
+              "conditions": [
+                {
+                  "any_of": [
+                    "done"
+                  ],
+                  "producer": "review",
+                  "test": "outcome"
+                }
+              ],
+              "node": "review"
+            }
+          ],
+          "claimant": "ship",
+          "reaches_continuation": false
+        }
+      ],
+      "members": [
+        "attempt",
+        "code",
+        "review"
+      ],
+      "order": 0,
+      "parent": null,
+      "side_branches": []
+    }
+  ],
+  "nodes": [
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "ready"
+              ],
+              "producer": "plan_check",
+              "test": "outcome"
+            }
+          ],
+          "frontier": [
+            "plan_check"
+          ]
+        }
+      ],
+      "id": "attempt",
+      "kind": "summon",
+      "roles": [
+        "loop_entry"
+      ],
+      "scope": "attempt"
+    },
+    {
+      "alternatives": [],
+      "id": "attempt.exhaustion",
+      "kind": "exhaustion",
+      "owner": "attempt",
+      "roles": [],
+      "scope": "attempt"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "attempt"
+          ]
+        }
+      ],
+      "id": "code",
+      "kind": "summon",
+      "roles": [
+        "member"
+      ],
+      "scope": "attempt"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": []
+        }
+      ],
+      "id": "plan",
+      "kind": "summon",
+      "roles": [
+        "lead_in",
+        "ritual_entry"
+      ],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "plan"
+          ]
+        }
+      ],
+      "id": "plan_check",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "ready"
+          ],
+          [
+            "rework"
+          ]
+        ],
+        "labels": [
+          "ready",
+          "rework"
+        ]
+      },
+      "roles": [
+        "lead_in"
+      ],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "code"
+          ]
+        }
+      ],
+      "id": "review",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "changes"
+          ],
+          [
+            "done"
+          ]
+        ],
+        "labels": [
+          "changes",
+          "done"
+        ]
+      },
+      "roles": [
+        "member"
+      ],
+      "scope": "attempt"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "done"
+              ],
+              "producer": "review",
+              "test": "outcome"
+            }
+          ],
+          "frontier": [
+            "review"
+          ]
+        }
+      ],
+      "id": "ship",
+      "kind": "summon",
+      "roles": [
+        "exit_consumer"
+      ],
+      "scope": null
+    }
+  ],
+  "normalized_definition": "normalized-definition:b3:99e0ecd9935fe75ef131920831ea54f17606c7b2edf1d903b82e9071172e2226",
+  "ritual": "coding-agent",
+  "topology_schema": 1
+}

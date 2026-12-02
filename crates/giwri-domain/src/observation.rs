@@ -7,6 +7,7 @@
 //! never authoritative causal, scheduler, fan-out, recurrence, or lineage
 //! order.
 
+use crate::{RecordId, RecordKind};
 use serde::{Serialize, Serializer};
 use std::fmt;
 use std::str::FromStr;
@@ -110,6 +111,37 @@ define_observation_id!(ActivationId);
 define_observation_id!(WakingId);
 define_observation_id!(ExpansionInstanceId);
 define_observation_id!(MappedOccurrenceId);
+
+impl ActivationId {
+    /// This Activation spelled as the typed `activation:<uuid>` identity every
+    /// operator-facing surface prints and every `why` question accepts. It is
+    /// the identity of the Activation's own record.
+    #[must_use]
+    pub const fn typed(self) -> RecordId {
+        RecordId::of_observation(RecordKind::Activation, self.0)
+    }
+}
+
+impl WakingId {
+    /// This attempt spelled as the typed `waking:<uuid>` identity every
+    /// operator-facing surface prints and `why waking` accepts. An attempt
+    /// identity is not the identity of the `Waking` record that admitted it;
+    /// both are spelled in the `waking` family, and `why waking` answers
+    /// either.
+    #[must_use]
+    pub const fn typed(self) -> RecordId {
+        RecordId::of_observation(RecordKind::Waking, self.0)
+    }
+}
+
+impl ExecutionContinuationId {
+    /// This continuation spelled as the typed `execution_continuation:<uuid>`
+    /// identity of its own record, as every operator-facing surface prints it.
+    #[must_use]
+    pub const fn typed(self) -> RecordId {
+        RecordId::of_observation(RecordKind::ExecutionContinuation, self.0)
+    }
+}
 define_observation_id!(GateId);
 define_observation_id!(AttentionId);
 define_observation_id!(ExecutorInstanceId);
@@ -142,6 +174,23 @@ mod tests {
         for id in all {
             assert_eq!(id.as_uuid().get_version_num(), 7);
         }
+    }
+
+    #[test]
+    fn typed_spellings_keep_the_uuid_under_the_family_they_are_asked_about() {
+        let activation = ActivationId::generate();
+        let waking = WakingId::generate();
+        let continuation = ExecutionContinuationId::generate();
+        assert_eq!(
+            activation.typed().to_string(),
+            format!("activation:{activation}")
+        );
+        assert_eq!(waking.typed().to_string(), format!("waking:{waking}"));
+        assert_eq!(
+            continuation.typed().to_string(),
+            format!("execution_continuation:{continuation}")
+        );
+        assert_eq!(waking.typed().as_uuid(), waking.as_uuid());
     }
 
     #[test]

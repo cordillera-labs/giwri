@@ -1,6 +1,6 @@
 //! Shared, closed vocabulary for terminal classifications.
 //!
-//! Authored route predicates and recorded execution facts must consult this
+//! Authored conditions and recorded execution facts must consult this
 //! one registry. Payload-specific evidence values remain in the engine.
 
 use std::fmt;
@@ -11,22 +11,20 @@ pub enum Disposition {
     Resolved,
     ExecutionFailed,
     ContractFailed,
-    InputConflicted,
     Abandoned,
-    Skipped,
     PublishAmbiguous,
+    Cancelled,
 }
 
 impl Disposition {
     /// All registered dispositions, in stable vocabulary order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Resolved,
         Self::ExecutionFailed,
         Self::ContractFailed,
-        Self::InputConflicted,
         Self::Abandoned,
-        Self::Skipped,
         Self::PublishAmbiguous,
+        Self::Cancelled,
     ];
 
     #[must_use]
@@ -35,10 +33,9 @@ impl Disposition {
             Self::Resolved => "resolved",
             Self::ExecutionFailed => "execution_failed",
             Self::ContractFailed => "contract_failed",
-            Self::InputConflicted => "input_conflicted",
             Self::Abandoned => "abandoned",
-            Self::Skipped => "skipped",
             Self::PublishAmbiguous => "publish_ambiguous",
+            Self::Cancelled => "cancelled",
         }
     }
 
@@ -55,7 +52,7 @@ pub enum EvidenceShape {
     ExitCode,
     Signal,
     Slot,
-    Bindings,
+    GroupStop,
 }
 
 /// Registered terminal detail codes, never arbitrary text.
@@ -68,18 +65,19 @@ pub enum DetailCode {
     SlotMissing,
     SlotKindMismatch,
     SlotAdapterFailed,
-    InputConflicted,
     AmbiguousRetryUnsafe,
     RetryLimitExhausted,
-    UpstreamNotActivated,
     SecretUnresolved,
     StdioCaptureLimitExceeded,
     CaptureUnenforceable,
+    GroupStop,
+    OutcomeUnmatched,
+    UnclaimedExit,
 }
 
 impl DetailCode {
     /// All registered codes in stable vocabulary order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::NonzeroExit,
         Self::Signalled,
         Self::Timeout,
@@ -87,13 +85,14 @@ impl DetailCode {
         Self::SlotMissing,
         Self::SlotKindMismatch,
         Self::SlotAdapterFailed,
-        Self::InputConflicted,
         Self::AmbiguousRetryUnsafe,
         Self::RetryLimitExhausted,
-        Self::UpstreamNotActivated,
         Self::SecretUnresolved,
         Self::StdioCaptureLimitExceeded,
         Self::CaptureUnenforceable,
+        Self::GroupStop,
+        Self::OutcomeUnmatched,
+        Self::UnclaimedExit,
     ];
 
     #[must_use]
@@ -106,13 +105,14 @@ impl DetailCode {
             Self::SlotMissing => "slot_missing",
             Self::SlotKindMismatch => "slot_kind_mismatch",
             Self::SlotAdapterFailed => "slot_adapter_failed",
-            Self::InputConflicted => "input_conflicted",
             Self::AmbiguousRetryUnsafe => "ambiguous_retry_unsafe",
             Self::RetryLimitExhausted => "retry_limit_exhausted",
-            Self::UpstreamNotActivated => "upstream_not_activated",
             Self::SecretUnresolved => "secret_unresolved",
             Self::StdioCaptureLimitExceeded => "stdio_capture_limit_exceeded",
             Self::CaptureUnenforceable => "capture_unenforceable",
+            Self::GroupStop => "group_stop",
+            Self::OutcomeUnmatched => "outcome_unmatched",
+            Self::UnclaimedExit => "unclaimed_exit",
         }
     }
 
@@ -130,25 +130,26 @@ impl DetailCode {
             | Self::SpawnFailed
             | Self::SecretUnresolved
             | Self::StdioCaptureLimitExceeded
-            | Self::CaptureUnenforceable => Disposition::ExecutionFailed,
-            Self::SlotMissing | Self::SlotKindMismatch | Self::SlotAdapterFailed => {
-                Disposition::ContractFailed
-            }
-            Self::InputConflicted => Disposition::InputConflicted,
+            | Self::CaptureUnenforceable
+            | Self::UnclaimedExit => Disposition::ExecutionFailed,
+            Self::SlotMissing
+            | Self::SlotKindMismatch
+            | Self::SlotAdapterFailed
+            | Self::OutcomeUnmatched => Disposition::ContractFailed,
+            Self::GroupStop => Disposition::Cancelled,
             Self::AmbiguousRetryUnsafe | Self::RetryLimitExhausted => Disposition::Abandoned,
-            Self::UpstreamNotActivated => Disposition::Skipped,
         }
     }
 
     #[must_use]
     pub const fn evidence_shape(self) -> EvidenceShape {
         match self {
-            Self::NonzeroExit => EvidenceShape::ExitCode,
+            Self::NonzeroExit | Self::UnclaimedExit => EvidenceShape::ExitCode,
             Self::Signalled => EvidenceShape::Signal,
             Self::SlotMissing | Self::SlotKindMismatch | Self::SlotAdapterFailed => {
                 EvidenceShape::Slot
             }
-            Self::InputConflicted => EvidenceShape::Bindings,
+            Self::GroupStop => EvidenceShape::GroupStop,
             Self::Timeout
             | Self::SpawnFailed
             | Self::SecretUnresolved
@@ -156,7 +157,7 @@ impl DetailCode {
             | Self::CaptureUnenforceable
             | Self::AmbiguousRetryUnsafe
             | Self::RetryLimitExhausted
-            | Self::UpstreamNotActivated => EvidenceShape::Absent,
+            | Self::OutcomeUnmatched => EvidenceShape::Absent,
         }
     }
 }
@@ -169,7 +170,7 @@ impl fmt::Display for DetailCode {
 
 /// The physical-outcome kind recorded by one governing `WakingResult`.
 /// Numeric details and pre-launch reasons are validated by the execution
-/// adapter; route predicates use this shared closed vocabulary.
+/// adapter; authored attempt tests use this shared closed vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AttemptKind {
     Exited,

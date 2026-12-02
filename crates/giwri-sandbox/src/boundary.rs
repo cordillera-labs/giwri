@@ -48,6 +48,36 @@ use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use std::sync::atomic::AtomicBool;
 
+/// A request to stop one running Waking, shared between the thread that
+/// waits on it and the coordinator that decides to stop it.
+///
+/// Setting it is not the stop: the durable stop claim the coordinator admits
+/// first is what makes the member `cancelled` (plan §4.8). This is only the
+/// delivery, which a stoppable launch's wait loop acts on — termination, the
+/// grace, then a forced kill of the whole process tree — and which may be
+/// requested before the launch has even happened.
+#[derive(Debug, Clone, Default)]
+pub struct StopRequest(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl StopRequest {
+    /// A request nobody has made yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Requests the stop. Idempotent: a second request changes nothing.
+    pub fn request(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the stop has been requested.
+    #[must_use]
+    pub fn is_requested(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 /// What kind of isolation a Waking actually ran under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SandboxKind {
@@ -467,6 +497,27 @@ pub trait Sandbox: Sync {
     /// this kind of isolation at all. Neither leaves a process running.
     fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError>;
 
+    /// Starts `spec` as [`Self::launch`] does, so that `stop` can end it while
+    /// it runs: its wait delivers the request once — a control frame to a
+    /// helper, `SIGTERM` to a directly supervised payload's group — and kills
+    /// the whole tree once the grace has run out.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::launch`]. The default refuses, because an implementation
+    /// that cannot stop a running Waking must say so rather than run one it
+    /// would then be unable to cancel.
+    fn launch_stoppable(
+        &self,
+        spec: &SandboxSpec,
+        stop: &StopRequest,
+    ) -> Result<SandboxHandle, SandboxError> {
+        let _ = (spec, stop);
+        Err(SandboxError::Refused(
+            "this sandbox cannot stop a running Waking".to_owned(),
+        ))
+    }
+
     /// The installed image this implementation reaches the kernel through,
     /// when it has one.
     ///
@@ -487,6 +538,43 @@ pub trait Sandbox: Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_request_is_shared_and_idempotent() {
+        let request = StopRequest::new();
+        let shared = request.clone();
+        assert!(!shared.is_requested());
+        request.request();
+        request.request();
+        assert!(shared.is_requested());
+        assert!(format!("{request:?}").contains("StopRequest"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_sandbox_that_cannot_stop_refuses_a_stoppable_launch() {
+        struct Plain;
+        impl Sandbox for Plain {
+            fn kind(&self) -> SandboxKind {
+                SandboxKind::Unsandboxed
+            }
+            fn launch(&self, _: &SandboxSpec) -> Result<SandboxHandle, SandboxError> {
+                Err(SandboxError::Refused("plain".to_owned()))
+            }
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let spec = SandboxSpec::new(
+            scratch.path().to_path_buf(),
+            vec!["true".to_owned()],
+            Duration::from_secs(1),
+        );
+        assert!(Plain.launch(&spec).is_err());
+        let refused = Plain
+            .launch_stoppable(&spec, &StopRequest::new())
+            .unwrap_err();
+        assert!(refused.to_string().contains("cannot stop"), "{refused}");
+        assert_eq!(Plain.kind(), SandboxKind::Unsandboxed);
+    }
 
     #[test]
     fn every_kind_round_trips_and_says_whether_the_kernel_enforced_it() {

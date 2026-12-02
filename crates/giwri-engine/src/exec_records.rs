@@ -65,10 +65,12 @@ mod waking;
 mod waking_result;
 
 pub use activation_resolution::{
-    ActivationFate, ActivationResolution, ActivationResolutionFacts, Basis, recorded_slot_values,
+    ActivationFate, ActivationResolution, ActivationResolutionFacts, Basis,
+    OutcomeSelectionEvidence, recorded_slot_values,
 };
 pub use admission::{
-    ExecutionRecordError, TerminalGroupError, WakingAdmissions, record_terminal, record_waking,
+    ExecutionRecordError, TerminalGroupError, WakingAdmissions, publish_staged_terminal,
+    record_terminal, record_waking, stage_terminal,
 };
 pub(crate) use admission::{first_absent, misadmitted};
 pub use cleanup::CleanupOutcome;
@@ -81,7 +83,7 @@ pub use harvest_evidence::{
 pub use stdio::{CaptureRetention, StdioFacts, StreamFact};
 pub use waking::{ObtainedRuntimeReference, WAKING_RECORD_SCHEMA, Waking};
 pub use waking_result::{
-    RecordedSlot, WakingResult, WakingResultEvidence, WakingResultFacts, WakingResultRoutingFacts,
+    RecordedSlot, WakingResult, WakingResultConditionFacts, WakingResultEvidence, WakingResultFacts,
 };
 #[cfg(test)]
 use waking_result::{elapsed_millis, milliseconds};
@@ -92,8 +94,6 @@ use crate::activation::{ActivationPlan, AttemptCoordinates, ReuseOutcome};
 use crate::execution_view::{ExecutionView, leaf_content};
 #[cfg(test)]
 use crate::harvest::{CandidateChange, HarvestError, harvest_candidates};
-#[cfg(test)]
-use crate::input_conflict::TerminalDisposition;
 #[cfg(test)]
 use crate::process_environment::{EffectiveEnvironment, EnvironmentVariableSource};
 #[cfg(test)]
@@ -113,6 +113,8 @@ use crate::secret_resolution::SecretDeliveryProvenance;
 use crate::slot_observation::{SlotCandidate, SlotFailure, SlotObservation};
 #[cfg(test)]
 use crate::terminal::{AttemptOutcome, DetailCode, TerminalClassification};
+#[cfg(test)]
+use crate::terminal_disposition::TerminalDisposition;
 #[cfg(test)]
 use giwri_domain::CanonicalJson;
 #[cfg(test)]

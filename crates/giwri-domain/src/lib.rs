@@ -4,13 +4,20 @@
 //! project-root names the engine reserves for itself, and the workspace's single
 //! JCS encoder.
 
+#[cfg(test)]
+extern crate self as giwri_domain;
+
+#[cfg(test)]
+mod admission_conformance;
 #[macro_use]
 mod serde_string;
 
 mod authority;
 mod authority_envelope;
 mod canonical_json;
+mod cohort_outcome;
 mod content_ref;
+mod count_threshold;
 mod digest;
 mod digest_lookup;
 mod error;
@@ -37,7 +44,9 @@ pub use authority_envelope::{
     read_authority_envelope, read_principal_reference, selection_source_keyword,
 };
 pub use canonical_json::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
+pub use cohort_outcome::{CohortForm, select_cohort_outcomes};
 pub use content_ref::ContentRef;
+pub use count_threshold::CountThreshold;
 pub use digest::{ContentDigest, DigestAlgorithm, DigestDomain, DigestError, render_bare_hex};
 pub use error::{BindingError, ErrorCode};
 pub use identity::{

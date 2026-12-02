@@ -49,6 +49,9 @@ pub(crate) enum AssociationAnswer {
 
 /// Resolve a revision link without mutating history. A bound store is fully
 /// opened and verified before the resolver offers an unlinked continuation.
+///
+/// Normalized identities are scoped to the schema they were taken under, so
+/// a revision matches only a document of the schema this build normalizes.
 pub(crate) fn resolve(
     project_root: &Path,
     ritual_path: &Path,
@@ -334,20 +337,20 @@ mod tests {
     use tempfile::TempDir;
 
     const SOURCE: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\n",
         "default-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"true\"]\n",
     );
     const BYTE_DIFFERENT_SOURCE: &str = concat!(
         "# same normalized Ritual\n",
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\n",
         "default-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"true\"]\n",
     );
     const OTHER_SOURCE: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\n",
         "default-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"false\"]\n",
@@ -442,7 +445,7 @@ mod tests {
         bloodline: Option<RecordId>,
     ) {
         let mut text = format!(
-            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"{project_id}\"\nname = \"fixture\"\n[capture]\ninclude = [\"r.toml\"]\n"
+            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"{project_id}\"\nname = \"fixture\"\n[capture]\ninclude = [\"r.toml\"]\n"
         );
         if let Some(grimoire) = grimoire {
             use std::fmt::Write as _;
@@ -708,7 +711,6 @@ mod tests {
             &[],
             AssociationRequest::Automatic,
             &mut unexpected_question,
-            None,
             &mut warnings,
         )
         .unwrap();

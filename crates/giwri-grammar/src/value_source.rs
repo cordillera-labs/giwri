@@ -1,8 +1,5 @@
-//! One shared source grammar for immutable input, carry, and routing values.
-//!
-//! This is preparatory for the 0.5.1 authored cutover. It deliberately does
-//! not alter the meaning of a 0.5.1 `from` field while that remains the only
-//! accepted document version.
+//! The semantic source of one delivered value: an invocation argument, an
+//! engine-produced loop-visit counter, or a producer slot's resolution.
 
 use crate::{Name, NameError, SlotRef, SlotRefError};
 use std::fmt;
@@ -18,10 +15,10 @@ pub enum ValueSource {
     Resolution(SlotRef),
 }
 
-/// A cycle-scoped value, including the engine-owned visit counters.
+/// An engine-owned loop-visit counter. It is never authored by this
+/// spelling: a Summon reads it as `iteration.number` or `iteration.max`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum VisitValue {
-    Carry(Name),
     Number,
     MaxVisits,
 }
@@ -85,7 +82,7 @@ impl std::error::Error for ValueSourceError {}
 impl ValueSource {
     /// Parse a two-component source without guessing what an unrecognized
     /// producer means. The first component is a reserved namespace only when
-    /// it is exactly `invocation` or `visit`.
+    /// it is exactly `invocation`.
     ///
     /// # Errors
     ///
@@ -94,11 +91,6 @@ impl ValueSource {
         let reference = SlotRef::parse(text).map_err(ValueSourceError::Malformed)?;
         Ok(match reference.producer.as_str() {
             "invocation" => Self::Invocation(reference.slot),
-            "visit" => Self::Visit(match reference.slot.as_str() {
-                "number" => VisitValue::Number,
-                "max_visits" => VisitValue::MaxVisits,
-                _ => VisitValue::Carry(reference.slot),
-            }),
             _ => Self::Resolution(reference),
         })
     }
@@ -108,7 +100,6 @@ impl fmt::Display for ValueSource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invocation(name) => write!(f, "invocation.{name}"),
-            Self::Visit(VisitValue::Carry(name)) => write!(f, "visit.{name}"),
             Self::Visit(VisitValue::Number) => f.write_str("visit.number"),
             Self::Visit(VisitValue::MaxVisits) => f.write_str("visit.max_visits"),
             Self::Resolution(reference) => reference.fmt(f),
@@ -128,15 +119,6 @@ mod tests {
                 ValueSource::Invocation(Name::new("tier").unwrap()),
             ),
             (
-                "visit.plan",
-                ValueSource::Visit(VisitValue::Carry(Name::new("plan").unwrap())),
-            ),
-            ("visit.number", ValueSource::Visit(VisitValue::Number)),
-            (
-                "visit.max_visits",
-                ValueSource::Visit(VisitValue::MaxVisits),
-            ),
-            (
                 "review.notes",
                 ValueSource::Resolution(SlotRef::parse("review.notes").unwrap()),
             ),
@@ -150,6 +132,14 @@ mod tests {
             assert_eq!(parsed, expected);
             assert_eq!(parsed.to_string(), text);
         }
+        assert_eq!(
+            ValueSource::Visit(VisitValue::Number).to_string(),
+            "visit.number"
+        );
+        assert_eq!(
+            ValueSource::Visit(VisitValue::MaxVisits).to_string(),
+            "visit.max_visits"
+        );
     }
 
     #[test]
@@ -157,7 +147,7 @@ mod tests {
         for text in [
             "tier",
             "invocation.",
-            "visit.plan.path",
+            "invocation.plan.path",
             "review.notes.field",
             "a b.slot",
         ] {

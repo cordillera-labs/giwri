@@ -37,6 +37,10 @@ pub mod ritual {
     pub const EXPANSION: &str = "expansion";
     /// `[ritual.gather.<name>]` — the gather namespace.
     pub const GATHER: &str = "gather";
+    /// `[ritual.group.<name>]` — the concurrency-group namespace.
+    pub const GROUP: &str = "group";
+    /// `[ritual.acknowledge]` — the accepted `giwri check` reports.
+    pub const ACKNOWLEDGE: &str = super::acknowledge::TABLE;
 
     /// Every key `[ritual]` admits.
     pub const KEYS: &[&str] = &[
@@ -49,6 +53,8 @@ pub mod ritual {
         SUMMON,
         EXPANSION,
         GATHER,
+        GROUP,
+        ACKNOWLEDGE,
     ];
 }
 
@@ -122,17 +128,18 @@ pub mod summon {
     /// The declared output slots. The table is open: its keys are authored
     /// slot names, not grammar.
     pub const SLOTS: &str = "slots";
-    /// The producer-side output policy. Its keys are the closed disposition
-    /// vocabulary, which lives on `Disposition` rather than here.
-    pub const POLICY: &str = "policy";
-    /// The declared ordering predecessors.
+    /// Shorthand for a resolved-disposition admission condition.
     pub const AFTER: &str = "after";
-    /// A bounded-cycle visit budget source.
+    /// The admission condition.
+    pub const WHEN: &str = "when";
+    /// A loop entry's condition for its next visit.
+    pub const AGAIN: &str = "again";
+    /// A loop entry's visit budget source.
     pub const MAX_VISITS: &str = "max_visits";
-    /// The bounded-cycle carried value declarations.
-    pub const CARRY: &str = "carry";
-    /// Unordered output/disposition routing rules.
-    pub const ROUTE: &str = "route";
+    /// A loop entry's cross-visit state declarations.
+    pub const STATE: &str = "state";
+    /// The declared outcome selectors.
+    pub const OUTCOMES: &str = "outcomes";
 
     /// Every key one Summon admits, including the ones it claims in order to
     /// refuse them with something better than "unknown key".
@@ -150,11 +157,12 @@ pub mod summon {
         INPUT,
         BINDING,
         SLOTS,
-        POLICY,
         AFTER,
+        WHEN,
+        AGAIN,
         MAX_VISITS,
-        CARRY,
-        ROUTE,
+        STATE,
+        OUTCOMES,
     ];
 }
 
@@ -182,8 +190,13 @@ pub mod input {
     /// How the view exposes it.
     pub const ACCESS: &str = "access";
 
+    /// An input that is not awaited.
+    pub const OPTIONAL: &str = "optional";
+    /// A current-occurrence guard on the input.
+    pub const WHEN: &str = super::summon::WHEN;
+
     /// Every key one input entry admits.
-    pub const KEYS: &[&str] = &[FROM, EVIDENCE_FROM, TARGET, ENV, ACCESS];
+    pub const KEYS: &[&str] = &[FROM, EVIDENCE_FROM, TARGET, ENV, ACCESS, OPTIONAL, WHEN];
 }
 
 /// A Summon's `stdin` declaration.
@@ -260,22 +273,9 @@ pub mod expansion {
     pub const COLLECTION: &str = "collection";
     /// The member key.
     pub const KEY: &str = "key";
-    /// The per-item binding.
-    pub const ITEM: &str = "item";
 
     /// Every key one expansion site admits.
-    pub const KEYS: &[&str] = &[TEMPLATE, COLLECTION, KEY, ITEM];
-}
-
-/// An expansion site's `item` binding.
-pub mod item_binding {
-    /// Where the item appears in the template's view.
-    pub const TARGET: &str = "target";
-    /// How the view exposes it.
-    pub const ACCESS: &str = "access";
-
-    /// Every key an item binding admits.
-    pub const KEYS: &[&str] = &[TARGET, ACCESS];
+    pub const KEYS: &[&str] = &[TEMPLATE, COLLECTION, KEY];
 }
 
 /// One `[ritual.gather.<name>]` construct.
@@ -317,18 +317,18 @@ pub mod max_visits {
     pub const KEYS: &[&str] = &[FROM];
 }
 
-/// The immutable value handed from one visit to its successor.
-pub mod carry {
+/// A loop entry's `state.<name>` table.
+pub mod state {
     pub const KIND: &str = super::summon_slot::KIND;
     pub const SHAPE: &str = super::summon_slot::SHAPE;
-    pub const FIRST: &str = "first";
-    pub const NEXT: &str = "next";
-    pub const KEYS: &[&str] = &[KIND, SHAPE, FIRST, NEXT];
+    pub const INITIAL: &str = "initial";
+    pub const PREVIOUS: &str = "previous";
+    pub const KEYS: &[&str] = &[KIND, SHAPE, INITIAL, PREVIOUS];
 }
 
 /// A physical Waking-attempt predicate. Its numeric `exit_code` is distinct
 /// from the symbolic detail.code in the terminal-detail registry.
-pub mod route_attempt {
+pub mod attempt_test {
     pub const KIND: &str = "kind";
     pub const EXIT_CODE: &str = "exit_code";
     pub const SIGNAL: &str = "signal";
@@ -340,35 +340,16 @@ pub mod route_attempt {
 }
 
 /// A registered terminal-detail code, optionally narrowed by typed evidence.
-pub mod route_detail {
+pub mod detail_test {
     pub const CODE: &str = "code";
-    pub const EXIT_CODE: &str = super::route_attempt::EXIT_CODE;
-    pub const SIGNAL: &str = super::route_attempt::SIGNAL;
+    pub const EXIT_CODE: &str = super::attempt_test::EXIT_CODE;
+    pub const SIGNAL: &str = super::attempt_test::SIGNAL;
     pub const SLOT: &str = "slot";
     pub const KEYS: &[&str] = &[CODE, EXIT_CODE, SIGNAL, SLOT];
 }
 
-/// One unordered routing rule.
-pub mod route_rule {
-    pub const WHEN: &str = "when";
-    pub const TO: &str = "to";
-    pub const KEYS: &[&str] = &[WHEN, TO];
-}
-
-/// One routing condition: an own-output predicate, or a classified fact.
-/// The named source is a reference, not a comparison literal.
-pub mod route_when {
-    pub const OUTPUT: &str = "output";
-    pub const DISPOSITION: &str = "disposition";
-    pub const SOURCE: &str = "source";
-    pub const DETAIL: &str = "detail";
-    pub const ATTEMPT: &str = "attempt";
-    pub const OTHERWISE: &str = "otherwise";
-    pub const KEYS: &[&str] = &[OUTPUT, DISPOSITION, SOURCE, DETAIL, ATTEMPT];
-}
-
-/// Scalar comparison operators used inside a route condition.
-pub mod route_comparison {
+/// Scalar comparison operators used inside a value condition.
+pub mod value_comparison {
     pub const EQ: &str = "eq";
     pub const IN: &str = "in";
     pub const LT: &str = "lt";
@@ -376,4 +357,109 @@ pub mod route_comparison {
     pub const GT: &str = "gt";
     pub const GE: &str = "ge";
     pub const KEYS: &[&str] = &[EQ, IN, LT, LE, GT, GE];
+}
+
+/// One settled-fact predicate used by consumer admission.
+pub mod admission_predicate {
+    pub const ALL: &str = "all";
+    pub const ANY: &str = "any";
+    pub const PRODUCER: &str = "producer";
+    pub const OUTCOME: &str = "outcome";
+    pub const DISPOSITION: &str = "disposition";
+    pub const DETAIL: &str = "detail";
+    pub const ATTEMPT: &str = "attempt";
+    pub const VALUE: &str = "value";
+    pub const EXHAUSTED: &str = "exhausted";
+    pub const KEYS: &[&str] = &[
+        ALL,
+        ANY,
+        PRODUCER,
+        OUTCOME,
+        DISPOSITION,
+        DETAIL,
+        ATTEMPT,
+        VALUE,
+        EXHAUSTED,
+    ];
+}
+
+/// One authored cohort count-outcome form.
+pub mod cohort_outcome {
+    pub const AT_LEAST: &str = "at-least";
+    pub const FEWER_THAN: &str = "fewer-than";
+    pub const ALL: &str = super::admission_predicate::ALL;
+    pub const ANY: &str = super::admission_predicate::ANY;
+    pub const OF: &str = "of";
+    pub const VACUOUS: &str = "vacuous";
+    /// The pre-2026-11-26 spelling of `VACUOUS`, refused with a hint.
+    pub const RETIRED_EMPTY: &str = "empty";
+    pub const STOPPED: &str = "stopped";
+    /// A criterion's typed disposition atom, `{ disposition = … }`.
+    pub const DISPOSITION: &str = super::admission_predicate::DISPOSITION;
+    pub const KEYS: &[&str] = &[AT_LEAST, FEWER_THAN, ALL, ANY, OF];
+}
+
+/// The consumer control fields on a 0.6 Summon.
+pub mod consumer_control {
+    pub const INPUT: &str = super::summon::INPUT;
+    pub const STDIN: &str = super::summon::STDIN;
+    pub const WHEN: &str = super::summon::WHEN;
+    pub const AFTER: &str = super::summon::AFTER;
+    pub const AGAIN: &str = super::summon::AGAIN;
+    pub const MAX_VISITS: &str = super::summon::MAX_VISITS;
+    pub const STATE: &str = super::summon::STATE;
+    pub const OUTCOMES: &str = super::summon::OUTCOMES;
+    pub const KEYS: &[&str] = &[
+        INPUT, STDIN, WHEN, AFTER, AGAIN, MAX_VISITS, STATE, OUTCOMES,
+    ];
+}
+
+/// One authored concurrency-group declaration.
+pub mod consumer_group {
+    pub const MEMBERS: &str = "members";
+    pub const FAIL_FAST: &str = "fail-fast";
+    pub const OUTCOMES: &str = super::consumer_control::OUTCOMES;
+    pub const KEYS: &[&str] = &[MEMBERS, FAIL_FAST, OUTCOMES];
+}
+
+/// One concurrency group's fail-fast settings.
+pub mod fail_fast {
+    pub const STOP_ON: &str = "stop-on";
+    pub const TOLERATE: &str = "tolerate";
+    pub const KEYS: &[&str] = &[STOP_ON, TOLERATE];
+}
+
+/// One 0.6 Summon outcome selector and its required slots.
+pub mod gate_outcome {
+    pub const EXIT: &str = "exit";
+    pub const VALUE: &str = super::admission_predicate::VALUE;
+    pub const SLOTS: &str = super::summon::SLOTS;
+    pub const KEYS: &[&str] = &[EXIT, VALUE, SLOTS];
+}
+
+/// `[ritual.acknowledge.<node>]`: the §7.3 reports of one node the author
+/// accepts, keyed by the report's stable code.
+pub mod acknowledge {
+    /// `[ritual].acknowledge`, the 0.6 acknowledgement table.
+    pub const TABLE: &str = "acknowledge";
+    pub const COHORT_COVERAGE_GAP: &str = "cohort_coverage_gap";
+    pub const COHORT_COVERAGE_UNEXAMINED: &str = "cohort_coverage_unexamined";
+    pub const COHORT_UNCOUNTED_RESULT: &str = "cohort_uncounted_result";
+    pub const CONTINUATION_ONLY_ON_FINAL_VISIT: &str = "continuation_only_on_final_visit";
+    pub const SIDE_BRANCH_PER_VISIT: &str = "side_branch_per_visit";
+    pub const TIMING_DEPENDENT_INPUT: &str = "timing_dependent_input";
+    pub const UNHANDLED_EXHAUSTION: &str = "unhandled_exhaustion";
+    pub const UNHANDLED_FAILURE: &str = "unhandled_failure";
+    pub const UNHANDLED_OUTCOME: &str = "unhandled_outcome";
+    pub const KEYS: &[&str] = &[
+        COHORT_COVERAGE_GAP,
+        COHORT_COVERAGE_UNEXAMINED,
+        COHORT_UNCOUNTED_RESULT,
+        CONTINUATION_ONLY_ON_FINAL_VISIT,
+        SIDE_BRANCH_PER_VISIT,
+        TIMING_DEPENDENT_INPUT,
+        UNHANDLED_EXHAUSTION,
+        UNHANDLED_FAILURE,
+        UNHANDLED_OUTCOME,
+    ];
 }

@@ -57,7 +57,7 @@ use giwri_lore::{
     ImportPlan, LoreError, LoreErrorKind, LoreStore, RecordIntent, RitualRegistration,
     RitualStatus, RivalPolicy, StoreAudit,
 };
-use giwri_ritual::{DocumentIdentity, ValidatedRitual};
+use giwri_ritual::{DocumentIdentity, ValidatedConsumerRitual};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::fs;
@@ -71,6 +71,8 @@ pub struct RevisionIdentityPayload {
     pub normalized_definition: String,
     pub normalized_fault_overlay: Option<String>,
     pub normalized_run_metadata: Option<String>,
+    /// The authored schema whose normalizer produced these identities.
+    pub normalization_schema: String,
 }
 
 fn revision_identity_payload(revision: &RitualRevision) -> RevisionIdentityPayload {
@@ -80,6 +82,7 @@ fn revision_identity_payload(revision: &RitualRevision) -> RevisionIdentityPaylo
         normalized_definition: normalized.ritual().to_string(),
         normalized_fault_overlay: normalized.fault_overlay().map(|digest| digest.to_string()),
         normalized_run_metadata: normalized.run_metadata().map(|digest| digest.to_string()),
+        normalization_schema: revision.normalization_schema().to_string(),
     }
 }
 
@@ -626,10 +629,12 @@ fn read_text(path: &Path) -> Result<String, GiwriError> {
         .map_err(GiwriError::from)
 }
 
+/// Reads `path` and validates it, so history records only Rituals that
+/// would run.
 fn read_and_validate(path: &Path) -> Result<String, GiwriError> {
     let text = read_text(path)?;
     let (_, document) = DocumentIdentity::compute(&text)?;
-    ValidatedRitual::validate(document.ritual)?;
+    ValidatedConsumerRitual::validate(document.ritual)?;
     Ok(text)
 }
 
@@ -962,17 +967,17 @@ mod tests {
     use tempfile::TempDir;
 
     const BASE: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\"]\n",
     );
     const EDITED: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n\n",
+        "giwri_schema = \"0.6.0\"\n\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
         "[ritual.summon.only]\ncommand = [\"make\", \"release\"]\n",
     );
     const INVALID_GRAPH: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
+        "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"a\", \"b\"]\n",
         "[ritual.summon.a]\ncommand = [\"true\"]\n",
         "slots.out = { path = \"/a-out\", kind = \"file\" }\n",
         "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -1019,7 +1024,7 @@ mod tests {
             write(
                 directory.path(),
                 "giwri.toml",
-                "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
+                "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
             );
             Self { directory }
         }
@@ -1067,7 +1072,7 @@ mod tests {
                 self.directory.path(),
                 "giwri.toml",
                 &format!(
-                    "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n{stanza}"
+                    "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n{stanza}"
                 ),
             );
         }
@@ -1368,7 +1373,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
+            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
         );
         for action in [
             vec!["record", file.as_str()],
@@ -1566,7 +1571,7 @@ mod tests {
         write(
             bare.path(),
             "giwri.toml",
-            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
+            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n",
         );
         for action in ["status", "verify"] {
             let mut args = vec![
@@ -1629,7 +1634,7 @@ mod tests {
         project.edit(INVALID_GRAPH);
         assert_eq!(
             project.ritual_json(&["record", &file])["error"]["code"],
-            "entry_has_incoming_edge"
+            "invalid_entry"
         );
 
         let broken = Project::new();
@@ -1637,7 +1642,7 @@ mod tests {
         let broken_file = broken.file();
         assert_eq!(
             broken.ritual_json(&["track", &broken_file, "--name", "ci"])["error"]["code"],
-            "entry_has_incoming_edge"
+            "invalid_entry"
         );
     }
 
@@ -1649,7 +1654,7 @@ mod tests {
         write(
             project.directory.path(),
             "giwri.toml",
-            "giwri_schema = \"0.5.1\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n[ritual.ci]\npath = 3\n",
+            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"ci.toml\", \"nested\", \"novel.toml\"]\n\n[ritual.ci]\npath = 3\n",
         );
         assert_eq!(
             project.ritual_json(&["status", &file])["error"]["code"],

@@ -2,7 +2,7 @@
 //! `giwri-grammar` already rejects while parsing and validating.
 //!
 //! Every variant here follows the same house style as
-//! [`giwri_grammar::DefinitionError`] and [`giwri_ritual::GraphError`]:
+//! [`giwri_grammar::DefinitionError`] and [`giwri_ritual::ConsumerRefusal`]:
 //! a located message naming the authored or invoked construct that failed,
 //! never a byte offset.
 
@@ -11,7 +11,7 @@ use giwri_domain::{LogicalPathError, OperationMessageError, RecordIdError};
 use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use giwri_grammar::{DefinitionError, NameError};
 use giwri_lore::LoreError;
-use giwri_ritual::{GraphError, IdentityError, NormalizationError};
+use giwri_ritual::{ConsumerRefusal, IdentityError, NormalizationError};
 use std::fmt;
 
 /// What the CLI itself rejected: an argument shape it cannot resolve to one
@@ -26,16 +26,6 @@ pub enum CliErrorKind {
     MissingFileArgument,
     /// The named file could not be read from disk.
     UnreadableFile(String),
-    /// `why edge`: the named producer is not a declared Summon, expansion
-    /// site, or gather.
-    UnknownProducer(String),
-    /// `why edge`: the named consumer is not a declared Summon.
-    UnknownConsumer(String),
-    /// `why edge`: both names are declared, but no derived edge connects
-    /// them.
-    NoSuchEdge { producer: String, consumer: String },
-    /// `why summon` / `why skipped-if`: the named Summon is not declared.
-    UnknownSummon(String),
     /// An OS-level process argument is not valid UTF-8.
     NonUtf8Argument,
     /// `ritual --project`: the named project root is not an existing
@@ -99,18 +89,6 @@ impl fmt::Display for CliErrorKind {
                 f.write_str("no Ritual document was named; pass it positionally or with --file")
             }
             Self::UnreadableFile(message) => write!(f, "could not read the file: {message}"),
-            Self::UnknownProducer(name) => write!(
-                f,
-                "no Summon, expansion site, or gather named '{name}' is declared"
-            ),
-            Self::UnknownConsumer(name) => {
-                write!(f, "no Summon named '{name}' is declared")
-            }
-            Self::NoSuchEdge { producer, consumer } => write!(
-                f,
-                "'{producer}' and '{consumer}' are both declared, but no derived edge connects them"
-            ),
-            Self::UnknownSummon(name) => write!(f, "no Summon named '{name}' is declared"),
             Self::NonUtf8Argument => f.write_str("the argument is not valid UTF-8"),
             Self::ProjectRootMissing => {
                 f.write_str("the project root is not an existing directory")
@@ -214,7 +192,8 @@ impl std::error::Error for CliError {}
 #[derive(Debug, Clone, PartialEq)]
 pub enum GiwriError {
     Definition(DefinitionError),
-    Graph(GraphError),
+    /// A consumer-declared Ritual broke a validation rule.
+    Admission(ConsumerRefusal),
     Normalization(NormalizationError),
     Cli(CliError),
     Lore(LoreError),
@@ -228,7 +207,7 @@ impl GiwriError {
     pub fn location(&self) -> &str {
         match self {
             Self::Definition(error) => error.location(),
-            Self::Graph(error) => error.location(),
+            Self::Admission(error) => error.location(),
             Self::Normalization(error) => error.location(),
             Self::Cli(error) => error.location(),
             Self::Lore(error) => error.location(),
@@ -241,7 +220,7 @@ impl fmt::Display for GiwriError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Definition(error) => write!(f, "{error}"),
-            Self::Graph(error) => write!(f, "{error}"),
+            Self::Admission(error) => write!(f, "{error}"),
             Self::Normalization(error) => write!(f, "{error}"),
             Self::Cli(error) => write!(f, "{error}"),
             Self::Lore(error) => write!(f, "{error}"),
@@ -258,9 +237,9 @@ impl From<DefinitionError> for GiwriError {
     }
 }
 
-impl From<GraphError> for GiwriError {
-    fn from(error: GraphError) -> Self {
-        Self::Graph(error)
+impl From<ConsumerRefusal> for GiwriError {
+    fn from(error: ConsumerRefusal) -> Self {
+        Self::Admission(error)
     }
 }
 
@@ -320,7 +299,7 @@ mod tests {
     /// JSON form, rejected while its document's identity is computed.
     fn normalization_error() -> GiwriError {
         let text = concat!(
-            "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         );
@@ -331,16 +310,13 @@ mod tests {
 
     #[test]
     fn cli_errors_render_their_location_and_kind() {
-        let error = CliError::new(
-            "why.edge.producer",
-            CliErrorKind::UnknownProducer("x".to_owned()),
-        );
-        assert_eq!(error.location(), "why.edge.producer");
-        assert_eq!(error.kind(), &CliErrorKind::UnknownProducer("x".to_owned()));
+        let error = CliError::new("file", CliErrorKind::UnreadableFile("gone".to_owned()));
+        assert_eq!(error.location(), "file");
         assert_eq!(
-            error.to_string(),
-            "why.edge.producer: no Summon, expansion site, or gather named 'x' is declared"
+            error.kind(),
+            &CliErrorKind::UnreadableFile("gone".to_owned())
         );
+        assert!(error.to_string().starts_with("file: "), "{error}");
     }
 
     #[test]
@@ -357,25 +333,6 @@ mod tests {
             (
                 CliErrorKind::UnreadableFile("not found".to_owned()),
                 "could not read the file: not found".to_owned(),
-            ),
-            (
-                CliErrorKind::UnknownProducer("build".to_owned()),
-                "no Summon, expansion site, or gather named 'build' is declared".to_owned(),
-            ),
-            (
-                CliErrorKind::UnknownConsumer("build".to_owned()),
-                "no Summon named 'build' is declared".to_owned(),
-            ),
-            (
-                CliErrorKind::NoSuchEdge {
-                    producer: "a".to_owned(),
-                    consumer: "b".to_owned(),
-                },
-                "'a' and 'b' are both declared, but no derived edge connects them".to_owned(),
-            ),
-            (
-                CliErrorKind::UnknownSummon("report".to_owned()),
-                "no Summon named 'report' is declared".to_owned(),
             ),
             (
                 CliErrorKind::NonUtf8Argument,
@@ -458,13 +415,6 @@ mod tests {
             definition.to_string(),
             "ritual.name: required key is missing"
         );
-
-        let graph = GiwriError::from(GraphError::new(
-            "ritual",
-            giwri_ritual::GraphErrorKind::ChantCircle(vec![]),
-        ));
-        assert_eq!(graph.location(), "ritual");
-        assert!(graph.to_string().contains("chant circle"));
 
         let normalization = normalization_error();
         assert_eq!(normalization.location(), "metadata.started_at");

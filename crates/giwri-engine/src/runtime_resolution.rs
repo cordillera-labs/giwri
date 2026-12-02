@@ -1238,8 +1238,8 @@ mod tests {
     };
     use crate::runtime_realization::{RealizationIdentity, RealizationStrength};
     use giwri_domain::{ClockQuality, DigestDomain, RecordKind};
-    use giwri_grammar::RitualDocument;
-    use giwri_ritual::{ValidatedRitual, effective_runtime};
+    use giwri_grammar::ConsumerRitualDocument;
+    use giwri_ritual::{ValidatedConsumerRitual, effective_runtime};
     use giwri_store::AssumedDurable;
     use giwri_store::{
         Continue, DurabilityObservation, DurabilityObserver, FailPoint, MemoryObjectStore,
@@ -1271,7 +1271,7 @@ mod tests {
         let _ = crate::runtime_realization::ProviderAuthority::granted(
             &admitted,
             giwri_domain::RecordId::generate(RecordKind::RuntimeResolution),
-            effective_runtime(&graph, &name("only")).expect("declared Summon"),
+            effective_runtime(graph.ritual(), &name("only")).expect("declared Summon"),
         );
     }
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
@@ -1284,19 +1284,20 @@ mod tests {
 
     /// One Ritual declaring one Runtime, so a test can hold the pinned
     /// definition R1 resolved rather than a name.
-    fn graph(capabilities: &str) -> ValidatedRitual {
+    fn graph(capabilities: &str) -> ValidatedConsumerRitual {
         let text = format!(
-            "giwri_schema = \"0.5.1\"\n[ritual]\nruntime.local.capabilities = [{capabilities}]\n\
+            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = [{capabilities}]\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n"
         );
-        let document = RitualDocument::parse(&text).expect("the fixture must parse");
-        ValidatedRitual::validate(document.ritual).expect("the fixture must validate")
+        let document = ConsumerRitualDocument::parse(&text).expect("the fixture must parse");
+        ValidatedConsumerRitual::validate(document.ritual).expect("the fixture must validate")
     }
 
-    fn request(graph: &ValidatedRitual) -> ResolutionRequest<'_> {
+    fn request(graph: &ValidatedConsumerRitual) -> ResolutionRequest<'_> {
         ResolutionRequest::new(
-            effective_runtime(graph, &name("only")).expect("the fixture declares this Summon"),
+            effective_runtime(graph.ritual(), &name("only"))
+                .expect("the fixture declares this Summon"),
             ExecutionContinuationId::generate(),
             ExecutorInstanceId::generate(),
         )

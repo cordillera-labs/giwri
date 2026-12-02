@@ -32,7 +32,8 @@ pub enum DefinitionErrorKind {
     UnsupportedSchemaVersion(String),
     EmptyList,
     InvalidName(NameError),
-    ReservedProducerName,
+    ReservedConsumerName(Name),
+    ReservedConsumerSlot(Name),
     DuplicateProducerName,
     InvalidSlotReference(SlotRefError),
     InvalidViewPath(ViewPathError),
@@ -69,22 +70,22 @@ pub enum DefinitionErrorKind {
     InvalidValueSource(crate::value_source::ValueSourceError),
     /// A bounded-cycle entry annotation has an invalid local form.
     InvalidRecurrenceAnnotation(String),
-    /// A route's value comparison has an invalid operator or literal set.
-    InvalidRouteComparison(String),
-    /// A route's physical-attempt predicate has an invalid kind or typed subtype.
-    InvalidRouteAttempt(String),
-    /// A route's terminal-detail predicate has an invalid code/evidence pairing.
-    InvalidRouteDetail(String),
-    /// A route rule has an invalid local predicate or target shape.
-    InvalidRouteRule(String),
-    /// A Summon used both the legacy output policy and authored route rules.
-    ConflictingSummonRouting,
+    /// A value test's comparison has an invalid operator or literal set.
+    InvalidValueComparison(String),
+    /// An attempt test has an invalid kind or typed subtype.
+    InvalidAttemptTest(String),
+    /// A detail test has an invalid code/evidence pairing.
+    InvalidDetailTest(String),
+    /// An admission predicate has incompatible or missing members.
+    InvalidAdmissionPredicate(String),
+    /// A declared gate outcome has an invalid selector.
+    InvalidGateOutcome(String),
+    /// A `[ritual.acknowledge]` entry is malformed.
+    InvalidAcknowledgement(String),
     /// A typed input has an invalid destination or conflicting source.
     InvalidTypedInput(String),
     /// A non-JSON slot attempted to declare a JSON value constraint.
     ShapeOnNonJsonSlot,
-    ConflictingInputSource,
-    MissingInputSource,
     MissingCommandSlotPath(Name),
     UnexpectedSlotPath,
     MissingSummonKind,
@@ -193,9 +194,8 @@ impl fmt::Display for DefinitionErrorKind {
             ),
             Self::EmptyList => f.write_str("list must declare at least one entry"),
             Self::InvalidName(error) => write!(f, "{error}"),
-            Self::ReservedProducerName => f.write_str(
-                "'project' is the reserved Captured-project producer and cannot be declared",
-            ),
+            Self::ReservedConsumerName(name) => write!(f, "'{name}' is a reserved producer name"),
+            Self::ReservedConsumerSlot(name) => write!(f, "'{name}' is a reserved slot name"),
             Self::DuplicateProducerName => f.write_str(
                 "Summons, expansion sites, and gathers share one producer namespace and this name is already declared",
             ),
@@ -224,27 +224,22 @@ impl fmt::Display for DefinitionErrorKind {
             Self::InvalidRecurrenceAnnotation(message) => {
                 write!(f, "invalid recurrence annotation: {message}")
             }
-            Self::InvalidRouteComparison(message) => {
-                write!(f, "invalid route comparison: {message}")
+            Self::InvalidValueComparison(message) => {
+                write!(f, "invalid comparison: {message}")
             }
-            Self::InvalidRouteAttempt(message) => {
-                write!(f, "invalid route attempt predicate: {message}")
+            Self::InvalidAttemptTest(message) => {
+                write!(f, "invalid attempt predicate: {message}")
             }
-            Self::InvalidRouteDetail(message) => {
-                write!(f, "invalid route detail predicate: {message}")
+            Self::InvalidDetailTest(message) => {
+                write!(f, "invalid detail predicate: {message}")
             }
-            Self::InvalidRouteRule(message) => write!(f, "invalid route rule: {message}"),
-            Self::ConflictingSummonRouting => {
-                f.write_str("a Summon cannot declare both policy and route")
+            Self::InvalidAdmissionPredicate(message) => write!(f, "invalid admission predicate: {message}"),
+            Self::InvalidGateOutcome(message) => write!(f, "invalid gate outcome: {message}"),
+            Self::InvalidAcknowledgement(message) => {
+                write!(f, "invalid acknowledgement: {message}")
             }
             Self::InvalidTypedInput(message) => write!(f, "invalid typed input: {message}"),
             Self::ShapeOnNonJsonSlot => f.write_str("only a 'json' slot may declare 'shape'"),
-            Self::ConflictingInputSource => {
-                f.write_str("input entry declares both 'from' and 'evidence-from'")
-            }
-            Self::MissingInputSource => {
-                f.write_str("input entry must declare either 'from' or 'evidence-from'")
-            }
             Self::MissingCommandSlotPath(name) => write!(
                 f,
                 "command Summon slot '{name}' is observed through the private filesystem and requires a path"
@@ -441,7 +436,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::UnsupportedSchemaVersion("0.0.2".to_owned()),
-                "unsupported schema version '0.0.2'; this build accepts '0.5.1'",
+                "unsupported schema version '0.0.2'; this build accepts '0.6.0'",
             ),
             (
                 DefinitionErrorKind::CaptureBindingOutsideGrant {
@@ -456,10 +451,6 @@ mod tests {
             (
                 DefinitionErrorKind::InvalidName(NameError::Empty),
                 "name must not be empty",
-            ),
-            (
-                DefinitionErrorKind::ReservedProducerName,
-                "'project' is the reserved Captured-project producer and cannot be declared",
             ),
             (
                 DefinitionErrorKind::DuplicateProducerName,
@@ -507,24 +498,24 @@ mod tests {
                 "invalid recurrence annotation: missing max_visits",
             ),
             (
-                DefinitionErrorKind::InvalidRouteComparison("multiple operators".to_owned()),
-                "invalid route comparison: multiple operators",
+                DefinitionErrorKind::InvalidValueComparison("multiple operators".to_owned()),
+                "invalid comparison: multiple operators",
             ),
             (
-                DefinitionErrorKind::InvalidRouteAttempt("unknown attempt kind".to_owned()),
-                "invalid route attempt predicate: unknown attempt kind",
+                DefinitionErrorKind::InvalidAttemptTest("unknown attempt kind".to_owned()),
+                "invalid attempt predicate: unknown attempt kind",
             ),
             (
-                DefinitionErrorKind::InvalidRouteDetail("evidence mismatch".to_owned()),
-                "invalid route detail predicate: evidence mismatch",
+                DefinitionErrorKind::InvalidDetailTest("evidence mismatch".to_owned()),
+                "invalid detail predicate: evidence mismatch",
             ),
             (
-                DefinitionErrorKind::InvalidRouteRule("missing target".to_owned()),
-                "invalid route rule: missing target",
+                DefinitionErrorKind::InvalidAdmissionPredicate("bad form".to_owned()),
+                "invalid admission predicate: bad form",
             ),
             (
-                DefinitionErrorKind::ConflictingSummonRouting,
-                "a Summon cannot declare both policy and route",
+                DefinitionErrorKind::InvalidGateOutcome("bad selector".to_owned()),
+                "invalid gate outcome: bad selector",
             ),
             (
                 DefinitionErrorKind::InvalidTypedInput("missing source".to_owned()),
@@ -756,14 +747,6 @@ mod tests {
     #[test]
     fn every_construct_rule_error_kind_has_a_stable_message() {
         let cases = [
-            (
-                DefinitionErrorKind::ConflictingInputSource,
-                "input entry declares both 'from' and 'evidence-from'",
-            ),
-            (
-                DefinitionErrorKind::MissingInputSource,
-                "input entry must declare either 'from' or 'evidence-from'",
-            ),
             (
                 DefinitionErrorKind::UnexpectedSlotPath,
                 "a gather slot is engine-produced and has no filesystem path adapter",

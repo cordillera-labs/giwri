@@ -1,0 +1,61 @@
+giwri_schema = "0.6.0"
+
+# Plan §2.5: a coding agent that corrects its own work, made complete with
+# its lead-ins (`plan`, `plan_check`) and an exit consumer (`ship`).
+
+[ritual]
+name = "coding-agent"
+entries = ["plan"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.argument.attempts]
+kind = "json"
+shape = { type = "integer", min = 1, max = 5 }
+default = 3
+
+[ritual.summon.plan]
+command = ["agents/plan"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.draft = { path = "/out/draft.md", kind = "file" }
+
+[ritual.summon.plan_check]
+command = ["agents/plan-check"]
+input = [{ from = "plan.draft", target = "/in/draft.md", access = "read" }]
+outcomes.ready = { exit = 0 }
+outcomes.rework = { exit = 1 }
+
+[ritual.summon.attempt]                # loop entry: one attempt per visit
+command = ["scripts/prepare-attempt"]
+max_visits = { from = "invocation.attempts" }
+when = { producer = "plan_check", outcome = "ready" }
+again = { producer = "review", outcome = "changes" }
+input = [{ from = "plan.draft", target = "/in/plan", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.context = { path = "/out/context", kind = "tree" }
+
+[ritual.summon.code]                   # coding agent, a non-entry member
+command = ["agents/code"]
+input = [
+  { from = "attempt.context", target = "/in/context", access = "read" },        # this attempt's
+  { from = "code.work", target = "/in/last-work", access = "read", optional = true },            # previous attempt's code
+  { from = "review.notes", target = "/in/last-review.md", access = "read", optional = true },    # and its review
+  { from = "attempt.iteration.number", env = "ATTEMPT" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.work = { path = "/out/work", kind = "tree" }
+
+[ritual.summon.review]                 # agent gate
+command = ["agents/review"]
+input = [{ from = "code.work", target = "/in/work", access = "read" }]   # this attempt's code
+binding = [{ kind = "create", path = "/out/" }]
+slots.verdict = { path = "/out/verdict.json", kind = "json", shape = { type = "object", fields = { ok = { type = "boolean" } } } }
+slots.notes = { path = "/out/notes.md", kind = "file" }
+outcomes.done = { value = "verdict.ok", eq = true }
+outcomes.changes = { value = "verdict.ok", eq = false }
+
+[ritual.summon.ship]
+command = ["scripts/ship"]
+when = { producer = "review", outcome = "done" }
+input = [{ from = "code.work", target = "/in/work", access = "read" }]

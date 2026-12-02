@@ -54,17 +54,21 @@ fn main() -> ExitCode {
 #[cfg(target_os = "linux")]
 mod linux {
     use giwri_sandbox::{
-        HelperReport, InputRouting, NetworkAuthority, OutputRouting, PIVOT_PARKING, ProjectedEntry,
-        ResourceCeiling, SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID, SandboxSpec, ScopeGrant,
-        ScratchBound, SecretDelivery, SetupStage, SetupStep, Writability, decode_request,
-        encode_payload_started, encode_report, encode_request, projected_entries,
+        HelperControl, HelperReport, InputRouting, NetworkAuthority, OutputRouting, PIVOT_PARKING,
+        ProjectedEntry, ResourceCeiling, SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID,
+        STOP_REQUEST_GRACE, SandboxSpec, ScopeGrant, ScratchBound, SecretDelivery, SetupStage,
+        SetupStep, Writability, decode_any_request, encode_control_frame, encode_payload_started,
+        encode_report, encode_request, encode_stop_control_request, projected_entries,
+        read_control_frame,
     };
     use giwri_threshold::process::GroupMember;
     use std::fs::{self, File, OpenOptions};
-    use std::io::{Read as _, Write as _};
+    use std::io::Write as _;
     use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
     use std::path::{Path, PathBuf};
     use std::process::{Command, ExitCode, Stdio};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     use nix::mount::{MntFlags, MsFlags, mount, umount2};
@@ -120,20 +124,37 @@ mod linux {
         })
     }
 
+    /// The rest of a v7 request stream: the control frames that may follow
+    /// the request, read from the same buffered reader that read it.
+    ///
+    /// Read through a duplicate of the descriptor rather than through
+    /// [`std::io::Stdin`], whose own hidden buffer could hold a frame that
+    /// polling the descriptor would never report.
+    type Control = std::io::BufReader<File>;
+
     pub(super) fn run() -> ExitCode {
         // Protocol version 2: the request arrives on standard input rather than in
         // `argv`, because it may carry ephemeral secret delivery and a process's
-        // command line is world-readable.
-        let mut request = String::new();
-        if let Err(error) = std::io::stdin().lock().read_to_string(&mut request) {
-            return report(&HelperReport::SetupFailed {
-                stage: SetupStage::NamespaceCreation,
-                step: SetupStep::ProtocolDecode,
-                detail: format!("the helper could not read its request: {error}"),
-            });
-        }
-
-        let (stage, spec) = match decode_request(&request) {
+        // command line is world-readable. A v7 request is framed, and the
+        // stream stays open after it for one `control stop`.
+        let input = {
+            use std::os::fd::AsFd as _;
+            std::io::stdin()
+                .as_fd()
+                .try_clone_to_owned()
+                .map(File::from)
+        };
+        let mut input = match input {
+            Ok(input) => std::io::BufReader::new(input),
+            Err(error) => {
+                return report(&HelperReport::SetupFailed {
+                    stage: SetupStage::NamespaceCreation,
+                    step: SetupStep::ProtocolDecode,
+                    detail: format!("the helper could not read its request: {error}"),
+                });
+            }
+        };
+        let (stage, spec, controlled) = match decode_any_request(&mut input) {
             Ok(decoded) => decoded,
             Err(error) => {
                 return report(&HelperReport::SetupFailed {
@@ -143,11 +164,24 @@ mod linux {
                 });
             }
         };
+        let control = controlled.then_some(input);
 
         match stage {
-            SetupStage::NamespaceCreation => create_namespaces(&spec),
-            SetupStage::RootConstruction => construct_root(&spec),
+            SetupStage::NamespaceCreation => create_namespaces(&spec, control),
+            SetupStage::RootConstruction => construct_root(&spec, control),
         }
+    }
+
+    /// Reads control frames until the stream ends, answering a stop with
+    /// `stopped`. Anything unreadable ends the reading, never the Waking:
+    /// the engine's own forced kill is the backstop for a stop that cannot
+    /// be heard.
+    fn on_stop(mut control: Control, stopped: impl FnOnce() + Send + 'static) {
+        std::thread::spawn(move || {
+            if let Ok(Some(HelperControl::Stop)) = read_control_frame(&mut control) {
+                stopped();
+            }
+        });
     }
 
     fn report(report: &HelperReport) -> ExitCode {
@@ -186,9 +220,15 @@ mod linux {
     /// `CLONE_NEWPID` moves the caller's *subsequent children* into the new PID
     /// namespace rather than the caller, so the process that can mount a procfs
     /// reflecting it, and whose death collapses it, is the next one — not this one.
-    fn create_namespaces(spec: &SandboxSpec) -> ExitCode {
-        match enter_namespaces(spec) {
-            Ok(stage_two) => match stage_two.reap() {
+    fn create_namespaces(spec: &SandboxSpec, control: Option<Control>) -> ExitCode {
+        let entered = enter_namespaces(spec, control).map(|(stage_two, relay)| {
+            if let Some(relay) = relay {
+                relay.serve(&stage_two);
+            }
+            stage_two.reap()
+        });
+        match entered {
+            Ok(reaped) => match reaped {
                 // Stage 2 wrote its report onto the same standard output, so there
                 // is nothing to add here; its status is carried through so a
                 // supervisor sees one process tree end once.
@@ -207,7 +247,61 @@ mod linux {
         }
     }
 
-    fn enter_namespaces(spec: &SandboxSpec) -> Staged<GroupMember> {
+    /// Stage 1's half of a v7 control stream: frames from the engine,
+    /// relayed to stage 2, which alone can reach every process in the
+    /// namespace.
+    ///
+    /// Served from stage 1's one thread, because no other exists: after
+    /// `unshare(CLONE_NEWPID)` the kernel refuses to create a thread in a
+    /// process whose children's PID namespace is not its own. So the loop
+    /// asks the engine's stream whether a frame is waiting and stage 2
+    /// whether it has ended, in turn, and stops at whichever comes first.
+    struct Relay {
+        control: Control,
+        stage_two: std::process::ChildStdin,
+    }
+
+    impl Relay {
+        fn serve(mut self, stage_two: &GroupMember) {
+            use std::os::fd::AsFd as _;
+            loop {
+                if stage_two.has_ended() {
+                    return;
+                }
+                let waiting = !self.control.buffer().is_empty() || {
+                    let mut watched = [nix::poll::PollFd::new(
+                        self.control.get_ref().as_fd(),
+                        nix::poll::PollFlags::POLLIN,
+                    )];
+                    matches!(
+                        nix::poll::poll(&mut watched, nix::poll::PollTimeout::from(20_u16)),
+                        Ok(ready) if ready > 0
+                    )
+                };
+                if !waiting {
+                    continue;
+                }
+                // A frame, the stream's end, or something unreadable: the
+                // last two end the relay, never the Waking, because the
+                // engine's own forced kill is the backstop for a stop that
+                // cannot be heard.
+                if let Ok(Some(HelperControl::Stop)) = read_control_frame(&mut self.control) {
+                    // justification: a stage 2 that has already ended cannot
+                    // be stopped, and there is nobody else to tell.
+                    #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
+                    let _ = self
+                        .stage_two
+                        .write_all(encode_control_frame(HelperControl::Stop).as_bytes());
+                }
+                return;
+            }
+        }
+    }
+
+    fn enter_namespaces(
+        spec: &SandboxSpec,
+        control: Option<Control>,
+    ) -> Staged<(GroupMember, Option<Relay>)> {
         at(SetupStep::DeathSignal, set_pdeathsig(Signal::SIGKILL))?;
 
         // Read the identities before unsharing: afterwards the process sees the
@@ -247,7 +341,11 @@ mod linux {
         let executable = at(SetupStep::ReExec, std::env::current_exe())?;
         let request = at(
             SetupStep::ReExec,
-            encode_request(spec, SetupStage::RootConstruction),
+            if control.is_some() {
+                encode_stop_control_request(spec, SetupStage::RootConstruction)
+            } else {
+                encode_request(spec, SetupStage::RootConstruction)
+            },
         )?;
         // Through the crate that owns the boundary, which is what gives this
         // re-exec the busy wait-out it never had: stage 2 is this very binary,
@@ -283,20 +381,30 @@ mod linux {
                 .ok_or("stage 2 was given no standard input to read"),
         )?;
         at(SetupStep::ReExec, pipe.write_all(request.as_bytes()))?;
-        drop(pipe);
-        Ok(stage_two)
+        // With a control stream the pipe stays open for the relay; without
+        // one it closes here, as it always did.
+        let relay = control.map(|control| Relay {
+            control,
+            stage_two: pipe,
+        });
+        Ok((stage_two, relay))
     }
 
     // ---------------------------------------------------------------------------
     // Stage 2 — become PID 1, build the root, confine it, run the payload
     // ---------------------------------------------------------------------------
 
-    fn construct_root(spec: &SandboxSpec) -> ExitCode {
+    fn construct_root(spec: &SandboxSpec, control: Option<Control>) -> ExitCode {
         let streams = match build(spec) {
             Ok(streams) => streams,
             Err(failure) => return failed(SetupStage::RootConstruction, failure),
         };
-        report(&run_payload(spec, streams))
+        let stop = Arc::new(AtomicBool::new(false));
+        if let Some(control) = control {
+            let stopped = Arc::clone(&stop);
+            on_stop(control, move || stopped.store(true, Ordering::SeqCst));
+        }
+        report(&run_payload(spec, streams, &stop))
     }
 
     /// Where the payload's own streams go, opened while the paths still resolve.
@@ -908,7 +1016,7 @@ mod linux {
     // The payload, and this namespace's duty as its init
     // ---------------------------------------------------------------------------
 
-    fn run_payload(spec: &SandboxSpec, streams: Streams) -> HelperReport {
+    fn run_payload(spec: &SandboxSpec, streams: Streams, stop: &AtomicBool) -> HelperReport {
         let Some((program, arguments)) = spec.argv().split_first() else {
             // The no-payload form. Every setup step above has run; there is simply
             // nothing to start, which is exactly what the availability probe wants
@@ -968,7 +1076,7 @@ mod linux {
             let _ = out.flush();
         }
 
-        supervise(payload, spec.timeout())
+        supervise(payload, spec.timeout(), stop)
     }
 
     /// Reaps as this namespace's init until the payload ends or the ceiling does.
@@ -978,9 +1086,34 @@ mod linux {
     /// the namespace fills with zombies. The ceiling's kill is addressed to `-1`
     /// too, which inside a PID namespace reaches every process in it — including
     /// whatever the payload double-forked away — and cannot reach anything outside.
-    fn supervise(payload: Pid, limit: Duration) -> HelperReport {
+    ///
+    /// A stop request is answered the same way, in the same loop: `SIGTERM`
+    /// to every process in the namespace once, then `SIGKILL` once
+    /// [`STOP_REQUEST_GRACE`] has run out. What the payload then did is
+    /// reported as observed; the engine's stop claim, not this report,
+    /// decides that the Waking was cancelled.
+    fn supervise(payload: Pid, limit: Duration, stop: &AtomicBool) -> HelperReport {
         let deadline = Instant::now() + limit;
+        let mut forced_at = None;
         loop {
+            if forced_at.is_none() && stop.load(Ordering::SeqCst) {
+                // justification: as for the ceiling's kill below — `kill(-1)`
+                // from this namespace's init reaches every process in it and
+                // nothing outside, which no process-group signal can say.
+                #[cfg_attr(
+                    dylint_lib = "giwri_lints",
+                    allow(raw_process_syscall_outside_threshold)
+                )]
+                let _ = kill(Pid::from_raw(-1), Signal::SIGTERM);
+                forced_at = Some(Instant::now() + STOP_REQUEST_GRACE);
+            }
+            if forced_at.is_some_and(|forced| Instant::now() >= forced) {
+                #[cfg_attr(
+                    dylint_lib = "giwri_lints",
+                    allow(raw_process_syscall_outside_threshold)
+                )]
+                let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
+            }
             // justification: this is not the collection of a child anything in
             // `giwri-threshold` holds a handle to, and there is nothing there
             // that could express it. `GroupMember::reap` and

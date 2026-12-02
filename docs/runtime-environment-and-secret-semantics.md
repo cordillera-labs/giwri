@@ -464,7 +464,7 @@ This remains **one derivation with one implementation**. The Runtime reference i
 The authored-versus-effective recording rules carry over unchanged across the reference:
 
 - the normalized-definition record carries `ambiguous_retry` only when it was authored, because that record digests what was written and because provenance must be able to say that an explicit declaration — not a default — governed replay;
-- the elaborated graph carries the effective value always, alongside the pinned Runtime-definition reference the derivation consumed, so the effective policy stays explainable from the record without re-resolving a name whose meaning may since have changed.
+- the effective Activation envelope carries the effective value always, beside the pinned Runtime definition the derivation consumed, so the effective policy stays explainable from the record without re-resolving a name whose meaning may since have changed.
 
 The capability vocabulary stays closed for the same reason it was closed at `0.1.0`: an open string list cannot be classified as effect-capable or inert without guessing, and guessing is what the effect-ambiguity invariants forbid. Widening it remains a schema-version change, not a parser relaxation.
 
@@ -547,7 +547,7 @@ refuses two deliveries sharing a variable or a file name.
 
 **Accepted weakness.** If the engine is `SIGKILL`ed between delivery and cleanup, the unsandboxed bootstrap can leave the file on the host filesystem. This is documented as an accepted weakness of an already-weak realization rather than repaired: the bootstrap realization makes no least-authority claim in the first place (§6), and a process running unsandboxed on that host can reach equivalent host credentials regardless. The sandboxed realization has no equivalent residue, because the tmpfs dies with the namespace. Least-authority guarantees therefore continue to require a sandboxed Runtime realization.
 
-A secret requirement is **not** an immutable workflow value. It cannot be routed downstream through ordinary slot/dataflow references merely because a Waking received it.
+A secret requirement is **not** an immutable workflow value. It cannot be delivered downstream through ordinary slot/dataflow references merely because a Waking received it.
 
 > **Secrets grant ephemeral data access to a Waking without becoming workflow data.**
 

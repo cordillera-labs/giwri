@@ -56,12 +56,13 @@
 //! record, it is a claim carried *on* one, and changing what the claim covers
 //! must change the digest rather than being silently absorbed.
 
+use crate::activation::{OutcomeContract, OutcomeSelectors};
 use crate::exec_records::EnvelopeSummary;
 use crate::record_encoding::member;
 use crate::typed_input_delivery::TypedDeliveryProvenance;
 use giwri_domain::CanonicalJson;
 use giwri_domain::{ContentDigest, DigestDomain};
-use giwri_grammar::{AccessMode, Adapter, Name, SecretRequirement, SummonSlot};
+use giwri_grammar::{AccessMode, Adapter, GateSelector, Name, SecretRequirement, SummonSlot};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -167,6 +168,57 @@ pub struct ReuseKeyBody {
     secrets: Vec<SecretRequirement>,
     envelope: EnvelopeSummary,
     runtime: String,
+    outcomes: Option<OutcomeSelectors>,
+}
+
+/// The canonical selector contract one outcome-classified Activation is
+/// classified under: each label's selector and outcome-specific slots,
+/// sorted, with an absent slot list and an empty one stated alike.
+///
+/// It is the classification half of the declared result contract, beside the
+/// slots the key already states: two programs that agree on every
+/// process-visible member but classify one result into different labels are
+/// not one result (plan item 6.5; the reference model's
+/// `compatible_reuse`). The common slots are not stated separately, because
+/// they are the declared slots no label names, and both are already here.
+///
+/// An exit label is `{"exit": [codes], "slots": [...]}`, exactly as before
+/// value selectors were keyed, so no exit-classified key moved. A value
+/// label is `{"comparison": <record>, "slots": [...], "value": "<path>"}`,
+/// its comparison spelled by the normalization's own encoder.
+fn outcome_contract_value(selectors: &OutcomeSelectors) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(
+        selectors
+            .iter()
+            .map(|(label, (selector, slots))| {
+                let mut members = match selector {
+                    GateSelector::Exit(codes) => vec![member(
+                        "exit",
+                        CanonicalJson::array(codes.iter().copied().map(CanonicalJson::integer)),
+                    )],
+                    GateSelector::Value { path, comparison } => vec![
+                        member(
+                            "comparison",
+                            giwri_ritual::exact_comparison_record(comparison),
+                        ),
+                        member("value", CanonicalJson::string(path.to_string())),
+                    ],
+                };
+                members.push(member(
+                    "slots",
+                    CanonicalJson::array(
+                        slots
+                            .iter()
+                            .map(|slot| CanonicalJson::string(slot.as_str())),
+                    ),
+                ));
+                member(
+                    label.as_str(),
+                    CanonicalJson::object_of_distinct_members(members),
+                )
+            })
+            .collect(),
+    )
 }
 
 impl ReuseKeyBody {
@@ -206,7 +258,19 @@ impl ReuseKeyBody {
             secrets,
             envelope,
             runtime: runtime.into(),
+            outcomes: None,
         }
+    }
+
+    /// The same contract, classified into outcome sets by `contract`.
+    ///
+    /// Absent for every Activation with no outcome contract, so the key of
+    /// every such Activation is
+    /// byte-identical to the one this layout always computed.
+    #[must_use]
+    pub fn classified_by(mut self, contract: &OutcomeContract) -> Self {
+        self.outcomes = Some(contract.selectors().clone());
+        self
     }
 
     /// The canonical RFC 8785 bytes this key is derived from.
@@ -260,6 +324,9 @@ impl ReuseKeyBody {
         // something unnamed.
         if let Some(stdin) = self.stdin {
             members.push(member("stdin", CanonicalJson::string(stdin.to_string())));
+        }
+        if let Some(outcomes) = &self.outcomes {
+            members.push(member("outcomes", outcome_contract_value(outcomes)));
         }
         CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
     }
@@ -322,6 +389,7 @@ mod tests {
         ViewPath,
     };
     use giwri_sandbox::{NetworkAuthority, SandboxKind};
+    use std::collections::BTreeSet;
     use std::time::Duration;
 
     fn digest(bytes: &[u8]) -> ContentDigest {
@@ -409,6 +477,11 @@ mod tests {
              it reads something unnamed"
         );
         assert_eq!(REUSE_KEY_LAYOUT, 3);
+        assert!(!rendered.contains("gate_selectors"));
+        assert_eq!(
+            body().key().to_string(),
+            "reuse-key:b3:9067799bedba4080bffbb1b0749321fc61149fbac0039b9a35838c3f3a2cc037"
+        );
         assert_eq!(body().key().digest().domain(), DigestDomain::ReuseKey);
         assert_eq!(body(), body().clone());
         assert!(format!("{:?}", body()).contains("ReuseKeyBody"));
@@ -435,6 +508,195 @@ mod tests {
             String::from_utf8(shaped.to_canonical_bytes())
                 .unwrap()
                 .contains(r#""shape":{"#)
+        );
+    }
+
+    /// Plan item 6.5: the selector contract is keyed — absent for an
+    /// unclassified Activation, so its key is unchanged, and canonical, so
+    /// only what a label selects and requires moves it.
+    #[test]
+    fn an_outcome_contract_is_keyed_canonically_and_only_when_present() {
+        let contract = |codes: &[i32], slots: Option<&[&str]>| {
+            OutcomeContract::new(
+                &body().slots,
+                [(
+                    Name::new("fail").unwrap(),
+                    giwri_grammar::GateOutcome {
+                        selector: giwri_grammar::GateSelector::Exit(
+                            codes.iter().copied().collect(),
+                        ),
+                        slots: slots.map(|slots| {
+                            slots.iter().map(|slot| Name::new(*slot).unwrap()).collect()
+                        }),
+                    },
+                )]
+                .into_iter()
+                .collect(),
+            )
+        };
+        let base = body().key();
+        let classified = body().classified_by(&contract(&[1, 2], None)).key();
+        assert_ne!(classified, base);
+        assert!(
+            String::from_utf8(
+                body()
+                    .classified_by(&contract(&[2, 1], None))
+                    .to_canonical_bytes()
+            )
+            .unwrap()
+            .contains(r#""outcomes":{"fail":{"exit":[1,2],"slots":[]}}"#)
+        );
+        assert_eq!(
+            body().classified_by(&contract(&[2, 1], Some(&[]))).key(),
+            classified,
+            "an empty slot list is an absent one, and exit order is not authored identity"
+        );
+        assert_differing(
+            classified,
+            vec![
+                (
+                    "an exit code",
+                    body().classified_by(&contract(&[1], None)).key(),
+                ),
+                (
+                    "an outcome-specific slot",
+                    body()
+                        .classified_by(&contract(&[1, 2], Some(&["report"])))
+                        .key(),
+                ),
+            ],
+        );
+    }
+
+    /// An exit-classified key is byte-identical to the one the exit-only
+    /// layout computed before value selectors were keyed.
+    #[test]
+    fn an_exit_classified_key_is_pinned() {
+        let contract = OutcomeContract::new(
+            &body().slots,
+            [
+                (
+                    Name::new("fail").unwrap(),
+                    giwri_grammar::GateOutcome {
+                        selector: giwri_grammar::GateSelector::Exit(BTreeSet::from([1, 2])),
+                        slots: Some(BTreeSet::from([Name::new("report").unwrap()])),
+                    },
+                ),
+                (
+                    Name::new("pass").unwrap(),
+                    giwri_grammar::GateOutcome {
+                        selector: giwri_grammar::GateSelector::Exit(BTreeSet::from([0])),
+                        slots: None,
+                    },
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let classified = body().classified_by(&contract);
+        assert!(
+            String::from_utf8(classified.to_canonical_bytes())
+                .unwrap()
+                .contains(
+                    r#""outcomes":{"fail":{"exit":[1,2],"slots":["report"]},"pass":{"exit":[0],"slots":[]}}"#
+                )
+        );
+        assert_eq!(
+            classified.key().to_string(),
+            "reuse-key:b3:0934ec505076f4e4b634f0c5197cffa57e26708b32765561f8876bf5562da34d"
+        );
+    }
+
+    /// A value-selected contract keys each label by its selector path, its
+    /// comparison (as the normalization records it) and its outcome-specific
+    /// slots; nothing an authored order chooses moves it.
+    #[test]
+    fn a_value_contract_is_keyed_by_path_comparison_and_slots() {
+        let gate = |text: &str| {
+            giwri_grammar::GateOutcome::from_authored(&toml::from_str(text).unwrap(), "outcome")
+                .unwrap()
+        };
+        let contract = |outcomes: &[(&str, &str)]| {
+            OutcomeContract::new(
+                &body().slots,
+                outcomes
+                    .iter()
+                    .map(|(label, text)| (Name::new(*label).unwrap(), gate(text)))
+                    .collect(),
+            )
+        };
+        let base = [
+            ("go", "value='report.decision'\neq='go'"),
+            (
+                "hold",
+                "value='report.decision'\nin=['hold','wait']\nslots=['report']",
+            ),
+        ];
+        let keyed = body().classified_by(&contract(&base));
+        assert!(
+            String::from_utf8(keyed.to_canonical_bytes())
+                .unwrap()
+                .contains(concat!(
+                    r#""outcomes":{"go":{"comparison":{"operator":"eq","value":"go"},"slots":[],"#,
+                    r#""value":"report.decision"},"hold":{"comparison":{"operator":"in","#,
+                    r#""values":["hold","wait"]},"slots":["report"],"value":"report.decision"}}"#
+                ))
+        );
+        let key = keyed.key();
+        assert_ne!(key, body().key());
+        assert_eq!(
+            body()
+                .classified_by(&contract(&[
+                    (
+                        "hold",
+                        "value='report.decision'\nin=['wait','hold']\nslots=['report']"
+                    ),
+                    base[0],
+                ]))
+                .key(),
+            key,
+            "neither label order nor membership order is authored identity"
+        );
+        assert_differing(
+            key,
+            vec![
+                (
+                    "a comparison",
+                    body()
+                        .classified_by(&contract(&[
+                            ("go", "value='report.decision'\nin=['go']"),
+                            base[1],
+                        ]))
+                        .key(),
+                ),
+                (
+                    "an operand",
+                    body()
+                        .classified_by(&contract(&[
+                            ("go", "value='report.decision'\neq='ship'"),
+                            base[1],
+                        ]))
+                        .key(),
+                ),
+                (
+                    "a path",
+                    body()
+                        .classified_by(&contract(&[
+                            ("go", "value='report.verdict'\neq='go'"),
+                            base[1],
+                        ]))
+                        .key(),
+                ),
+                (
+                    "an outcome-specific slot",
+                    body()
+                        .classified_by(&contract(&[
+                            base[0],
+                            ("hold", "value='report.decision'\nin=['hold','wait']"),
+                        ]))
+                        .key(),
+                ),
+            ],
         );
     }
 

@@ -1,0 +1,2267 @@
+{
+  "ceilings": {
+    "activations": {
+      "limit": 100000,
+      "nodes": [
+        {
+          "count": 50000,
+          "id": "code_review"
+        },
+        {
+          "count": 1,
+          "id": "deliver"
+        },
+        {
+          "count": 50,
+          "id": "e2e_tests"
+        },
+        {
+          "count": 1,
+          "id": "escalate"
+        },
+        {
+          "count": 50,
+          "id": "implement"
+        },
+        {
+          "count": 50,
+          "id": "integration_tests"
+        },
+        {
+          "count": 25,
+          "id": "plan"
+        },
+        {
+          "count": 25,
+          "id": "plan_check"
+        },
+        {
+          "count": 5,
+          "id": "prep"
+        },
+        {
+          "count": 5,
+          "id": "review"
+        },
+        {
+          "count": 50,
+          "id": "split"
+        },
+        {
+          "count": 50,
+          "id": "unit_tests"
+        }
+      ],
+      "total": 50312
+    },
+    "expansion_population": {
+      "limit": 1000
+    },
+    "loop_depth": {
+      "deepest": 2,
+      "limit": 8
+    }
+  },
+  "claimants": [
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "code_review_results",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "approve"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "code_review_results",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "changes"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "code_review_results",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "code_review_results",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "code_review"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "review",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "approved"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "read",
+              "claimant": "escalate",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "continuation",
+              "claimant": "implement",
+              "covers": "all"
+            },
+            {
+              "by": "read",
+              "claimant": "implement",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "exhaustion",
+              "claimant": "implement.exhaustion",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "changes"
+        }
+      ],
+      "producer": "code_review_results"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "deliver"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "read",
+              "claimant": "escalate",
+              "covers": "all"
+            },
+            {
+              "by": "read",
+              "claimant": "implement",
+              "covers": "all"
+            },
+            {
+              "by": "cohort",
+              "claimant": "test_shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "fail"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "read",
+              "claimant": "escalate",
+              "covers": "all"
+            },
+            {
+              "by": "read",
+              "claimant": "implement",
+              "covers": "all"
+            },
+            {
+              "by": "cohort",
+              "claimant": "test_shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "pass"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "test_shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "test_shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "e2e_tests"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "escalate"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "read",
+              "claimant": "code_review",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "deliver",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "e2e_tests",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "escalate",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "integration_tests",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "review",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "split",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "unit_tests",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "implement"
+    },
+    {
+      "cases": [
+        {
+          "case": "exhaustion",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "escalate",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "exhausted"
+        }
+      ],
+      "producer": "implement.exhaustion"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "read",
+              "claimant": "escalate",
+              "covers": "all"
+            },
+            {
+              "by": "read",
+              "claimant": "implement",
+              "covers": "all"
+            },
+            {
+              "by": "cohort",
+              "claimant": "test_shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "fail"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "read",
+              "claimant": "escalate",
+              "covers": "all"
+            },
+            {
+              "by": "read",
+              "claimant": "implement",
+              "covers": "all"
+            },
+            {
+              "by": "cohort",
+              "claimant": "test_shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "pass"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "test_shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "test_shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "integration_tests"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "implement",
+              "covers": "all"
+            },
+            {
+              "alternative": 1,
+              "by": "admission",
+              "claimant": "implement",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "plan_check",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "review",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "split",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "plan"
+    },
+    {
+      "cases": [
+        {
+          "case": "exhaustion",
+          "claimants": [
+            {
+              "alternative": 1,
+              "by": "admission",
+              "claimant": "implement",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "exhausted"
+        }
+      ],
+      "producer": "plan.exhaustion"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "implement",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "ready"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "continuation",
+              "claimant": "plan",
+              "covers": "all"
+            },
+            {
+              "by": "read",
+              "claimant": "plan",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "exhaustion",
+              "claimant": "plan.exhaustion",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "revise"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "plan_check"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "plan",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "prep"
+    },
+    {
+      "cases": [
+        {
+          "case": "exhaustion",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "exhausted",
+          "name": "exhausted"
+        }
+      ],
+      "producer": "prep.exhaustion"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "deliver",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "accept"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "continuation",
+              "claimant": "prep",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "exhaustion",
+              "claimant": "prep.exhaustion",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "revise"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "review"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "code_reviews",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "split"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "escalate",
+              "covers": "all"
+            },
+            {
+              "alternative": 1,
+              "by": "continuation",
+              "claimant": "implement",
+              "covers": "all"
+            },
+            {
+              "by": "read",
+              "claimant": "implement",
+              "covers": "all"
+            },
+            {
+              "alternative": 1,
+              "by": "exhaustion",
+              "claimant": "implement.exhaustion",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "fail"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "escalate",
+              "covers": "all"
+            },
+            {
+              "by": "read",
+              "claimant": "implement",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "split",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "pass"
+        }
+      ],
+      "producer": "test_shards"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "read",
+              "claimant": "escalate",
+              "covers": "all"
+            },
+            {
+              "by": "read",
+              "claimant": "implement",
+              "covers": "all"
+            },
+            {
+              "by": "cohort",
+              "claimant": "test_shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "fail"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "by": "read",
+              "claimant": "escalate",
+              "covers": "all"
+            },
+            {
+              "by": "read",
+              "claimant": "implement",
+              "covers": "all"
+            },
+            {
+              "by": "cohort",
+              "claimant": "test_shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "pass"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "test_shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "test_shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "unit_tests"
+    }
+  ],
+  "cohorts": [
+    {
+      "expansion": "code_reviews",
+      "id": "code_review_results",
+      "kind": "gather",
+      "members": [],
+      "outcomes": [
+        {
+          "form": "all",
+          "label": "approved",
+          "of": [
+            "approve"
+          ]
+        },
+        {
+          "form": "fewer_than",
+          "label": "changes",
+          "of": [
+            "approve"
+          ],
+          "threshold": {
+            "percent": "100%"
+          }
+        }
+      ],
+      "population": {
+        "max": 1000,
+        "min": 0
+      },
+      "template": "code_review"
+    },
+    {
+      "fail_fast": {
+        "stop_on": [
+          "contract_failed",
+          "execution_failed",
+          "fail"
+        ],
+        "tolerate": {
+          "count": 0
+        }
+      },
+      "id": "test_shards",
+      "kind": "group",
+      "members": [
+        "e2e_tests",
+        "integration_tests",
+        "unit_tests"
+      ],
+      "outcomes": [
+        {
+          "form": "stopped",
+          "label": "fail"
+        },
+        {
+          "form": "all",
+          "label": "pass",
+          "of": [
+            "pass"
+          ]
+        }
+      ],
+      "population": {
+        "max": 3,
+        "min": 3
+      }
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "timing_dependent_input",
+      "edges": [
+        9
+      ],
+      "location": "ritual.summon.escalate.input",
+      "message": "whether 'escalate' receives 'e2e_tests.report' depends on when a fail-fast stop cancelled its producer",
+      "nodes": [
+        "e2e_tests",
+        "escalate"
+      ]
+    },
+    {
+      "code": "timing_dependent_input",
+      "edges": [
+        22
+      ],
+      "location": "ritual.summon.escalate.input",
+      "message": "whether 'escalate' receives 'integration_tests.report' depends on when a fail-fast stop cancelled its producer",
+      "nodes": [
+        "escalate",
+        "integration_tests"
+      ]
+    },
+    {
+      "code": "timing_dependent_input",
+      "edges": [
+        47
+      ],
+      "location": "ritual.summon.escalate.input",
+      "message": "whether 'escalate' receives 'unit_tests.report' depends on when a fail-fast stop cancelled its producer",
+      "nodes": [
+        "escalate",
+        "unit_tests"
+      ]
+    },
+    {
+      "code": "timing_dependent_input",
+      "edges": [
+        10
+      ],
+      "location": "ritual.summon.implement.input",
+      "message": "whether 'implement' receives 'e2e_tests.report' depends on when a fail-fast stop cancelled its producer",
+      "nodes": [
+        "e2e_tests",
+        "implement"
+      ]
+    },
+    {
+      "code": "timing_dependent_input",
+      "edges": [
+        23
+      ],
+      "location": "ritual.summon.implement.input",
+      "message": "whether 'implement' receives 'integration_tests.report' depends on when a fail-fast stop cancelled its producer",
+      "nodes": [
+        "implement",
+        "integration_tests"
+      ]
+    },
+    {
+      "code": "timing_dependent_input",
+      "edges": [
+        48
+      ],
+      "location": "ritual.summon.implement.input",
+      "message": "whether 'implement' receives 'unit_tests.report' depends on when a fail-fast stop cancelled its producer",
+      "nodes": [
+        "implement",
+        "unit_tests"
+      ]
+    },
+    {
+      "code": "unhandled_exhaustion",
+      "edges": [],
+      "location": "ritual.summon.prep.max_visits",
+      "message": "the exhaustion of 'prep' is handled by nothing and ends as an exhausted leaf",
+      "nodes": [
+        "prep.exhaustion"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.deliver",
+      "message": "results of 'deliver' ending execution_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "deliver"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.escalate",
+      "message": "results of 'escalate' ending execution_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "escalate"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.implement",
+      "message": "results of 'implement' ending contract_failed are handled by nothing and end as a failure leaf; deliver, e2e_tests, escalate, integration_tests, review, split, unit_tests required it",
+      "nodes": [
+        "implement"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.implement",
+      "message": "results of 'implement' ending execution_failed are handled by nothing and end as a failure leaf; deliver, e2e_tests, escalate, integration_tests, review, split, unit_tests required it",
+      "nodes": [
+        "implement"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.plan",
+      "message": "results of 'plan' ending contract_failed are handled by nothing and end as a failure leaf; implement, plan_check, review, split required it",
+      "nodes": [
+        "plan"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.plan",
+      "message": "results of 'plan' ending execution_failed are handled by nothing and end as a failure leaf; implement, plan_check, review, split required it",
+      "nodes": [
+        "plan"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.plan_check",
+      "message": "results of 'plan_check' ending contract_failed are handled by nothing and end as a failure leaf; implement required it",
+      "nodes": [
+        "plan_check"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.plan_check",
+      "message": "results of 'plan_check' ending execution_failed are handled by nothing and end as a failure leaf; implement required it",
+      "nodes": [
+        "plan_check"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.prep",
+      "message": "results of 'prep' ending contract_failed are handled by nothing and end as a failure leaf; plan, review required it",
+      "nodes": [
+        "prep"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.prep",
+      "message": "results of 'prep' ending execution_failed are handled by nothing and end as a failure leaf; plan, review required it",
+      "nodes": [
+        "prep"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.review",
+      "message": "results of 'review' ending contract_failed are handled by nothing and end as a failure leaf; deliver required it",
+      "nodes": [
+        "review"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.review",
+      "message": "results of 'review' ending execution_failed are handled by nothing and end as a failure leaf; deliver required it",
+      "nodes": [
+        "review"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.split",
+      "message": "results of 'split' ending contract_failed are handled by nothing and end as a failure leaf; code_reviews required it",
+      "nodes": [
+        "split"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.split",
+      "message": "results of 'split' ending execution_failed are handled by nothing and end as a failure leaf; code_reviews required it",
+      "nodes": [
+        "split"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "back_edge": false,
+      "kind": "cohort_member",
+      "source": "code_review",
+      "target": "code_review_results"
+    },
+    {
+      "back_edge": false,
+      "kind": "optional_input",
+      "reads": "code_review_results.population",
+      "source": "code_review_results",
+      "target": "escalate"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": true,
+      "condition": {
+        "any_of": [
+          "changes"
+        ],
+        "producer": "code_review_results",
+        "test": "outcome"
+      },
+      "kind": "again",
+      "source": "code_review_results",
+      "target": "implement"
+    },
+    {
+      "back_edge": true,
+      "kind": "previous_visit_input",
+      "reads": "code_review_results.population",
+      "source": "code_review_results",
+      "target": "implement"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "changes"
+        ],
+        "producer": "code_review_results",
+        "test": "outcome"
+      },
+      "kind": "exhaustion",
+      "source": "code_review_results",
+      "target": "implement.exhaustion"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "code_review_results.population",
+      "source": "code_review_results",
+      "target": "review"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "approved"
+        ],
+        "producer": "code_review_results",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "code_review_results",
+      "target": "review"
+    },
+    {
+      "back_edge": false,
+      "kind": "template",
+      "source": "code_reviews",
+      "target": "code_review"
+    },
+    {
+      "back_edge": false,
+      "kind": "gather",
+      "source": "code_reviews",
+      "target": "code_review_results"
+    },
+    {
+      "back_edge": false,
+      "kind": "optional_input",
+      "reads": "e2e_tests.report",
+      "source": "e2e_tests",
+      "target": "escalate"
+    },
+    {
+      "back_edge": true,
+      "kind": "previous_visit_input",
+      "reads": "e2e_tests.report",
+      "source": "e2e_tests",
+      "target": "implement"
+    },
+    {
+      "back_edge": false,
+      "kind": "cohort_member",
+      "source": "e2e_tests",
+      "target": "test_shards"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "implement.work",
+      "source": "implement",
+      "target": "code_review"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "implement.work",
+      "source": "implement",
+      "target": "deliver"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "implement.work",
+      "source": "implement",
+      "target": "e2e_tests"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "implement.work",
+      "source": "implement",
+      "target": "escalate"
+    },
+    {
+      "back_edge": true,
+      "kind": "previous",
+      "reads": "implement.work",
+      "source": "implement",
+      "state": "work",
+      "target": "implement"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "implement.work",
+      "source": "implement",
+      "target": "integration_tests"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "implement.work",
+      "source": "implement",
+      "target": "review"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "implement.work",
+      "source": "implement",
+      "target": "split"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "implement.work",
+      "source": "implement",
+      "target": "unit_tests"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "producer": "implement.exhaustion",
+        "test": "exhausted"
+      },
+      "kind": "when",
+      "source": "implement.exhaustion",
+      "target": "escalate"
+    },
+    {
+      "back_edge": false,
+      "kind": "optional_input",
+      "reads": "integration_tests.report",
+      "source": "integration_tests",
+      "target": "escalate"
+    },
+    {
+      "back_edge": true,
+      "kind": "previous_visit_input",
+      "reads": "integration_tests.report",
+      "source": "integration_tests",
+      "target": "implement"
+    },
+    {
+      "back_edge": false,
+      "kind": "cohort_member",
+      "source": "integration_tests",
+      "target": "test_shards"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "plan.draft",
+      "source": "plan",
+      "target": "implement"
+    },
+    {
+      "back_edge": true,
+      "kind": "previous",
+      "reads": "plan.draft",
+      "source": "plan",
+      "state": "draft",
+      "target": "plan"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "plan.draft",
+      "source": "plan",
+      "target": "plan_check"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "plan.draft",
+      "source": "plan",
+      "target": "review"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "plan.draft",
+      "source": "plan",
+      "target": "split"
+    },
+    {
+      "alternatives": [
+        1
+      ],
+      "back_edge": false,
+      "condition": {
+        "producer": "plan.exhaustion",
+        "test": "exhausted"
+      },
+      "kind": "when",
+      "source": "plan.exhaustion",
+      "target": "implement"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "ready"
+        ],
+        "producer": "plan_check",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "plan_check",
+      "target": "implement"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": true,
+      "condition": {
+        "any_of": [
+          "revise"
+        ],
+        "producer": "plan_check",
+        "test": "outcome"
+      },
+      "kind": "again",
+      "source": "plan_check",
+      "target": "plan"
+    },
+    {
+      "back_edge": true,
+      "kind": "previous_visit_input",
+      "reads": "plan_check.notes",
+      "source": "plan_check",
+      "target": "plan"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "revise"
+        ],
+        "producer": "plan_check",
+        "test": "outcome"
+      },
+      "kind": "exhaustion",
+      "source": "plan_check",
+      "target": "plan.exhaustion"
+    },
+    {
+      "back_edge": false,
+      "kind": "initial",
+      "reads": "prep.brief",
+      "source": "prep",
+      "state": "draft",
+      "target": "plan"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "prep.iteration.number",
+      "source": "prep",
+      "target": "review"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "accept"
+        ],
+        "producer": "review",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "review",
+      "target": "deliver"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": true,
+      "condition": {
+        "any_of": [
+          "revise"
+        ],
+        "producer": "review",
+        "test": "outcome"
+      },
+      "kind": "again",
+      "source": "review",
+      "target": "prep"
+    },
+    {
+      "back_edge": true,
+      "kind": "previous",
+      "reads": "review.feedback",
+      "source": "review",
+      "state": "feedback",
+      "target": "prep"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "revise"
+        ],
+        "producer": "review",
+        "test": "outcome"
+      },
+      "kind": "exhaustion",
+      "source": "review",
+      "target": "prep.exhaustion"
+    },
+    {
+      "back_edge": false,
+      "kind": "collection",
+      "reads": "split.groups",
+      "source": "split",
+      "target": "code_reviews"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "test_shards.disposition",
+      "source": "test_shards",
+      "target": "escalate"
+    },
+    {
+      "alternatives": [
+        1
+      ],
+      "back_edge": true,
+      "condition": {
+        "any_of": [
+          "fail"
+        ],
+        "producer": "test_shards",
+        "test": "outcome"
+      },
+      "kind": "again",
+      "source": "test_shards",
+      "target": "implement"
+    },
+    {
+      "back_edge": true,
+      "kind": "previous_visit_input",
+      "reads": "test_shards.disposition",
+      "source": "test_shards",
+      "target": "implement"
+    },
+    {
+      "alternatives": [
+        1
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "fail"
+        ],
+        "producer": "test_shards",
+        "test": "outcome"
+      },
+      "kind": "exhaustion",
+      "source": "test_shards",
+      "target": "implement.exhaustion"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "pass"
+        ],
+        "producer": "test_shards",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "test_shards",
+      "target": "split"
+    },
+    {
+      "back_edge": false,
+      "kind": "optional_input",
+      "reads": "unit_tests.report",
+      "source": "unit_tests",
+      "target": "escalate"
+    },
+    {
+      "back_edge": true,
+      "kind": "previous_visit_input",
+      "reads": "unit_tests.report",
+      "source": "unit_tests",
+      "target": "implement"
+    },
+    {
+      "back_edge": false,
+      "kind": "cohort_member",
+      "source": "unit_tests",
+      "target": "test_shards"
+    }
+  ],
+  "giwri_schema": "0.6.0",
+  "loops": [
+    {
+      "again": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "changes"
+              ],
+              "producer": "code_review_results",
+              "test": "outcome"
+            }
+          ],
+          "decision_point": [
+            "code_review_results"
+          ],
+          "frontier": [
+            "code_review_results"
+          ]
+        },
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "fail"
+              ],
+              "producer": "test_shards",
+              "test": "outcome"
+            }
+          ],
+          "decision_point": [
+            "test_shards"
+          ],
+          "frontier": [
+            "test_shards"
+          ]
+        }
+      ],
+      "back_edges": [
+        2,
+        3,
+        10,
+        16,
+        23,
+        43,
+        44,
+        48
+      ],
+      "budget": {
+        "argument": "impl_rounds",
+        "maximum": 10
+      },
+      "continuation_only": [],
+      "entry": "implement",
+      "exits": [
+        {
+          "alternative": 0,
+          "anchors": [
+            {
+              "conditions": [
+                {
+                  "producer": "implement.exhaustion",
+                  "test": "exhausted"
+                }
+              ],
+              "node": "implement.exhaustion"
+            }
+          ],
+          "claimant": "escalate",
+          "reaches_continuation": false
+        },
+        {
+          "alternative": 0,
+          "anchors": [
+            {
+              "conditions": [
+                {
+                  "any_of": [
+                    "approved"
+                  ],
+                  "producer": "code_review_results",
+                  "test": "outcome"
+                }
+              ],
+              "node": "code_review_results"
+            }
+          ],
+          "claimant": "review",
+          "reaches_continuation": true
+        }
+      ],
+      "members": [
+        "code_review",
+        "code_review_results",
+        "code_reviews",
+        "e2e_tests",
+        "implement",
+        "integration_tests",
+        "split",
+        "test_shards",
+        "unit_tests"
+      ],
+      "order": 1,
+      "parent": "prep",
+      "side_branches": []
+    },
+    {
+      "again": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "revise"
+              ],
+              "producer": "plan_check",
+              "test": "outcome"
+            }
+          ],
+          "decision_point": [
+            "plan_check"
+          ],
+          "frontier": [
+            "plan_check"
+          ]
+        }
+      ],
+      "back_edges": [
+        26,
+        32,
+        33
+      ],
+      "budget": {
+        "argument": "plan_rounds",
+        "maximum": 5
+      },
+      "continuation_only": [],
+      "entry": "plan",
+      "exits": [
+        {
+          "alternative": 0,
+          "anchors": [
+            {
+              "conditions": [
+                {
+                  "any_of": [
+                    "ready"
+                  ],
+                  "producer": "plan_check",
+                  "test": "outcome"
+                }
+              ],
+              "node": "plan_check"
+            }
+          ],
+          "claimant": "implement",
+          "reaches_continuation": true
+        },
+        {
+          "alternative": 1,
+          "anchors": [
+            {
+              "conditions": [
+                {
+                  "producer": "plan.exhaustion",
+                  "test": "exhausted"
+                }
+              ],
+              "node": "plan.exhaustion"
+            }
+          ],
+          "claimant": "implement",
+          "reaches_continuation": true
+        }
+      ],
+      "members": [
+        "plan",
+        "plan_check"
+      ],
+      "order": 0,
+      "parent": "prep",
+      "side_branches": []
+    },
+    {
+      "again": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "revise"
+              ],
+              "producer": "review",
+              "test": "outcome"
+            }
+          ],
+          "decision_point": [
+            "review"
+          ],
+          "frontier": [
+            "review"
+          ]
+        }
+      ],
+      "back_edges": [
+        38,
+        39
+      ],
+      "budget": {
+        "argument": "feature_rounds",
+        "maximum": 5
+      },
+      "continuation_only": [],
+      "entry": "prep",
+      "exits": [
+        {
+          "alternative": 0,
+          "anchors": [
+            {
+              "conditions": [
+                {
+                  "any_of": [
+                    "accept"
+                  ],
+                  "producer": "review",
+                  "test": "outcome"
+                }
+              ],
+              "node": "review"
+            }
+          ],
+          "claimant": "deliver",
+          "reaches_continuation": false
+        },
+        {
+          "alternative": 0,
+          "anchors": [
+            {
+              "conditions": [
+                {
+                  "producer": "implement.exhaustion",
+                  "test": "exhausted"
+                }
+              ],
+              "node": "implement.exhaustion"
+            }
+          ],
+          "claimant": "escalate",
+          "reaches_continuation": false
+        }
+      ],
+      "members": [
+        "code_review",
+        "code_review_results",
+        "code_reviews",
+        "e2e_tests",
+        "implement",
+        "integration_tests",
+        "plan",
+        "plan_check",
+        "prep",
+        "review",
+        "split",
+        "test_shards",
+        "unit_tests"
+      ],
+      "order": 0,
+      "parent": null,
+      "side_branches": []
+    }
+  ],
+  "nodes": [
+    {
+      "alternatives": [],
+      "id": "code_review",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "approve"
+          ],
+          [
+            "changes"
+          ]
+        ],
+        "labels": [
+          "approve",
+          "changes"
+        ]
+      },
+      "roles": [
+        "member",
+        "template"
+      ],
+      "scope": "implement"
+    },
+    {
+      "alternatives": [],
+      "id": "code_review_results",
+      "kind": "gather",
+      "outcomes": {
+        "label_sets": [
+          [
+            "approved"
+          ],
+          [
+            "changes"
+          ]
+        ],
+        "labels": [
+          "approved",
+          "changes"
+        ]
+      },
+      "roles": [
+        "cohort_gate",
+        "member"
+      ],
+      "scope": "implement"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "split"
+          ]
+        }
+      ],
+      "id": "code_reviews",
+      "kind": "expansion",
+      "roles": [
+        "member"
+      ],
+      "scope": "implement"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "accept"
+              ],
+              "producer": "review",
+              "test": "outcome"
+            }
+          ],
+          "frontier": [
+            "review"
+          ]
+        }
+      ],
+      "id": "deliver",
+      "kind": "summon",
+      "roles": [
+        "exit_consumer"
+      ],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "implement"
+          ]
+        }
+      ],
+      "id": "e2e_tests",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "fail"
+          ],
+          [
+            "pass"
+          ]
+        ],
+        "labels": [
+          "fail",
+          "pass"
+        ]
+      },
+      "roles": [
+        "member"
+      ],
+      "scope": "implement"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "producer": "implement.exhaustion",
+              "test": "exhausted"
+            }
+          ],
+          "frontier": [
+            "implement.exhaustion"
+          ]
+        }
+      ],
+      "id": "escalate",
+      "kind": "summon",
+      "roles": [
+        "exit_consumer"
+      ],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "ready"
+              ],
+              "producer": "plan_check",
+              "test": "outcome"
+            }
+          ],
+          "frontier": [
+            "plan_check"
+          ]
+        },
+        {
+          "conditions": [
+            {
+              "producer": "plan.exhaustion",
+              "test": "exhausted"
+            }
+          ],
+          "frontier": [
+            "plan.exhaustion"
+          ]
+        }
+      ],
+      "id": "implement",
+      "kind": "summon",
+      "roles": [
+        "exit_consumer",
+        "loop_entry",
+        "member"
+      ],
+      "scope": "implement"
+    },
+    {
+      "alternatives": [],
+      "id": "implement.exhaustion",
+      "kind": "exhaustion",
+      "owner": "implement",
+      "roles": [],
+      "scope": "implement"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "implement"
+          ]
+        }
+      ],
+      "id": "integration_tests",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "fail"
+          ],
+          [
+            "pass"
+          ]
+        ],
+        "labels": [
+          "fail",
+          "pass"
+        ]
+      },
+      "roles": [
+        "member"
+      ],
+      "scope": "implement"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "prep"
+          ]
+        }
+      ],
+      "id": "plan",
+      "kind": "summon",
+      "roles": [
+        "lead_in",
+        "loop_entry",
+        "member"
+      ],
+      "scope": "plan"
+    },
+    {
+      "alternatives": [],
+      "id": "plan.exhaustion",
+      "kind": "exhaustion",
+      "owner": "plan",
+      "roles": [
+        "lead_in"
+      ],
+      "scope": "plan"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "plan"
+          ]
+        }
+      ],
+      "id": "plan_check",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "ready"
+          ],
+          [
+            "revise"
+          ]
+        ],
+        "labels": [
+          "ready",
+          "revise"
+        ]
+      },
+      "roles": [
+        "lead_in",
+        "member"
+      ],
+      "scope": "plan"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": []
+        }
+      ],
+      "id": "prep",
+      "kind": "summon",
+      "roles": [
+        "lead_in",
+        "loop_entry",
+        "ritual_entry"
+      ],
+      "scope": "prep"
+    },
+    {
+      "alternatives": [],
+      "id": "prep.exhaustion",
+      "kind": "exhaustion",
+      "owner": "prep",
+      "roles": [],
+      "scope": "prep"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "approved"
+              ],
+              "producer": "code_review_results",
+              "test": "outcome"
+            }
+          ],
+          "frontier": [
+            "code_review_results"
+          ]
+        }
+      ],
+      "id": "review",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "accept"
+          ],
+          [
+            "revise"
+          ]
+        ],
+        "labels": [
+          "accept",
+          "revise"
+        ]
+      },
+      "roles": [
+        "exit_consumer",
+        "member"
+      ],
+      "scope": "prep"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "pass"
+              ],
+              "producer": "test_shards",
+              "test": "outcome"
+            }
+          ],
+          "frontier": [
+            "test_shards"
+          ]
+        }
+      ],
+      "id": "split",
+      "kind": "summon",
+      "roles": [
+        "member"
+      ],
+      "scope": "implement"
+    },
+    {
+      "alternatives": [],
+      "id": "test_shards",
+      "kind": "group",
+      "outcomes": {
+        "label_sets": [
+          [
+            "fail"
+          ],
+          [
+            "pass"
+          ]
+        ],
+        "labels": [
+          "fail",
+          "pass"
+        ]
+      },
+      "roles": [
+        "cohort_gate",
+        "member"
+      ],
+      "scope": "implement"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "implement"
+          ]
+        }
+      ],
+      "id": "unit_tests",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "fail"
+          ],
+          [
+            "pass"
+          ]
+        ],
+        "labels": [
+          "fail",
+          "pass"
+        ]
+      },
+      "roles": [
+        "member"
+      ],
+      "scope": "implement"
+    }
+  ],
+  "normalized_definition": "normalized-definition:b3:6fb4594aea03a268a408ba3f45f4590078f84e90f39e26e27c0226b5dbbb31ea",
+  "ritual": "feature",
+  "topology_schema": 1
+}

@@ -1,0 +1,38 @@
+giwri_schema = "0.6.0"
+
+[ritual]
+name = "repair-example"
+entries = ["a"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.summon.a]
+command = ["scripts/gather-context"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.context = { path = "/out/context", kind = "tree" }
+
+[ritual.summon.b]
+command = ["scripts/build"]
+input = [{ from = "a.context", target = "/in/context", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.file = { path = "/out/file.json", kind = "file" }
+# B records `file` (or not) and one disposition. It names no successor.
+
+[ritual.summon.d]
+command = ["scripts/use"]
+input = [{ from = "b.file", target = "/in/file.json", access = "read" }]
+# No `when`: D runs once `b.file` has resolved.
+
+[ritual.summon.c]
+command = ["scripts/repair"]
+# Two alternatives over one producer's settled result, so they are exclusive.
+when = { any = [
+  { producer = "b", disposition = "contract_failed", detail = { code = "slot_missing", slot = "file" } },
+  { producer = "b", disposition = "contract_failed", detail = { code = "slot_kind_mismatch", slot = "file" } },
+] }
+input = [
+  { from = "a.context", target = "/in/context", access = "read" },          # the A that B consumed
+  { from = "b.disposition", target = "/in/b-result.json", access = "read" }, # B's recorded result
+]
+# C declares no slots. Its success ends that path as a `success` leaf, and B's failure is handled.

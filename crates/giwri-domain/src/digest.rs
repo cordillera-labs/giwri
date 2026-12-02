@@ -30,8 +30,6 @@ pub enum DigestDomain {
     NormalizedFaultOverlay,
     /// Normalized descriptive run-metadata domains of a Ritual root document.
     NormalizedRunMetadata,
-    /// Canonical elaborated graphs selected for graph instances.
-    ElaboratedGraph,
     /// Canonical Runtime-definition records: the exact declared environment
     /// contract one Summon of a pinned graph executes under. The definition is
     /// authored, non-secret, and immutable, so this identity answers *which
@@ -48,14 +46,6 @@ pub enum DigestDomain {
     InvocationValues,
     /// Canonical `LoopVisit` record bodies for one bounded recurrence visit.
     LoopVisit,
-    /// Canonical route-decision record bodies for one control decision.
-    RouteDecision,
-    /// Canonical edge-obligation record bodies authorizing one successor path.
-    EdgeObligation,
-    /// Canonical join-decision record bodies for one cohort-scoped AND-join.
-    JoinDecision,
-    /// Canonical `TerminalOccurrence` record bodies for closed path leaves.
-    TerminalOccurrence,
     /// Canonical `ExecutionContinuation` record bodies: one physical run of
     /// a pinned graph instance from a recorded frontier.
     ExecutionContinuation,
@@ -84,9 +74,6 @@ pub enum DigestDomain {
     /// Canonical `ResolvedInputSet` record bodies: the exact immutable inputs
     /// one Activation and every retry of it execute against.
     ResolvedInputSet,
-    /// Canonical input-resolution conflict record bodies, carrying the
-    /// deterministic overlap witness of projections that could not coexist.
-    InputConflict,
     /// Canonical `RuntimeResolution` record bodies: one durable authorization
     /// for runtime-provider activity against one exact Runtime definition.
     /// Recording one is the boundary before which no externally observable
@@ -149,26 +136,35 @@ pub enum DigestDomain {
     /// them would let a key's bytes and a decision's bytes be confused for one
     /// another.
     ReuseDecision,
+    /// Canonical `AdmissionDecision` record bodies: the selected consumer
+    /// alternative and its evaluated settled-fact evidence.
+    AdmissionDecision,
+    /// Canonical `Exhaustion` record bodies: the loop and final visit whose
+    /// `again` decision exhausted its bounded recurrence.
+    Exhaustion,
+    /// Canonical `GroupStop` bodies: a fail-fast stop for one scoped group
+    /// occurrence.
+    GroupStop,
+    /// Canonical `GroupResult` bodies: one group occurrence's cohort result.
+    GroupResult,
+    /// Canonical `MemberClaim` bodies: one claim on a fail-fast member's
+    /// final record or settlement.
+    MemberClaim,
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 40] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
         Self::NormalizedDefinition,
         Self::NormalizedFaultOverlay,
         Self::NormalizedRunMetadata,
-        Self::ElaboratedGraph,
         Self::RuntimeDefinition,
         Self::EffectiveConfiguration,
         Self::GraphInstance,
         Self::InvocationValues,
         Self::LoopVisit,
-        Self::RouteDecision,
-        Self::EdgeObligation,
-        Self::JoinDecision,
-        Self::TerminalOccurrence,
         Self::ExecutionContinuation,
         Self::Activation,
         Self::CollectionValue,
@@ -181,7 +177,6 @@ impl DigestDomain {
         Self::HistoryBloodlineAdvance,
         Self::HistoryGrimoireDerivation,
         Self::ResolvedInputSet,
-        Self::InputConflict,
         Self::RuntimeResolution,
         Self::RuntimeResolutionResult,
         Self::Waking,
@@ -194,6 +189,11 @@ impl DigestDomain {
         Self::StdioFragment,
         Self::ReuseKey,
         Self::ReuseDecision,
+        Self::AdmissionDecision,
+        Self::Exhaustion,
+        Self::GroupStop,
+        Self::GroupResult,
+        Self::MemberClaim,
     ];
 
     #[must_use]
@@ -205,16 +205,11 @@ impl DigestDomain {
             Self::NormalizedDefinition => "normalized-definition",
             Self::NormalizedFaultOverlay => "normalized-fault-overlay",
             Self::NormalizedRunMetadata => "normalized-run-metadata",
-            Self::ElaboratedGraph => "elaborated-graph",
             Self::RuntimeDefinition => "runtime-definition",
             Self::EffectiveConfiguration => "effective-configuration",
             Self::GraphInstance => "graph-instance",
             Self::InvocationValues => "invocation-values",
             Self::LoopVisit => "loop-visit",
-            Self::RouteDecision => "route-decision",
-            Self::EdgeObligation => "edge-obligation",
-            Self::JoinDecision => "join-decision",
-            Self::TerminalOccurrence => "terminal-occurrence",
             Self::ExecutionContinuation => "execution-continuation",
             Self::Activation => "activation",
             Self::CollectionValue => "collection-value",
@@ -227,7 +222,6 @@ impl DigestDomain {
             Self::HistoryBloodlineAdvance => "history-bloodline-advance",
             Self::HistoryGrimoireDerivation => "history-grimoire-derivation",
             Self::ResolvedInputSet => "resolved-input-set",
-            Self::InputConflict => "input-conflict",
             Self::RuntimeResolution => "runtime-resolution",
             Self::RuntimeResolutionResult => "runtime-resolution-result",
             Self::Waking => "waking",
@@ -240,6 +234,11 @@ impl DigestDomain {
             Self::StdioFragment => "stdio-fragment",
             Self::ReuseKey => "reuse-key",
             Self::ReuseDecision => "reuse-decision",
+            Self::AdmissionDecision => "admission-decision",
+            Self::Exhaustion => "exhaustion",
+            Self::GroupStop => "group-stop",
+            Self::GroupResult => "group-result",
+            Self::MemberClaim => "member-claim",
         }
     }
 
@@ -257,16 +256,11 @@ impl DigestDomain {
             Self::NormalizedDefinition => "giwri:v1:normalized-definition",
             Self::NormalizedFaultOverlay => "giwri:v1:normalized-fault-overlay",
             Self::NormalizedRunMetadata => "giwri:v1:normalized-run-metadata",
-            Self::ElaboratedGraph => "giwri:v1:elaborated-graph",
             Self::RuntimeDefinition => "giwri:v1:runtime-definition",
             Self::EffectiveConfiguration => "giwri:v1:effective-configuration",
             Self::GraphInstance => "giwri:v1:graph-instance",
             Self::InvocationValues => "giwri:v1:invocation-values",
             Self::LoopVisit => "giwri:v1:loop-visit",
-            Self::RouteDecision => "giwri:v1:route-decision",
-            Self::EdgeObligation => "giwri:v1:edge-obligation",
-            Self::JoinDecision => "giwri:v1:join-decision",
-            Self::TerminalOccurrence => "giwri:v1:terminal-occurrence",
             Self::ExecutionContinuation => "giwri:v1:execution-continuation",
             Self::Activation => "giwri:v1:activation",
             Self::CollectionValue => "giwri:v1:collection-value",
@@ -279,7 +273,6 @@ impl DigestDomain {
             Self::HistoryBloodlineAdvance => "giwri:v1:history-bloodline-advance",
             Self::HistoryGrimoireDerivation => "giwri:v1:history-grimoire-derivation",
             Self::ResolvedInputSet => "giwri:v1:resolved-input-set",
-            Self::InputConflict => "giwri:v1:input-conflict",
             Self::RuntimeResolution => "giwri:v1:runtime-resolution",
             Self::RuntimeResolutionResult => "giwri:v1:runtime-resolution-result",
             Self::Waking => "giwri:v1:waking",
@@ -292,6 +285,11 @@ impl DigestDomain {
             Self::StdioFragment => "giwri:v1:stdio-fragment",
             Self::ReuseKey => "giwri:v1:reuse-key",
             Self::ReuseDecision => "giwri:v1:reuse-decision",
+            Self::AdmissionDecision => "giwri:v1:admission-decision",
+            Self::Exhaustion => "giwri:v1:exhaustion",
+            Self::GroupStop => "giwri:v1:group-stop",
+            Self::GroupResult => "giwri:v1:group-result",
+            Self::MemberClaim => "giwri:v1:member-claim",
         }
     }
 }
@@ -603,7 +601,6 @@ mod tests {
                 DigestDomain::NormalizedRunMetadata,
                 "normalized-run-metadata",
             ),
-            (DigestDomain::ElaboratedGraph, "elaborated-graph"),
             (DigestDomain::RuntimeDefinition, "runtime-definition"),
             (
                 DigestDomain::EffectiveConfiguration,
@@ -633,17 +630,12 @@ mod tests {
             (DigestDomain::GraphInstance, "graph-instance"),
             (DigestDomain::InvocationValues, "invocation-values"),
             (DigestDomain::LoopVisit, "loop-visit"),
-            (DigestDomain::RouteDecision, "route-decision"),
-            (DigestDomain::EdgeObligation, "edge-obligation"),
-            (DigestDomain::JoinDecision, "join-decision"),
-            (DigestDomain::TerminalOccurrence, "terminal-occurrence"),
             (
                 DigestDomain::ExecutionContinuation,
                 "execution-continuation",
             ),
             (DigestDomain::Activation, "activation"),
             (DigestDomain::ResolvedInputSet, "resolved-input-set"),
-            (DigestDomain::InputConflict, "input-conflict"),
             (DigestDomain::RuntimeResolution, "runtime-resolution"),
             (
                 DigestDomain::RuntimeResolutionResult,
@@ -659,6 +651,11 @@ mod tests {
             (DigestDomain::StdioFragment, "stdio-fragment"),
             (DigestDomain::ReuseKey, "reuse-key"),
             (DigestDomain::ReuseDecision, "reuse-decision"),
+            (DigestDomain::AdmissionDecision, "admission-decision"),
+            (DigestDomain::Exhaustion, "exhaustion"),
+            (DigestDomain::GroupStop, "group-stop"),
+            (DigestDomain::GroupResult, "group-result"),
+            (DigestDomain::MemberClaim, "member-claim"),
         ];
         assert_eq!(cases.len(), DigestDomain::ALL.len());
         for (domain, name) in cases {

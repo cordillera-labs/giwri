@@ -2,6 +2,8 @@
 
 ## Purpose
 
+**Superseded (2026-11-27), GIWRI mapping only:** where this analysis maps Corpbook behaviour onto GIWRI as an outcome that *routes* to a declared node or traverses a declared control edge, it uses the producer-routed (push) model GIWRI has since removed. In the current consumer-declared model the richer node declares a `when` over the producer's outcome; the producer names no successor. See [`../agent-plans/2026-11-07-consumer-declared-admission.md`](../agent-plans/2026-11-07-consumer-declared-admission.md) and [`conditional-outcomes-and-causal-eligibility.md`](conditional-outcomes-and-causal-eligibility.md). The archaeology itself is unchanged.
+
 This document analyzes the real multi-agent code-review workflow in `cordillera-labs/corpbook` as a **scarred workflow specimen** for GIWRI and Empirical Agentic Graph Engineering (EAGE). It is not a code-quality review of Corpbook, and it does not treat the implementation as canonical architecture.
 
 The code-review skill is useful precisely because it has accumulated practical requirements under pressure: input-dependent decomposition, heterogeneous deterministic and agentic routing decisions, variable fan-out, constrained context scopes, partial failures, retry, artifact repair, evidence preservation, cost controls, and side effects. It has also accumulated duplicated logic during a partially completed rearchitecture. Both facts matter.

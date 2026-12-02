@@ -315,7 +315,8 @@ run_judge "${simple_report}" "${steady_baseline}" 1.5 "${simple}"
 expect_status 0 'steady'
 expect_output 'steady' 'steady'
 
-# Rose, under the ceiling: exit 0 with a warning naming the largest pairs.
+# The percentage rose with no absolute rise (the production denominator
+# shrank), under the ceiling: exit 0 with a warning naming the largest pairs.
 rose_baseline="${tmp_dir}/rose.json"
 write_baseline "${rose_baseline}" 0.5
 run_judge "${simple_report}" "${rose_baseline}" 1.5 "${simple}"
@@ -370,12 +371,18 @@ else
 fi
 
 # The percentage may fall only because production grew; absolute duplicated
-# production lines are a second ratchet and must still name that rise.
+# production lines are a second ratchet, and any rise of them fails however
+# far under the ceiling, naming the largest pairs and the --update route.
 absolute_baseline="${tmp_dir}/absolute.json"
 write_baseline "${absolute_baseline}" 2.0 19
 run_judge "${simple_report}" "${absolute_baseline}" 1.5 "${simple}"
-expect_status 0 'absolute production rise under ceiling'
-expect_output 'absolute production duplicate lines rose' 'absolute production rise warns'
+expect_status 1 'absolute production rise under ceiling'
+expect_output 'FAIL: absolute production duplicate lines rose 19 -> 20' 'absolute production rise fails'
+expect_output 'alpha.rs' 'absolute production rise names the largest pairs'
+expect_output '--update' 'absolute production rise names the recording route'
+if [[ "${out}" == *"does not fail"* ]]; then
+    fail "absolute production rise: still says it does not fail: ${out}"
+fi
 
 # The ratchet turns one way: --update refuses an over-ceiling number and leaves
 # the recorded baseline exactly as it was.
@@ -657,7 +664,7 @@ expect_output '\u0060\u0060\u0060' 'a fence delimiter in a path cannot close the
 # The two ratchets state their causes independently.
 # ---------------------------------------------------------------------------
 run_judge "${simple_report}" "${absolute_baseline}" 1.5 "${simple}"
-expect_status 0 'absolute-only rise'
+expect_status 1 'absolute-only rise'
 if [[ "${out}" == *"+-"* ]]; then
     fail "absolute-only rise: a percentage fall was printed as a rise: ${out}"
 fi
@@ -781,8 +788,11 @@ mkdir -p "${multiline_cfg}"
     printf '#[cfg(\n    test\n)]\nmod fixture_mod;\n'
     for i in $(seq 1 20); do printf 'pub const Y%d: usize = %d;\n' "$i" "$i"; done
 } > "${multiline_cfg}/declared.rs"
+# `declared.rs` is not a `mod.rs`, so the child it declares lives in
+# `declared/`, not beside it.
+mkdir -p "${multiline_cfg}/declared"
 for i in $(seq 1 30); do printf 'pub const F%d: usize = %d;\n' "$i" "$i"; done \
-    > "${multiline_cfg}/fixture_mod.rs"
+    > "${multiline_cfg}/declared/fixture_mod.rs"
 
 multiline_cfg_report="${tmp_dir}/multiline-cfg-report.json"
 
@@ -796,10 +806,33 @@ run_judge "${multiline_cfg_report}" "${tmp_dir}/absent-baseline.json" 100 "${mul
 expect_untriaged 'multiline cfg: production after the inline module'
 expect_output 'test 0 lines' 'multiline cfg: production after the inline module'
 
-printf 'fixture_mod.rs 1 11 fixture_mod.rs 1 11\n' | write_report "${multiline_cfg_report}"
+printf 'declared/fixture_mod.rs 1 11 declared/fixture_mod.rs 1 11\n' | write_report "${multiline_cfg_report}"
 run_judge "${multiline_cfg_report}" "${tmp_dir}/absent-baseline.json" 100 "${multiline_cfg}"
 expect_status 0 'multiline cfg: separately-declared module is test code throughout'
 expect_output 'test 10 lines' 'multiline cfg: separately-declared module is test code throughout'
+
+# ---------------------------------------------------------------------------
+# Rust module paths: the children of a non-`mod.rs` file `foo.rs` live in
+# `foo/`, never beside it. A test-gated `mod bar;` in `foo.rs` is
+# `foo/bar.rs`; the sibling `bar.rs` that `lib.rs` declares stays production.
+# ---------------------------------------------------------------------------
+module_paths="${tmp_dir}/module-paths"
+mkdir -p "${module_paths}/foo"
+printf 'pub mod foo;\npub mod bar;\npub mod baz;\n' > "${module_paths}/lib.rs"
+printf '#[cfg(test)]\nmod bar;\n#[cfg(test)]\nmod baz;\n' > "${module_paths}/foo.rs"
+filler "${module_paths}/bar.rs" 40
+filler "${module_paths}/baz.rs" 40
+filler "${module_paths}/foo/bar.rs" 40
+filler "${module_paths}/foo/baz.rs" 40
+module_paths_report="${tmp_dir}/module-paths-report.json"
+printf 'bar.rs 5 15 baz.rs 5 15\n' | write_report "${module_paths_report}"
+run_judge "${module_paths_report}" "${tmp_dir}/absent-baseline.json" 100 "${module_paths}"
+expect_untriaged 'module paths: a sibling of a non-mod.rs file is not its child'
+expect_output 'test 0 lines' 'module paths: the siblings stay production'
+printf 'foo/bar.rs 5 15 foo/baz.rs 5 15\n' | write_report "${module_paths_report}"
+run_judge "${module_paths_report}" "${tmp_dir}/absent-baseline.json" 100 "${module_paths}"
+expect_status 0 'module paths: the children of foo.rs are in foo/'
+expect_output 'test 10 lines' 'module paths: the gated children of foo.rs are test code'
 
 # ---------------------------------------------------------------------------
 # Nested `#[cfg(test)]` modules must have their line spans merged before being

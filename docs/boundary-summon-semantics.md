@@ -12,7 +12,7 @@ The central architecture laws are:
 
 > **`project.capture` is captured once during GraphInstance admission, before any entry Activation becomes eligible, and remains the pinned instance-initial immutable project state. It is not a hidden or lazily scheduled Summon.**
 
-> **Publish is a dataflow sink, not necessarily a control-flow leaf. It produces no value slots, but its terminal disposition may route ordinary control edges.**
+> **Publish is a dataflow sink, not necessarily a control-flow leaf. It produces no value slots, but consumers may be admitted on its recorded terminal disposition.**
 
 > **Safe Publish is create-or-refuse and therefore needs no preservation Capture. Any future Publish mode that may overwrite or delete destination state must perform its own preservation Capture as part of the Publish transition before destructive mutation.**
 
@@ -107,7 +107,7 @@ the engine substrate, or record anything. Under effective `refuse`, an unmapped
 root makes the completed report exit nonzero, just as it prevents admission
 Capture from being recorded.
 
-`project.capture` remains the reserved producer-like reference used by ordinary immutable input binding, but it is not a Summon terminal-disposition source and has no policy routing. Every consumer in the instance sees the same pinned immutable value.
+`project.capture` remains the reserved producer-like reference used by ordinary immutable input binding, but it is not a Summon terminal-disposition source: no admission condition can name its disposition. Every consumer in the instance sees the same pinned immutable value.
 
 A command Summon may be an entry whether or not it consumes `project.capture`. An explicit Capture Summon may also be an entry. GIWRI does not require authoring a ceremonial Capture node merely to start a graph because the instance-initial Capture already exists at admission.
 
@@ -216,7 +216,7 @@ A Publish Summon:
 - consumes exactly one upstream `file` or `tree` value through `from` on the ordinary resolved-value dataflow path;
 - executes in the engine under the invoking host credentials, with no Runtime, sandbox, Waking, filesystem binding, timeout, `ambiguous_retry`, or reuse substitution;
 - has no slots and therefore produces no downstream value edge;
-- may route ordinary control successors from its terminal disposition;
+- records a terminal disposition that consumers may name in `after` or `when`, and that `<publish>.disposition` delivers as a fact;
 - records a `PublishAttempt` caused by the boundary Activation;
 - is executor-bound to the host containing the project root.
 
@@ -269,10 +269,10 @@ A Publish operation becomes `publish_ambiguous` when external mutation may have 
 - the `PublishAttempt` retains every progress fact GIWRI did establish;
 - the destination may now differ partially from both its prior state and the complete intended state;
 - there is no automatic replay and no automatic cleanup;
-- control policy may route diagnosis, Capture, notification, or human-review work;
-- a second Publish must not be triggered automatically from `publish_ambiguous` as a retry/recovery shortcut.
+- diagnosis, Capture, notification, or human-review Summons may be admitted on it (`when = { producer = "<publish>", disposition = "publish_ambiguous" }`);
+- a second Publish must not be admitted automatically from `publish_ambiguous` as a retry/recovery shortcut. Validation refuses a Publish Summon any of whose admission alternatives an upstream `publish_ambiguous` can satisfy, directly, through `.disposition`, or through a cohort outcome that counts it ([consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md) §7.3).
 
-A boundary crossing that does not resolve — a Capture that never observed, a Publish refused before it reached an outcome, and an ambiguous Publish alike — records a `BoundaryFailure` beside its terminal disposition, in one transaction. That record states which crossing it was, the authored source pattern or destination path it was aimed at, the typed refusal, and the destination paths it had established. It is annotation and never control: the terminal disposition remains the fact the frontier is reconstructed from, nothing reads this family to decide anything, and a history recorded without it resumes identically. What it exists for is the operator question after a restart — for an ambiguous Publish, the established paths above are exactly the progress facts control policy routes diagnosis on, and they survive the process that established them.
+A boundary crossing that does not resolve — a Capture that never observed, a Publish refused before it reached an outcome, and an ambiguous Publish alike — records a `BoundaryFailure` beside its terminal disposition, in one transaction. That record states which crossing it was, the authored source pattern or destination path it was aimed at, the typed refusal, and the destination paths it had established. It is annotation and never control: the terminal disposition remains the fact the frontier is reconstructed from, nothing reads this family to decide anything, and a history recorded without it resumes identically. What it exists for is the operator question after a restart — for an ambiguous Publish, the established paths above are exactly the progress facts a diagnosis Summon needs, and they survive the process that established them.
 
 This is separate from Waking `ambiguous_retry`. No Waking exists, and the uncertainty concerns the mutable destination relative to the Publish intent rather than whether an arbitrary payload process may have exercised external authority.
 
@@ -384,7 +384,9 @@ The parser, normalizer, and elaboration of this surface landed at `0.3.0`, toget
 Two consequences are worth stating explicitly, because they are what a boundary Activation has *instead* of a Waking's machinery:
 
 - A resolved Capture records no separate terminal disposition. The durably recorded observation is the operation, so the `CaptureRecord` caused by the Activation is its resolution fact, and restart derives the Activation's resolved state from that record's own cause. No `ActivationResolution` is minted — its basis names a Waking, and there is none.
-- Every other boundary disposition records an ordinary `TerminalDisposition` with no Waking behind it, through the same preserve-then-admit sequence an input conflict is recorded by.
+- Every other boundary disposition records an ordinary `TerminalDisposition` with no Waking behind it, through the one preserve-then-admit sequence every Waking-free terminal disposition is recorded by.
+
+On the consumer-declared surface (`giwri_schema = "0.6.0"`, the only accepted schema) a boundary Summon is admitted by an ordinary `AdmissionDecision` (a Publish's input set pins the source fact it publishes), crosses in the engine with none of a Waking's machinery, and settles exactly as above. A boundary Summon may not be a fail-fast group member there, because group settlement arbitration stages and stops Wakings and a crossing has none.
 
 The standalone `giwri capture` / `giwri publish` operations are the same implementations reached from a direct invocation rather than a workflow one; the difference between them and a boundary Activation is the recorded cause and the executor, not the transition.
 
@@ -402,7 +404,8 @@ The architecture is satisfied when:
 - Capture grammar remains path-scope based, not glob based;
 - an explicit Capture Summon can be an entry or later graph node and records a fresh Capture observation per Activation;
 - filesystem bindings remain exactly `read` / `edit` / `create` / `scratch` and contain no generic effect case;
-- a Publish Summon has one immutable source, no output slots, and may still route control outcomes;
+- a Publish Summon has one immutable source, no output slots, and a recorded disposition consumers may be admitted on;
+- no Publish Summon can be admitted automatically on an upstream `publish_ambiguous`;
 - the initial boundary-Summon surface implements safe/create-only Publish without pre-state Capture;
 - collision refusal that made no external mutation is `execution_failed`;
 - uncertain partial external mutation is `publish_ambiguous` and is never automatically replayed as another Publish;

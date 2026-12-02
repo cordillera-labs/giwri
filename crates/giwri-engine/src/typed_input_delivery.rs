@@ -1,7 +1,7 @@
 //! Preparation of typed, immutable source values for one command Waking.
 //!
 //! This module is the engine-side seam between typed declarations and the
-//! existing execution view, effective environment, and private stdin stream.
+//! existing execution view and effective environment.
 //! It accepts only caller-supplied values whose source and authoritative
 //! record identity have already been verified. It has no ambient-state or
 //! producer lookup path.
@@ -13,7 +13,7 @@ use crate::view_assembly::{BoundScope, MaterializationSource};
 use giwri_domain::{CanonicalJson, ContentDigest, DigestDomain, RecordId, RecordKind};
 use giwri_grammar::{
     BindingKind, EnvironmentVariableName, InputDelivery, InputValueSource, JsonShape,
-    JsonShapeViolation, TypedInput, TypedStdin, ValueSource, ViewPath, containment,
+    JsonShapeViolation, TypedInput, ValueSource, ViewPath, containment,
 };
 use giwri_store::{ContentStore, PhysicalObjectStore, StoreError};
 use std::collections::{BTreeMap, BTreeSet};
@@ -193,8 +193,6 @@ pub enum TypedDeliveryTarget {
     View(ViewPath),
     /// Encoded into this environment variable.
     Environment(EnvironmentVariableName),
-    /// Supplied through the private stdin file.
-    Stdin,
 }
 
 /// Exact source identity and delivery encoding retained by the preparation
@@ -238,7 +236,6 @@ impl TypedDeliveryProvenance {
         let (target_kind, target) = match &self.target {
             TypedDeliveryTarget::View(path) => ("view", path.as_node()),
             TypedDeliveryTarget::Environment(name) => ("environment", name.as_str()),
-            TypedDeliveryTarget::Stdin => ("stdin", ""),
         };
         vec![
             (
@@ -287,9 +284,14 @@ impl TypedDeliveryProvenance {
         use crate::record_encoding::{BodyReader, RecordDecodeError};
 
         BodyReader::item("typed_inputs", value, |reader| {
-            let source: ValueSource =
-                reader.named("source", |text| ValueSource::parse(text).ok())?;
+            let spelling: String = reader.named("source", |text| Some(text.to_owned()))?;
             let record: RecordId = reader.named("provenance", |text| text.parse().ok())?;
+            let source = recorded_source(&spelling, record).ok_or_else(|| {
+                RecordDecodeError::UnexpectedShape {
+                    member: "source".to_owned(),
+                    expected: "a two-component value source",
+                }
+            })?;
             check_provenance(&source, record).map_err(|_| RecordDecodeError::UnexpectedShape {
                 member: "provenance".to_owned(),
                 expected: "an InvocationValues record for an invocation source",
@@ -314,11 +316,10 @@ impl TypedDeliveryProvenance {
                         }
                     })?,
                 ),
-                "stdin" if target_text.is_empty() => TypedDeliveryTarget::Stdin,
                 _ => {
                     return Err(RecordDecodeError::UnexpectedShape {
                         member: "target_kind".to_owned(),
-                        expected: "view, environment, or stdin",
+                        expected: "view or environment",
                     });
                 }
             };
@@ -326,9 +327,7 @@ impl TypedDeliveryProvenance {
                 TypedDeliveryEncoding::CanonicalJsonFile
                 | TypedDeliveryEncoding::JsonEnvironmentUtf8 => DigestDomain::JsonValue,
                 TypedDeliveryEncoding::CollectionJsonFile => DigestDomain::CollectionValue,
-                TypedDeliveryEncoding::FileContent | TypedDeliveryEncoding::StdinFile => {
-                    DigestDomain::FileContent
-                }
+                TypedDeliveryEncoding::FileContent => DigestDomain::FileContent,
                 TypedDeliveryEncoding::TreeContent => DigestDomain::Tree,
             };
             let valid_target_encoding = matches!(
@@ -342,7 +341,7 @@ impl TypedDeliveryProvenance {
                 ) | (
                     TypedDeliveryTarget::Environment(_),
                     TypedDeliveryEncoding::JsonEnvironmentUtf8
-                ) | (TypedDeliveryTarget::Stdin, TypedDeliveryEncoding::StdinFile)
+                )
             );
             if !valid_target_encoding || semantic_content.domain() != expected_domain {
                 return Err(RecordDecodeError::UnexpectedShape {
@@ -374,8 +373,6 @@ pub enum TypedDeliveryEncoding {
     TreeContent,
     /// A scalar JSON value encoded as UTF-8 environment text.
     JsonEnvironmentUtf8,
-    /// Immutable file bytes supplied through stdin.
-    StdinFile,
 }
 
 impl TypedDeliveryEncoding {
@@ -386,7 +383,6 @@ impl TypedDeliveryEncoding {
             Self::FileContent => "file_content",
             Self::TreeContent => "tree_content",
             Self::JsonEnvironmentUtf8 => "json_environment_utf8",
-            Self::StdinFile => "stdin_file",
         }
     }
 
@@ -397,7 +393,6 @@ impl TypedDeliveryEncoding {
             "file_content" => Self::FileContent,
             "tree_content" => Self::TreeContent,
             "json_environment_utf8" => Self::JsonEnvironmentUtf8,
-            "stdin_file" => Self::StdinFile,
             _ => return None,
         })
     }
@@ -408,7 +403,6 @@ impl TypedDeliveryEncoding {
 pub struct PreparedTypedInputs {
     view_scopes: Vec<BoundScope>,
     environment: BTreeMap<String, String>,
-    stdin: Option<ContentDigest>,
     provenance: Vec<TypedDeliveryProvenance>,
 }
 
@@ -426,17 +420,27 @@ impl PreparedTypedInputs {
         &self.environment
     }
 
-    /// The immutable file digest for existing private stdin delivery.
-    #[must_use]
-    pub const fn stdin(&self) -> Option<ContentDigest> {
-        self.stdin
-    }
-
     /// Source refs and exact encodings for durable resolved-input/reuse
     /// integration.
     #[must_use]
     pub fn provenance(&self) -> &[TypedDeliveryProvenance] {
         &self.provenance
+    }
+
+    /// Add another preparation's deliveries to this one.
+    ///
+    /// A consumer-declared Summon prepares each typed input on its own,
+    /// because one source (`visit.number` of two loops, or two field
+    /// projections of one slot) may legitimately supply two different
+    /// values there. Validation has already refused colliding targets and
+    /// environment names, so the union is exact: nothing is overwritten.
+    ///
+    /// Validation refuses two typed inputs naming one environment variable,
+    /// so the union cannot drop a value.
+    pub fn absorb(&mut self, other: Self) {
+        self.view_scopes.extend(other.view_scopes);
+        self.environment.extend(other.environment);
+        self.provenance.extend(other.provenance);
     }
 }
 
@@ -510,9 +514,6 @@ pub fn materialize_recorded_typed_inputs<P: PhysicalObjectStore>(
                     target.clone(),
                     MaterializationSource::Tree(delivery.semantic_content),
                 ));
-            }
-            (TypedDeliveryTarget::Stdin, TypedDeliveryEncoding::StdinFile) => {
-                prepared.stdin = Some(delivery.semantic_content);
             }
             _ => {
                 return Err(TypedInputDeliveryError::IncompatibleValueKind {
@@ -600,8 +601,6 @@ pub enum TypedInputDeliveryError {
     EngineEnvironmentName(String),
     /// The scalar JSON value has no legal environment representation.
     EnvironmentEncoding(SemanticDeliveryEncodingError),
-    /// A value did not exist as an immutable file, so it cannot be stdin.
-    StdinMustBeFile,
 }
 
 impl fmt::Display for TypedInputDeliveryError {
@@ -648,7 +647,6 @@ impl fmt::Display for TypedInputDeliveryError {
                 "typed input environment name '{name}' is reserved for the engine"
             ),
             Self::EnvironmentEncoding(error) => error.fmt(f),
-            Self::StdinMustBeFile => f.write_str("typed stdin requires an immutable file value"),
         }
     }
 }
@@ -683,7 +681,6 @@ impl From<StoreError> for TypedInputDeliveryError {
 pub fn prepare_typed_inputs<P: PhysicalObjectStore>(
     content: &ContentStore<P>,
     declarations: &[TypedInput],
-    stdin_declaration: Option<&TypedStdin>,
     supplied: &[VerifiedTypedValue],
     existing_environment: &BTreeMap<String, String>,
     secret_names: &[EnvironmentVariableName],
@@ -692,7 +689,6 @@ pub fn prepare_typed_inputs<P: PhysicalObjectStore>(
     let values = index_supplied_values(supplied)?;
     validate_typed_input_preflight(
         declarations,
-        stdin_declaration,
         &values,
         existing_environment,
         secret_names,
@@ -707,23 +703,6 @@ pub fn prepare_typed_inputs<P: PhysicalObjectStore>(
             .expect("preflight has already required every declared semantic source");
 
         materialize_typed_delivery(content, source, value, &declaration.delivery, &mut result)?;
-    }
-
-    if let Some(stdin_declaration) = stdin_declaration {
-        let source = &stdin_declaration.source;
-        let value = values
-            .get(source)
-            .copied()
-            .expect("preflight has already required the declared stdin source");
-        let digest = stdin_file_digest(value)?;
-        result.stdin = Some(digest);
-        result.provenance.push(TypedDeliveryProvenance {
-            source: source.clone(),
-            record: value.provenance(),
-            semantic_content: digest,
-            target: TypedDeliveryTarget::Stdin,
-            encoding: TypedDeliveryEncoding::StdinFile,
-        });
     }
 
     result.provenance.sort_by(|left, right| {
@@ -752,7 +731,6 @@ fn index_supplied_values(
 
 fn validate_typed_input_preflight(
     declarations: &[TypedInput],
-    stdin_declaration: Option<&TypedStdin>,
     values: &BTreeMap<ValueSource, &VerifiedTypedValue>,
     existing_environment: &BTreeMap<String, String>,
     secret_names: &[EnvironmentVariableName],
@@ -787,10 +765,6 @@ fn validate_typed_input_preflight(
             }
         }
     }
-    if let Some(stdin) = stdin_declaration {
-        let value = lookup_value(values, &stdin.source)?;
-        stdin_file_digest(value)?;
-    }
     Ok(())
 }
 
@@ -798,13 +772,6 @@ fn semantic_source(source: &InputValueSource) -> Result<&ValueSource, TypedInput
     match source {
         InputValueSource::Semantic(source) => Ok(source),
         InputValueSource::Evidence(_) => Err(TypedInputDeliveryError::EvidenceSourceUnsupported),
-    }
-}
-
-fn stdin_file_digest(value: &VerifiedTypedValue) -> Result<ContentDigest, TypedInputDeliveryError> {
-    match value.kind() {
-        VerifiedTypedValueKind::File(digest) => Ok(*digest),
-        _ => Err(TypedInputDeliveryError::StdinMustBeFile),
     }
 }
 
@@ -988,16 +955,48 @@ fn reject_target_collision(
     Ok(())
 }
 
+/// The reserved slot name of the engine-projected disposition fact.
+const DISPOSITION_SLOT: &str = "disposition";
+
+/// The source a recorded descriptor names. A loop-visit counter is spelled
+/// `visit.number` or `visit.max_visits`, which is also how a resolution of a
+/// Summon named `visit` is spelled, so the record the descriptor names, a
+/// `LoopVisit` for exactly the counters, decides which one it is.
+fn recorded_source(spelling: &str, record: RecordId) -> Option<ValueSource> {
+    let counter = match spelling {
+        "visit.number" => Some(giwri_grammar::VisitValue::Number),
+        "visit.max_visits" => Some(giwri_grammar::VisitValue::MaxVisits),
+        _ => None,
+    };
+    match counter {
+        Some(counter) if record.kind() == RecordKind::LoopVisit => {
+            Some(ValueSource::Visit(counter))
+        }
+        _ => ValueSource::parse(spelling).ok(),
+    }
+}
+
 fn check_provenance(
     source: &ValueSource,
     provenance: RecordId,
 ) -> Result<(), TypedInputDeliveryError> {
-    let required = match source {
-        ValueSource::Invocation(_) => RecordKind::InvocationValues,
-        ValueSource::Visit(_) => RecordKind::LoopVisit,
-        ValueSource::Resolution(_) => RecordKind::ActivationResolution,
+    let required: &[RecordKind] = match source {
+        ValueSource::Invocation(_) => &[RecordKind::InvocationValues],
+        ValueSource::Visit(_) => &[RecordKind::LoopVisit],
+        // `<producer>.disposition` is the engine-projected result of a
+        // settled fact, never a written slot: the consumer surface reserves
+        // the slot name, and only that surface prepares a typed resolution
+        // value. It is authoritative by the fact's own settling record.
+        // A resolved boundary Capture is settled by its own observation.
+        ValueSource::Resolution(reference) if reference.slot.as_str() == DISPOSITION_SLOT => &[
+            RecordKind::ActivationResolution,
+            RecordKind::TerminalDisposition,
+            RecordKind::GroupResult,
+            RecordKind::Capture,
+        ],
+        ValueSource::Resolution(_) => &[RecordKind::ActivationResolution],
     };
-    if provenance.kind() == required {
+    if required.contains(&provenance.kind()) {
         Ok(())
     } else {
         Err(TypedInputDeliveryError::WrongProvenance {
@@ -1031,11 +1030,23 @@ mod tests {
     }
 
     fn typed_input(text: &str) -> TypedInput {
-        TypedInput::from_authored(
-            &toml::Value::Table(toml::from_str(text).expect("typed input table parses")),
-            "input",
-        )
-        .expect("typed input declaration parses")
+        let table: toml::Table = toml::from_str(text).expect("typed input table parses");
+        let text_of = |key: &str| table.get(key).and_then(toml::Value::as_str);
+        let source = giwri_grammar::InputValueSource::Semantic(
+            giwri_grammar::ValueSource::parse(text_of("from").expect("a typed source"))
+                .expect("typed source parses"),
+        );
+        let delivery = match text_of("env") {
+            Some(env) => giwri_grammar::InputDelivery::Environment(
+                giwri_grammar::EnvironmentVariableName::new(env).expect("environment name"),
+            ),
+            None => giwri_grammar::InputDelivery::Materialized {
+                target: giwri_grammar::ViewPath::new(text_of("target").expect("a target"))
+                    .expect("view path"),
+                access: giwri_grammar::AccessMode::Read,
+            },
+        };
+        TypedInput { source, delivery }
     }
 
     #[test]
@@ -1104,10 +1115,6 @@ mod tests {
             (
                 TypedInputDeliveryError::EnvironmentEncoding(SemanticDeliveryEncodingError::Null),
                 "JSON null cannot be delivered as a process environment value",
-            ),
-            (
-                TypedInputDeliveryError::StdinMustBeFile,
-                "typed stdin requires an immutable file value",
             ),
         ];
 
@@ -1248,7 +1255,6 @@ mod tests {
         let prepared = prepare_typed_inputs(
             &content,
             &[declaration],
-            None,
             &[value],
             &BTreeMap::new(),
             &[],
@@ -1277,6 +1283,103 @@ mod tests {
             .expect("recorded scalar bytes reconstitute the same environment");
         assert_eq!(replayed.environment(), prepared.environment());
         assert_eq!(replayed.provenance(), prepared.provenance());
+    }
+
+    /// A loop-visit counter and a resolution of a Summon that happens to be
+    /// named `visit` share one spelling, `visit.number`; the authoritative
+    /// record each descriptor names tells them apart, so both decode as the
+    /// source they were recorded from.
+    #[test]
+    fn a_visit_counter_and_a_summon_named_visit_each_decode_as_recorded() {
+        let content = ContentDigest::compute(DigestDomain::JsonValue, b"2");
+        let target = TypedDeliveryTarget::Environment(EnvironmentVariableName::new("N").unwrap());
+        for (source, record) in [
+            (
+                ValueSource::Visit(giwri_grammar::VisitValue::Number),
+                RecordId::generate(RecordKind::LoopVisit),
+            ),
+            (
+                ValueSource::Visit(giwri_grammar::VisitValue::MaxVisits),
+                RecordId::generate(RecordKind::LoopVisit),
+            ),
+            (source("visit.number"), activation_resolution_record()),
+            (source("visit.max_visits"), activation_resolution_record()),
+        ] {
+            let recorded = TypedDeliveryProvenance {
+                source: source.clone(),
+                record,
+                semantic_content: content,
+                target: target.clone(),
+                encoding: TypedDeliveryEncoding::JsonEnvironmentUtf8,
+            };
+            let decoded = TypedDeliveryProvenance::decode(&recorded.to_canonical_value())
+                .expect("each recorded descriptor decodes");
+            assert_eq!(decoded, recorded);
+        }
+        // A spelling that names no value source at all is refused.
+        let recorded = TypedDeliveryProvenance {
+            source: source("visit.number"),
+            record: activation_resolution_record(),
+            semantic_content: content,
+            target,
+            encoding: TypedDeliveryEncoding::JsonEnvironmentUtf8,
+        };
+        let members: Vec<(String, CanonicalJson)> = recorded
+            .to_canonical_value()
+            .members()
+            .unwrap()
+            .iter()
+            .map(|(name, value)| {
+                let value = if name == "source" {
+                    CanonicalJson::string("nonsense")
+                } else {
+                    value.clone()
+                };
+                (name.clone(), value)
+            })
+            .collect();
+        let error =
+            TypedDeliveryProvenance::decode(&CanonicalJson::object_of_distinct_members(members))
+                .unwrap_err();
+        assert!(error.to_string().contains("source"), "{error}");
+    }
+
+    /// Several typed inputs are recorded in target order, however authored.
+    #[test]
+    fn typed_provenance_is_recorded_in_target_order() {
+        let content = store();
+        let mut values = Vec::new();
+        let mut declarations = Vec::new();
+        for (name, env) in [("zeta", "Z_VALUE"), ("alpha", "A_VALUE")] {
+            let canonical = CanonicalJson::string(name);
+            content
+                .preserve(DigestDomain::JsonValue, &canonical.to_canonical_bytes())
+                .unwrap();
+            values.push(
+                VerifiedTypedValue::json(
+                    source(&format!("invocation.{name}")),
+                    invocation_record(),
+                    canonical,
+                    JsonShape::String { max_bytes: 16 },
+                )
+                .unwrap(),
+            );
+            declarations.push(typed_input(&format!(
+                "from = 'invocation.{name}'\nenv = '{env}'"
+            )));
+        }
+        let prepared =
+            prepare_typed_inputs(&content, &declarations, &values, &BTreeMap::new(), &[], &[])
+                .unwrap();
+        let targets: Vec<String> = prepared
+            .provenance()
+            .iter()
+            .map(|reference| format!("{:?}", reference.target()))
+            .collect();
+        let mut sorted = targets.clone();
+        sorted.sort();
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets, sorted);
     }
 
     #[test]
@@ -1317,7 +1420,6 @@ mod tests {
         let prepared = prepare_typed_inputs(
             &content,
             &[declaration],
-            None,
             &[value],
             &BTreeMap::new(),
             &[],
@@ -1357,7 +1459,7 @@ mod tests {
     }
 
     #[test]
-    fn file_and_tree_values_use_existing_view_and_private_stdin_representations() {
+    fn file_and_tree_values_use_the_existing_view_representation() {
         let content = store();
         let source = source("review.plan");
         let provenance = activation_resolution_record();
@@ -1370,44 +1472,40 @@ mod tests {
             .expect("the source is an immutable file");
         assert_eq!(file_value.source(), &source);
         let declaration = typed_input("from = 'review.plan'\ntarget = '/in/plan'\naccess = 'read'");
-        let stdin = TypedStdin {
-            source: source.clone(),
-        };
-
         let prepared = prepare_typed_inputs(
             &content,
             &[declaration],
-            Some(&stdin),
             &[file_value],
             &BTreeMap::new(),
             &[],
             &[],
         )
-        .expect("file delivery uses both the view and private stdin paths");
+        .expect("file delivery uses the view path");
 
-        assert_eq!(prepared.stdin(), Some(file_digest));
         assert_eq!(prepared.view_scopes().len(), 1);
-        assert_eq!(prepared.provenance().len(), 2);
+        assert_eq!(prepared.provenance().len(), 1);
         assert!(
             prepared
                 .provenance()
                 .iter()
                 .all(|reference| reference.record() == provenance && reference.source() == &source)
         );
-        assert!(prepared.provenance().iter().any(|reference| {
-            reference.target() == &TypedDeliveryTarget::Stdin
-                && reference.encoding() == TypedDeliveryEncoding::StdinFile
-        }));
+        assert!(
+            prepared
+                .provenance()
+                .iter()
+                .all(|reference| { reference.encoding() == TypedDeliveryEncoding::FileContent })
+        );
         let descriptors = prepared
             .provenance()
             .iter()
             .map(|reference| {
                 TypedDeliveryProvenance::decode(&reference.to_canonical_value())
-                    .expect("the file and stdin descriptors are canonical")
+                    .expect("the file descriptor is canonical")
             })
             .collect::<Vec<_>>();
         let replayed = materialize_recorded_typed_inputs(&content, &descriptors)
-            .expect("recorded file and stdin inputs reconstitute their original delivery");
+            .expect("a recorded file input reconstitutes its original delivery");
         assert_eq!(replayed, prepared);
         for reference in prepared.provenance() {
             let reuse_key = reference.to_reuse_key_value();
@@ -1418,25 +1516,18 @@ mod tests {
             );
         }
 
-        let tree_source = ValueSource::parse("visit.plan").expect("typed source parses");
+        let tree_source = ValueSource::parse("review.plan").expect("typed source parses");
         let tree_digest = ContentDigest::compute(DigestDomain::Tree, b"tree");
         let tree = VerifiedTypedValue::tree(
             tree_source.clone(),
-            RecordId::generate(RecordKind::LoopVisit),
+            activation_resolution_record(),
             tree_digest,
         )
-        .expect("visit carry is an immutable tree");
-        let tree_input = typed_input("from = 'visit.plan'\ntarget = '/in/tree'\naccess = 'read'");
-        let prepared = prepare_typed_inputs(
-            &content,
-            &[tree_input],
-            None,
-            &[tree],
-            &BTreeMap::new(),
-            &[],
-            &[],
-        )
-        .expect("tree delivery uses the ordinary view materializer");
+        .expect("a resolved slot is an immutable tree");
+        let tree_input = typed_input("from = 'review.plan'\ntarget = '/in/tree'\naccess = 'read'");
+        let prepared =
+            prepare_typed_inputs(&content, &[tree_input], &[tree], &BTreeMap::new(), &[], &[])
+                .expect("tree delivery uses the ordinary view materializer");
         assert_eq!(
             prepared.view_scopes()[0].source,
             Some(MaterializationSource::Tree(tree_digest))
@@ -1448,23 +1539,22 @@ mod tests {
     }
 
     #[test]
-    fn visit_collection_delivery_preserves_its_domain_and_replays_from_its_descriptor() {
+    fn resolved_collection_delivery_preserves_its_domain_and_replays_from_its_descriptor() {
         let content = store();
-        let source = source("visit.items");
-        let visit = RecordId::generate(RecordKind::LoopVisit);
+        let source = source("review.items");
+        let resolution = activation_resolution_record();
         let value = VerifiedTypedValue::collection(
             source.clone(),
-            visit,
+            resolution,
             CanonicalJson::array([CanonicalJson::string("a"), CanonicalJson::string("b")]),
         )
-        .expect("the loop visit supplies a collection");
+        .expect("the resolution supplies a collection");
         let declaration =
-            typed_input("from = 'visit.items'\ntarget = '/in/items.json'\naccess = 'read'");
+            typed_input("from = 'review.items'\ntarget = '/in/items.json'\naccess = 'read'");
 
         let prepared = prepare_typed_inputs(
             &content,
             &[declaration],
-            None,
             &[value],
             &BTreeMap::new(),
             &[],
@@ -1473,7 +1563,7 @@ mod tests {
         .expect("the visit collection is staged for the payload");
         let reference = &prepared.provenance()[0];
         assert_eq!(reference.source(), &source);
-        assert_eq!(reference.record(), visit);
+        assert_eq!(reference.record(), resolution);
         assert_eq!(
             reference.semantic_content().domain(),
             DigestDomain::CollectionValue
@@ -1492,18 +1582,17 @@ mod tests {
     }
 
     #[test]
-    fn visit_tree_delivery_descriptor_replays_the_exact_tree_reference() {
+    fn resolved_tree_delivery_descriptor_replays_the_exact_tree_reference() {
         let content = store();
-        let source = source("visit.plan");
-        let visit = RecordId::generate(RecordKind::LoopVisit);
+        let source = source("review.plan");
+        let resolution = activation_resolution_record();
         let tree_digest = ContentDigest::compute(DigestDomain::Tree, b"opaque tree record");
-        let value = VerifiedTypedValue::tree(source.clone(), visit, tree_digest)
-            .expect("the visit references an immutable tree");
-        let declaration = typed_input("from = 'visit.plan'\ntarget = '/in/plan'\naccess = 'read'");
+        let value = VerifiedTypedValue::tree(source.clone(), resolution, tree_digest)
+            .expect("the resolution references an immutable tree");
+        let declaration = typed_input("from = 'review.plan'\ntarget = '/in/plan'\naccess = 'read'");
         let prepared = prepare_typed_inputs(
             &content,
             &[declaration],
-            None,
             &[value],
             &BTreeMap::new(),
             &[],
@@ -1614,7 +1703,6 @@ mod tests {
             prepare_typed_inputs(
                 &content,
                 std::slice::from_ref(&env),
-                None,
                 std::slice::from_ref(&value),
                 &BTreeMap::from([("TIER".to_owned(), "runtime".to_owned())]),
                 &[],
@@ -1626,7 +1714,6 @@ mod tests {
             prepare_typed_inputs(
                 &content,
                 &[env],
-                None,
                 std::slice::from_ref(&value),
                 &BTreeMap::new(),
                 &[EnvironmentVariableName::new("TIER").unwrap()],
@@ -1642,7 +1729,6 @@ mod tests {
             prepare_typed_inputs(
                 &content,
                 &[a],
-                None,
                 std::slice::from_ref(&value),
                 &BTreeMap::new(),
                 &[],
@@ -1665,7 +1751,6 @@ mod tests {
                     typed_input("from = 'invocation.tier'\ntarget = '/in/value'\naccess = 'read'"),
                     b
                 ],
-                None,
                 &[value, other],
                 &BTreeMap::new(),
                 &[],
@@ -1703,7 +1788,6 @@ mod tests {
                     typed_input("from = 'invocation.flag'\nenv = 'SHARED'"),
                     typed_input("from = 'invocation.tier'\nenv = 'SHARED'"),
                 ],
-                None,
                 &[flag, tier],
                 &BTreeMap::new(),
                 &[],
@@ -1720,18 +1804,14 @@ mod tests {
             .preserve(DigestDomain::FileContent, b"not JSON")
             .unwrap()
             .digest();
-        let source = source("visit.plan");
-        let file_value = VerifiedTypedValue::file(
-            source.clone(),
-            RecordId::generate(RecordKind::LoopVisit),
-            file_digest,
-        )
-        .unwrap();
+        let source = source("review.plan");
+        let file_value =
+            VerifiedTypedValue::file(source.clone(), activation_resolution_record(), file_digest)
+                .unwrap();
         assert!(matches!(
             prepare_typed_inputs(
                 &content,
-                &[typed_input("from = 'visit.plan'\nenv = 'PLAN'")],
-                None,
+                &[typed_input("from = 'review.plan'\nenv = 'PLAN'")],
                 &[file_value],
                 &BTreeMap::new(),
                 &[],
@@ -1742,7 +1822,7 @@ mod tests {
     }
 
     #[test]
-    fn incompatible_kinds_shapes_provenance_and_stdin_are_rejected() {
+    fn incompatible_kinds_shapes_and_provenance_are_rejected() {
         let source = source("invocation.count");
         assert!(matches!(
             VerifiedTypedValue::json(
@@ -1784,7 +1864,6 @@ mod tests {
             prepare_typed_inputs(
                 &content,
                 &[env],
-                None,
                 std::slice::from_ref(&object),
                 &BTreeMap::new(),
                 &[],
@@ -1792,19 +1871,6 @@ mod tests {
             ),
             Err(TypedInputDeliveryError::IncompatibleValueKind { .. })
         ));
-        let stdin = TypedStdin { source };
-        assert_eq!(
-            prepare_typed_inputs(
-                &content,
-                &[],
-                Some(&stdin),
-                &[object],
-                &BTreeMap::new(),
-                &[],
-                &[],
-            ),
-            Err(TypedInputDeliveryError::StdinMustBeFile)
-        );
 
         let evidence = TypedInput {
             source: InputValueSource::Evidence(
@@ -1815,7 +1881,7 @@ mod tests {
             delivery: InputDelivery::Environment(EnvironmentVariableName::new("EVIDENCE").unwrap()),
         };
         assert_eq!(
-            prepare_typed_inputs(&content, &[evidence], None, &[], &BTreeMap::new(), &[], &[],),
+            prepare_typed_inputs(&content, &[evidence], &[], &BTreeMap::new(), &[], &[],),
             Err(TypedInputDeliveryError::EvidenceSourceUnsupported)
         );
     }
@@ -1836,7 +1902,6 @@ mod tests {
             prepare_typed_inputs(
                 &content,
                 &[input],
-                None,
                 std::slice::from_ref(&value),
                 &BTreeMap::new(),
                 &[],
@@ -1848,7 +1913,6 @@ mod tests {
             prepare_typed_inputs(
                 &content,
                 &[],
-                None,
                 &[value.clone(), value],
                 &BTreeMap::new(),
                 &[],
@@ -1871,7 +1935,6 @@ mod tests {
             prepare_typed_inputs(
                 &content,
                 &[input],
-                None,
                 &[value],
                 &BTreeMap::new(),
                 &[],
@@ -1898,15 +1961,12 @@ mod tests {
         let input = typed_input(
             "from = 'invocation.payload'\ntarget = '/in/payload.json'\naccess = 'read'",
         );
-        let missing_stdin = TypedStdin {
-            source: source("visit.plan"),
-        };
+        let missing = typed_input("from = 'review.plan'\ntarget = '/in/plan'\naccess = 'read'");
 
         assert!(matches!(
             prepare_typed_inputs(
                 &content,
-                &[input],
-                Some(&missing_stdin),
+                &[input, missing],
                 &[value],
                 &BTreeMap::new(),
                 &[],

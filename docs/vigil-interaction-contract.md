@@ -273,7 +273,7 @@ With the proposed generic JSON slot, an agent may emit a decision request such a
 }
 ```
 
-The workflow author decides which fields are meaningful to display and which, if any, participate in typed result policy.
+The workflow author decides which fields are meaningful to display and which, if any, participate in the Summon's declared outcome selectors.
 
 GIWRI does not infer the meaning of `recommended_outcome` from arbitrary JSON.
 

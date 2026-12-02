@@ -1065,9 +1065,10 @@ mod tests {
     use crate::exec_records::Waking;
     use crate::secret_placement::{EphemeralSecretDirectory, PlacementBoundary};
     use giwri_domain::{DigestDomain, RecordKind};
-    use giwri_grammar::RitualDocument;
+    use giwri_grammar::ConsumerRitualDocument;
     use giwri_ritual::{
-        ValidatedRitual, effective_runtime, normalized_ritual_record, runtime_definition_identity,
+        ValidatedConsumerRitual, effective_runtime, normalized_consumer_ritual_record,
+        runtime_definition_identity,
     };
     use giwri_store::AssumedDurable;
     use giwri_store::{
@@ -1102,17 +1103,18 @@ mod tests {
         Name::new(text).expect("a canonical fixture name")
     }
 
-    fn document(secrets: &str) -> RitualDocument {
+    fn document(secrets: &str) -> ConsumerRitualDocument {
         let text = format!(
-            "giwri_schema = \"0.5.1\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.6.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n{secrets}\
              [ritual.summon.only]\ncommand = [\"true\"]\n"
         );
-        RitualDocument::parse(&text).expect("the fixture must parse")
+        ConsumerRitualDocument::parse(&text).expect("the fixture must parse")
     }
 
-    fn graph(secrets: &str) -> ValidatedRitual {
-        ValidatedRitual::validate(document(secrets).ritual).expect("the fixture must validate")
+    fn graph(secrets: &str) -> ValidatedConsumerRitual {
+        ValidatedConsumerRitual::validate(document(secrets).ritual)
+            .expect("the fixture must validate")
     }
 
     /// One durable admission, and the authority it grants.
@@ -1185,7 +1187,7 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
         let graph = graph("secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n");
-        let runtime = effective_runtime(&graph, &name("only")).unwrap();
+        let runtime = effective_runtime(graph.ritual(), &name("only")).unwrap();
         let resolved = resolve_runtime_secrets(
             &authority,
             runtime,
@@ -1219,7 +1221,7 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
         let graph = graph(BOTH_ADAPTERS);
-        let runtime = effective_runtime(&graph, &name("only")).unwrap();
+        let runtime = effective_runtime(graph.ritual(), &name("only")).unwrap();
         let both = source().selecting(
             name("github"),
             InvocationEnvironmentSelection::named(FIXTURE_VARIABLE),
@@ -1232,8 +1234,8 @@ mod tests {
         let onto_host = deliver_secrets(
             resolve_runtime_secrets(
                 &authority,
-                effective_runtime(&graph, &name("only")).unwrap(),
-                &effective_runtime(&graph, &name("only"))
+                effective_runtime(graph.ritual(), &name("only")).unwrap(),
+                &effective_runtime(graph.ritual(), &name("only"))
                     .unwrap()
                     .definition()
                     .secrets,
@@ -1260,7 +1262,7 @@ mod tests {
         // And the parse boundary is why: two requirements cannot name one
         // destination in the first place.
         let text = format!(
-            "giwri_schema = \"0.5.1\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"0.6.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n{}\
              [ritual.summon.only]\ncommand = [\"true\"]\n",
             concat!(
@@ -1273,7 +1275,7 @@ mod tests {
         // Asserted specifically, not merely `is_err`: the fixture declared a
         // stale schema version for years and passed on *that* refusal rather
         // than the one it names.
-        let refusal = RitualDocument::parse(&text)
+        let refusal = ConsumerRitualDocument::parse(&text)
             .expect_err("one destination cannot serve two requirements");
         assert_eq!(
             refusal.kind(),
@@ -1307,7 +1309,7 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
         let graph = graph("secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n");
-        let runtime = effective_runtime(&graph, &name("only")).expect("a declared Summon");
+        let runtime = effective_runtime(graph.ritual(), &name("only")).expect("a declared Summon");
 
         // A source that would happily answer for a publishing credential the
         // Runtime never required.
@@ -1414,7 +1416,7 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
         let graph = graph(BOTH_ADAPTERS);
-        let runtime = effective_runtime(&graph, &name("only")).expect("a declared Summon");
+        let runtime = effective_runtime(graph.ritual(), &name("only")).expect("a declared Summon");
 
         let failure = resolve_runtime_secrets(
             &authority,
@@ -1446,7 +1448,7 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
         let graph = graph(BOTH_ADAPTERS);
-        let runtime = effective_runtime(&graph, &name("only")).expect("a declared Summon");
+        let runtime = effective_runtime(graph.ritual(), &name("only")).expect("a declared Summon");
         let both = source().selecting(
             name("github"),
             InvocationEnvironmentSelection::named(FIXTURE_VARIABLE),
@@ -1487,8 +1489,8 @@ mod tests {
         let bare = graph("capabilities = []\n");
         let nothing = resolve_runtime_secrets(
             &authority,
-            effective_runtime(&bare, &name("only")).unwrap(),
-            &effective_runtime(&bare, &name("only"))
+            effective_runtime(bare.ritual(), &name("only")).unwrap(),
+            &effective_runtime(bare.ritual(), &name("only"))
                 .unwrap()
                 .definition()
                 .secrets,
@@ -1505,8 +1507,8 @@ mod tests {
         let filed = graph("secrets = [{ ref = \"agent-api\", file = \"token\" }]\n");
         let resolved = resolve_runtime_secrets(
             &authority,
-            effective_runtime(&filed, &name("only")).unwrap(),
-            &effective_runtime(&filed, &name("only"))
+            effective_runtime(filed.ritual(), &name("only")).unwrap(),
+            &effective_runtime(filed.ritual(), &name("only"))
                 .unwrap()
                 .definition()
                 .secrets,
@@ -1533,7 +1535,7 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
         let graph = graph("secrets = [{ ref = \"agent-api\", file = \"token\" }]\n");
-        let runtime = effective_runtime(&graph, &name("only")).unwrap();
+        let runtime = effective_runtime(graph.ritual(), &name("only")).unwrap();
 
         let host = tempdir().unwrap();
         let placement =
@@ -1575,7 +1577,7 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
         let graph = graph(BOTH_ADAPTERS);
-        let runtime = effective_runtime(&graph, &name("only")).unwrap();
+        let runtime = effective_runtime(graph.ritual(), &name("only")).unwrap();
         let both = source().selecting(
             name("github"),
             InvocationEnvironmentSelection::named(FIXTURE_VARIABLE),
@@ -1725,6 +1727,10 @@ mod tests {
     /// provenance value itself. It also covers the one leak vector no encoding
     /// rule catches: the `Debug` rendering of every value the pipeline holds.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "every durable record and provenance value the pipeline writes is searched in one place"
+    )]
     fn no_durable_record_or_provenance_value_holds_the_secret_or_a_digest_of_it() {
         let plaintext = fixture_plaintext();
         let digests: Vec<String> = [
@@ -1756,8 +1762,8 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
         let document = document(BOTH_ADAPTERS);
-        let graph = ValidatedRitual::validate(document.ritual.clone()).unwrap();
-        let runtime = effective_runtime(&graph, &name("only")).unwrap();
+        let graph = ValidatedConsumerRitual::validate(document.ritual.clone()).unwrap();
+        let runtime = effective_runtime(graph.ritual(), &name("only")).unwrap();
         let both = source().selecting(
             name("github"),
             InvocationEnvironmentSelection::named(FIXTURE_VARIABLE),
@@ -1766,7 +1772,9 @@ mod tests {
         // The authored surface and everything digested from it.
         scan(
             "the normalized Ritual record",
-            &normalized_ritual_record(&document).to_canonical_bytes(),
+            &normalized_consumer_ritual_record(&document)
+                .expect("the fixture has a canonical record")
+                .to_canonical_bytes(),
         );
         scan(
             "the Runtime-definition identity",
@@ -1851,7 +1859,7 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
         let graph = graph(BOTH_ADAPTERS);
-        let runtime = effective_runtime(&graph, &name("only")).expect("a declared Summon");
+        let runtime = effective_runtime(graph.ritual(), &name("only")).expect("a declared Summon");
         let source = source().selecting(
             name("github"),
             InvocationEnvironmentSelection::named(FIXTURE_VARIABLE),

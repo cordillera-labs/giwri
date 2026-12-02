@@ -116,8 +116,14 @@ fn beneath(
 
 /// Locates one substrate-opening failure at the project root it refused.
 fn storage(project_root: &Path, error: &giwri_store::StoreError) -> GiwriError {
+    storage_error(project_root, error)
+}
+
+/// Locates one engine-substrate failure (the store, or the per-invocation
+/// workspace beneath its root) at the directory that refused it.
+pub(crate) fn storage_error(root: &Path, error: &impl std::fmt::Display) -> GiwriError {
     GiwriError::from(ExecError::new(
-        project_root.display().to_string(),
+        root.display().to_string(),
         ExecErrorKind::Storage(error.to_string()),
     ))
 }

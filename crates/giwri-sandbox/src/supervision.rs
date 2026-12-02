@@ -23,7 +23,7 @@ use giwri_grammar::StreamName;
 use giwri_threshold::process::{GroupLeader, ProcessGroup, start_leading_group};
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use std::io::{self, Read as _, Write as _};
-use std::process::Command;
+use std::process::{ChildStdin, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -77,6 +77,73 @@ impl RunOutcome {
 pub(crate) struct Supervised {
     payload: GroupLeader,
     limit: Duration,
+    stopping: Option<Stopping>,
+}
+
+/// How a stop reaches the payload of one supervised child.
+#[derive(Debug)]
+pub(crate) enum StopDelivery {
+    /// A v7 control frame on the helper's retained standard input. The
+    /// helper terminates its namespace, waits out the grace and kills it.
+    Frame(ChildStdin),
+    /// `SIGTERM` to the child's own process group, for a payload supervised
+    /// directly.
+    Signal,
+}
+
+impl StopDelivery {
+    /// A frame delivery over `pipe`, made nonblocking so a stop can never
+    /// wedge the wait loop that delivers it.
+    pub(crate) fn frame(pipe: ChildStdin) -> io::Result<Self> {
+        fcntl(&pipe, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).map_err(io::Error::from)?;
+        Ok(Self::Frame(pipe))
+    }
+}
+
+/// A stop request one wait loop answers: delivered once, then forced once
+/// the grace has run out.
+#[derive(Debug)]
+struct Stopping {
+    request: crate::StopRequest,
+    delivery: StopDelivery,
+    grace: Duration,
+    delivered: bool,
+    forced_at: Option<Instant>,
+}
+
+impl Stopping {
+    /// Acts on the request, if it has been made, from inside the one loop
+    /// that also observes the child's end, so delivery and observation are
+    /// serialized. A frame that cannot be written yet is retried on the next
+    /// pass; one the helper can no longer read changes nothing, because the
+    /// forced kill below still lands.
+    fn advance(&mut self, group: &ProcessGroup<'_>) {
+        if !self.request.is_requested() {
+            return;
+        }
+        if !self.delivered {
+            self.delivered = match &mut self.delivery {
+                StopDelivery::Frame(pipe) => !matches!(
+                    pipe.write(crate::encode_control_frame(crate::HelperControl::Stop).as_bytes()),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock
+                ),
+                StopDelivery::Signal => {
+                    group.terminate();
+                    true
+                }
+            };
+            if self.delivered {
+                self.forced_at = Some(Instant::now() + self.grace);
+            }
+        }
+        if self
+            .forced_at
+            .is_some_and(|forced| Instant::now() >= forced)
+        {
+            group.end();
+            self.forced_at = None;
+        }
+    }
 }
 
 impl Supervised {
@@ -115,7 +182,11 @@ impl Supervised {
         let payload = start_leading_group(command)?;
         // Constructed before the request is written rather than after, so the
         // transmission can reach the same process-group kill the wait does.
-        let mut supervised = Self { payload, limit };
+        let mut supervised = Self {
+            payload,
+            limit,
+            stopping: None,
+        };
         if let Some(input) = input {
             // Taken rather than borrowed, so the descriptor is dropped — and
             // the helper's read reaches end of file — the moment it is written.
@@ -126,6 +197,40 @@ impl Supervised {
             supervised = supervised.tell(&mut pipe, input.as_bytes())?;
         }
         Ok(supervised)
+    }
+
+    /// Starts `command`, sends a bounded initial request, and returns its still
+    /// open standard-input handle for a later control frame.
+    ///
+    /// The initial request uses the same deadline and process-group cleanup as
+    /// [`Self::start_telling`]. After this method returns, writes through the
+    /// returned handle are blocking; the caller is responsible for bounding
+    /// them and for ordering any stop-send decision against observed child
+    /// completion. Dropping the handle closes standard input and delivers EOF.
+    /// This additive entry point does not alter the existing v6 launch path.
+    pub(crate) fn start_controlled(
+        command: Command,
+        limit: Duration,
+        initial_request: &[u8],
+    ) -> io::Result<(Self, ChildStdin)> {
+        let payload = start_leading_group(command)?;
+        let mut supervised = Self {
+            payload,
+            limit,
+            stopping: None,
+        };
+        let mut pipe = supervised
+            .payload
+            .take_stdin()
+            .ok_or_else(|| io::Error::other("the child was given no standard input to read"))?;
+        let original_flags =
+            OFlag::from_bits_truncate(fcntl(&pipe, FcntlArg::F_GETFL).map_err(io::Error::from)?);
+        supervised = supervised.tell(&mut pipe, initial_request)?;
+        // `tell` makes the descriptor nonblocking so the initial transmission
+        // cannot outlive the launch ceiling. Restore ordinary blocking writes
+        // for the opt-in transport handle returned to the caller.
+        fcntl(&pipe, FcntlArg::F_SETFL(original_flags)).map_err(io::Error::from)?;
+        Ok((supervised, pipe))
     }
 
     /// Writes `input` to `pipe` under the child's own ceiling.
@@ -172,6 +277,28 @@ impl Supervised {
         Ok(self)
     }
 
+    /// The same child, answering `request` through `delivery` and forcing
+    /// the end `grace` after delivery.
+    ///
+    /// A frame pipe is made nonblocking, so a helper that has stopped reading
+    /// can never hold the wait loop: the frame is shorter than `PIPE_BUF`, so
+    /// each write is all of it or nothing.
+    pub(crate) fn stoppable(
+        mut self,
+        request: crate::StopRequest,
+        delivery: StopDelivery,
+        grace: Duration,
+    ) -> Self {
+        self.stopping = Some(Stopping {
+            request,
+            delivery,
+            grace,
+            delivered: false,
+            forced_at: None,
+        });
+        self
+    }
+
     /// The child's process identifier, which is also its process group.
     pub(crate) fn pid(&self) -> u32 {
         self.payload.pid()
@@ -199,6 +326,9 @@ impl Supervised {
     ) -> io::Result<RunOutcome> {
         let deadline = Instant::now() + self.limit;
         loop {
+            if let Some(stopping) = self.stopping.as_mut() {
+                stopping.advance(&self.payload.group());
+            }
             if self.payload.has_ended() {
                 // The payload tree has ended, so the engine lets its own write
                 // ends go: from here on an end of stream means the payload's
@@ -677,6 +807,23 @@ mod tests {
         assert!(error.to_string().contains("no standard input"));
     }
 
+    /// The controlled launch refuses the same way: a stop frame could never
+    /// reach a helper whose standard input was not piped.
+    #[test]
+    fn a_controlled_launch_of_a_child_with_no_piped_input_is_reported() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("exit 0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        assert!(matches!(
+            Supervised::start_controlled(command, Duration::from_millis(200), b"x"),
+            Err(error) if error.to_string().contains("no standard input")
+        ));
+    }
+
     /// A helper that starts and then never drains its standard input must not
     /// hold the engine thread forever once the pipe buffer fills. The write is
     /// bounded by the same ceiling the run is, and reaching it ends the whole
@@ -748,6 +895,99 @@ mod tests {
         );
     }
 
+    #[test]
+    fn controlled_launch_delivers_later_frame_and_closes_cleanly() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("IFS= read -r request; IFS= read -r control; printf '%s|%s\\n' \"$request\" \"$control\"")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        let (supervised, mut control) =
+            Supervised::start_controlled(command, Duration::from_secs(2), b"request frame\n")
+                .expect("controlled child starts after consuming its request");
+        control.write_all(b"stop\n").unwrap();
+        drop(control);
+
+        assert_eq!(
+            supervised.wait_draining(None).unwrap(),
+            RunOutcome::Exited {
+                code: 0,
+                captured: "request frame|stop\n".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn dropping_control_handle_delivers_eof_to_child() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("IFS= read -r request; if IFS= read -r control; then exit 9; else printf eof; fi")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        let (supervised, control) =
+            Supervised::start_controlled(command, Duration::from_secs(2), b"request\n")
+                .expect("controlled child starts");
+        drop(control);
+
+        assert_eq!(
+            supervised.wait_draining(None).unwrap(),
+            RunOutcome::Exited {
+                code: 0,
+                captured: "eof".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn legacy_start_telling_still_closes_stdin_after_request() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("IFS= read -r request; if IFS= read -r extra; then exit 9; else printf '%s' \"$request\"; fi")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        let supervised =
+            Supervised::start_telling(command, Duration::from_secs(2), Some("legacy request"))
+                .expect("legacy helper launch remains supported");
+        assert_eq!(
+            supervised.wait_draining(None).unwrap(),
+            RunOutcome::Exited {
+                code: 0,
+                captured: "legacy request".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn controlled_initial_write_timeout_cleans_up_and_hides_request() {
+        let mut command = Command::new("/bin/sleep");
+        command
+            .arg("30")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let secret = "control-test-secret";
+        let mut request = vec![b'x'; 1 << 20];
+        request.extend_from_slice(secret.as_bytes());
+        let request = String::from_utf8(request).unwrap();
+
+        let started = Instant::now();
+        let error =
+            Supervised::start_controlled(command, Duration::from_millis(100), request.as_bytes())
+                .expect_err("a child that never reads has a bounded initial write");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(!error.to_string().contains(secret));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
     /// A reader that panicked is a thread that ended, which is all the join
     /// waits for. What the caller wants back is an engine-side fault it can
     /// report, not a second panic thrown from the wait.
@@ -770,6 +1010,133 @@ mod tests {
                 .to_string()
                 .contains("could not keep it"),
             "a reader's own answer is passed through rather than replaced"
+        );
+    }
+
+    fn piped(script: &str) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        command
+    }
+
+    fn stop_after(request: &crate::StopRequest, delay: Duration) {
+        let request = request.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            request.request();
+        });
+    }
+
+    /// A payload that honours `SIGTERM` ends with it, well before the grace.
+    #[test]
+    fn a_stop_terminates_the_group_and_the_payload_answers_it() {
+        let request = crate::StopRequest::new();
+        let supervised = Supervised::start(piped("exec sleep 30"), Duration::from_secs(60))
+            .unwrap()
+            .stoppable(
+                request.clone(),
+                StopDelivery::Signal,
+                Duration::from_secs(30),
+            );
+        stop_after(&request, Duration::from_millis(100));
+        let started = Instant::now();
+        assert_eq!(
+            supervised.wait_draining(None).unwrap(),
+            RunOutcome::Signalled {
+                signal: 15,
+                captured: String::new()
+            }
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// One that ignores it is killed when the grace runs out, and so is
+    /// everything it forked away: the heartbeat stops for good.
+    #[test]
+    fn a_stop_the_payload_ignores_is_forced_once_the_grace_runs_out() {
+        let scratch = tempfile::tempdir().unwrap();
+        let beats = scratch.path().join("beats");
+        let script = format!(
+            "trap '' TERM; ( trap '' TERM; while : ; do printf x >> '{}' ; sleep 0.02 ; done ) & while : ; do sleep 0.05 ; done",
+            beats.display()
+        );
+        let request = crate::StopRequest::new();
+        let supervised = Supervised::start(piped(&script), Duration::from_secs(60))
+            .unwrap()
+            .stoppable(
+                request.clone(),
+                StopDelivery::Signal,
+                Duration::from_millis(300),
+            );
+        stop_after(&request, Duration::from_millis(200));
+        assert_eq!(
+            supervised.wait_draining(None).unwrap(),
+            RunOutcome::Signalled {
+                signal: 9,
+                captured: String::new()
+            }
+        );
+        let at_kill = std::fs::read(&beats).unwrap().len();
+        assert!(at_kill > 0, "the descendant was running");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(std::fs::read(&beats).unwrap().len(), at_kill);
+    }
+
+    /// A helper is told through its control stream, and what it then does is
+    /// its own report.
+    #[test]
+    fn a_stop_reaches_a_controlled_child_as_one_frame() {
+        let request = crate::StopRequest::new();
+        let (supervised, control) = Supervised::start_controlled(
+            piped("IFS= read -r request; IFS= read -r control; printf '%s' \"$control\""),
+            Duration::from_secs(30),
+            b"request\n",
+        )
+        .unwrap();
+        let supervised = supervised.stoppable(
+            request.clone(),
+            StopDelivery::frame(control).unwrap(),
+            Duration::from_secs(30),
+        );
+        request.request();
+        assert_eq!(
+            supervised.wait_draining(None).unwrap(),
+            RunOutcome::Exited {
+                code: 0,
+                captured: "control stop".to_owned()
+            }
+        );
+    }
+
+    /// A frame the pipe cannot take yet is not delivered, so nothing is
+    /// forced on its account; the child ends on its own.
+    #[test]
+    fn a_frame_a_full_pipe_cannot_take_is_retried_rather_than_forced() {
+        let request = crate::StopRequest::new();
+        let (supervised, mut control) =
+            Supervised::start_controlled(piped("sleep 0.3"), Duration::from_secs(30), b"request\n")
+                .unwrap();
+        fcntl(&control, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).unwrap();
+        let filler = [b'x'; 4096];
+        while control.write(&filler).is_ok() {}
+        while control.write(b"x").is_ok() {}
+        let supervised = supervised.stoppable(
+            request.clone(),
+            StopDelivery::frame(control).unwrap(),
+            Duration::ZERO,
+        );
+        request.request();
+        assert_eq!(
+            supervised.wait_draining(None).unwrap(),
+            RunOutcome::Exited {
+                code: 0,
+                captured: String::new()
+            }
         );
     }
 }

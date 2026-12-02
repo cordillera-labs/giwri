@@ -1,0 +1,665 @@
+{
+  "ceilings": {
+    "activations": {
+      "limit": 100000,
+      "nodes": [
+        {
+          "count": 3,
+          "id": "api"
+        },
+        {
+          "count": 3,
+          "id": "auth"
+        },
+        {
+          "count": 3,
+          "id": "classify"
+        },
+        {
+          "count": 1,
+          "id": "done"
+        },
+        {
+          "count": 3,
+          "id": "join"
+        }
+      ],
+      "total": 13
+    },
+    "expansion_population": {
+      "limit": 1000
+    },
+    "loop_depth": {
+      "deepest": 1,
+      "limit": 8
+    }
+  },
+  "claimants": [
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "read",
+              "claimant": "join",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "api"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "read",
+              "claimant": "join",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "auth"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "api",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "join",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "api"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "auth",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "join",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "auth"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "classify"
+    },
+    {
+      "cases": [
+        {
+          "case": "exhaustion",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "exhausted",
+          "name": "exhausted"
+        }
+      ],
+      "producer": "classify.exhaustion"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "done"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "continuation",
+              "claimant": "classify",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "exhaustion",
+              "claimant": "classify.exhaustion",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "again"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "done",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "done"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "join"
+    }
+  ],
+  "cohorts": [],
+  "diagnostics": [
+    {
+      "code": "unhandled_exhaustion",
+      "edges": [],
+      "location": "ritual.summon.classify.max_visits",
+      "message": "the exhaustion of 'classify' is handled by nothing and ends as an exhausted leaf",
+      "nodes": [
+        "classify.exhaustion"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.api",
+      "message": "results of 'api' ending contract_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "api"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.api",
+      "message": "results of 'api' ending execution_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "api"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.auth",
+      "message": "results of 'auth' ending contract_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "auth"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.auth",
+      "message": "results of 'auth' ending execution_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "auth"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.classify",
+      "message": "results of 'classify' ending execution_failed are handled by nothing and end as a failure leaf; api, auth, join required it",
+      "nodes": [
+        "classify"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.done",
+      "message": "results of 'done' ending execution_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "done"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.join",
+      "message": "results of 'join' ending execution_failed are handled by nothing and end as a failure leaf; done required it",
+      "nodes": [
+        "join"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "api"
+        ],
+        "producer": "classify",
+        "test": "outcome"
+      },
+      "kind": "guarded_input",
+      "reads": "api.report",
+      "source": "api",
+      "target": "join"
+    },
+    {
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "auth"
+        ],
+        "producer": "classify",
+        "test": "outcome"
+      },
+      "kind": "guarded_input",
+      "reads": "auth.report",
+      "source": "auth",
+      "target": "join"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "classify.iteration.number",
+      "source": "classify",
+      "target": "api"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "api"
+        ],
+        "producer": "classify",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "classify",
+      "target": "api"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "classify.iteration.number",
+      "source": "classify",
+      "target": "auth"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "auth"
+        ],
+        "producer": "classify",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "classify",
+      "target": "auth"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "classify.iteration.number",
+      "source": "classify",
+      "target": "join"
+    },
+    {
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "api"
+        ],
+        "producer": "classify",
+        "test": "outcome"
+      },
+      "kind": "input_guard",
+      "source": "classify",
+      "target": "join"
+    },
+    {
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "auth"
+        ],
+        "producer": "classify",
+        "test": "outcome"
+      },
+      "kind": "input_guard",
+      "source": "classify",
+      "target": "join"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": true,
+      "condition": {
+        "any_of": [
+          "again"
+        ],
+        "producer": "join",
+        "test": "outcome"
+      },
+      "kind": "again",
+      "source": "join",
+      "target": "classify"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "again"
+        ],
+        "producer": "join",
+        "test": "outcome"
+      },
+      "kind": "exhaustion",
+      "source": "join",
+      "target": "classify.exhaustion"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "done"
+        ],
+        "producer": "join",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "join",
+      "target": "done"
+    }
+  ],
+  "giwri_schema": "0.6.0",
+  "loops": [
+    {
+      "again": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "again"
+              ],
+              "producer": "join",
+              "test": "outcome"
+            }
+          ],
+          "decision_point": [
+            "join"
+          ],
+          "frontier": [
+            "join"
+          ]
+        }
+      ],
+      "back_edges": [
+        9
+      ],
+      "budget": {
+        "argument": "limit",
+        "maximum": 3
+      },
+      "continuation_only": [],
+      "entry": "classify",
+      "exits": [
+        {
+          "alternative": 0,
+          "anchors": [
+            {
+              "conditions": [
+                {
+                  "any_of": [
+                    "done"
+                  ],
+                  "producer": "join",
+                  "test": "outcome"
+                }
+              ],
+              "node": "join"
+            }
+          ],
+          "claimant": "done",
+          "reaches_continuation": false
+        }
+      ],
+      "members": [
+        "api",
+        "auth",
+        "classify",
+        "join"
+      ],
+      "order": 0,
+      "parent": null,
+      "side_branches": []
+    }
+  ],
+  "nodes": [
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "api"
+              ],
+              "producer": "classify",
+              "test": "outcome"
+            }
+          ],
+          "frontier": [
+            "classify"
+          ]
+        }
+      ],
+      "id": "api",
+      "kind": "summon",
+      "roles": [
+        "member"
+      ],
+      "scope": "classify"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "auth"
+              ],
+              "producer": "classify",
+              "test": "outcome"
+            }
+          ],
+          "frontier": [
+            "classify"
+          ]
+        }
+      ],
+      "id": "auth",
+      "kind": "summon",
+      "roles": [
+        "member"
+      ],
+      "scope": "classify"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": []
+        }
+      ],
+      "id": "classify",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "api"
+          ],
+          [
+            "auth"
+          ]
+        ],
+        "labels": [
+          "api",
+          "auth"
+        ]
+      },
+      "roles": [
+        "loop_entry",
+        "ritual_entry"
+      ],
+      "scope": "classify"
+    },
+    {
+      "alternatives": [],
+      "id": "classify.exhaustion",
+      "kind": "exhaustion",
+      "owner": "classify",
+      "roles": [],
+      "scope": "classify"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "done"
+              ],
+              "producer": "join",
+              "test": "outcome"
+            }
+          ],
+          "frontier": [
+            "join"
+          ]
+        }
+      ],
+      "id": "done",
+      "kind": "summon",
+      "roles": [
+        "exit_consumer"
+      ],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "classify"
+          ]
+        }
+      ],
+      "id": "join",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "again"
+          ],
+          [
+            "done"
+          ]
+        ],
+        "labels": [
+          "again",
+          "done"
+        ]
+      },
+      "roles": [
+        "member"
+      ],
+      "scope": "classify"
+    }
+  ],
+  "normalized_definition": "normalized-definition:b3:506fbc711ebf10b1e4f749e427d1483a163487e872feb1ab8597704a890bd584",
+  "ritual": "conditional-revenance",
+  "topology_schema": 1
+}

@@ -688,7 +688,6 @@ mod tests {
             ),
             (RecordKind::Activation, DigestDomain::Activation),
             (RecordKind::ResolvedInputSet, DigestDomain::ResolvedInputSet),
-            (RecordKind::InputConflict, DigestDomain::InputConflict),
             (
                 RecordKind::RuntimeResolution,
                 DigestDomain::RuntimeResolution,

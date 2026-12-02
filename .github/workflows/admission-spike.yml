@@ -1,0 +1,44 @@
+name: Admission Reference Model (experimental)
+
+on:
+  pull_request:
+    branches:
+      - spike/generic-cas-slot-projection
+      - spike/conditional-eligibility-recurrence
+    paths:
+      - "spikes/admission-model/**"
+      - ".github/workflows/admission-spike.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: admission-model-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semantic-spike:
+    # These are repository-owned experimental graph semantics, not a
+    # production build or a change to the root workspace quality gate.
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust toolchain
+        # Every self-hosted runner is independent; do not assume cargo is on
+        # the PATH just because a different CI job already installed Rust.
+        run: |
+          command -v rustup >/dev/null 2>&1 || \
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal
+          cargo --version
+          rustc --version
+      - name: Conditional recurrence edge cases
+        run: cargo test --manifest-path spikes/admission-model/Cargo.toml --test conditional_recurrence -- --nocapture
+      - name: Generic CAS projection regressions
+        run: cargo test --manifest-path spikes/admission-model/Cargo.toml --test cas_projection
+      - name: Complete standalone reference-model suite
+        run: cargo test --manifest-path spikes/admission-model/Cargo.toml

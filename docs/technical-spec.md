@@ -35,8 +35,8 @@ A crate's name is its responsibility, and the responsibility is one sentence. Th
 | crate | charter | may depend on |
 |---|---|---|
 | `giwri-domain` | The recorded nouns of GIWRI history, the invariants that hold them true, and the canonical bytes they are identified by. | nothing in the workspace |
-| `giwri-grammar` | The two authored files as text: parsed one key at a time, rejected where the surface does not define them; the relations between their tables that hold before any Ritual is elaborated (a Capture selection refining a grant); and the reserved vocabulary those files may and may not name. | `giwri-domain` |
-| `giwri-ritual` | What a parsed Ritual means: its elaborated graph, its static plan, its Capture boundary, and the identity of the documents that define it. | `giwri-grammar`, `giwri-domain` |
+| `giwri-grammar` | The two authored files as text: parsed one key at a time, rejected where the surface does not define them; the relations between their tables that hold before any Ritual is validated (a Capture selection refining a grant); and the reserved vocabulary those files may and may not name. | `giwri-domain` |
+| `giwri-ritual` | What a parsed Ritual means: its validated dependency graph, loop forest, and execution plan, its static topology, its Capture boundary, and the identity of the documents that define it. | `giwri-grammar`, `giwri-domain` |
 
 `giwri-threshold` carries a fourth charter of its own — the operating-system boundary, beside `giwri-domain` rather than beneath it — and names no GIWRI crate at all. All four rows are enforced by `scripts/crate-dependency-check.py`, which reads every dependency table of each manifest and resolves what a renamed or workspace-inherited key actually names. The rule is a manifest check rather than a compile-time one because all four crates are pure: `scripts/portable-check.sh` refuses a pure crate that depends on an impure one by cross-compiling it, but `giwri-domain` depending on `giwri-grammar` would cross-compile cleanly.
 
@@ -75,11 +75,11 @@ The kernel records facts. Higher layers interpret them.
 
 That means the kernel may record detailed immutable typed evidence such as:
 
-- exact workflow-definition revision and canonical elaborated graph identity;
+- exact workflow-definition revision and normalized-definition identity;
 - normalized effective non-secret configuration and execution/treatment configuration;
 - graph-instance, Summon, activation, Waking, retry, and revenance identities;
 - ready, queue, start, finish, record, and resolution timestamps;
-- retry, reuse, control-edge, and terminal-state decisions;
+- retry, reuse, admission, and terminal-state decisions;
 - execution failure, contract failure, and declared-result classes;
 - recorded artifact and retained-failure-evidence references;
 - declared runtime/resource contracts and observed resource use where practical;
@@ -633,7 +633,7 @@ Ambiguous recovery is separate from ordinary retry policy. A known terminal `Wak
 
 A **Runtime** is the reusable execution environment and ambient authority a Waking is realized from. Runtimes are declared once at Ritual scope and selected by name; capabilities, non-secret process `env`, and secret requirements live **exclusively** on the Runtime definition, while the per-call-site contract — bindings, outputs, reuse, retry, `timeout` — stays on the Summon. A Summon selects a Runtime and never narrows or extends one, so the least-authority idiom is declaring more environments rather than qualifying one per call site.
 
-The layer keeps two facts apart. The **Runtime definition** is authored and deterministic, and carries a content-derived identity the elaborated graph pins. The **Runtime realization** is executable userspace obtained on an executor, and is physical Waking provenance: obtaining it is externally observable work, so it is authorized by a `RuntimeResolution` record before it happens and settled by a `RuntimeResolutionResult` afterwards, and every Waking names the successful result it actually used. A provider refusal therefore stops before any Waking exists, while still leaving evidence that the attempt occurred.
+The layer keeps two facts apart. The **Runtime definition** is authored and deterministic, and carries a content-derived identity that the pinned Ritual definition fixes. The **Runtime realization** is executable userspace obtained on an executor, and is physical Waking provenance: obtaining it is externally observable work, so it is authorized by a `RuntimeResolution` record before it happens and settled by a `RuntimeResolutionResult` afterwards, and every Waking names the successful result it actually used. A provider refusal therefore stops before any Waking exists, while still leaving evidence that the attempt occurred.
 
 > **The definition says which environment. The realization says which userspace actually ran.**
 
@@ -677,7 +677,11 @@ GIWRI separates four related representations/relations:
 
 A declared expansion site may consume a preserved finite collection and create finite mapped activations of an already-declared Summon. Expansion changes runtime cardinality and bindings; it does not mutate the pinned definition or invent connectivity.
 
-Declared edges are one kind: a directed producer→consumer edge with an optional value binding (producer output slot → consumer target path and access). Edge activation is the producer Summon's declared output policy switching on the closed terminal-disposition vocabulary — V1 reserves but does not implement switching on typed result-envelope values. V1 fan-in is an AND-join over ordinary declared bindings: compatible distinct target scopes coexist, incompatible overlaps or different immutable values bound to the same target fail before any Waking, and divergent tree values are never recursively merged merely because internal paths are disjoint. Explicit reconciliation remains ordinary workflow computation. See [`control-execution-semantics.md`](control-execution-semantics.md) for the settled rules.
+Declared dependencies use one directed producer→consumer relation with optional value bindings (producer output slot → consumer target path and access). Control is **consumer-declared admission** (pull): a Summon never names its consumers. Each Summon declares its inputs and, where it needs one, a `when` condition over other producers' recorded outcomes, dispositions, or loop exhaustion; a loop entry also declares `max_visits` and `again`. Whether a Summon runs is a deterministic function of recorded immutable facts, so any coordinator computes the same admission.
+
+A resolved Activation carries one engine-defined terminal **disposition** and a canonical **set** of ritual-authored **outcomes**. Different labels may hold at the same time. Consumers query outcome-set membership independently; an OR over same-classifier labels admits a consumer once. A current-occurrence conditional required input is selected or proven absent from a completed classifier's outcome set in the reader's exact visit. Such a read must never substitute a producer result from an earlier visit when the current one was excluded or failed. An ordinary optional input keeps its bounded causal-latest behavior. A Summon that is never admitted has no Activation: there are no synthetic `skipped` Activations. The [conditional-outcome semantics](conditional-outcomes-and-causal-eligibility.md) control outcome sets and conditional inputs, the [candidate record contract](conditional-admission-record-freeze.md) specifies their persistence requirements, and the [consumer-admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md) states the graph, loop, cohort, and quiescence model.
+
+Immutable input bindings of one Summon have disjoint targets: validation refuses two inputs whose targets are identical or nested (`overlapping_input_targets`), whatever their values. Divergent trees are never implicitly merged; reconciliation is ordinary explicit computation over values bound at distinct targets. See [`control-execution-semantics.md`](control-execution-semantics.md).
 
 A retry is another attempt at one activation. A **revenance** is a new semantic visit.
 
@@ -709,13 +713,13 @@ The complete normative requirements and conformance fixtures are in [`fault-inje
 
 Authority narrows through delegation. A nested component may receive a subset of its caller's permitted envelope; it may not silently widen it.
 
-GIWRI does **not** define a generic escalation request operation. A command that determines it needs additional authority, budget, review, clarification, or other judgment expresses that fact through its ordinary declared result values and output-policy branches. A Ritual may route such a branch to a Vigil, another ordinary computation, or a declared terminal outcome.
+GIWRI does **not** define a generic escalation request operation. A command that determines it needs additional authority, budget, review, clarification, or other judgment expresses that fact through its ordinary declared result values and outcomes. Consumers that declared a condition on that outcome, such as a Vigil or another ordinary computation, are admitted; an outcome nothing consumes ends as a terminal leaf.
 
 > **The dead may petition the living. They may not license themselves.**
 
 The petition is workflow data, not engine authority. A Vigil consumes the declared request/evidence and records a human-selected declared outcome. It does not mutate the authority of an already-authorized Waking. Any later Waking runs under the authority and execution contract declared for that later Summon/Activation.
 
-Engine-reserved authority remains ungrantable by workflow computation or Vigil choice. A workflow can select among declared continuations; it cannot manufacture a new authority class at runtime.
+Engine-reserved authority remains ungrantable by workflow computation or Vigil choice. A workflow can record declared outcomes that admit declared consumers; it cannot manufacture a new authority class at runtime.
 
 ## Human gates and attention
 
@@ -725,7 +729,7 @@ The **Bell Tower** is a separate future attention system:
 
 - causal history/event view: what happened;
 - Bell Tower: what deserves attention;
-- request value + Vigil: what human judgment or material input is requested; any later authority comes from that continuation's declared execution contract.
+- request value + Vigil: what human judgment or material input is requested; any later authority comes from the declared execution contract of the consumer it admits.
 
 Delivery mechanisms must remain pluggable and non-authoritative.
 

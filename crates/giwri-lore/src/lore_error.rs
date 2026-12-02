@@ -31,6 +31,15 @@ pub enum LoreErrorKind {
     /// The working text is not a Ritual root document, so it has no identity to
     /// record or compare.
     UnidentifiableDocument(IdentityError),
+    /// A recorded revision names a normalization schema this build has no
+    /// normalizer for, so its derived identities cannot be recomputed and
+    /// verification fails closed rather than trusting them.
+    UnsupportedNormalizationSchema {
+        /// The schema the revision records.
+        recorded: String,
+        /// The one schema this build normalizes under.
+        supported: &'static str,
+    },
     /// No project binding tracks this document, so there is no Grimoire to
     /// record against.
     RitualNotTracked(String),
@@ -68,6 +77,7 @@ impl LoreErrorKind {
         match self {
             Self::StoreNotInitialized => "store_not_initialized",
             Self::UnidentifiableDocument(_) => "unidentifiable_document",
+            Self::UnsupportedNormalizationSchema { .. } => "unsupported_normalization_schema",
             Self::RitualNotTracked(_) => "ritual_not_tracked",
             Self::NoDefaultBloodline(_) => "no_default_bloodline",
             Self::BloodlineUnselected => "bloodline_unselected",
@@ -89,6 +99,13 @@ impl fmt::Display for LoreErrorKind {
             Self::UnidentifiableDocument(error) => {
                 write!(f, "the working definition has no identity to record: {error}")
             }
+            Self::UnsupportedNormalizationSchema {
+                recorded,
+                supported,
+            } => write!(
+                f,
+                "this revision was normalized under schema {recorded}, and this build normalizes only {supported}; its identities cannot be recomputed, so it does not verify"
+            ),
             Self::RitualNotTracked(path) => write!(
                 f,
                 "no project binding tracks '{path}'; a Grimoire is consumed through a \
@@ -222,6 +239,17 @@ mod tests {
                     "the working definition has no identity to record: {}",
                     unidentifiable()
                 ),
+            ),
+            (
+                LoreErrorKind::UnsupportedNormalizationSchema {
+                    recorded: "0.5.1".to_owned(),
+                    supported: "0.6.0",
+                },
+                concat!(
+                    "this revision was normalized under schema 0.5.1, and this build normalizes ",
+                    "only 0.6.0; its identities cannot be recomputed, so it does not verify"
+                )
+                .to_owned(),
             ),
             (
                 LoreErrorKind::RitualNotTracked("ci.toml".to_owned()),

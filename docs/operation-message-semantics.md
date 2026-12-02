@@ -135,7 +135,7 @@ These facts answer different questions and must remain separate.
 
 Generated workflow messages require no string interpolation language, ambient metadata channel, or message-specific computation mechanism.
 
-A node may emit a text file/content blob as an ordinary declared output. That immutable output can be routed, gathered, selected, and ultimately bound into an authority-bearing operation's message slot exactly like any other declared value.
+A node may emit a text file/content blob as an ordinary declared output. That immutable output can be read by consumers, gathered, selected, and ultimately bound into an authority-bearing operation's message slot exactly like any other declared value.
 
 For example, an implementation tournament may produce a distinct implementation and explanation from each competitor:
 

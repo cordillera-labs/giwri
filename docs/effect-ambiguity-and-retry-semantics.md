@@ -73,6 +73,8 @@ This is an assertion by the workflow author about replaying the entire Summon wi
 
 GIWRI does not need to know why replay is acceptable. The command may be naturally idempotent, may use an external deduplication mechanism, may reconcile external state internally, or may simply have duplicate effects that the workflow author considers acceptable.
 
+**Fail-fast group members after a stop (2026-11-27).** One case is not replayed. When a fail-fast concurrency group has recorded a `GroupStop` for a member's group occurrence, a launched member Waking with no authoritative result is fenced and closed `cancelled { started: true, outcome: unknown }`, with no artifacts, rather than replayed ([consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md) §4.8). Without a `GroupStop`, a fail-fast member follows this section exactly like any other Activation. A member declaring `ambiguous_retry = "unsafe"`, or holding external-effect authority, cannot be in a fail-fast group, so every member this applies to is `safe`.
+
 ### `unsafe`
 
 `unsafe` means:
@@ -218,6 +220,8 @@ ambiguous_retry = safe
 ```
 
 Requirement: an ambiguous Waking may be followed automatically by another Waking under ordinary recovery/retry limits. Provenance retains the explicit policy that authorized replay.
+
+This holds for every `safe` Activation except a fail-fast group member after its occurrence's `GroupStop`, which is closed `cancelled` instead (§2, `safe`).
 
 ### AR-04 — Explicit unsafe override without effects
 

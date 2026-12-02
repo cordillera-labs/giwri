@@ -1,17 +1,11 @@
 use super::*;
 use crate::activation::{ActivationPlan, AttemptCoordinates};
 use crate::attribution_fixture::fixture_project;
-use crate::dataflow_fixture as fixture;
 use crate::exec_records::{
-    ActivationResolution, CleanupOutcome, EvidenceRetention, WakingAdmissions, WakingResult,
+    ActivationResolution, Basis, CleanupOutcome, EvidenceRetention, WakingAdmissions, WakingResult,
     record_terminal,
 };
 use crate::execution_specimen::{Project, ambiguously, name, runtime_of, shell, summon};
-use crate::input_conflict::record_input_conflict;
-use crate::{
-    CanonicalRouteRuleIdentity, EdgeObligationOrigin, EdgeObligationRecord, EvaluatedRouteFact,
-    RouteDecisionMatch, RouteDecisionRecord, record_route_admission,
-};
 
 use crate::reuse_decision::{ReuseAnswer, ReuseDecision};
 use crate::reuse_key::ReuseKey;
@@ -23,8 +17,7 @@ use giwri_domain::{
     ExecutorInstanceId, Interface, InvocationCause, ObservationDuration, ObservationTimestamp,
     PrincipalCandidates, RecordId, RecordKind, WakingId,
 };
-use giwri_grammar::{AmbiguousRetry, BindingKind, Name, RouteRule, RouteWhen, ViewPath};
-use giwri_ritual::normalized_route_rule_identity;
+use giwri_grammar::{AmbiguousRetry, BindingKind, Name, ViewPath};
 use giwri_sandbox::TerminalOutcome;
 use giwri_store::{
     AssumedDurable, ContentStore, DurabilityPoint, FailPoint, MemoryObjectStore,
@@ -160,198 +153,20 @@ fn recovery_failure_exposes_only_nested_error_sources() {
     assert!(storage.source().is_some());
 }
 
-fn activation_origin_body(
-    id: RecordId,
-    continuation: RecordId,
-    summon: &str,
-    obligations: &[RecordId],
-) -> Vec<u8> {
-    crate::record_encoding::body(vec![
-        crate::record_encoding::member("id", CanonicalJson::string(id.to_string())),
-        crate::record_encoding::member(
-            "continuation",
-            CanonicalJson::string(continuation.to_string()),
-        ),
-        crate::record_encoding::member("summon", CanonicalJson::string(summon)),
-        crate::record_encoding::member(
-            "origin",
-            CanonicalJson::object_of_distinct_members(vec![
-                crate::record_encoding::member("kind", CanonicalJson::string("entry")),
-                crate::record_encoding::member("selected", CanonicalJson::boolean(true)),
-                crate::record_encoding::member(
-                    "selection",
-                    CanonicalJson::string("automatic_sole_entry"),
-                ),
-            ]),
-        ),
-        crate::record_encoding::member(
-            "obligations",
-            CanonicalJson::array(
-                obligations
-                    .iter()
-                    .map(|obligation| CanonicalJson::string(obligation.to_string())),
-            ),
-        ),
-    ])
-}
-
 fn loop_scoped_activation(
     continuation: RecordId,
     summon: &str,
     visit: RecordId,
 ) -> ActivationRecord {
-    let id = RecordId::generate(RecordKind::Activation);
-    ActivationRecord::decode(&crate::record_encoding::body(vec![
-        crate::record_encoding::member("id", CanonicalJson::string(id.to_string())),
-        crate::record_encoding::member(
-            "continuation",
-            CanonicalJson::string(continuation.to_string()),
-        ),
-        crate::record_encoding::member("summon", CanonicalJson::string(summon)),
-        crate::record_encoding::member(
-            "origin",
-            CanonicalJson::object_of_distinct_members(vec![
-                crate::record_encoding::member("kind", CanonicalJson::string("entry")),
-                crate::record_encoding::member("selected", CanonicalJson::boolean(true)),
-                crate::record_encoding::member("selection", CanonicalJson::string("explicit")),
-            ]),
-        ),
-        crate::record_encoding::member("visit", CanonicalJson::string(visit.to_string())),
-    ]))
-    .unwrap()
-}
-
-fn ownership_for_obligation_claims(
-    continuation: &ExecutionContinuationRecord,
-    activations: &[(RecordId, String, Vec<RecordId>)],
-    obligations: &[crate::EdgeObligationRecord],
-) -> Result<BranchOwnership, RecoveryFailure> {
-    let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
-    let registry = MemoryRecordRegistry::new();
-    let mut transaction = registry.begin().unwrap();
-    for (id, summon, claimed) in activations {
-        let body = activation_origin_body(*id, continuation.id(), summon, claimed);
-        let preserved = content.preserve(ActivationRecord::DOMAIN, &body).unwrap();
-        transaction.admit(*id, preserved).unwrap();
-    }
-    for obligation in obligations {
-        let body = content
-            .preserve(
-                crate::EdgeObligationRecord::DOMAIN,
-                &obligation.to_canonical_bytes(),
-            )
-            .unwrap();
-        transaction.admit(obligation.id(), body).unwrap();
-    }
-    transaction.finalize().unwrap();
-    let admissions = registry.enumerate(None)?;
-    BranchOwnership::read(&content, &admissions)
-}
-
-fn initial_obligation(
-    continuation: &ExecutionContinuationRecord,
-    target: &str,
-) -> crate::EdgeObligationRecord {
-    crate::EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        continuation,
-        crate::EdgeObligationOrigin::InitialEntry {
-            invocation_values: RecordId::generate(RecordKind::InvocationValues),
-        },
-        None,
-        giwri_grammar::Name::new(target).unwrap(),
-        None,
-        None,
-        Vec::new(),
-    )
-    .unwrap()
-}
-
-#[test]
-fn recovery_accepts_a_claimed_edge_obligation_only_for_its_target_and_owner() {
-    let continuation = ExecutionContinuationRecord::root(
-        RecordId::generate(RecordKind::ExecutionContinuation),
-        RecordId::generate(RecordKind::GraphInstance),
-    )
-    .unwrap();
-    let activation = RecordId::generate(RecordKind::Activation);
-    let obligation = initial_obligation(&continuation, "entry");
-
-    ownership_for_obligation_claims(
-        &continuation,
-        &[(activation, "entry".to_owned(), vec![obligation.id()])],
-        std::slice::from_ref(&obligation),
-    )
-    .expect("the exact admitted obligation authorizes its target Activation");
-
-    assert!(
-        ownership_for_obligation_claims(
-            &continuation,
-            &[(activation, "different".to_owned(), vec![obligation.id()])],
-            std::slice::from_ref(&obligation),
-        )
-        .is_err()
-    );
-    assert!(
-        ownership_for_obligation_claims(
-            &continuation,
-            &[(activation, "entry".to_owned(), vec![obligation.id()])],
-            &[],
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn recovery_refuses_an_edge_obligation_claimed_by_two_activations() {
-    let continuation = ExecutionContinuationRecord::root(
-        RecordId::generate(RecordKind::ExecutionContinuation),
-        RecordId::generate(RecordKind::GraphInstance),
-    )
-    .unwrap();
-    let obligation = initial_obligation(&continuation, "entry");
-    assert!(
-        ownership_for_obligation_claims(
-            &continuation,
-            &[
-                (
-                    RecordId::generate(RecordKind::Activation),
-                    "entry".to_owned(),
-                    vec![obligation.id()],
-                ),
-                (
-                    RecordId::generate(RecordKind::Activation),
-                    "entry".to_owned(),
-                    vec![obligation.id()],
-                ),
-            ],
-            std::slice::from_ref(&obligation),
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn recovery_frontier_exposes_only_unclaimed_edge_obligations_for_dispatch() {
-    let continuation = ExecutionContinuationRecord::root(
-        RecordId::generate(RecordKind::ExecutionContinuation),
-        RecordId::generate(RecordKind::GraphInstance),
-    )
-    .unwrap();
-    let claimed = initial_obligation(&continuation, "first");
-    let pending = initial_obligation(&continuation, "second");
-    let activation = ActivationRecord::decode(&activation_origin_body(
+    ActivationRecord::admitted(
         RecordId::generate(RecordKind::Activation),
-        continuation.id(),
-        "first",
-        &[claimed.id()],
-    ))
-    .unwrap();
-    let obligations = [claimed, pending.clone()];
-    let unclaimed = unclaimed_edge_obligations(&obligations, &[activation])
-        .map(crate::EdgeObligationRecord::id)
-        .collect::<Vec<_>>();
-    assert_eq!(unclaimed, [pending.id()]);
+        continuation,
+        Name::new(summon).unwrap(),
+        RecordId::generate(RecordKind::AdmissionDecision),
+        Some(visit),
+        crate::record_encoding::current_timestamp(),
+    )
+    .unwrap()
 }
 
 /// A genuine, real-process observation failure through this module's
@@ -480,7 +295,7 @@ fn a_completed_boundary_capture_is_resolved_by_its_own_observation() {
             std::fs::create_dir_all(root.join("inner")).expect("the fixture directory");
             std::fs::write(root.join("inner/note.txt"), b"note\n").expect("written");
             let config = giwri_grammar::ProjectConfig::parse(
-                "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"inner\", \"note.txt\", \"observed\"]\n",
+                "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"inner\", \"note.txt\", \"observed\"]\n",
             )
             .expect("the fixture configuration parses");
             crate::capture::capture(
@@ -545,7 +360,7 @@ fn a_capture_with_no_boundary_cause_belongs_to_no_activation() {
             std::fs::create_dir_all(&root).expect("the fixture directory");
             std::fs::write(root.join("note.txt"), b"note\n").expect("written");
             let config = giwri_grammar::ProjectConfig::parse(
-                "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"inner\", \"note.txt\", \"observed\"]\n",
+                "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"inner\", \"note.txt\", \"observed\"]\n",
             )
             .expect("the fixture configuration parses");
             crate::capture::capture(
@@ -611,52 +426,7 @@ fn every_unresolved_boundary_terminal_round_trips_without_a_waking() {
     }
 }
 
-/// Row two. A conflict fact and its `input_conflicted` disposition make the
-/// Activation terminal with no Waking anywhere, and resume must not convert
-/// it into an incomplete or retryable one.
-#[test]
-fn an_input_conflicted_activation_survives_resume_without_becoming_retryable() {
-    let project = Project::new();
-    let activation = project.with(|open| {
-        let conflict = fixture::simple_conflict(open.content());
-        let disposition = conflict.disposition();
-        record_input_conflict(open.content(), open.registry(), &conflict, &disposition)
-            .expect("the conflict group finalizes");
-        conflict.activation()
-    });
-
-    let frontier = project.frontier();
-    let state = frontier.of(activation);
-    assert!(
-        matches!(state, FrontierState::InputConflicted { .. }),
-        "the contradiction is terminal, not an incomplete attempt: {state}"
-    );
-    assert_eq!(state.keyword(), "input_conflicted");
-    assert!(state.is_terminal());
-    assert!(
-        !state.authorizes_attempt(),
-        "an Activation with no Waking has no physical attempt to repeat"
-    );
-    assert_eq!(state.ambiguity(), None);
-    assert!(state.to_string().contains("contradicted before execution"));
-    assert_eq!(
-        frontier.unresolved().count(),
-        0,
-        "and it is not work a resume would pick up"
-    );
-    assert_eq!(
-        frontier.resume().activations(),
-        &[],
-        "so no continuation resumes it"
-    );
-    assert_eq!(
-        project.frontier(),
-        frontier,
-        "reconstruction is a read: asking twice changes nothing"
-    );
-}
-
-/// Row three. A Waking whose terminal group never finalized is ambiguous,
+/// Row two. A Waking whose terminal group never finalized is ambiguous,
 /// and stays that way.
 #[test]
 fn a_waking_with_no_result_is_ambiguous_rather_than_failed() {
@@ -684,7 +454,7 @@ fn a_waking_with_no_result_is_ambiguous_rather_than_failed() {
     );
 }
 
-/// Row four. A terminal result that does not settle its Activation records
+/// Row three. A terminal result that does not settle its Activation records
 /// alone, and the Activation is left open to another attempt on purpose.
 #[test]
 fn a_result_that_leaves_the_activation_unresolved_is_a_terminal_attempt_observed() {
@@ -715,7 +485,7 @@ fn a_result_that_leaves_the_activation_unresolved_is_a_terminal_attempt_observed
     assert_eq!(frontier.unresolved().count(), 1);
 }
 
-/// Row five. A satisfied attempt resolves its Activation for downstream
+/// Row four. A satisfied attempt resolves its Activation for downstream
 /// dataflow.
 #[test]
 fn an_activation_resolution_is_resolved_for_downstream_dataflow() {
@@ -739,7 +509,7 @@ fn an_activation_resolution_is_resolved_for_downstream_dataflow() {
     assert_eq!(frontier.unresolved().count(), 0);
 }
 
-/// Row five's sibling. An Activation resolved by exact substitution is
+/// Row four's sibling. An Activation resolved by exact substitution is
 /// resolved for downstream dataflow with no attempt behind it at all — its
 /// own row, because `Resolved`'s `basis` is a non-optional attempt
 /// identity and a substituted Activation has none.
@@ -824,7 +594,7 @@ fn a_substituted_activation_is_resolved_without_any_attempt() {
     assert!(format!("{state:?}").contains("SubstitutionResolved"));
 }
 
-/// Row six. A terminal disposition with no resolution beside it is terminal
+/// Row five. A terminal disposition with no resolution beside it is terminal
 /// without a semantic result value.
 #[test]
 fn a_terminal_disposition_without_a_resolution_has_no_semantic_value() {
@@ -1176,55 +946,6 @@ fn a_partially_visible_atomic_group_fails_closed() {
     );
 }
 
-/// The same invalid state, found without anybody remembering a promise: the
-/// conflict evidence and its disposition are always one transaction, so one
-/// of them alone is a group that came apart.
-#[test]
-fn a_conflict_disposition_without_its_evidence_fails_closed() {
-    let project = Project::new();
-    let (conflict, disposition) = project.with(|open| {
-        let conflict = fixture::simple_conflict(open.content());
-        let disposition = conflict.disposition();
-        (conflict, disposition)
-    });
-
-    // The disposition alone, which `record_input_conflict` could not have
-    // produced and only a group that came apart can leave.
-    project.with(|open| {
-        let body = open
-            .content()
-            .preserve(
-                DigestDomain::TerminalDisposition,
-                &disposition.to_canonical_bytes(),
-            )
-            .expect("preserves");
-        open.record(&[(disposition.id(), body)]).expect("finalizes");
-    });
-    assert_eq!(
-        project.recovered(&Promised::nothing()),
-        Err(RecoveryFailure::Integrity(
-            IntegrityFailureKind::PartiallyVisibleGroup
-        ))
-    );
-
-    // And the evidence alone, which is the same group missing its other
-    // half from the other side.
-    let other = Project::new();
-    other.with(|open| {
-        let body = open
-            .content()
-            .preserve(DigestDomain::InputConflict, &conflict.to_canonical_bytes())
-            .expect("preserves");
-        open.record(&[(conflict.id(), body)]).expect("finalizes");
-    });
-    assert_eq!(
-        other.recovered(&Promised::nothing()),
-        Err(RecoveryFailure::Integrity(
-            IntegrityFailureKind::PartiallyVisibleGroup
-        ))
-    );
-}
-
 /// §9: an acknowledged Preserve whose value is gone after recovery.
 #[test]
 fn an_acknowledged_value_that_disappeared_fails_closed() {
@@ -1380,7 +1101,6 @@ fn a_record_body_that_will_not_decode_fails_closed() {
         RecordKind::WakingResult,
         RecordKind::ActivationResolution,
         RecordKind::TerminalDisposition,
-        RecordKind::InputConflict,
         // A Capture observation is read back like every other family, and
         // one whose body will not decode is refused the same way: a
         // boundary Activation's resolution fact lives in that body, so a
@@ -1807,7 +1527,7 @@ impl BranchFixture {
             )
             .expect("the effective configuration is preserved");
         let project_config = giwri_grammar::ProjectConfig::parse(
-                "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n[capture]\ninclude = [\"ritual.toml\"]\n",
+                "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n[capture]\ninclude = [\"ritual.toml\"]\n",
             )
             .expect("the admission Capture grant is valid");
         let admission_capture = CaptureRecord::new(
@@ -1842,7 +1562,6 @@ impl BranchFixture {
             digest(DigestDomain::NormalizedDefinition),
             None,
             None,
-            digest(DigestDomain::ElaboratedGraph),
             configuration.digest(),
             admission_capture_id,
             digest(DigestDomain::Tree),
@@ -1891,6 +1610,22 @@ impl BranchFixture {
     }
 
     fn child(&self, graph: RecordId, parent: RecordId, mut frontier: Vec<RecordId>) -> RecordId {
+        // A frozen Activation carries the decision that admitted it and the
+        // input set that decision joins, as a real child cut does.
+        let admitted: HashSet<RecordId> = self
+            .registry
+            .enumerate(None)
+            .expect("the fixture registry enumerates")
+            .iter()
+            .map(RegisteredRecord::id)
+            .collect();
+        let companions: Vec<RecordId> = frontier
+            .iter()
+            .filter(|id| id.kind() == RecordKind::Activation)
+            .flat_map(|id| [fixture_decision(*id), fixture_input_set(*id)])
+            .filter(|id| admitted.contains(id))
+            .collect();
+        frontier.extend(companions);
         frontier.sort_by_key(ToString::to_string);
         frontier.dedup();
         let child = ExecutionContinuationRecord::child(
@@ -1913,67 +1648,42 @@ impl BranchFixture {
         self.activation_named(owner, "build")
     }
 
+    /// One Activation of `summon` under `owner`, admitted by its own
+    /// `AdmissionDecision` in the same registry transaction.
     fn activation_named(&self, owner: RecordId, summon: &str) -> RecordId {
-        let origin = CanonicalJson::object_of_distinct_members(vec![
-            ("kind".to_owned(), CanonicalJson::string("entry")),
-            ("selected".to_owned(), CanonicalJson::boolean(true)),
-            ("selection".to_owned(), CanonicalJson::string("explicit")),
-        ]);
-        self.activation_with_origin(owner, summon, origin)
-    }
-
-    fn incoming_activation(
-        &self,
-        owner: RecordId,
-        summon: &str,
-        producer: &str,
-        producer_kind: &str,
-        source_activation: Option<RecordId>,
-        activated: bool,
-    ) -> RecordId {
-        let mut edge = vec![
-            ("producer".to_owned(), CanonicalJson::string(producer)),
-            (
-                "producer_kind".to_owned(),
-                CanonicalJson::string(producer_kind),
-            ),
-            ("activated".to_owned(), CanonicalJson::boolean(activated)),
-        ];
-        if let Some(source) = source_activation {
-            edge.push((
-                "source_activation".to_owned(),
-                CanonicalJson::string(source.to_string()),
-            ));
-        }
-        let origin = CanonicalJson::object_of_distinct_members(vec![
-            ("kind".to_owned(), CanonicalJson::string("incoming_edges")),
-            (
-                "edges".to_owned(),
-                CanonicalJson::array(vec![CanonicalJson::object_of_distinct_members(edge)]),
-            ),
-        ]);
-        self.activation_with_origin(owner, summon, origin)
-    }
-
-    fn activation_with_origin(
-        &self,
-        owner: RecordId,
-        summon: &str,
-        origin: CanonicalJson,
-    ) -> RecordId {
         let id = RecordId::generate(RecordKind::Activation);
-        let body = CanonicalJson::object_of_distinct_members(vec![
-            (
-                "continuation".to_owned(),
-                CanonicalJson::string(owner.to_string()),
+        // A fresh anchor keeps every fixture admission's key distinct.
+        let anchor = RecordId::generate(RecordKind::Activation);
+        let decision = consumer_decision(
+            fixture_decision(id),
+            owner,
+            summon,
+            crate::AdmissionKind::When,
+            vec![anchor],
+            id,
+            None,
+        );
+        let activation = consumer_activation(owner, summon, &decision, None);
+        let inputs = fixture_input_set(id);
+        self.admit(
+            inputs,
+            ResolvedInputSet::DOMAIN,
+            &input_set_body(
+                inputs,
+                ActivationId::from_uuid(id.as_uuid()).unwrap(),
+                Some(owner),
             ),
-            ("id".to_owned(), CanonicalJson::string(id.to_string())),
-            ("origin".to_owned(), origin),
-            ("summon".to_owned(), CanonicalJson::string(summon)),
-            ("schema".to_owned(), CanonicalJson::integer(1)),
-        ])
-        .to_canonical_bytes();
-        self.admit(id, ActivationRecord::DOMAIN, &body);
+        );
+        self.admit(
+            decision.id(),
+            crate::AdmissionRecord::DOMAIN,
+            &decision.to_canonical_bytes(),
+        );
+        self.admit(
+            id,
+            ActivationRecord::DOMAIN,
+            &activation.to_canonical_bytes(),
+        );
         id
     }
 
@@ -2001,940 +1711,312 @@ impl BranchFixture {
     }
 }
 
-#[test]
-fn branch_recovery_accessors_expose_the_selected_lineage_without_reenumeration() {
-    let fixture = BranchFixture::new();
-    let (graph_instance, root) = fixture.graph_and_root();
-    let activation = fixture.activation(root);
-    let recovered = fixture.recover(root).expect("the pinned root recovers");
-
-    assert_eq!(recovered.graph_instance(), graph_instance);
-    assert_eq!(recovered.graph_instance_record().id(), graph_instance);
-    assert_eq!(recovered.root_continuation_record().id(), root);
-    assert_eq!(
-        recovered.admission_capture_record().id(),
-        recovered.graph_instance_record().admission_capture()
-    );
-    assert!(recovered.invocation_values_record().is_none());
-    assert_eq!(recovered.continuation(), execution_continuation_id(root));
-    assert_eq!(recovered.segments().len(), 1);
-    assert_eq!(
-        recovered.segments()[0].continuation(),
-        execution_continuation_id(root)
-    );
-    assert!(recovered.segments()[0].record_ids().contains(&activation));
-    assert!(recovered.contains(activation));
-    assert!(
-        recovered
-            .selected_records()
-            .iter()
-            .any(|record| record.id() == activation)
-    );
-    assert_eq!(recovered.activation_records().len(), 1);
-    assert_eq!(recovered.activation_records()[0].id(), activation);
-    assert_eq!(recovered.loop_visits(), []);
-    assert_eq!(recovered.route_decisions(), []);
-    assert_eq!(recovered.edge_obligations(), []);
-    assert_eq!(recovered.join_decisions(), []);
-    assert_eq!(recovered.terminal_occurrences(), []);
-    assert_eq!(recovered.unclaimed_edge_obligations().count(), 0);
-    assert!(matches!(
-        recovered
-            .frontier()
-            .of(ActivationId::from_uuid(activation.as_uuid()).unwrap()),
-        FrontierState::NoAttemptAuthorized
-    ));
-
-    let visit = crate::LoopVisitRecord::first(
-        RecordId::generate(RecordKind::LoopVisit),
-        recovered.graph_instance_record(),
-        recovered.root_continuation_record(),
-        Name::new("review").unwrap(),
-        1,
-        Vec::new(),
+fn admit_attempt_resolution(
+    fixture: &BranchFixture,
+    activation_record: RecordId,
+    continuation: RecordId,
+    physical_outcome: TerminalOutcome,
+    selection: crate::OutcomeSelectionEvidence,
+) -> (WakingId, Vec<RecordId>, RecordId, RecordId) {
+    admit_shaped_attempt_resolution(
+        fixture,
+        activation_record,
+        continuation,
+        physical_outcome,
+        selection,
+        &AttemptShape::default(),
     )
-    .unwrap();
-    let key = visit.causal_key();
-    assert!(recovered.loop_visit_for(&key).unwrap().is_none());
+}
 
-    let mut admitted = recovered.clone();
-    admitted.loop_visits.push(visit.clone());
-    assert_eq!(admitted.loop_visit_for(&key), Ok(Some(&visit)));
+/// How an admitted attempt departs from the one its resolution describes.
+struct AttemptShape {
+    classification: TerminalClassification,
+    /// Whether the resolution names another admitted Activation than the
+    /// attempt's.
+    resolution_elsewhere: bool,
+    /// How many `WakingResult`s the Waking has.
+    results: usize,
+}
 
-    let mut competing = recovered.clone();
-    competing.loop_visits.extend([
-        visit,
-        crate::LoopVisitRecord::first(
-            RecordId::generate(RecordKind::LoopVisit),
-            competing.graph_instance_record(),
-            competing.root_continuation_record(),
-            Name::new("review").unwrap(),
-            1,
+impl Default for AttemptShape {
+    fn default() -> Self {
+        Self {
+            classification: TerminalClassification::resolved(),
+            resolution_elsewhere: false,
+            results: 1,
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture admits one complete attempt-to-resolution group in its durable order"
+)]
+fn admit_shaped_attempt_resolution(
+    fixture: &BranchFixture,
+    activation_record: RecordId,
+    continuation: RecordId,
+    physical_outcome: TerminalOutcome,
+    selection: crate::OutcomeSelectionEvidence,
+    shape: &AttemptShape,
+) -> (WakingId, Vec<RecordId>, RecordId, RecordId) {
+    let activation = ActivationId::from_uuid(activation_record.as_uuid()).unwrap();
+    let ritual = crate::runtime_fixture::shared_graph();
+    let summon_name = crate::runtime_fixture::name("only");
+    let input_set = fixture_input_set(activation_record);
+    let plan = ActivationPlan::of_summon(
+        activation,
+        execution_continuation_id(continuation),
+        summon_name.clone(),
+        &ritual.ritual().summons[&summon_name],
+        ritual
+            .runtime(&summon_name)
+            .expect("the shared graph resolves its Runtime"),
+        None,
+        input_set,
+        ViewSpec::new([]),
+    );
+    let executor = ExecutorInstanceId::generate();
+    let runtime_resolution_id = RecordId::generate(RecordKind::RuntimeResolution);
+    let runtime_request = crate::runtime_resolution::ResolutionRequest::new(
+        crate::runtime_fixture::any_effective_runtime(),
+        execution_continuation_id(continuation),
+        executor,
+    );
+    let runtime_resolution = crate::runtime_resolution::RuntimeResolution::new(
+        runtime_resolution_id,
+        &runtime_request,
+        crate::runtime_fixture::name("fixture-provider"),
+        ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Unknown),
+    );
+    fixture.admit(
+        runtime_resolution_id,
+        crate::runtime_resolution::RuntimeResolution::DOMAIN,
+        &runtime_resolution.to_canonical_bytes(),
+    );
+    let runtime_result = crate::runtime_resolution::RuntimeResolutionResult::resolved(
+        RecordId::generate(RecordKind::RuntimeResolutionResult),
+        runtime_resolution_id,
+        crate::runtime_realization::RealizationFacts::of(
+            &crate::runtime_fixture::WholeTreeRuntime::exactly("sha256:fixture", "/runtime"),
+        ),
+        ObservationTimestamp::new(1_724_700_001_000, ClockQuality::Unknown),
+    );
+    fixture.admit(
+        runtime_result.id(),
+        crate::runtime_resolution::RuntimeResolutionResult::DOMAIN,
+        &runtime_result.to_canonical_bytes(),
+    );
+    let waking_id = WakingId::generate();
+    let waking = Waking::new(
+        RecordId::generate(RecordKind::Waking),
+        waking_id,
+        &plan,
+        crate::activation::ReuseOutcome::Miss,
+        None,
+        &crate::exec_records::ObtainedRuntimeReference::new(
+            runtime_result.id(),
+            &crate::process_environment::EffectiveEnvironment::default(),
+        ),
+        crate::exec_records::EnvelopeSummary::new(
             Vec::new(),
-        )
-        .unwrap(),
-    ]);
-    assert!(matches!(
-        competing.loop_visit_for(&key),
-        Err(RecoveryFailure::InvalidBranch { .. })
-    ));
+            giwri_sandbox::NetworkAuthority::Denied,
+            crate::resource_ceilings::EffectiveResourceCeilings::sandboxed(
+                std::time::Duration::from_secs(1),
+            ),
+        ),
+        giwri_sandbox::SandboxKind::Unsandboxed,
+        executor,
+        ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Unknown),
+    );
+    let waking_record = Waking::id(&waking);
+    fixture.admit(waking_record, Waking::DOMAIN, &waking.to_canonical_bytes());
+
+    let mut result_id = RecordId::generate(RecordKind::WakingResult);
+    for _ in 0..shape.results {
+        let waking_result = WakingResult::new(
+            RecordId::generate(RecordKind::WakingResult),
+            waking_id,
+            activation,
+            shape.classification.clone(),
+            AttemptOutcome::Ended(physical_outcome),
+            Vec::new(),
+            crate::StdioFacts::undrained(),
+            EvidenceRetention::Always,
+            Vec::new(),
+            CleanupOutcome::Removed,
+            crate::secret_resolution::SecretDeliveryProvenance::default(),
+            ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Unknown),
+            ObservationDuration::from_millis(9_000),
+        );
+        result_id = waking_result.id();
+        fixture.admit(
+            result_id,
+            WakingResult::DOMAIN,
+            &waking_result.to_canonical_bytes(),
+        );
+    }
+
+    let resolution = ActivationResolution::new(
+        RecordId::generate(RecordKind::ActivationResolution),
+        if shape.resolution_elsewhere {
+            ActivationId::from_uuid(fixture.activation(continuation).as_uuid()).unwrap()
+        } else {
+            activation
+        },
+        Basis::Waking(waking_id),
+        Vec::new(),
+    );
+    let resolution = match selection {
+        crate::OutcomeSelectionEvidence::Value => {
+            resolution.with_value_outcome(crate::execution_specimen::name("selected"))
+        }
+        crate::OutcomeSelectionEvidence::Exit { exit_code } => {
+            resolution.with_exit_outcome(crate::execution_specimen::name("selected"), exit_code)
+        }
+    }
+    .in_continuation(execution_continuation_id(continuation));
+    let resolution_id = resolution.id();
+    fixture.admit(
+        resolution_id,
+        ActivationResolution::DOMAIN,
+        &resolution.to_canonical_bytes(),
+    );
+    (
+        waking_id,
+        vec![
+            input_set,
+            runtime_resolution_id,
+            runtime_result.id(),
+            waking_record,
+        ],
+        result_id,
+        resolution_id,
+    )
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one branch fixture checks that every durable control-family decoder is included in the ownership projection"
-)]
-fn branch_ownership_decodes_every_control_record_family() {
+fn branch_ownership_refuses_admission_decisions_until_typed_recovery_exists() {
     let fixture = BranchFixture::new();
-    let (_, root) = fixture.graph_and_root();
-    let recovered = fixture.recover(root).expect("the pinned root recovers");
-    let empty = decode_selected_control_records(&fixture.content, &[])
-        .expect("an empty selection decodes as an empty control projection");
-    assert_eq!(empty.loop_visits.len(), 0);
-    assert_eq!(empty.route_decisions.len(), 0);
-    assert_eq!(empty.edge_obligations.len(), 0);
-    assert_eq!(empty.join_decisions.len(), 0);
-    assert_eq!(empty.terminal_occurrences.len(), 0);
-    assert_eq!(empty.resolution_facts.len(), 0);
-    assert_eq!(empty.terminal_dispositions.len(), 0);
-    assert_eq!(empty.capture_records.len(), 0);
-
-    let continuation = recovered.root_continuation_record();
-    let visit = crate::LoopVisitRecord::first(
-        RecordId::generate(RecordKind::LoopVisit),
-        recovered.graph_instance_record(),
-        continuation,
-        Name::new("fork").unwrap(),
-        2,
-        Vec::new(),
-    )
-    .unwrap();
-    fixture.admit(
-        visit.id(),
-        crate::LoopVisitRecord::DOMAIN,
-        &visit.to_canonical_bytes(),
-    );
-
-    let source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        root,
-        "fork",
-        &[],
-    ))
-    .unwrap();
-    fixture.admit(
-        source.id(),
-        ActivationRecord::DOMAIN,
-        &source.to_canonical_bytes(),
-    );
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source.activation_id(),
-        Disposition::Resolved,
-    );
-    fixture.admit(
-        disposition.id(),
-        TerminalDisposition::DOMAIN,
-        &disposition.to_canonical_bytes(),
-    );
-    let fate = crate::ActivationFate::Terminal(disposition.clone());
-    let targets = vec![Name::new("left").unwrap(), Name::new("right").unwrap()];
-    let route = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        root,
-        &source,
-        &fate,
-        None,
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::PolicyDisposition {
-            disposition: Disposition::Resolved,
-            targets: targets.clone(),
-        },
-        targets.clone(),
-        targets,
-    )
-    .unwrap();
-    fixture.admit(
-        route.id(),
-        RouteDecisionRecord::DOMAIN,
-        &route.to_canonical_bytes(),
-    );
-    let paths = ["left", "right"].map(|target| {
-        let path = EdgeObligationRecord::new(
-            RecordId::generate(RecordKind::EdgeObligation),
-            continuation,
-            EdgeObligationOrigin::RouteDecision {
-                decision: route.id(),
-            },
-            Some(Name::new("fork").unwrap()),
-            Name::new(target).unwrap(),
-            None,
-            Some(route.id()),
-            Vec::new(),
-        )
-        .unwrap();
-        fixture.admit(
-            path.id(),
-            EdgeObligationRecord::DOMAIN,
-            &path.to_canonical_bytes(),
-        );
-        path
-    });
-    let join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        continuation,
-        Name::new("join").unwrap(),
-        route.id(),
-        None,
-        vec![
-            crate::JoinRequiredBranch::closed(
-                paths[0].id(),
-                Name::new("left").unwrap(),
-                None,
-                crate::JoinPathClosure::TerminalDisposition {
-                    disposition: disposition.id(),
-                },
-            ),
-            crate::JoinRequiredBranch::blocked(
-                paths[1].id(),
-                Name::new("right").unwrap(),
-                None,
-                paths[0].id(),
-            ),
-        ],
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: vec![paths[1].id()],
-        },
-    )
-    .unwrap();
-    fixture.admit(
-        join.id(),
-        crate::JoinDecisionRecord::DOMAIN,
-        &join.to_canonical_bytes(),
-    );
-    let occurrence = TerminalOccurrenceRecord::new(
-        RecordId::generate(RecordKind::TerminalOccurrence),
-        continuation,
-        crate::TerminalOccurrencePath::Obligation {
-            obligation: paths[1].id(),
-        },
-        crate::TerminalOccurrenceCause::BlockedJoin {
-            decision: join.id(),
-            blocked_path: paths[1].id(),
-        },
-        None,
-        Some(route.id()),
-        crate::TerminalOccurrenceCategory::Blocked,
-    )
-    .unwrap();
-    fixture.admit(
-        occurrence.id(),
-        TerminalOccurrenceRecord::DOMAIN,
-        &occurrence.to_canonical_bytes(),
-    );
-
+    let (_graph, _root) = fixture.graph_and_root();
+    let decision = RecordId::generate(RecordKind::AdmissionDecision);
+    fixture.admit(decision, DigestDomain::AdmissionDecision, b"{}");
     let admissions = fixture
         .registry
         .enumerate(None)
-        .expect("the complete fixture registry is enumerable");
-    let ownership = BranchOwnership::read(&fixture.content, &admissions)
-        .expect("all persisted control records decode into typed ownership facts");
-    for id in [visit.id(), route.id(), join.id(), occurrence.id()] {
-        assert!(ownership.records.contains_key(&id));
-    }
-    for path in paths {
-        assert!(ownership.edge_obligations.contains_key(&path.id()));
-    }
+        .expect("the fixture registry enumerates all admitted records");
+
+    assert!(matches!(
+        BranchOwnership::read(&fixture.content, &admissions),
+        Err(RecoveryFailure::InvalidBranch { detail }) if detail.contains("cannot be recovered")
+    ));
 }
 
 #[test]
-fn selected_control_record_decoder_propagates_each_family_error() {
-    let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
-    let body = content
-        .preserve(DigestDomain::FileContent, b"not a control record")
-        .expect("the malformed fixture body is durably addressable");
-
-    for kind in [
-        RecordKind::LoopVisit,
-        RecordKind::RouteDecision,
-        RecordKind::EdgeObligation,
-        RecordKind::JoinDecision,
-        RecordKind::TerminalOccurrence,
-        RecordKind::ActivationResolution,
-        RecordKind::TerminalDisposition,
-        RecordKind::Capture,
-    ] {
-        let registered = RegisteredRecord::new(RecordId::generate(kind), body.digest());
-        let Err(error) = decode_selected_control_records(&content, &[registered]) else {
-            panic!("a selected malformed control record must fail its family decoder");
-        };
-        assert_ne!(error.to_string(), "");
-    }
-}
-
-#[test]
-fn branch_ownership_propagates_malformed_admitted_family_records() {
-    for kind in [
-        RecordKind::LoopVisit,
-        RecordKind::RouteDecision,
-        RecordKind::EdgeObligation,
-        RecordKind::JoinDecision,
-        RecordKind::TerminalOccurrence,
-    ] {
-        let fixture = BranchFixture::new();
-        let (_graph, _root) = fixture.graph_and_root();
-        let malformed = RecordId::generate(kind);
-        fixture.admit(malformed, DigestDomain::FileContent, b"not a record body");
-        let admissions = fixture
-            .registry
-            .enumerate(None)
-            .expect("the fixture registry enumerates all admitted records");
-
-        assert!(matches!(
-            BranchOwnership::read(&fixture.content, &admissions),
-            Err(RecoveryFailure::Undecodable { record, .. }) if record == malformed
-        ));
-    }
-}
-
-#[test]
-fn recovery_requires_route_fate_and_attempt_facts_to_belong_to_the_source_activation() {
+fn branch_ownership_refuses_exhaustions_until_typed_recovery_exists() {
     let fixture = BranchFixture::new();
-    let (_graph, root) = fixture.graph_and_root();
-    fixture.activation(root);
-    let admission = fixture
+    let (_graph, _root) = fixture.graph_and_root();
+    let exhaustion = RecordId::generate(RecordKind::Exhaustion);
+    fixture.admit(exhaustion, DigestDomain::Exhaustion, b"{}");
+    let admissions = fixture
         .registry
-        .enumerate(Some(RecordKind::Activation))
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap();
-    let source =
-        ActivationRecord::decode(&fixture.content.load(&admission.digest()).unwrap()).unwrap();
-    let source_id = source.activation_id();
-    let other_activation = ActivationId::generate();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source_id,
-        giwri_grammar::Disposition::ExecutionFailed,
-    );
-    let waking_result = RecordId::generate(RecordKind::WakingResult);
-    let fate = crate::ActivationFate::Terminal(disposition.clone());
-    let decision = RouteDecisionRecord::new(
-        RecordId::generate(RecordKind::RouteDecision),
-        &source,
-        &fate,
-        None,
-        None,
-        Some(waking_result),
-        vec![
-            EvaluatedRouteFact::Disposition {
-                fate: disposition.id(),
-            },
-            EvaluatedRouteFact::Attempt { waking_result },
-        ],
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let owned = |activation| OwnerFact {
-        owner: Some(root),
-        activation: Some(activation),
-        legacy_root_owner: false,
-        joined_record: None,
-        other_joined_record: None,
-    };
-    let mut ownership = BranchOwnership::default();
-    ownership.records.insert(disposition.id(), owned(source_id));
-    ownership.records.insert(waking_result, owned(source_id));
-    validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership)
-        .expect("the exact source Activation owns its fate and governing attempt");
+        .enumerate(None)
+        .expect("the fixture registry enumerates all admitted records");
 
-    ownership.records.remove(&disposition.id());
     assert!(matches!(
-        validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("references missing terminal fate")
-    ));
-    ownership.records.insert(disposition.id(), owned(source_id));
-
-    ownership
-        .records
-        .insert(disposition.id(), owned(other_activation));
-    assert!(matches!(
-        validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership,),
-        Err(RecoveryFailure::InvalidBranch { .. })
-    ));
-
-    ownership.records.insert(disposition.id(), owned(source_id));
-    ownership
-        .records
-        .insert(waking_result, owned(other_activation));
-    assert!(matches!(
-        validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership,),
-        Err(RecoveryFailure::InvalidBranch { .. })
+        BranchOwnership::read(&fixture.content, &admissions),
+        Err(RecoveryFailure::InvalidBranch { detail }) if detail.contains("cannot be recovered")
     ));
 }
 
 #[test]
-fn recovery_requires_route_details_and_invocation_values_to_match_their_authority() {
+fn branch_ownership_refuses_a_group_stop_whose_body_does_not_decode() {
     let fixture = BranchFixture::new();
-    let (_graph, root) = fixture.graph_and_root();
-    fixture.activation(root);
-    let admission = fixture
+    let (_graph, _root) = fixture.graph_and_root();
+    let stop = RecordId::generate(RecordKind::GroupStop);
+    fixture.admit(stop, DigestDomain::GroupStop, b"{}");
+    let admissions = fixture
         .registry
-        .enumerate(Some(RecordKind::Activation))
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap();
-    let source =
-        ActivationRecord::decode(&fixture.content.load(&admission.digest()).unwrap()).unwrap();
-    let source_id = source.activation_id();
-    let other_activation = ActivationId::generate();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source_id,
-        giwri_grammar::Disposition::ExecutionFailed,
-    );
-    let fate = crate::ActivationFate::Terminal(disposition.clone());
-    let conflict = RecordId::generate(RecordKind::InputConflict);
-    let invocation_values = RecordId::generate(RecordKind::InvocationValues);
-    let mut evaluated_facts = vec![
-        EvaluatedRouteFact::Disposition {
-            fate: disposition.id(),
-        },
-        EvaluatedRouteFact::TerminalDetail {
-            source: conflict,
-            member: None,
-        },
-        EvaluatedRouteFact::Value(crate::RouteValueSelector::Invocation {
-            invocation_values,
-            argument: Name::new("tier").unwrap(),
-            fields: Vec::new(),
-        }),
-    ];
-    evaluated_facts.sort();
-    let decision = RouteDecisionRecord::new(
-        RecordId::generate(RecordKind::RouteDecision),
-        &source,
-        &fate,
-        None,
-        None,
-        None,
-        evaluated_facts,
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let owned = |activation| OwnerFact {
-        owner: Some(root),
-        activation: Some(activation),
-        legacy_root_owner: false,
-        joined_record: None,
-        other_joined_record: None,
-    };
-    let mut ownership = BranchOwnership::default();
-    ownership.records.insert(disposition.id(), owned(source_id));
-    ownership.records.insert(conflict, owned(source_id));
-    validate_route_fact_ownership(
-        std::slice::from_ref(&decision),
-        Some(invocation_values),
-        &ownership,
-    )
-    .expect("route details and invocation values use their authoritative sources");
+        .enumerate(None)
+        .expect("the fixture registry enumerates all admitted records");
 
-    ownership.records.insert(conflict, owned(other_activation));
     assert!(matches!(
-        validate_route_fact_ownership(
-            std::slice::from_ref(&decision),
-            Some(invocation_values),
-            &ownership,
-        ),
-        Err(RecoveryFailure::InvalidBranch { .. })
-    ));
-
-    ownership.records.insert(conflict, owned(source_id));
-    assert!(matches!(
-        validate_route_fact_ownership(
-            std::slice::from_ref(&decision),
-            Some(RecordId::generate(RecordKind::InvocationValues)),
-            &ownership,
-        ),
-        Err(RecoveryFailure::InvalidBranch { .. })
+        BranchOwnership::read(&fixture.content, &admissions),
+        Err(RecoveryFailure::Undecodable { record, .. }) if record == stop
     ));
 }
 
-#[test]
-fn recovery_requires_route_resolution_to_belong_to_an_activation() {
-    let fixture = BranchFixture::new();
-    let (_graph, root) = fixture.graph_and_root();
-    fixture.activation(root);
-    let admission = fixture
-        .registry
-        .enumerate(Some(RecordKind::Activation))
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap();
-    let source =
-        ActivationRecord::decode(&fixture.content.load(&admission.digest()).unwrap()).unwrap();
-    let source_id = source.activation_id();
-    let upstream_activation = ActivationId::generate();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source_id,
-        giwri_grammar::Disposition::ExecutionFailed,
-    );
-    let fate = crate::ActivationFate::Terminal(disposition.clone());
-    let resolution = RecordId::generate(RecordKind::ActivationResolution);
-    let decision = RouteDecisionRecord::new(
-        RecordId::generate(RecordKind::RouteDecision),
-        &source,
-        &fate,
-        None,
-        None,
-        None,
-        vec![
-            EvaluatedRouteFact::Disposition {
-                fate: disposition.id(),
-            },
-            EvaluatedRouteFact::Value(crate::RouteValueSelector::Resolution {
-                resolution,
-                slot: Name::new("result").unwrap(),
-                fields: Vec::new(),
-            }),
-        ],
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
+fn admit_group_stop(
+    fixture: &BranchFixture,
+    writer: RecordId,
+    scope: RecordId,
+    scope_path: Vec<RecordId>,
+    anchors: Vec<RecordId>,
+) -> RecordId {
+    let key = crate::GroupStopKey::new(
+        scope,
+        Name::new("test_shards").unwrap(),
+        scope_path,
+        anchors,
     )
-    .unwrap();
-    let owner = |activation| OwnerFact {
-        owner: Some(root),
-        activation: Some(activation),
-        legacy_root_owner: false,
-        joined_record: None,
-        other_joined_record: None,
-    };
-    let mut ownership = BranchOwnership::default();
-    ownership.records.insert(disposition.id(), owner(source_id));
-    ownership
-        .records
-        .insert(resolution, owner(upstream_activation));
-    validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership)
-        .expect("an upstream ActivationResolution can provide a routed value");
-
-    ownership.records.remove(&resolution);
-    assert!(matches!(
-        validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership),
-        Err(RecoveryFailure::InvalidBranch { .. })
-    ));
-
-    ownership.records.insert(
-        resolution,
-        OwnerFact {
-            activation: None,
-            ..owner(upstream_activation)
-        },
-    );
-    assert!(matches!(
-        validate_route_fact_ownership(std::slice::from_ref(&decision), None, &ownership),
-        Err(RecoveryFailure::InvalidBranch { .. })
-    ));
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "this recovery conformance case admits real typed control records, reopens the lineage, and checks replay-ready projections end to end"
-)]
-fn branch_recovery_rehydrates_route_decisions_and_pending_successor_paths() {
-    let fixture = BranchFixture::new();
-    let (_, root) = fixture.graph_and_root();
-    let source_id = fixture.activation_named(root, "decide");
-    let source_admission = fixture
-        .registry
-        .enumerate(Some(RecordKind::Activation))
-        .unwrap()
-        .into_iter()
-        .find(|record| record.id() == source_id)
-        .unwrap();
-    let source =
-        ActivationRecord::decode(&fixture.content.load(&source_admission.digest()).unwrap())
-            .unwrap();
-    let continuation_admission = fixture
-        .registry
-        .enumerate(Some(RecordKind::ExecutionContinuation))
-        .unwrap()
-        .into_iter()
-        .find(|record| record.id() == root)
-        .unwrap();
-    let continuation = ExecutionContinuationRecord::decode(
-        &fixture
-            .content
-            .load(&continuation_admission.digest())
-            .unwrap(),
-    )
-    .unwrap();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        ActivationId::from_uuid(source_id.as_uuid()).unwrap(),
-        Disposition::ExecutionFailed,
-    );
+    .expect("the group occurrence key is locally valid");
+    let stop = crate::GroupStopRecord::new(RecordId::generate(RecordKind::GroupStop), writer, key)
+        .expect("the stop is locally valid");
     fixture.admit(
-        disposition.id(),
-        TerminalDisposition::DOMAIN,
-        &disposition.to_canonical_bytes(),
+        stop.id(),
+        crate::GroupStopRecord::DOMAIN,
+        &stop.to_canonical_bytes(),
     );
-    let fate = crate::exec_records::ActivationFate::Terminal(disposition);
-    let rule = RouteRule {
-        when: RouteWhen::Otherwise,
-        targets: std::collections::BTreeSet::from([Name::new("report").unwrap()]),
-    };
-    let identity = CanonicalRouteRuleIdentity::from_rule_identity(
-        &normalized_route_rule_identity(&rule).unwrap(),
-    )
-    .unwrap();
-    let decision = RouteDecisionRecord::new(
-        RecordId::generate(RecordKind::RouteDecision),
-        &source,
-        &fate,
-        None,
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::Fallback(identity),
-        vec![Name::new("report").unwrap()],
-        vec![Name::new("report").unwrap()],
-    )
-    .unwrap();
-    let obligation = EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        &continuation,
-        EdgeObligationOrigin::RouteDecision {
-            decision: decision.id(),
-        },
-        Some(Name::new("decide").unwrap()),
-        Name::new("report").unwrap(),
-        None,
-        None,
-        vec![],
-    )
-    .unwrap();
-    record_route_admission(
-        &fixture.content,
-        &fixture.registry,
-        &decision,
-        std::slice::from_ref(&obligation),
-    )
-    .unwrap();
-
-    let recovered = fixture.recover(root).unwrap();
-    assert_eq!(recovered.route_decisions().len(), 1);
-    assert_eq!(recovered.route_decisions()[0], decision);
-    assert_eq!(
-        recovered.route_decision_for(&decision.causal_key()),
-        Ok(Some(&decision)),
-        "resume can reuse the finalized choice instead of reevaluating predicates"
-    );
-    let mut without_decisions = recovered.clone();
-    without_decisions.route_decisions.clear();
-    assert_eq!(
-        without_decisions.route_decision_for(&decision.causal_key()),
-        Ok(None),
-        "an absent finalized choice remains distinguishable from a rival claim"
-    );
-    assert_eq!(
-        recovered.edge_obligations(),
-        std::slice::from_ref(&obligation)
-    );
-    assert_eq!(
-        recovered
-            .unclaimed_edge_obligations()
-            .map(EdgeObligationRecord::id)
-            .collect::<Vec<_>>(),
-        [obligation.id()]
-    );
-    assert_eq!(recovered.loop_visits(), []);
-    assert_eq!(recovered.join_decisions(), []);
-    assert_eq!(recovered.terminal_occurrences(), []);
-
-    // A replica may learn these immutable facts in any order. Re-admit the
-    // same bodies in reverse arrival order and require recovery to project the
-    // same semantic route and pending edge, not an order-dependent winner.
-    let reverse_registry = MemoryRecordRegistry::new();
-    let mut reverse_transaction = reverse_registry.begin().unwrap();
-    for admission in fixture.registry.enumerate(None).unwrap().iter().rev() {
-        let bytes = fixture.content.load(&admission.digest()).unwrap();
-        let preserved = fixture
-            .content
-            .preserve(admission.digest().domain(), &bytes)
-            .unwrap();
-        reverse_transaction
-            .admit(admission.id(), preserved)
-            .unwrap();
-    }
-    reverse_transaction.finalize().unwrap();
-    let reverse_arrival = reconstruct_branch(
-        &fixture.content,
-        &reverse_registry,
-        execution_continuation_id(root),
-        &Promised::nothing(),
-    )
-    .unwrap();
-    assert_eq!(
-        reverse_arrival.route_decisions(),
-        recovered.route_decisions()
-    );
-    assert_eq!(
-        reverse_arrival.edge_obligations(),
-        recovered.edge_obligations()
-    );
-    assert_eq!(
-        reverse_arrival
-            .unclaimed_edge_obligations()
-            .map(EdgeObligationRecord::id)
-            .collect::<Vec<_>>(),
-        recovered
-            .unclaimed_edge_obligations()
-            .map(EdgeObligationRecord::id)
-            .collect::<Vec<_>>()
-    );
-
-    // A second durable claim for the same causal route key is divergence,
-    // not a tie broken by record identity or observation order.
-    let rival_identity = CanonicalRouteRuleIdentity::from_rule_identity(
-        &normalized_route_rule_identity(&rule).unwrap(),
-    )
-    .unwrap();
-    let rival = RouteDecisionRecord::new(
-        RecordId::generate(RecordKind::RouteDecision),
-        &source,
-        &fate,
-        None,
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::Fallback(rival_identity),
-        vec![Name::new("report").unwrap()],
-        vec![Name::new("report").unwrap()],
-    )
-    .unwrap();
-    fixture.admit(
-        rival.id(),
-        RouteDecisionRecord::DOMAIN,
-        &rival.to_canonical_bytes(),
-    );
-    let divergent = fixture
-        .recover(root)
-        .expect_err("a union containing rival causal route claims is divergent");
-    assert!(matches!(
-        divergent,
-        RecoveryFailure::InvalidBranch { ref detail }
-            if detail.contains("competing claims")
-                && detail.contains(&decision.id().to_string())
-                && detail.contains(&rival.id().to_string())
-    ));
-    let mut reverse_fact_order = recovered.clone();
-    reverse_fact_order.route_decisions.push(rival.clone());
-    reverse_fact_order.route_decisions.reverse();
-    assert!(
-        matches!(
-            reverse_fact_order.route_decision_for(&decision.causal_key()),
-            Err(RecoveryFailure::InvalidBranch { .. })
-        ),
-        "reversing the observed facts cannot turn a rival claim into a winner"
-    );
+    stop.id()
 }
 
 #[test]
-fn branch_recovery_refuses_competing_loop_visit_claims_for_one_ordinal() {
+fn recovery_refuses_a_group_stop_scoped_outside_its_writers_lineage() {
     let fixture = BranchFixture::new();
-    let (graph_id, root_id) = fixture.graph_and_root();
-    let graph_admission = fixture
-        .registry
-        .enumerate(Some(RecordKind::GraphInstance))
-        .unwrap()
-        .into_iter()
-        .find(|record| record.id() == graph_id)
-        .unwrap();
-    let graph = crate::GraphInstanceRecord::decode(
-        &fixture.content.load(&graph_admission.digest()).unwrap(),
-    )
-    .unwrap();
-    let continuation_admission = fixture
-        .registry
-        .enumerate(Some(RecordKind::ExecutionContinuation))
-        .unwrap()
-        .into_iter()
-        .find(|record| record.id() == root_id)
-        .unwrap();
-    let continuation = ExecutionContinuationRecord::decode(
-        &fixture
-            .content
-            .load(&continuation_admission.digest())
-            .unwrap(),
-    )
-    .unwrap();
-    let carry = crate::LoopCarryValueReference::new(
-        Name::new("plan").unwrap(),
-        graph.admission_tree(),
-        crate::LoopCarryOrigin::first(crate::LoopCarryValueOrigin::ProjectCapture {
-            graph_instance: graph.id(),
-            capture: graph.admission_capture(),
-        }),
-    );
-    for _ in 0..2 {
-        let visit = crate::LoopVisitRecord::first_at(
-            RecordId::generate(RecordKind::LoopVisit),
-            &graph,
-            &continuation,
-            Name::new("review").unwrap(),
-            4,
-            vec![carry.clone()],
-            ObservationTimestamp::new(1_759_500_000_789, ClockQuality::Unknown),
-        )
-        .unwrap();
-        fixture.admit(
-            visit.id(),
-            crate::LoopVisitRecord::DOMAIN,
-            &visit.to_canonical_bytes(),
-        );
-    }
+    let (graph, root) = fixture.graph_and_root();
+    let anchor = fixture.activation(root);
+    let left = fixture.child(graph, root, vec![anchor]);
+    let right = fixture.child(graph, root, vec![anchor]);
+    admit_group_stop(&fixture, left, right, Vec::new(), vec![anchor]);
 
     assert!(matches!(
-        fixture.recover(root_id),
-        Err(RecoveryFailure::InvalidBranch { .. })
+        fixture.recover(left),
+        Err(RecoveryFailure::InvalidBranch { detail })
+            if detail.contains("not in the lineage of its writer")
     ));
+    fixture
+        .recover(right)
+        .expect("a sibling's malformed stop is not part of this lineage");
 }
 
 #[test]
-fn loop_visit_chain_refuses_missing_predecessor_and_back_edge_decision() {
+fn recovery_refuses_a_group_stop_naming_facts_outside_the_lineage() {
     let fixture = BranchFixture::new();
-    let (_graph, root) = fixture.graph_and_root();
-    let recovered = fixture.recover(root).unwrap();
-    let first = crate::LoopVisitRecord::first(
-        RecordId::generate(RecordKind::LoopVisit),
-        recovered.graph_instance_record(),
-        recovered.root_continuation_record(),
-        Name::new("review").unwrap(),
-        2,
-        Vec::new(),
-    )
-    .unwrap();
-    let next = crate::LoopVisitRecord::next(
-        RecordId::generate(RecordKind::LoopVisit),
-        &first,
-        RecordId::generate(RecordKind::RouteDecision),
-        Vec::new(),
-    )
-    .unwrap();
-    let continuations = HashMap::new();
+    let (graph, root) = fixture.graph_and_root();
+    let left = fixture.child(graph, root, Vec::new());
+    let right = fixture.child(graph, root, Vec::new());
+    let sibling_anchor = fixture.activation(right);
+    admit_group_stop(&fixture, left, root, Vec::new(), vec![sibling_anchor]);
 
     assert!(matches!(
-        validate_loop_visit_chain(std::slice::from_ref(&next), &[], &continuations),
+        fixture.recover(left),
         Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("references missing prior visit")
-    ));
-    assert!(matches!(
-        validate_loop_visit_chain(&[first, next], &[], &continuations),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("references missing back-edge RouteDecision")
-    ));
-}
-
-#[test]
-fn loop_visit_chain_refuses_duplicate_record_ids_and_causal_keys() {
-    let fixture = BranchFixture::new();
-    let (_graph, root) = fixture.graph_and_root();
-    let recovered = fixture.recover(root).unwrap();
-    let first = crate::LoopVisitRecord::first(
-        RecordId::generate(RecordKind::LoopVisit),
-        recovered.graph_instance_record(),
-        recovered.root_continuation_record(),
-        Name::new("review").unwrap(),
-        2,
-        Vec::new(),
-    )
-    .unwrap();
-    let duplicate_id = first.clone();
-    assert!(matches!(
-        validate_loop_visit_chain(&[first.clone(), duplicate_id], &[], &HashMap::new()),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("has more than one admitted body")
+            if detail.contains("outside the selected lineage")
     ));
 
-    let competing_claim = crate::LoopVisitRecord::first(
-        RecordId::generate(RecordKind::LoopVisit),
-        recovered.graph_instance_record(),
-        recovered.root_continuation_record(),
-        Name::new("review").unwrap(),
-        2,
-        Vec::new(),
-    )
-    .unwrap();
-    assert_ne!(first.id(), competing_claim.id());
-    assert!(matches!(
-        validate_loop_visit_chain(&[first, competing_claim], &[], &HashMap::new()),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("has competing claims")
-    ));
-}
-
-#[test]
-fn loop_visit_chain_requires_an_admitted_back_edge_target() {
-    let fixture = BranchFixture::new();
-    let (_graph, root) = fixture.graph_and_root();
-    let recovered = fixture.recover(root).unwrap();
-    let first = crate::LoopVisitRecord::first(
-        RecordId::generate(RecordKind::LoopVisit),
-        recovered.graph_instance_record(),
-        recovered.root_continuation_record(),
-        Name::new("review").unwrap(),
-        2,
-        Vec::new(),
-    )
-    .unwrap();
-    let source = loop_scoped_activation(root, "review", first.id());
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source.activation_id(),
-        Disposition::Resolved,
-    );
-    let fate = crate::exec_records::ActivationFate::Terminal(disposition);
-    let decision = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
+    let missing_visit = BranchFixture::new();
+    let (_graph, root) = missing_visit.graph_and_root();
+    admit_group_stop(
+        &missing_visit,
         root,
-        &source,
-        &fate,
-        Some(&first),
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::NoMatch,
+        root,
+        vec![RecordId::generate(RecordKind::LoopVisit)],
         Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let next = crate::LoopVisitRecord::next(
-        RecordId::generate(RecordKind::LoopVisit),
-        &first,
-        decision.id(),
-        Vec::new(),
-    )
-    .unwrap();
-    let continuations = HashMap::from([(root, recovered.root_continuation_record().clone())]);
-
+    );
     assert!(matches!(
-        validate_loop_visit_chain(&[first, next], &[decision], &continuations),
+        missing_visit.recover(root),
         Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("does not follow prior visit")
+            if detail.contains("outside the selected lineage")
     ));
 }
 
@@ -2966,9 +2048,11 @@ fn activation_loop_visit_must_belong_to_its_continuation_lineage() {
         RecordId::generate(RecordKind::LoopVisit),
         recovered.graph_instance_record(),
         recovered.root_continuation_record(),
+        recovered.root_continuation_record().id(),
         Name::new("review").unwrap(),
+        None,
         2,
-        Vec::new(),
+        crate::record_encoding::current_timestamp(),
     )
     .unwrap();
     let activation = loop_scoped_activation(unrelated_root.id(), "review", visit.id());
@@ -2985,2768 +2069,8 @@ fn activation_loop_visit_must_belong_to_its_continuation_lineage() {
 }
 
 #[test]
-fn route_decision_recovery_refuses_a_missing_source_activation() {
-    let fixture = BranchFixture::new();
-    let (_graph, root) = fixture.graph_and_root();
-    let recovered = fixture.recover(root).unwrap();
-    let source_id = RecordId::generate(RecordKind::Activation);
-    let source =
-        ActivationRecord::decode(&activation_origin_body(source_id, root, "review", &[])).unwrap();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source.activation_id(),
-        Disposition::Resolved,
-    );
-    let fate = crate::exec_records::ActivationFate::Terminal(disposition);
-    let decision = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        root,
-        &source,
-        &fate,
-        None,
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        validate_route_decision_lineage(
-            &[],
-            &[],
-            &[decision],
-            &[],
-            &[],
-            &HashMap::from([(root, recovered.root_continuation_record().clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("references missing source Activation")
-    ));
-}
-
-#[test]
-fn route_decision_lineage_refuses_a_missing_loop_visit() {
-    let fixture = BranchFixture::new();
-    let (graph_id, root_id) = fixture.graph_and_root();
-    let recovered = fixture.recover(root_id).unwrap();
-    let graph_admission = fixture
-        .registry
-        .enumerate(Some(RecordKind::GraphInstance))
-        .unwrap()
-        .into_iter()
-        .find(|record| record.id() == graph_id)
-        .unwrap();
-    let graph = crate::GraphInstanceRecord::decode(
-        &fixture.content.load(&graph_admission.digest()).unwrap(),
-    )
-    .unwrap();
-    let visit = crate::LoopVisitRecord::first(
-        RecordId::generate(RecordKind::LoopVisit),
-        &graph,
-        recovered.root_continuation_record(),
-        Name::new("review").unwrap(),
-        2,
-        Vec::new(),
-    )
-    .unwrap();
-    let source = loop_scoped_activation(root_id, "review", visit.id());
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source.activation_id(),
-        Disposition::Resolved,
-    );
-    let fate = crate::ActivationFate::Terminal(disposition);
-    let decision = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        root_id,
-        &source,
-        &fate,
-        Some(&visit),
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        validate_route_decision_lineage(
-            std::slice::from_ref(&source),
-            &[],
-            &[decision],
-            &[],
-            &[],
-            &HashMap::from([(root_id, recovered.root_continuation_record().clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("references missing LoopVisit")
-    ));
-}
-
-#[test]
-fn route_decision_lineage_refuses_an_activation_with_a_missing_incoming_edge() {
-    let fixture = BranchFixture::new();
-    let (_, root) = fixture.graph_and_root();
-    let recovered = fixture.recover(root).unwrap();
-    let missing_edge = RecordId::generate(RecordKind::EdgeObligation);
-    let source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        root,
-        "review",
-        &[missing_edge],
-    ))
-    .unwrap();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source.activation_id(),
-        Disposition::Resolved,
-    );
-    let fate = crate::ActivationFate::Terminal(disposition);
-    let decision = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        root,
-        &source,
-        &fate,
-        None,
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        validate_route_decision_lineage(
-            std::slice::from_ref(&source),
-            &[],
-            &[decision],
-            &[],
-            &[],
-            &HashMap::from([(root, recovered.root_continuation_record().clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("claims missing EdgeObligation")
-    ));
-}
-
-#[test]
-fn route_decision_lineage_refuses_a_missing_fork_cohort_decision() {
-    let fixture = BranchFixture::new();
-    let (_, root) = fixture.graph_and_root();
-    let recovered = fixture.recover(root).unwrap();
-    let missing_cohort = RecordId::generate(RecordKind::RouteDecision);
-    let incoming = EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        recovered.root_continuation_record(),
-        EdgeObligationOrigin::RouteDecision {
-            decision: missing_cohort,
-        },
-        Some(Name::new("parent").unwrap()),
-        Name::new("review").unwrap(),
-        None,
-        Some(missing_cohort),
-        Vec::new(),
-    )
-    .unwrap();
-    let source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        root,
-        "review",
-        &[incoming.id()],
-    ))
-    .unwrap();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source.activation_id(),
-        Disposition::Resolved,
-    );
-    let fate = crate::ActivationFate::Terminal(disposition);
-    let decision = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        root,
-        &source,
-        &fate,
-        None,
-        Some(missing_cohort),
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        validate_route_decision_lineage(
-            std::slice::from_ref(&source),
-            &[],
-            &[decision],
-            &[incoming],
-            &[],
-            &HashMap::from([(root, recovered.root_continuation_record().clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("references missing fork-cohort decision")
-    ));
-}
-
-#[test]
-fn route_obligation_lineage_refuses_a_missing_source_decision() {
-    let fixture = BranchFixture::new();
-    let (_, root) = fixture.graph_and_root();
-    let recovered = fixture.recover(root).unwrap();
-    let missing_decision = RecordId::generate(RecordKind::RouteDecision);
-    let obligation = EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        recovered.root_continuation_record(),
-        EdgeObligationOrigin::RouteDecision {
-            decision: missing_decision,
-        },
-        Some(Name::new("review").unwrap()),
-        Name::new("next").unwrap(),
-        None,
-        None,
-        Vec::new(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        validate_route_decision_lineage(
-            &[],
-            &[],
-            &[],
-            &[obligation],
-            &[],
-            &HashMap::from([(root, recovered.root_continuation_record().clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("references missing RouteDecision")
-    ));
-}
-
-#[test]
-fn join_lineage_refuses_a_missing_fork_decision() {
-    let continuation = ExecutionContinuationRecord::root(
-        RecordId::generate(RecordKind::ExecutionContinuation),
-        RecordId::generate(RecordKind::GraphInstance),
-    )
-    .unwrap();
-    let closed_path = RecordId::generate(RecordKind::EdgeObligation);
-    let blocked_path = RecordId::generate(RecordKind::EdgeObligation);
-    let join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &continuation,
-        Name::new("join").unwrap(),
-        RecordId::generate(RecordKind::RouteDecision),
-        None,
-        vec![
-            crate::JoinRequiredBranch::closed(
-                closed_path,
-                Name::new("left").unwrap(),
-                None,
-                crate::JoinPathClosure::TerminalDisposition {
-                    disposition: RecordId::generate(RecordKind::TerminalDisposition),
-                },
-            ),
-            crate::JoinRequiredBranch::blocked(
-                blocked_path,
-                Name::new("right").unwrap(),
-                None,
-                closed_path,
-            ),
-        ],
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: vec![blocked_path],
-        },
-    )
-    .unwrap();
-    let records = JoinLineageRecords {
-        activations: &[],
-        route_decisions: &[],
-        obligations: &[],
-        joins: std::slice::from_ref(&join),
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: &[],
-        captures: &[],
-    };
-
-    let error = validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(continuation.id(), continuation)]),
-    )
-    .expect_err("a join must name its durable fork route");
-
-    assert!(
-        error
-            .to_string()
-            .contains("references missing fork RouteDecision")
-    );
-}
-
-#[test]
-fn join_lineage_refuses_a_missing_fork_obligation() {
-    let fixture = join_fork_fixture();
-    let [_left_path, right_path] = fixture.paths;
-    let missing_left_path = RecordId::generate(RecordKind::EdgeObligation);
-    let join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        Name::new("join").unwrap(),
-        fixture.fork.id(),
-        None,
-        vec![
-            crate::JoinRequiredBranch::closed(
-                missing_left_path,
-                Name::new("left").unwrap(),
-                None,
-                crate::JoinPathClosure::TerminalDisposition {
-                    disposition: RecordId::generate(RecordKind::TerminalDisposition),
-                },
-            ),
-            crate::JoinRequiredBranch::blocked(
-                right_path.id(),
-                Name::new("right").unwrap(),
-                None,
-                missing_left_path,
-            ),
-        ],
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: vec![right_path.id()],
-        },
-    )
-    .unwrap();
-    let obligations = [right_path];
-    let records = JoinLineageRecords {
-        activations: &[],
-        route_decisions: std::slice::from_ref(&fixture.fork),
-        obligations: &obligations,
-        joins: std::slice::from_ref(&join),
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: &[],
-        captures: &[],
-    };
-
-    let error = validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect_err("every required join branch must resolve its fork obligation");
-
-    assert!(
-        error
-            .to_string()
-            .contains("references missing fork EdgeObligation")
-    );
-}
-
-#[test]
-fn join_lineage_refuses_a_missing_join_obligation() {
-    let fixture = join_fork_fixture();
-    let [left_path, right_path] = &fixture.paths;
-    let missing_join_path = RecordId::generate(RecordKind::EdgeObligation);
-    let join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        Name::new("join").unwrap(),
-        fixture.fork.id(),
-        None,
-        vec![
-            crate::JoinRequiredBranch::closed(
-                right_path.id(),
-                Name::new("right").unwrap(),
-                None,
-                crate::JoinPathClosure::TerminalDisposition {
-                    disposition: RecordId::generate(RecordKind::TerminalDisposition),
-                },
-            ),
-            crate::JoinRequiredBranch::blocked(
-                left_path.id(),
-                Name::new("left").unwrap(),
-                Some(missing_join_path),
-                right_path.id(),
-            ),
-        ],
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: vec![left_path.id()],
-        },
-    )
-    .unwrap();
-    let records = JoinLineageRecords {
-        activations: &[],
-        route_decisions: std::slice::from_ref(&fixture.fork),
-        obligations: &fixture.paths,
-        joins: std::slice::from_ref(&join),
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: &[],
-        captures: &[],
-    };
-
-    let error = validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation)]),
-    )
-    .expect_err("every selected join edge must resolve to its admitted obligation");
-
-    assert!(
-        error
-            .to_string()
-            .contains("references missing join EdgeObligation")
-    );
-}
-
-#[test]
-fn join_lineage_refuses_a_missing_source_route_for_a_join_edge() {
-    let fixture = join_fork_fixture();
-    let [left_path, right_path] = &fixture.paths;
-    let missing_source_route = RecordId::generate(RecordKind::RouteDecision);
-    let join_path = crate::EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        &fixture.continuation,
-        EdgeObligationOrigin::RouteDecision {
-            decision: missing_source_route,
-        },
-        Some(Name::new("left").unwrap()),
-        Name::new("join").unwrap(),
-        None,
-        Some(fixture.fork.id()),
-        Vec::new(),
-    )
-    .unwrap();
-    let join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        Name::new("join").unwrap(),
-        fixture.fork.id(),
-        None,
-        vec![
-            crate::JoinRequiredBranch::closed(
-                right_path.id(),
-                Name::new("right").unwrap(),
-                None,
-                crate::JoinPathClosure::TerminalDisposition {
-                    disposition: RecordId::generate(RecordKind::TerminalDisposition),
-                },
-            ),
-            crate::JoinRequiredBranch::blocked(
-                left_path.id(),
-                Name::new("left").unwrap(),
-                Some(join_path.id()),
-                right_path.id(),
-            ),
-        ],
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: vec![left_path.id()],
-        },
-    )
-    .unwrap();
-    let obligations = [left_path.clone(), right_path.clone(), join_path];
-    let records = JoinLineageRecords {
-        activations: &[],
-        route_decisions: std::slice::from_ref(&fixture.fork),
-        obligations: &obligations,
-        joins: std::slice::from_ref(&join),
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: &[],
-        captures: &[],
-    };
-
-    let error = validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation)]),
-    )
-    .expect_err("a join edge must be owned by its source RouteDecision");
-
-    assert!(
-        error
-            .to_string()
-            .contains("branch edge references missing RouteDecision")
-    );
-}
-
-#[test]
-fn join_lineage_refuses_a_missing_route_that_closed_a_branch() {
-    let fixture = join_fork_fixture();
-    let [left_path, right_path] = &fixture.paths;
-    let missing_closing_route = RecordId::generate(RecordKind::RouteDecision);
-    let join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        Name::new("join").unwrap(),
-        fixture.fork.id(),
-        None,
-        vec![
-            crate::JoinRequiredBranch::closed(
-                left_path.id(),
-                Name::new("left").unwrap(),
-                None,
-                crate::JoinPathClosure::RouteDecision {
-                    decision: missing_closing_route,
-                },
-            ),
-            crate::JoinRequiredBranch::blocked(
-                right_path.id(),
-                Name::new("right").unwrap(),
-                None,
-                left_path.id(),
-            ),
-        ],
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: vec![right_path.id()],
-        },
-    )
-    .unwrap();
-    let records = JoinLineageRecords {
-        activations: &[],
-        route_decisions: std::slice::from_ref(&fixture.fork),
-        obligations: &fixture.paths,
-        joins: std::slice::from_ref(&join),
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: &[],
-        captures: &[],
-    };
-
-    let error = validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation)]),
-    )
-    .expect_err("a closed branch must name its durable closing RouteDecision");
-
-    assert!(
-        error
-            .to_string()
-            .contains("references missing closing RouteDecision")
-    );
-}
-
-#[test]
-fn join_lineage_refuses_a_route_closure_without_its_activation() {
-    let fixture = join_fork_fixture();
-    let [left_path, right_path] = &fixture.paths;
-    let closing_route = no_match_route_decision(&fixture.continuation, "left");
-    let join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        Name::new("join").unwrap(),
-        fixture.fork.id(),
-        None,
-        vec![
-            crate::JoinRequiredBranch::closed(
-                left_path.id(),
-                Name::new("left").unwrap(),
-                None,
-                crate::JoinPathClosure::RouteDecision {
-                    decision: closing_route.id(),
-                },
-            ),
-            crate::JoinRequiredBranch::blocked(
-                right_path.id(),
-                Name::new("right").unwrap(),
-                None,
-                left_path.id(),
-            ),
-        ],
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: vec![right_path.id()],
-        },
-    )
-    .unwrap();
-    let routes = [fixture.fork.clone(), closing_route];
-    let records = JoinLineageRecords {
-        activations: &[],
-        route_decisions: &routes,
-        obligations: &fixture.paths,
-        joins: std::slice::from_ref(&join),
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: &[],
-        captures: &[],
-    };
-
-    let error = validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation)]),
-    )
-    .expect_err("a closing RouteDecision must retain its source Activation");
-
-    assert!(
-        error
-            .to_string()
-            .contains("closing RouteDecision lacks its Activation")
-    );
-}
-
-#[test]
-fn join_lineage_refuses_missing_terminal_closure_records() {
-    let fixture = join_fork_fixture();
-    let missing_disposition = RecordId::generate(RecordKind::TerminalDisposition);
-    let disposition_join = skipped_join_with_left_closure(
-        &fixture,
-        crate::JoinPathClosure::TerminalDisposition {
-            disposition: missing_disposition,
-        },
-    );
-    let records = join_lineage_records(&fixture, &disposition_join, &[], &[], &[], &[], &[]);
-    let error = validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect_err("a terminal closure must name its TerminalDisposition");
-    assert!(
-        error
-            .to_string()
-            .contains("references missing TerminalDisposition")
-    );
-
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        ActivationId::generate(),
-        Disposition::ExecutionFailed,
-    );
-    let disposition_join = skipped_join_with_left_closure(
-        &fixture,
-        crate::JoinPathClosure::TerminalDisposition {
-            disposition: disposition.id(),
-        },
-    );
-    let records = join_lineage_records(
-        &fixture,
-        &disposition_join,
-        &[],
-        &[],
-        &[],
-        std::slice::from_ref(&disposition),
-        &[],
-    );
-    let error = validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect_err("a terminal disposition must retain its source Activation");
-    assert!(
-        error
-            .to_string()
-            .contains("terminal branch lacks its Activation")
-    );
-
-    let missing_resolution = RecordId::generate(RecordKind::ActivationResolution);
-    let resolution_join = skipped_join_with_left_closure(
-        &fixture,
-        crate::JoinPathClosure::ResolvedTerminal {
-            resolution: missing_resolution,
-        },
-    );
-    let records = join_lineage_records(&fixture, &resolution_join, &[], &[], &[], &[], &[]);
-    let error = validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect_err("a resolved closure must name its ActivationResolution");
-    assert!(
-        error
-            .to_string()
-            .contains("references missing terminal ActivationResolution")
-    );
-
-    let resolution = activation_resolution_facts(
-        RecordId::generate(RecordKind::ActivationResolution),
-        ActivationId::generate(),
-        &fixture.continuation,
-    );
-    let resolution_join = skipped_join_with_left_closure(
-        &fixture,
-        crate::JoinPathClosure::ResolvedTerminal {
-            resolution: resolution.id(),
-        },
-    );
-    let records = join_lineage_records(
-        &fixture,
-        &resolution_join,
-        &[],
-        &[],
-        std::slice::from_ref(&resolution),
-        &[],
-        &[],
-    );
-    let error = validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect_err("a terminal resolution must retain its source Activation");
-    assert!(
-        error
-            .to_string()
-            .contains("terminal resolution lacks its Activation")
-    );
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one fork and its foreign terminal evidence must be checked together to prevent cross-branch closure"
-)]
-fn join_lineage_refuses_terminal_closures_from_another_branch() {
-    let fixture = join_fork_fixture();
-
-    let closing_route = no_match_route_decision(&fixture.continuation, "other");
-    let route_source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::new(
-            RecordKind::Activation,
-            closing_route.source_activation().as_uuid(),
-        )
-        .unwrap(),
-        fixture.continuation.id(),
-        "other",
-        &[],
-    ))
-    .unwrap();
-    let route_join = skipped_join_with_left_closure(
-        &fixture,
-        crate::JoinPathClosure::RouteDecision {
-            decision: closing_route.id(),
-        },
-    );
-    let routes = [fixture.fork.clone(), closing_route];
-    let route_records = JoinLineageRecords {
-        activations: std::slice::from_ref(&route_source),
-        route_decisions: &routes,
-        obligations: &fixture.paths,
-        joins: std::slice::from_ref(&route_join),
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: &[],
-        captures: &[],
-    };
-    assert!(matches!(
-        validate_join_decision_lineage(
-            &route_records,
-            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("closing RouteDecision does not close the expected branch")
-    ));
-
-    let disposition_source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "other",
-        &[],
-    ))
-    .unwrap();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        disposition_source.activation_id(),
-        Disposition::ExecutionFailed,
-    );
-    let disposition_join = skipped_join_with_left_closure(
-        &fixture,
-        crate::JoinPathClosure::TerminalDisposition {
-            disposition: disposition.id(),
-        },
-    );
-    let disposition_records = join_lineage_records(
-        &fixture,
-        &disposition_join,
-        std::slice::from_ref(&disposition_source),
-        &[],
-        &[],
-        std::slice::from_ref(&disposition),
-        &[],
-    );
-    assert!(matches!(
-        validate_join_decision_lineage(
-            &disposition_records,
-            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("terminal disposition does not close the expected branch")
-    ));
-
-    let resolution_source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "other",
-        &[],
-    ))
-    .unwrap();
-    let resolution = activation_resolution_facts(
-        RecordId::generate(RecordKind::ActivationResolution),
-        resolution_source.activation_id(),
-        &fixture.continuation,
-    );
-    let resolution_join = skipped_join_with_left_closure(
-        &fixture,
-        crate::JoinPathClosure::ResolvedTerminal {
-            resolution: resolution.id(),
-        },
-    );
-    let resolution_records = join_lineage_records(
-        &fixture,
-        &resolution_join,
-        std::slice::from_ref(&resolution_source),
-        &[],
-        std::slice::from_ref(&resolution),
-        &[],
-        &[],
-    );
-    assert!(matches!(
-        validate_join_decision_lineage(
-            &resolution_records,
-            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("terminal resolution does not close the expected branch")
-    ));
-
-    let wrong_visit_source = loop_scoped_activation(
-        fixture.continuation.id(),
-        "left",
-        RecordId::generate(RecordKind::LoopVisit),
-    );
-    let wrong_visit_resolution = activation_resolution_facts(
-        RecordId::generate(RecordKind::ActivationResolution),
-        wrong_visit_source.activation_id(),
-        &fixture.continuation,
-    );
-    let wrong_visit_join = skipped_join_with_left_closure(
-        &fixture,
-        crate::JoinPathClosure::ResolvedTerminal {
-            resolution: wrong_visit_resolution.id(),
-        },
-    );
-    let wrong_visit_records = join_lineage_records(
-        &fixture,
-        &wrong_visit_join,
-        std::slice::from_ref(&wrong_visit_source),
-        &[],
-        std::slice::from_ref(&wrong_visit_resolution),
-        &[],
-        &[],
-    );
-    assert!(matches!(
-        validate_join_decision_lineage(
-            &wrong_visit_records,
-            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("terminal resolution does not close the expected branch")
-    ));
-
-    let matching_resolution_source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "left",
-        &[],
-    ))
-    .unwrap();
-    let matching_resolution = activation_resolution_facts(
-        RecordId::generate(RecordKind::ActivationResolution),
-        matching_resolution_source.activation_id(),
-        &fixture.continuation,
-    );
-    let matching_join_activation = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "join",
-        &[],
-    ))
-    .unwrap();
-    let matching_activations = [matching_resolution_source, matching_join_activation];
-    let matching_resolution_join = skipped_join_with_left_closure(
-        &fixture,
-        crate::JoinPathClosure::ResolvedTerminal {
-            resolution: matching_resolution.id(),
-        },
-    );
-    let matching_resolution_records = join_lineage_records(
-        &fixture,
-        &matching_resolution_join,
-        &matching_activations,
-        &[],
-        std::slice::from_ref(&matching_resolution),
-        &[],
-        &[],
-    );
-    validate_join_decision_lineage(
-        &matching_resolution_records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect("a matching terminal resolution closes the expected branch");
-}
-
-#[test]
-fn terminal_join_source_must_match_both_summon_and_visit() {
-    let continuation = ExecutionContinuationRecord::root(
-        RecordId::generate(RecordKind::ExecutionContinuation),
-        RecordId::generate(RecordKind::GraphInstance),
-    )
-    .unwrap();
-    let expected_summon = Name::new("left").unwrap();
-    let unscoped = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        continuation.id(),
-        "left",
-        &[],
-    ))
-    .unwrap();
-    assert!(terminal_join_source_matches(
-        &unscoped,
-        &expected_summon,
-        None
-    ));
-
-    let other_visit = loop_scoped_activation(
-        continuation.id(),
-        "left",
-        RecordId::generate(RecordKind::LoopVisit),
-    );
-    assert!(!terminal_join_source_matches(
-        &other_visit,
-        &expected_summon,
-        None
-    ));
-    assert!(!terminal_join_source_matches(
-        &unscoped,
-        &Name::new("right").unwrap(),
-        None
-    ));
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the complete admitted fork, boundary fate and consumer Activation form one regression scenario"
-)]
-fn eligible_join_lineage_checks_boundary_fate_and_activation_admission() {
-    let fixture = join_fork_fixture();
-    let [left_path, right_path] = &fixture.paths;
-    let join_name = Name::new("join").unwrap();
-    let mut activations = Vec::new();
-    let mut routes = vec![fixture.fork.clone()];
-    let mut obligations = fixture.paths.to_vec();
-    let mut captures = Vec::new();
-    let mut resolutions = Vec::new();
-    let mut required_branches = Vec::new();
-
-    for (path, source_name) in [(left_path, "left"), (right_path, "right")] {
-        let source = ActivationRecord::decode(&activation_origin_body(
-            RecordId::generate(RecordKind::Activation),
-            fixture.continuation.id(),
-            source_name,
-            &[path.id()],
-        ))
-        .unwrap();
-        let (fate, capture, resolution) = if source_name == "left" {
-            let capture = boundary_capture(&fixture.continuation, &source);
-            (
-                crate::ActivationFate::Capture {
-                    activation: source.activation_id(),
-                    record: Box::new(capture.clone()),
-                },
-                Some(capture),
-                None,
-            )
-        } else {
-            let continuation_id = giwri_domain::ExecutionContinuationId::from_uuid(
-                fixture.continuation.id().as_uuid(),
-            )
-            .unwrap();
-            let resolution = ActivationResolution::new(
-                RecordId::generate(RecordKind::ActivationResolution),
-                source.activation_id(),
-                crate::Basis::Waking(WakingId::generate()),
-                Vec::new(),
-            )
-            .in_continuation(continuation_id);
-            let facts =
-                crate::ActivationResolutionFacts::decode(&resolution.to_canonical_bytes()).unwrap();
-            (
-                crate::ActivationFate::Resolved(resolution),
-                None,
-                Some(facts),
-            )
-        };
-        let targets = vec![join_name.clone()];
-        let route = RouteDecisionRecord::new_in_continuation(
-            RecordId::generate(RecordKind::RouteDecision),
-            fixture.continuation.id(),
-            &source,
-            &fate,
-            None,
-            Some(fixture.fork.id()),
-            None,
-            vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-            RouteDecisionMatch::PolicyDisposition {
-                disposition: Disposition::Resolved,
-                targets: targets.clone(),
-            },
-            targets.clone(),
-            targets,
-        )
-        .unwrap();
-        let join_edge = EdgeObligationRecord::new(
-            RecordId::generate(RecordKind::EdgeObligation),
-            &fixture.continuation,
-            EdgeObligationOrigin::RouteDecision {
-                decision: route.id(),
-            },
-            Some(Name::new(source_name).unwrap()),
-            join_name.clone(),
-            None,
-            Some(fixture.fork.id()),
-            Vec::new(),
-        )
-        .unwrap();
-        required_branches.push(crate::JoinRequiredBranch::satisfied(
-            path.id(),
-            Name::new(source_name).unwrap(),
-            join_edge.id(),
-            fate.id(),
-        ));
-        activations.push(source);
-        routes.push(route);
-        obligations.push(join_edge);
-        captures.extend(capture);
-        resolutions.extend(resolution);
-    }
-
-    let missing_join_activation = ActivationId::generate();
-    let join_obligations: Vec<_> = required_branches
-        .iter()
-        .filter_map(crate::JoinRequiredBranch::join_obligation)
-        .collect();
-    let valid_required_branches = required_branches.clone();
-    let join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        join_name.clone(),
-        fixture.fork.id(),
-        None,
-        required_branches,
-        crate::JoinDecisionOutcome::Eligible {
-            activation: missing_join_activation,
-        },
-    )
-    .unwrap();
-    {
-        let records = JoinLineageRecords {
-            activations: &activations,
-            route_decisions: &routes,
-            obligations: &obligations,
-            joins: std::slice::from_ref(&join),
-            occurrences: &[],
-            resolutions: &resolutions,
-            dispositions: &[],
-            captures: &captures,
-        };
-
-        let error = validate_join_decision_lineage(
-            &records,
-            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-        )
-        .expect_err("an eligible JoinDecision must name its admitted Activation");
-
-        assert!(error.to_string().contains("eligible JoinDecision"));
-        assert!(error.to_string().contains("references missing Activation"));
-    }
-
-    let mut join_obligations = join_obligations;
-    join_obligations.sort_by_key(ToString::to_string);
-    let joined_activation = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "join",
-        &join_obligations,
-    ))
-    .unwrap();
-    let joined_activation_id = joined_activation.activation_id();
-    let valid_join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        join_name,
-        fixture.fork.id(),
-        None,
-        valid_required_branches,
-        crate::JoinDecisionOutcome::Eligible {
-            activation: joined_activation.activation_id(),
-        },
-    )
-    .unwrap();
-    activations.push(joined_activation);
-    let wrong_join_activation = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "not_join",
-        &join_obligations,
-    ))
-    .unwrap();
-    let wrong_join_activation_id = wrong_join_activation.activation_id();
-    let wrong_activation_join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        Name::new("join").unwrap(),
-        fixture.fork.id(),
-        None,
-        valid_join.required_branches().to_vec(),
-        crate::JoinDecisionOutcome::Eligible {
-            activation: wrong_join_activation_id,
-        },
-    )
-    .unwrap();
-    let wrong_activation_set = [activations.clone(), vec![wrong_join_activation]].concat();
-    let wrong_activation_records = JoinLineageRecords {
-        activations: &wrong_activation_set,
-        route_decisions: &routes,
-        obligations: &obligations,
-        joins: std::slice::from_ref(&wrong_activation_join),
-        occurrences: &[],
-        resolutions: &resolutions,
-        dispositions: &[],
-        captures: &captures,
-    };
-    let error = validate_join_decision_lineage(
-        &wrong_activation_records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect_err("an eligible join must admit an Activation at the join Summon");
-    assert!(
-        error
-            .to_string()
-            .contains("does not authorize its exact Activation")
-    );
-
-    let records = JoinLineageRecords {
-        activations: &activations,
-        route_decisions: &routes,
-        obligations: &obligations,
-        joins: std::slice::from_ref(&valid_join),
-        occurrences: &[],
-        resolutions: &resolutions,
-        dispositions: &[],
-        captures: &captures,
-    };
-
-    validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect("the eligible join retains both terminal fates and its exact Activation");
-
-    let mut workflow_capture_body: serde_json::Value =
-        serde_json::from_slice(&captures[0].to_canonical_bytes().unwrap()).unwrap();
-    let invocation = workflow_capture_body["authority"]["invocation"]
-        .as_object_mut()
-        .unwrap();
-    invocation.remove("continuation");
-    invocation.insert("cause".to_owned(), serde_json::json!("workflow"));
-    invocation.insert(
-        "graph_instance".to_owned(),
-        serde_json::json!(giwri_domain::GraphInstanceId::generate().to_string()),
-    );
-    invocation.insert(
-        "waking".to_owned(),
-        serde_json::json!(WakingId::generate().to_string()),
-    );
-    let workflow_capture =
-        CaptureRecord::decode(&serde_json::to_vec(&workflow_capture_body).unwrap())
-            .expect("workflow authority is a valid Capture envelope");
-    let workflow_captures = [workflow_capture];
-    let workflow_records = JoinLineageRecords {
-        activations: &activations,
-        route_decisions: &routes,
-        obligations: &obligations,
-        joins: std::slice::from_ref(&valid_join),
-        occurrences: &[],
-        resolutions: &resolutions,
-        dispositions: &[],
-        captures: &workflow_captures,
-    };
-    let error = validate_join_decision_lineage(
-        &workflow_records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect_err("only a boundary Capture can close a satisfied Activation fate");
-    assert!(error.to_string().contains("belongs to another Activation"));
-
-    let wrong_fate_branches = valid_join
-        .required_branches()
-        .iter()
-        .map(|branch| {
-            if branch.expected_source().as_str() == "left" {
-                crate::JoinRequiredBranch::satisfied(
-                    branch.fork_obligation(),
-                    branch.expected_source().clone(),
-                    branch.join_obligation().unwrap(),
-                    RecordId::generate(RecordKind::ActivationResolution),
-                )
-            } else {
-                branch.clone()
-            }
-        })
-        .collect();
-    let wrong_fate_join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        Name::new("join").unwrap(),
-        fixture.fork.id(),
-        None,
-        wrong_fate_branches,
-        crate::JoinDecisionOutcome::Eligible {
-            activation: joined_activation_id,
-        },
-    )
-    .unwrap();
-    let wrong_fate_records = JoinLineageRecords {
-        activations: &activations,
-        route_decisions: &routes,
-        obligations: &obligations,
-        joins: std::slice::from_ref(&wrong_fate_join),
-        occurrences: &[],
-        resolutions: &resolutions,
-        dispositions: &[],
-        captures: &captures,
-    };
-    let error = validate_join_decision_lineage(
-        &wrong_fate_records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect_err("the satisfied fate must match its source RouteDecision");
-    assert!(error.to_string().contains("satisfied branch fate differs"));
-
-    let right_route = routes
-        .iter()
-        .find(|route| route.route_site().as_str() == "right")
-        .unwrap();
-    let wrong_resolution = activation_resolution_facts(
-        right_route.terminal_fate(),
-        activations[0].activation_id(),
-        &fixture.continuation,
-    );
-    let wrong_resolutions = [wrong_resolution];
-    let wrong_activation_records = JoinLineageRecords {
-        activations: &activations,
-        route_decisions: &routes,
-        obligations: &obligations,
-        joins: std::slice::from_ref(&valid_join),
-        occurrences: &[],
-        resolutions: &wrong_resolutions,
-        dispositions: &[],
-        captures: &captures,
-    };
-    let error = validate_join_decision_lineage(
-        &wrong_activation_records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect_err("the terminal fate must resolve the source Activation");
-    assert!(error.to_string().contains("belongs to another Activation"));
-}
-
-#[test]
-fn skipped_join_lineage_reconstructs_exactly_one_unclaimed_join_activation() {
-    let fixture = join_fork_fixture();
-    let [left_path, _right_path] = &fixture.paths;
-    let left = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "left",
-        &[],
-    ))
-    .unwrap();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        left.activation_id(),
-        Disposition::ExecutionFailed,
-    );
-    let join = skipped_join_with_left_closure(
-        &fixture,
-        crate::JoinPathClosure::TerminalDisposition {
-            disposition: disposition.id(),
-        },
-    );
-    let join_activation = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "join",
-        &[],
-    ))
-    .unwrap();
-    let activations = [left, join_activation];
-    let records = join_lineage_records(
-        &fixture,
-        &join,
-        &activations,
-        &[],
-        &[],
-        std::slice::from_ref(&disposition),
-        &[],
-    );
-
-    validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect("a skipped join must identify its unique unclaimed Activation");
-
-    let duplicate_join_activation = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "join",
-        &[],
-    ))
-    .unwrap();
-    let duplicate_activations = [activations.to_vec(), vec![duplicate_join_activation]].concat();
-    let duplicate_records = join_lineage_records(
-        &fixture,
-        &join,
-        &duplicate_activations,
-        &[],
-        &[],
-        std::slice::from_ref(&disposition),
-        &[],
-    );
-    let error = validate_join_decision_lineage(
-        &duplicate_records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect_err("a skipped join must not ambiguously identify multiple Activations");
-    assert!(
-        error
-            .to_string()
-            .contains("does not identify exactly one skipped Activation")
-    );
-
-    assert!(
-        join.required_branches()
-            .iter()
-            .any(|branch| branch.fork_obligation() == left_path.id())
-    );
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the complete blocked-join lineage and exact terminal occurrences are one adversarial regression fixture"
-)]
-fn skipped_join_lineage_checks_exact_blocked_terminal_occurrences() {
-    let fixture = join_fork_fixture();
-    let [left_path, right_path] = &fixture.paths;
-    let left = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "left",
-        &[left_path.id()],
-    ))
-    .unwrap();
-    let left_disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        left.activation_id(),
-        Disposition::ExecutionFailed,
-    );
-    let right = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "right",
-        &[right_path.id()],
-    ))
-    .unwrap();
-    let right_disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        right.activation_id(),
-        Disposition::Resolved,
-    );
-    let join_name = Name::new("join").unwrap();
-    let targets = vec![join_name.clone()];
-    let right_route = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        fixture.continuation.id(),
-        &right,
-        &crate::ActivationFate::Terminal(right_disposition.clone()),
-        None,
-        Some(fixture.fork.id()),
-        None,
-        vec![EvaluatedRouteFact::Disposition {
-            fate: right_disposition.id(),
-        }],
-        RouteDecisionMatch::PolicyDisposition {
-            disposition: Disposition::Resolved,
-            targets: targets.clone(),
-        },
-        targets.clone(),
-        targets,
-    )
-    .unwrap();
-    let join_edge = EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        &fixture.continuation,
-        EdgeObligationOrigin::RouteDecision {
-            decision: right_route.id(),
-        },
-        Some(Name::new("right").unwrap()),
-        join_name.clone(),
-        None,
-        Some(fixture.fork.id()),
-        Vec::new(),
-    )
-    .unwrap();
-    let join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        join_name,
-        fixture.fork.id(),
-        None,
-        vec![
-            crate::JoinRequiredBranch::closed(
-                left_path.id(),
-                Name::new("left").unwrap(),
-                None,
-                crate::JoinPathClosure::TerminalDisposition {
-                    disposition: left_disposition.id(),
-                },
-            ),
-            crate::JoinRequiredBranch::blocked(
-                right_path.id(),
-                Name::new("right").unwrap(),
-                Some(join_edge.id()),
-                left_path.id(),
-            ),
-        ],
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: vec![right_path.id()],
-        },
-    )
-    .unwrap();
-    let joined = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "join",
-        &[join_edge.id()],
-    ))
-    .unwrap();
-    let blocked = TerminalOccurrenceRecord::new(
-        RecordId::generate(RecordKind::TerminalOccurrence),
-        &fixture.continuation,
-        crate::TerminalOccurrencePath::Obligation {
-            obligation: join_edge.id(),
-        },
-        crate::TerminalOccurrenceCause::BlockedJoin {
-            decision: join.id(),
-            blocked_path: join_edge.id(),
-        },
-        None,
-        Some(fixture.fork.id()),
-        crate::TerminalOccurrenceCategory::Blocked,
-    )
-    .unwrap();
-    let unrelated = TerminalOccurrenceRecord::new(
-        RecordId::generate(RecordKind::TerminalOccurrence),
-        &fixture.continuation,
-        crate::TerminalOccurrencePath::Joined {
-            decision: RecordId::generate(RecordKind::JoinDecision),
-        },
-        crate::TerminalOccurrenceCause::FailedActivation {
-            activation: RecordId::generate(RecordKind::Activation),
-            disposition: RecordId::generate(RecordKind::TerminalDisposition),
-        },
-        None,
-        None,
-        crate::TerminalOccurrenceCategory::Failure,
-    )
-    .unwrap();
-    let mut obligations = fixture.paths.to_vec();
-    obligations.push(join_edge);
-    let activations = [left, right, joined];
-    let routes = [fixture.fork.clone(), right_route];
-    let dispositions = [left_disposition, right_disposition];
-    let unrelated_blocked_path = RecordId::generate(RecordKind::EdgeObligation);
-    let unrelated_blocked = TerminalOccurrenceRecord::new(
-        RecordId::generate(RecordKind::TerminalOccurrence),
-        &fixture.continuation,
-        crate::TerminalOccurrencePath::Obligation {
-            obligation: unrelated_blocked_path,
-        },
-        crate::TerminalOccurrenceCause::BlockedJoin {
-            decision: RecordId::generate(RecordKind::JoinDecision),
-            blocked_path: unrelated_blocked_path,
-        },
-        None,
-        Some(fixture.fork.id()),
-        crate::TerminalOccurrenceCategory::Blocked,
-    )
-    .unwrap();
-    let occurrences = [unrelated, unrelated_blocked, blocked.clone()];
-    let records = JoinLineageRecords {
-        activations: &activations,
-        route_decisions: &routes,
-        obligations: &obligations,
-        joins: std::slice::from_ref(&join),
-        occurrences: &occurrences,
-        resolutions: &[],
-        dispositions: &dispositions,
-        captures: &[],
-    };
-    validate_join_decision_lineage(
-        &records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect("the skipped join records the exact blocked edge occurrence");
-
-    let other_continuation = ExecutionContinuationRecord::root(
-        RecordId::generate(RecordKind::ExecutionContinuation),
-        fixture.continuation.graph_instance(),
-    )
-    .unwrap();
-    let wrong_continuation = TerminalOccurrenceRecord::new(
-        RecordId::generate(RecordKind::TerminalOccurrence),
-        &other_continuation,
-        crate::TerminalOccurrencePath::Obligation {
-            obligation: blocked.path().token(),
-        },
-        crate::TerminalOccurrenceCause::BlockedJoin {
-            decision: join.id(),
-            blocked_path: blocked.path().token(),
-        },
-        None,
-        Some(fixture.fork.id()),
-        crate::TerminalOccurrenceCategory::Blocked,
-    )
-    .unwrap();
-    let invalid_occurrences = [wrong_continuation];
-    let invalid_records = JoinLineageRecords {
-        activations: &activations,
-        route_decisions: &routes,
-        obligations: &obligations,
-        joins: std::slice::from_ref(&join),
-        occurrences: &invalid_occurrences,
-        resolutions: &[],
-        dispositions: &dispositions,
-        captures: &[],
-    };
-    let error = validate_join_decision_lineage(
-        &invalid_records,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect_err("a blocked occurrence from another continuation is not join evidence");
-    assert!(
-        error
-            .to_string()
-            .contains("inconsistent blocked terminal occurrence")
-    );
-
-    let no_occurrences = JoinLineageRecords {
-        activations: &activations,
-        route_decisions: &routes,
-        obligations: &obligations,
-        joins: std::slice::from_ref(&join),
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: &dispositions,
-        captures: &[],
-    };
-    let error = validate_join_decision_lineage(
-        &no_occurrences,
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect_err("every blocked join edge must have its matching terminal occurrence");
-    assert!(
-        error
-            .to_string()
-            .contains("lacks its exact blocked terminal occurrences")
-    );
-}
-
-#[test]
-fn route_decision_lineage_rejects_mixed_incoming_fork_cohorts() {
-    let fixture = BranchFixture::new();
-    let (_, root) = fixture.graph_and_root();
-    let recovered = fixture.recover(root).unwrap();
-    let first_cohort = RecordId::generate(RecordKind::RouteDecision);
-    let second_cohort = RecordId::generate(RecordKind::RouteDecision);
-    let incoming = [first_cohort, second_cohort].map(|cohort| {
-        EdgeObligationRecord::new(
-            RecordId::generate(RecordKind::EdgeObligation),
-            recovered.root_continuation_record(),
-            EdgeObligationOrigin::RouteDecision { decision: cohort },
-            Some(Name::new("parent").unwrap()),
-            Name::new("review").unwrap(),
-            None,
-            Some(cohort),
-            Vec::new(),
-        )
-        .unwrap()
-    });
-    let source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        root,
-        "review",
-        &[incoming[0].id(), incoming[1].id()],
-    ))
-    .unwrap();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source.activation_id(),
-        Disposition::Resolved,
-    );
-    let fate = crate::ActivationFate::Terminal(disposition);
-    let decision = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        root,
-        &source,
-        &fate,
-        None,
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        validate_route_decision_lineage(
-            std::slice::from_ref(&source),
-            &[],
-            &[decision],
-            &incoming,
-            &[],
-            &HashMap::from([(root, recovered.root_continuation_record().clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("combines obligations from different cohorts")
-    ));
-}
-
-#[test]
-fn route_decision_lineage_rejects_a_nonfork_cohort() {
-    let fixture = join_fork_fixture();
-    let nonfork_cohort = no_match_route_decision(&fixture.continuation, "fork");
-    let incoming = EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        &fixture.continuation,
-        EdgeObligationOrigin::RouteDecision {
-            decision: nonfork_cohort.id(),
-        },
-        Some(Name::new("fork").unwrap()),
-        Name::new("review").unwrap(),
-        None,
-        Some(nonfork_cohort.id()),
-        Vec::new(),
-    )
-    .unwrap();
-    let source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "review",
-        &[incoming.id()],
-    ))
-    .unwrap();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source.activation_id(),
-        Disposition::Resolved,
-    );
-    let fate = crate::ActivationFate::Terminal(disposition);
-    let carrying = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        fixture.continuation.id(),
-        &source,
-        &fate,
-        None,
-        Some(nonfork_cohort.id()),
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let error = validate_route_source_cohort(
-        &carrying,
-        &source,
-        &HashMap::from([(incoming.id(), &incoming)]),
-        &HashMap::from([(nonfork_cohort.id(), &nonfork_cohort)]),
-        &[],
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect_err("a carried cohort must name a real fork RouteDecision");
-    assert!(error.to_string().contains("does not authorize this visit"));
-}
-
-#[test]
-fn route_decision_lineage_drops_the_fork_cohort_after_a_join() {
-    let fixture = join_fork_fixture();
-    let [left_path, right_path] = &fixture.paths;
-    let fork_source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::new(
-            RecordKind::Activation,
-            fixture.fork.source_activation().as_uuid(),
-        )
-        .unwrap(),
-        fixture.continuation.id(),
-        "fork",
-        &[],
-    ))
-    .unwrap();
-    let joined_source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "left",
-        &[left_path.id()],
-    ))
-    .unwrap();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        joined_source.activation_id(),
-        Disposition::Resolved,
-    );
-    let fate = crate::ActivationFate::Terminal(disposition.clone());
-    let decision = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        fixture.continuation.id(),
-        &joined_source,
-        &fate,
-        None,
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        Name::new("join").unwrap(),
-        fixture.fork.id(),
-        None,
-        vec![
-            crate::JoinRequiredBranch::satisfied(
-                left_path.id(),
-                Name::new("left").unwrap(),
-                RecordId::generate(RecordKind::EdgeObligation),
-                RecordId::generate(RecordKind::ActivationResolution),
-            ),
-            crate::JoinRequiredBranch::satisfied(
-                right_path.id(),
-                Name::new("right").unwrap(),
-                RecordId::generate(RecordKind::EdgeObligation),
-                RecordId::generate(RecordKind::ActivationResolution),
-            ),
-        ],
-        crate::JoinDecisionOutcome::Eligible {
-            activation: joined_source.activation_id(),
-        },
-    )
-    .unwrap();
-    let activations = [fork_source, joined_source];
-    let decisions = [fixture.fork.clone(), decision];
-
-    validate_route_decision_lineage(
-        &activations,
-        &[],
-        &decisions,
-        &fixture.paths,
-        std::slice::from_ref(&join),
-        &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-    )
-    .expect("a joined Activation starts a fresh route lineage outside the old cohort");
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one route admission fixture exercises all three independently corruptible history coordinates"
-)]
-fn route_lineage_refuses_source_visit_and_cohort_scope_drift() {
-    let fixture = BranchFixture::new();
-    let (graph_id, root) = fixture.graph_and_root();
-    let recovered = fixture.recover(root).unwrap();
-    let source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        root,
-        "review",
-        &[],
-    ))
-    .unwrap();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source.activation_id(),
-        Disposition::Resolved,
-    );
-    let fate = crate::ActivationFate::Terminal(disposition);
-    let decision = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        root,
-        &source,
-        &fate,
-        None,
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    let conflicting_source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::new(RecordKind::Activation, source.activation_id().as_uuid()).unwrap(),
-        root,
-        "different_site",
-        &[],
-    ))
-    .unwrap();
-    assert!(matches!(
-        validate_route_decision_lineage(
-            &[conflicting_source],
-            &[],
-            &[decision],
-            &[],
-            &[],
-            &HashMap::from([(root, recovered.root_continuation_record().clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail }) if detail.contains("does not follow its source Activation")
-    ));
-
-    let unrelated_root = ExecutionContinuationRecord::root(
-        RecordId::generate(RecordKind::ExecutionContinuation),
-        graph_id,
-    )
-    .unwrap();
-    let child = ExecutionContinuationRecord::child(
-        RecordId::generate(RecordKind::ExecutionContinuation),
-        graph_id,
-        root,
-        Vec::new(),
-    )
-    .unwrap();
-    let visit = crate::LoopVisitRecord::first(
-        RecordId::generate(RecordKind::LoopVisit),
-        recovered.graph_instance_record(),
-        &unrelated_root,
-        Name::new("review").unwrap(),
-        2,
-        Vec::new(),
-    )
-    .unwrap();
-    let scoped_source = loop_scoped_activation(root, "review", visit.id());
-    let scoped_disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        scoped_source.activation_id(),
-        Disposition::Resolved,
-    );
-    let scoped_fate = crate::ActivationFate::Terminal(scoped_disposition);
-    let scoped_decision = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        child.id(),
-        &scoped_source,
-        &scoped_fate,
-        Some(&visit),
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition {
-            fate: scoped_fate.id(),
-        }],
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    assert!(matches!(
-        validate_route_decision_lineage(
-            &[scoped_source],
-            &[visit],
-            &[scoped_decision],
-            &[],
-            &[],
-            &HashMap::from([
-                (root, recovered.root_continuation_record().clone()),
-                (child.id(), child),
-                (unrelated_root.id(), unrelated_root),
-            ]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail }) if detail.contains("outside LoopVisit")
-    ));
-
-    let join_fixture = join_fork_fixture();
-    let cohort = join_fixture.fork.id();
-    let cohort_source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        join_fixture.continuation.id(),
-        "left",
-        &[],
-    ))
-    .unwrap();
-    let cohort_disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        cohort_source.activation_id(),
-        Disposition::Resolved,
-    );
-    let cohort_fate = crate::ActivationFate::Terminal(cohort_disposition);
-    let carrying_unfounded_cohort = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        join_fixture.continuation.id(),
-        &cohort_source,
-        &cohort_fate,
-        None,
-        Some(cohort),
-        None,
-        vec![EvaluatedRouteFact::Disposition {
-            fate: cohort_fate.id(),
-        }],
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
-    assert!(
-        validate_route_source_cohort(
-            &carrying_unfounded_cohort,
-            &cohort_source,
-            &HashMap::new(),
-            &HashMap::new(),
-            &[],
-            &HashMap::from([(
-                join_fixture.continuation.id(),
-                join_fixture.continuation.clone()
-            )]),
-        )
-        .is_err()
-    );
-
-    let initial = initial_obligation(&join_fixture.continuation, "left");
-    validate_route_obligation_cohort(&initial, &HashMap::new())
-        .expect("initial-entry obligations do not participate in route cohorts");
-
-    let invalid_obligation = EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        &join_fixture.continuation,
-        EdgeObligationOrigin::RouteDecision { decision: cohort },
-        Some(Name::new("wrong_source").unwrap()),
-        Name::new("left").unwrap(),
-        None,
-        Some(cohort),
-        Vec::new(),
-    )
-    .unwrap();
-    assert!(
-        validate_route_obligation_cohort(
-            &invalid_obligation,
-            &HashMap::from([(cohort, &join_fixture.fork)]),
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn route_lineage_refuses_duplicate_edge_obligations_for_one_target() {
-    let fixture = join_fork_fixture();
-    let first = &fixture.paths[0];
-    let duplicate = EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        &fixture.continuation,
-        EdgeObligationOrigin::RouteDecision {
-            decision: fixture.fork.id(),
-        },
-        Some(Name::new("fork").unwrap()),
-        first.target().clone(),
-        None,
-        Some(fixture.fork.id()),
-        Vec::new(),
-    )
-    .unwrap();
-    let obligations = [fixture.paths.to_vec(), vec![duplicate]].concat();
-
-    let error = validate_unique_route_obligation_targets(&obligations)
-        .expect_err("one decision cannot create two obligations for one target");
-    assert!(error.to_string().contains("competing EdgeObligations"));
-
-    let initial_values = RecordId::generate(RecordKind::InvocationValues);
-    let initial = initial_obligation(&fixture.continuation, "entry");
-    let initial_duplicate = EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        &fixture.continuation,
-        EdgeObligationOrigin::InitialEntry {
-            invocation_values: initial_values,
-        },
-        None,
-        initial.target().clone(),
-        None,
-        None,
-        Vec::new(),
-    )
-    .unwrap();
-    validate_unique_route_obligation_targets(&[initial, initial_duplicate])
-        .expect("initial entries do not have a route decision target key");
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "a common adversarial join lineage fixture exercises duplicate keys, wrong forks and invalid entry edges"
-)]
-fn join_lineage_refuses_duplicate_keys_wrong_forks_and_entry_join_edges() {
-    let fixture = join_fork_fixture();
-    let [left_path, right_path] = &fixture.paths;
-    let left = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "left",
-        &[],
-    ))
-    .unwrap();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        left.activation_id(),
-        Disposition::ExecutionFailed,
-    );
-    let valid_skipped = skipped_join_with_left_closure(
-        &fixture,
-        crate::JoinPathClosure::TerminalDisposition {
-            disposition: disposition.id(),
-        },
-    );
-    let joined = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "join",
-        &[],
-    ))
-    .unwrap();
-    let activations = [left, joined];
-    let duplicate_joins = [valid_skipped.clone(), valid_skipped.clone()];
-    let duplicate_records = JoinLineageRecords {
-        activations: &activations,
-        route_decisions: std::slice::from_ref(&fixture.fork),
-        obligations: &fixture.paths,
-        joins: &duplicate_joins,
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: std::slice::from_ref(&disposition),
-        captures: &[],
-    };
-    assert!(matches!(
-        validate_join_decision_lineage(
-            &duplicate_records,
-            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail }) if detail.contains("same causal join key")
-    ));
-
-    let bad_fork = no_match_route_decision(&fixture.continuation, "fork");
-    let wrong_fork_join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        Name::new("join").unwrap(),
-        bad_fork.id(),
-        None,
-        valid_skipped.required_branches().to_vec(),
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: vec![right_path.id()],
-        },
-    )
-    .unwrap();
-    let wrong_fork_records = JoinLineageRecords {
-        activations: &[],
-        route_decisions: std::slice::from_ref(&bad_fork),
-        obligations: &[],
-        joins: std::slice::from_ref(&wrong_fork_join),
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: &[],
-        captures: &[],
-    };
-    assert!(matches!(
-        validate_join_decision_lineage(
-            &wrong_fork_records,
-            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail }) if detail.contains("does not belong to its fork RouteDecision")
-    ));
-
-    let fork_source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::new(
-            RecordKind::Activation,
-            fixture.fork.source_activation().as_uuid(),
-        )
-        .unwrap(),
-        fixture.continuation.id(),
-        "fork",
-        &[],
-    ))
-    .unwrap();
-    let fork_fate = TerminalDisposition::new(
-        RecordId::new(
-            RecordKind::TerminalDisposition,
-            fixture.fork.terminal_fate().as_uuid(),
-        )
-        .unwrap(),
-        fork_source.activation_id(),
-        Disposition::Resolved,
-    );
-    let fork_targets = vec![Name::new("left").unwrap(), Name::new("right").unwrap()];
-    let alternate_fork = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        fixture.continuation.id(),
-        &fork_source,
-        &crate::ActivationFate::Terminal(fork_fate.clone()),
-        None,
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition {
-            fate: fork_fate.id(),
-        }],
-        RouteDecisionMatch::PolicyDisposition {
-            disposition: Disposition::Resolved,
-            targets: fork_targets.clone(),
-        },
-        fork_targets.clone(),
-        fork_targets,
-    )
-    .unwrap();
-    let wrong_fork_path = EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        &fixture.continuation,
-        EdgeObligationOrigin::RouteDecision {
-            decision: fixture.fork.id(),
-        },
-        Some(Name::new("fork").unwrap()),
-        Name::new("join").unwrap(),
-        None,
-        Some(alternate_fork.id()),
-        Vec::new(),
-    )
-    .unwrap();
-    let direct_wrong_fork_join = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        Name::new("join").unwrap(),
-        alternate_fork.id(),
-        None,
-        vec![crate::JoinRequiredBranch::closed(
-            wrong_fork_path.id(),
-            Name::new("fork").unwrap(),
-            Some(wrong_fork_path.id()),
-            crate::JoinPathClosure::TerminalDisposition {
-                disposition: fork_fate.id(),
-            },
-        )],
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: Vec::new(),
-        },
-    )
-    .unwrap();
-    let direct_wrong_fork_records = JoinLineageRecords {
-        activations: std::slice::from_ref(&fork_source),
-        route_decisions: &[fixture.fork.clone(), alternate_fork],
-        obligations: std::slice::from_ref(&wrong_fork_path),
-        joins: std::slice::from_ref(&direct_wrong_fork_join),
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: std::slice::from_ref(&fork_fate),
-        captures: &[],
-    };
-    assert!(matches!(
-        validate_join_decision_lineage(
-            &direct_wrong_fork_records,
-            &HashMap::from([(fixture.continuation.id(), fixture.continuation.clone())]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("is not one of its fork's admitted paths")
-    ));
-
-    let initial_edge = EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        &fixture.continuation,
-        EdgeObligationOrigin::InitialEntry {
-            invocation_values: RecordId::generate(RecordKind::InvocationValues),
-        },
-        None,
-        Name::new("join").unwrap(),
-        None,
-        None,
-        Vec::new(),
-    )
-    .unwrap();
-    let invalid_join_edge = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        Name::new("join").unwrap(),
-        fixture.fork.id(),
-        None,
-        vec![
-            crate::JoinRequiredBranch::closed(
-                right_path.id(),
-                Name::new("right").unwrap(),
-                None,
-                crate::JoinPathClosure::TerminalDisposition {
-                    disposition: RecordId::generate(RecordKind::TerminalDisposition),
-                },
-            ),
-            crate::JoinRequiredBranch::blocked(
-                left_path.id(),
-                Name::new("left").unwrap(),
-                Some(initial_edge.id()),
-                right_path.id(),
-            ),
-        ],
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: vec![left_path.id()],
-        },
-    )
-    .unwrap();
-    let mut obligations = fixture.paths.to_vec();
-    obligations.push(initial_edge);
-    let invalid_edge_records = JoinLineageRecords {
-        activations: &[],
-        route_decisions: std::slice::from_ref(&fixture.fork),
-        obligations: &obligations,
-        joins: std::slice::from_ref(&invalid_join_edge),
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: &[],
-        captures: &[],
-    };
-    assert!(matches!(
-        validate_join_decision_lineage(
-            &invalid_edge_records,
-            &HashMap::from([(
-                fixture.continuation.id(),
-                fixture.continuation.clone()
-            )]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail }) if detail.contains("unexpectedly comes from an initial entry")
-    ));
-
-    let bad_source_route = no_match_route_decision(&fixture.continuation, "left");
-    let left_source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::new(
-            RecordKind::Activation,
-            bad_source_route.source_activation().as_uuid(),
-        )
-        .unwrap(),
-        fixture.continuation.id(),
-        "left",
-        &[],
-    ))
-    .unwrap();
-    let bad_source_fate = TerminalDisposition::new(
-        RecordId::new(
-            RecordKind::TerminalDisposition,
-            bad_source_route.terminal_fate().as_uuid(),
-        )
-        .unwrap(),
-        left_source.activation_id(),
-        Disposition::Resolved,
-    );
-    let bad_join_edge = EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        &fixture.continuation,
-        EdgeObligationOrigin::RouteDecision {
-            decision: bad_source_route.id(),
-        },
-        Some(Name::new("left").unwrap()),
-        Name::new("join").unwrap(),
-        None,
-        Some(fixture.fork.id()),
-        Vec::new(),
-    )
-    .unwrap();
-    let skipped_join_activation = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        fixture.continuation.id(),
-        "join",
-        &[],
-    ))
-    .unwrap();
-    let join_with_bad_source = crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        Name::new("join").unwrap(),
-        fixture.fork.id(),
-        None,
-        vec![
-            crate::JoinRequiredBranch::closed(
-                left_path.id(),
-                Name::new("left").unwrap(),
-                Some(bad_join_edge.id()),
-                crate::JoinPathClosure::TerminalDisposition {
-                    disposition: bad_source_fate.id(),
-                },
-            ),
-            crate::JoinRequiredBranch::blocked(
-                right_path.id(),
-                Name::new("right").unwrap(),
-                None,
-                left_path.id(),
-            ),
-        ],
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: vec![right_path.id()],
-        },
-    )
-    .unwrap();
-    let mut obligations = fixture.paths.to_vec();
-    obligations.push(bad_join_edge);
-    let bad_source_records = JoinLineageRecords {
-        activations: &[left_source, skipped_join_activation],
-        route_decisions: &[fixture.fork.clone(), bad_source_route],
-        obligations: &obligations,
-        joins: std::slice::from_ref(&join_with_bad_source),
-        occurrences: &[],
-        resolutions: &[],
-        dispositions: std::slice::from_ref(&bad_source_fate),
-        captures: &[],
-    };
-    assert!(matches!(
-        validate_join_decision_lineage(
-            &bad_source_records,
-            &HashMap::from([(
-                fixture.continuation.id(),
-                fixture.continuation.clone()
-            )]),
-        ),
-        Err(RecoveryFailure::InvalidBranch { detail })
-            if detail.contains("branch edge does not reach its join")
-    ));
-}
-
-struct JoinForkFixture {
-    continuation: ExecutionContinuationRecord,
-    fork: RouteDecisionRecord,
-    paths: [crate::EdgeObligationRecord; 2],
-}
-
-fn join_fork_fixture() -> JoinForkFixture {
-    let continuation = ExecutionContinuationRecord::root(
-        RecordId::generate(RecordKind::ExecutionContinuation),
-        RecordId::generate(RecordKind::GraphInstance),
-    )
-    .unwrap();
-    let source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        continuation.id(),
-        "fork",
-        &[],
-    ))
-    .unwrap();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source.activation_id(),
-        Disposition::Resolved,
-    );
-    let fate = crate::ActivationFate::Terminal(disposition);
-    let targets = vec![Name::new("left").unwrap(), Name::new("right").unwrap()];
-    let fork = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        continuation.id(),
-        &source,
-        &fate,
-        None,
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::PolicyDisposition {
-            disposition: Disposition::Resolved,
-            targets: targets.clone(),
-        },
-        targets.clone(),
-        targets,
-    )
-    .unwrap();
-    let paths = ["left", "right"].map(|target| {
-        crate::EdgeObligationRecord::new(
-            RecordId::generate(RecordKind::EdgeObligation),
-            &continuation,
-            EdgeObligationOrigin::RouteDecision {
-                decision: fork.id(),
-            },
-            Some(Name::new("fork").unwrap()),
-            Name::new(target).unwrap(),
-            None,
-            Some(fork.id()),
-            Vec::new(),
-        )
-        .unwrap()
-    });
-
-    JoinForkFixture {
-        continuation,
-        fork,
-        paths,
-    }
-}
-
-fn no_match_route_decision(
-    continuation: &ExecutionContinuationRecord,
-    route_site: &str,
-) -> RouteDecisionRecord {
-    let source = ActivationRecord::decode(&activation_origin_body(
-        RecordId::generate(RecordKind::Activation),
-        continuation.id(),
-        route_site,
-        &[],
-    ))
-    .unwrap();
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source.activation_id(),
-        Disposition::Resolved,
-    );
-    let fate = crate::ActivationFate::Terminal(disposition);
-    RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        continuation.id(),
-        &source,
-        &fate,
-        None,
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::NoMatch,
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap()
-}
-
-fn skipped_join_with_left_closure(
-    fixture: &JoinForkFixture,
-    closure: crate::JoinPathClosure,
-) -> crate::JoinDecisionRecord {
-    let [left_path, right_path] = &fixture.paths;
-    crate::JoinDecisionRecord::new(
-        RecordId::generate(RecordKind::JoinDecision),
-        &fixture.continuation,
-        Name::new("join").unwrap(),
-        fixture.fork.id(),
-        None,
-        vec![
-            crate::JoinRequiredBranch::closed(
-                left_path.id(),
-                Name::new("left").unwrap(),
-                None,
-                closure,
-            ),
-            crate::JoinRequiredBranch::blocked(
-                right_path.id(),
-                Name::new("right").unwrap(),
-                None,
-                left_path.id(),
-            ),
-        ],
-        crate::JoinDecisionOutcome::Skipped {
-            blocked_paths: vec![right_path.id()],
-        },
-    )
-    .unwrap()
-}
-
-fn join_lineage_records<'a>(
-    fixture: &'a JoinForkFixture,
-    join: &'a crate::JoinDecisionRecord,
-    activations: &'a [ActivationRecord],
-    routes: &'a [RouteDecisionRecord],
-    resolutions: &'a [crate::ActivationResolutionFacts],
-    dispositions: &'a [TerminalDisposition],
-    captures: &'a [CaptureRecord],
-) -> JoinLineageRecords<'a> {
-    let route_decisions = if routes.is_empty() {
-        std::slice::from_ref(&fixture.fork)
-    } else {
-        routes
-    };
-    JoinLineageRecords {
-        activations,
-        route_decisions,
-        obligations: &fixture.paths,
-        joins: std::slice::from_ref(join),
-        occurrences: &[],
-        resolutions,
-        dispositions,
-        captures,
-    }
-}
-
-fn activation_resolution_facts(
-    id: RecordId,
-    activation: ActivationId,
-    continuation: &ExecutionContinuationRecord,
-) -> crate::ActivationResolutionFacts {
-    let continuation_id =
-        giwri_domain::ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
-    let resolution = ActivationResolution::new(
-        id,
-        activation,
-        crate::Basis::Waking(WakingId::generate()),
-        Vec::new(),
-    )
-    .in_continuation(continuation_id);
-    crate::ActivationResolutionFacts::decode(&resolution.to_canonical_bytes()).unwrap()
-}
-
-fn boundary_capture(
-    continuation: &ExecutionContinuationRecord,
-    activation: &ActivationRecord,
-) -> CaptureRecord {
-    let project = giwri_grammar::ProjectConfig::parse(
-        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n[capture]\ninclude = [\"ritual.toml\"]\n",
-    )
-    .unwrap();
-    let source = crate::capture::SourceRootEvidence::new(
-        "/fixture",
-        &project,
-        &giwri_grammar::ReservedPaths::from(&project),
-    );
-    let continuation =
-        giwri_domain::ExecutionContinuationId::from_uuid(continuation.id().as_uuid()).unwrap();
-    CaptureRecord::new(
-        CaptureObservationId::generate(),
-        ContentDigest::compute(DigestDomain::Tree, b"join boundary capture"),
-        source,
-        None,
-        giwri_domain::AuthorityContext::new(
-            ObservationTimestamp::new(1, ClockQuality::Unknown),
-            PrincipalCandidates::none().select(),
-            InvocationCause::Boundary {
-                continuation,
-                activation: activation.activation_id(),
-            },
-            fixture_project(),
-        ),
-    )
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "this conformance case admits and recovers a complete resumed loop lineage with typed carry evidence"
-)]
-fn branch_recovery_preserves_loop_scope_and_carry_lineage_across_resume() {
-    let fixture = BranchFixture::new();
-    let (graph_id, root_id) = fixture.graph_and_root();
-    let graph_admission = fixture
-        .registry
-        .enumerate(Some(RecordKind::GraphInstance))
-        .unwrap()
-        .into_iter()
-        .find(|record| record.id() == graph_id)
-        .unwrap();
-    let graph = crate::GraphInstanceRecord::decode(
-        &fixture.content.load(&graph_admission.digest()).unwrap(),
-    )
-    .unwrap();
-    let root_admission = fixture
-        .registry
-        .enumerate(Some(RecordKind::ExecutionContinuation))
-        .unwrap()
-        .into_iter()
-        .find(|record| record.id() == root_id)
-        .unwrap();
-    let root = ExecutionContinuationRecord::decode(
-        &fixture.content.load(&root_admission.digest()).unwrap(),
-    )
-    .unwrap();
-    let first = crate::LoopVisitRecord::first(
-        RecordId::generate(RecordKind::LoopVisit),
-        &graph,
-        &root,
-        Name::new("review").unwrap(),
-        4,
-        vec![crate::LoopCarryValueReference::new(
-            Name::new("plan").unwrap(),
-            graph.admission_tree(),
-            crate::LoopCarryOrigin::first(crate::LoopCarryValueOrigin::ProjectCapture {
-                graph_instance: graph.id(),
-                capture: graph.admission_capture(),
-            }),
-        )],
-    )
-    .unwrap();
-    fixture.admit(
-        first.id(),
-        crate::LoopVisitRecord::DOMAIN,
-        &first.to_canonical_bytes(),
-    );
-
-    let source_id = RecordId::generate(RecordKind::Activation);
-    let source = crate::ActivationRecord::decode(&crate::record_encoding::body(vec![
-        crate::record_encoding::member("id", CanonicalJson::string(source_id.to_string())),
-        crate::record_encoding::member("continuation", CanonicalJson::string(root_id.to_string())),
-        crate::record_encoding::member("summon", CanonicalJson::string("review")),
-        crate::record_encoding::member(
-            "origin",
-            CanonicalJson::object_of_distinct_members(vec![
-                crate::record_encoding::member("kind", CanonicalJson::string("entry")),
-                crate::record_encoding::member("selected", CanonicalJson::boolean(true)),
-                crate::record_encoding::member("selection", CanonicalJson::string("explicit")),
-            ]),
-        ),
-        crate::record_encoding::member("visit", CanonicalJson::string(first.id().to_string())),
-    ]))
-    .unwrap();
-    fixture.admit(
-        source.id(),
-        crate::ActivationRecord::DOMAIN,
-        &source.to_canonical_bytes(),
-    );
-    let disposition = TerminalDisposition::new(
-        RecordId::generate(RecordKind::TerminalDisposition),
-        source.activation_id(),
-        Disposition::ExecutionFailed,
-    );
-    fixture.admit(
-        disposition.id(),
-        TerminalDisposition::DOMAIN,
-        &disposition.to_canonical_bytes(),
-    );
-    let child_id = fixture.child(
-        graph_id,
-        root_id,
-        vec![first.id(), source.id(), disposition.id()],
-    );
-    let child_admission = fixture
-        .registry
-        .enumerate(Some(RecordKind::ExecutionContinuation))
-        .unwrap()
-        .into_iter()
-        .find(|record| record.id() == child_id)
-        .unwrap();
-    let child = ExecutionContinuationRecord::decode(
-        &fixture.content.load(&child_admission.digest()).unwrap(),
-    )
-    .unwrap();
-    let fate = crate::exec_records::ActivationFate::Terminal(disposition);
-    let rule = RouteRule {
-        when: RouteWhen::Otherwise,
-        targets: std::collections::BTreeSet::from([Name::new("review").unwrap()]),
-    };
-    let identity = CanonicalRouteRuleIdentity::from_rule_identity(
-        &normalized_route_rule_identity(&rule).unwrap(),
-    )
-    .unwrap();
-    let decision = RouteDecisionRecord::new_in_continuation(
-        RecordId::generate(RecordKind::RouteDecision),
-        child_id,
-        &source,
-        &fate,
-        Some(&first),
-        None,
-        None,
-        vec![EvaluatedRouteFact::Disposition { fate: fate.id() }],
-        RouteDecisionMatch::Fallback(identity),
-        vec![Name::new("review").unwrap()],
-        vec![Name::new("review").unwrap()],
-    )
-    .unwrap();
-    let obligation = EdgeObligationRecord::new(
-        RecordId::generate(RecordKind::EdgeObligation),
-        &child,
-        EdgeObligationOrigin::RouteDecision {
-            decision: decision.id(),
-        },
-        Some(Name::new("review").unwrap()),
-        Name::new("review").unwrap(),
-        Some(first.id()),
-        None,
-        vec![],
-    )
-    .unwrap();
-    let next = crate::LoopVisitRecord::next_on_continuation(
-        RecordId::generate(RecordKind::LoopVisit),
-        &child,
-        &first,
-        decision.id(),
-        vec![crate::LoopCarryValueReference::new(
-            Name::new("plan").unwrap(),
-            ContentDigest::compute(DigestDomain::JsonValue, b"reviewed plan"),
-            crate::LoopCarryOrigin::next(crate::LoopCarryValueOrigin::ActivationResolution {
-                resolution: RecordId::generate(RecordKind::ActivationResolution),
-                slot: Name::new("plan").unwrap(),
-                visit: first.id(),
-            }),
-        )],
-    )
-    .unwrap();
-    let rival_prior = crate::LoopVisitRecord::first(
-        RecordId::generate(RecordKind::LoopVisit),
-        &graph,
-        &root,
-        Name::new("review").unwrap(),
-        4,
-        vec![crate::LoopCarryValueReference::new(
-            Name::new("plan").unwrap(),
-            graph.admission_tree(),
-            crate::LoopCarryOrigin::first(crate::LoopCarryValueOrigin::ProjectCapture {
-                graph_instance: graph.id(),
-                capture: graph.admission_capture(),
-            }),
-        )],
-    )
-    .unwrap();
-    assert!(
-        crate::record_route_admission_with_next_visit(
-            &fixture.content,
-            &fixture.registry,
-            &decision,
-            std::slice::from_ref(&obligation),
-            Some((&rival_prior, &next)),
-        )
-        .is_err()
-    );
-    assert_eq!(
-        fixture
-            .registry
-            .enumerate(Some(RecordKind::RouteDecision))
-            .unwrap()
-            .len(),
-        0
-    );
-    assert_eq!(
-        fixture
-            .registry
-            .enumerate(Some(RecordKind::EdgeObligation))
-            .unwrap()
-            .len(),
-        0
-    );
-    crate::record_route_admission_with_next_visit(
-        &fixture.content,
-        &fixture.registry,
-        &decision,
-        std::slice::from_ref(&obligation),
-        Some((&first, &next)),
-    )
-    .unwrap();
-
-    let recovered = fixture.recover(child_id).unwrap();
-    assert_eq!(recovered.loop_visits(), &[first.clone(), next.clone()]);
-    assert_eq!(next.ordinal(), first.ordinal() + 1);
-    assert_eq!(next.scope_continuation(), root_id);
-    assert_eq!(next.continuation(), child_id);
-    assert_eq!(next.previous().unwrap().visit(), first.id());
-    assert!(matches!(
-        next.carries()[0].origin().source(),
-        crate::LoopCarryValueOrigin::ActivationResolution { slot, visit, .. }
-            if slot.as_str() == "plan" && *visit == first.id()
-    ));
-}
-
-#[test]
 fn branch_recovery_refuses_undecodable_execution_segment_families() {
     let cases = [
-        (RecordKind::InputConflict, DigestDomain::InputConflict),
         (RecordKind::ReuseDecision, DigestDomain::ReuseDecision),
         (
             RecordKind::ActivationResolution,
@@ -5765,6 +2089,7 @@ fn branch_recovery_refuses_undecodable_execution_segment_families() {
         (RecordKind::PublishAttempt, DigestDomain::PublishAttempt),
         (RecordKind::BoundaryFailure, DigestDomain::BoundaryFailure),
         (RecordKind::StdioFragment, DigestDomain::StdioFragment),
+        (RecordKind::LoopVisit, DigestDomain::LoopVisit),
     ];
 
     for (kind, domain) in cases {
@@ -6264,6 +2589,155 @@ fn branch_recovery_rejects_a_resolution_with_a_missing_basis_waking() {
 }
 
 #[test]
+fn branch_recovery_rejects_exit_selection_evidence_that_disagrees_with_its_waking_result() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let activation = fixture.activation_named(root, "only");
+    admit_attempt_resolution(
+        &fixture,
+        activation,
+        root,
+        TerminalOutcome::Exited { code: 8 },
+        crate::OutcomeSelectionEvidence::Exit { exit_code: 7 },
+    );
+
+    let error = fixture
+        .recover(root)
+        .expect_err("the selected resolution's exit code must match the attempt");
+    assert!(
+        error.to_string().contains("selected exit code 7"),
+        "unexpected recovery refusal: {error}"
+    );
+}
+
+#[test]
+fn branch_recovery_rejects_exit_selection_when_the_attempt_did_not_exit() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let activation = fixture.activation_named(root, "only");
+    admit_attempt_resolution(
+        &fixture,
+        activation,
+        root,
+        TerminalOutcome::Signalled { signal: 9 },
+        crate::OutcomeSelectionEvidence::Exit { exit_code: 7 },
+    );
+
+    let error = fixture
+        .recover(root)
+        .expect_err("a signal is not an exit-selected gate result");
+    assert!(error.to_string().contains("not a physical exit"));
+}
+
+#[test]
+fn branch_recovery_requires_value_selected_resolution_to_follow_exit_zero() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let activation = fixture.activation_named(root, "only");
+    admit_attempt_resolution(
+        &fixture,
+        activation,
+        root,
+        TerminalOutcome::Exited { code: 7 },
+        crate::OutcomeSelectionEvidence::Value,
+    );
+
+    let error = fixture
+        .recover(root)
+        .expect_err("value selection cannot contradict a nonzero exit");
+    assert!(error.to_string().contains("requires exit code 0"));
+}
+
+#[test]
+fn a_bad_attempt_resolution_in_a_sibling_does_not_block_recovery() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let selected = fixture.child(graph, root, Vec::new());
+    let sibling = fixture.child(graph, root, Vec::new());
+    let selected_activation = fixture.activation_named(selected, "only");
+    let sibling_activation = fixture.activation_named(sibling, "only");
+    let (_waking_id, waking_dependencies, result, resolution) = admit_attempt_resolution(
+        &fixture,
+        sibling_activation,
+        sibling,
+        TerminalOutcome::Exited { code: 8 },
+        crate::OutcomeSelectionEvidence::Exit { exit_code: 7 },
+    );
+    let _sibling_leaf = fixture.child(
+        graph,
+        sibling,
+        waking_dependencies
+            .iter()
+            .copied()
+            .chain([result, resolution])
+            .collect(),
+    );
+
+    let branch = fixture
+        .recover(selected)
+        .expect("unselected sibling selection evidence is not validated here");
+    assert!(branch.contains(selected_activation));
+    assert!(!branch.contains(resolution));
+}
+
+#[test]
+fn sibling_cut_waking_results_do_not_count_as_selected_attempt_evidence() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let activation = fixture.activation_named(root, "only");
+    let (waking_id, waking_dependencies, result, resolution) = admit_attempt_resolution(
+        &fixture,
+        activation,
+        root,
+        TerminalOutcome::Exited { code: 7 },
+        crate::OutcomeSelectionEvidence::Exit { exit_code: 7 },
+    );
+
+    // Freeze a valid result in one sibling's root cut.
+    let mut selected_frontier = vec![activation, result, resolution];
+    selected_frontier.extend(waking_dependencies.iter().copied());
+    let selected = fixture.child(graph, root, selected_frontier);
+
+    // A later root-owned terminal record for the same Waking is visible only
+    // through the other sibling's cut and must not affect selected recovery.
+    let duplicate = WakingResult::new(
+        RecordId::generate(RecordKind::WakingResult),
+        waking_id,
+        ActivationId::from_uuid(activation.as_uuid()).unwrap(),
+        TerminalClassification::resolved(),
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 8 }),
+        Vec::new(),
+        crate::StdioFacts::undrained(),
+        EvidenceRetention::Always,
+        Vec::new(),
+        CleanupOutcome::Removed,
+        crate::secret_resolution::SecretDeliveryProvenance::default(),
+        ObservationTimestamp::new(1_724_700_010_000, ClockQuality::Unknown),
+        ObservationDuration::from_millis(10_000),
+    );
+    fixture.admit(
+        duplicate.id(),
+        WakingResult::DOMAIN,
+        &duplicate.to_canonical_bytes(),
+    );
+    let _sibling = fixture.child(
+        graph,
+        root,
+        waking_dependencies
+            .iter()
+            .copied()
+            .chain([activation, result, resolution, duplicate.id()])
+            .collect(),
+    );
+
+    let branch = fixture
+        .recover(selected)
+        .expect("the sibling's extra result is outside the selected cut");
+    assert!(branch.contains(resolution));
+    assert!(!branch.contains(duplicate.id()));
+}
+
+#[test]
 fn branch_recovery_rejects_a_waking_result_for_a_different_activation() {
     let fixture = BranchFixture::new();
     let (_graph, root) = fixture.graph_and_root();
@@ -6602,44 +3076,6 @@ fn branch_recovery_rejects_wakings_with_unadmitted_typed_joins() {
 }
 
 #[test]
-fn branch_recovery_requires_predecessors_and_refuses_gather_origins() {
-    let omitted_predecessor = BranchFixture::new();
-    let (graph, root) = omitted_predecessor.graph_and_root();
-    let predecessor = omitted_predecessor.activation_named(root, "build");
-    let child = omitted_predecessor.child(graph, root, Vec::new());
-    omitted_predecessor.incoming_activation(
-        child,
-        "report",
-        "build",
-        "summon",
-        Some(predecessor),
-        true,
-    );
-    let error = omitted_predecessor
-        .recover(child)
-        .expect_err("the selected cut omits the consumer's predecessor");
-    assert!(matches!(error, RecoveryFailure::InvalidBranch { .. }));
-    assert!(
-        error.to_string().contains(
-            &ActivationId::from_uuid(predecessor.as_uuid())
-                .unwrap()
-                .to_string()
-        ),
-        "{error}"
-    );
-
-    let gather = BranchFixture::new();
-    let (graph, root) = gather.graph_and_root();
-    let child = gather.child(graph, root, Vec::new());
-    gather.incoming_activation(child, "report", "gathered", "gather", None, false);
-    let error = gather
-        .recover(child)
-        .expect_err("Gather expansion is not supported by this resume slice");
-    assert!(matches!(error, RecoveryFailure::InvalidBranch { .. }));
-    assert!(error.to_string().contains("unsupported Gather state"));
-}
-
-#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "the continuity and instance pin witnesses deliberately share one branch recovery fixture"
@@ -6711,7 +3147,6 @@ fn branch_recovery_requires_admitted_continuation_and_matching_instance_pins() {
         graph.normalized_ritual(),
         graph.normalized_fault_overlay(),
         graph.normalized_run_metadata(),
-        graph.elaborated_graph(),
         graph.effective_configuration(),
         graph.admission_capture(),
         wrong_tree,
@@ -6756,7 +3191,6 @@ fn branch_recovery_requires_admitted_continuation_and_matching_instance_pins() {
         graph.normalized_ritual(),
         graph.normalized_fault_overlay(),
         graph.normalized_run_metadata(),
-        graph.elaborated_graph(),
         malformed_configuration.digest(),
         graph.admission_capture(),
         graph.admission_tree(),
@@ -6868,7 +3302,14 @@ fn an_empty_child_segment_composes_the_frozen_ancestor_frontier() {
     assert_eq!(first.root_continuation_record().id(), root);
     assert_eq!(first.continuation(), execution_continuation_id(leaf));
     assert_eq!(first.segments().len(), 3);
-    assert_eq!(first.segments()[0].record_ids(), &[ancestor_activation]);
+    assert_eq!(
+        first.segments()[0].record_ids(),
+        &[
+            ancestor_activation,
+            fixture_decision(ancestor_activation),
+            fixture_input_set(ancestor_activation)
+        ]
+    );
     assert_eq!(first.segments()[1].record_ids(), []);
     assert_eq!(first.segments()[2].record_ids(), []);
     assert!(first.contains(ancestor_activation));
@@ -6897,6 +3338,93 @@ fn a_sibling_owned_activation_is_not_part_of_the_selected_branch() {
     assert!(!left_branch.contains(right_activation));
     assert!(right_branch.contains(right_activation));
     assert!(!right_branch.contains(left_activation));
+}
+
+/// Y1 for every family a group occurrence and an admission write: the
+/// writer, not the shared scope continuation of the key, places the record,
+/// so a sibling resume never sees another sibling's decision, group result or
+/// member claim, though both keys name the same root.
+#[test]
+fn sibling_resumes_do_not_share_decisions_group_results_or_member_claims() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let common_anchor = fixture.activation(root);
+    let left = fixture.child(graph, root, vec![common_anchor]);
+    let right = fixture.child(graph, root, vec![common_anchor]);
+    let member = fixture.activation(left);
+    let key = crate::GroupStopKey::new(
+        root,
+        Name::new("test_shards").unwrap(),
+        Vec::new(),
+        vec![common_anchor],
+    )
+    .unwrap();
+    let claim = crate::MemberClaimRecord::new(
+        RecordId::generate(RecordKind::MemberClaim),
+        left,
+        key.clone(),
+        member,
+        crate::MemberClaim::Launch,
+    )
+    .unwrap();
+    fixture.admit(
+        claim.id(),
+        crate::MemberClaimRecord::DOMAIN,
+        &claim.to_canonical_bytes(),
+    );
+    let result = crate::GroupResultRecord::new(
+        RecordId::generate(RecordKind::GroupResult),
+        left,
+        key,
+        vec![member],
+        vec![Name::new("pass").unwrap()],
+        None,
+    )
+    .unwrap();
+    fixture.admit(
+        result.id(),
+        crate::GroupResultRecord::DOMAIN,
+        &result.to_canonical_bytes(),
+    );
+
+    let left_branch = fixture.recover(left).expect("the writing sibling recovers");
+    let right_branch = fixture.recover(right).expect("the other sibling recovers");
+    for record in [fixture_decision(member), claim.id(), result.id()] {
+        assert!(left_branch.contains(record), "{record}");
+        assert!(!right_branch.contains(record), "{record}");
+    }
+    for shared in [common_anchor, fixture_decision(common_anchor)] {
+        assert!(left_branch.contains(shared));
+        assert!(right_branch.contains(shared));
+    }
+}
+
+/// Y1 regression: a shared scope-continuation key must not make a stop written
+/// by one resumed child appear in its sibling's lineage.
+#[test]
+fn sibling_resumes_do_not_share_a_group_stop_owned_by_one_child() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let common_anchor = fixture.activation(root);
+    let left = fixture.child(graph, root, vec![common_anchor]);
+    let right = fixture.child(graph, root, vec![common_anchor]);
+    let stop_id = admit_group_stop(&fixture, left, root, Vec::new(), vec![common_anchor]);
+
+    let left_branch = fixture.recover(left).expect("the owning sibling recovers");
+    let right_branch = fixture.recover(right).expect("the other sibling recovers");
+    assert!(left_branch.contains(stop_id));
+    assert!(!right_branch.contains(stop_id));
+    assert_eq!(
+        left_branch
+            .group_stops()
+            .iter()
+            .map(crate::GroupStopRecord::id)
+            .collect::<Vec<_>>(),
+        [stop_id]
+    );
+    assert_eq!(right_branch.group_stops(), []);
+    assert!(left_branch.contains(common_anchor));
+    assert!(right_branch.contains(common_anchor));
 }
 
 #[test]
@@ -6933,6 +3461,99 @@ fn all_leaf_projections_share_one_snapshot_without_merging_siblings() {
     assert!(!left_branch.contains(right_activation));
     assert!(right_branch.contains(right_activation));
     assert!(!right_branch.contains(left_activation));
+}
+
+#[test]
+fn a_malformed_outcome_substitution_in_a_sibling_does_not_block_recovery() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let target_activation = fixture.activation(root);
+    let left = fixture.child(graph, root, vec![target_activation]);
+    let right = fixture.child(graph, root, Vec::new());
+    let left_continuation = execution_continuation_id(left);
+
+    let source_id = RecordId::generate(RecordKind::ActivationResolution);
+    let source = ActivationResolution::new(
+        source_id,
+        ActivationId::generate(),
+        Basis::Substitution(RecordId::generate(RecordKind::ActivationResolution)),
+        Vec::new(),
+    )
+    .with_outcome(Name::new("accepted").unwrap());
+    fixture.admit(
+        source_id,
+        ActivationResolution::DOMAIN,
+        &source.to_canonical_bytes(),
+    );
+
+    let activation = ActivationId::from_uuid(target_activation.as_uuid()).unwrap();
+    let reuse_id = RecordId::generate(RecordKind::ReuseDecision);
+    let key_digest = ContentDigest::compute(DigestDomain::ReuseKey, b"sibling reuse key");
+    let decision = ReuseDecision::new(
+        reuse_id,
+        activation,
+        Some(ReuseKey::of_recorded(&key_digest.to_string()).unwrap()),
+        ReuseAnswer::Hit {
+            source: source_id,
+            witnesses: 1,
+        },
+    )
+    .in_continuation(left_continuation);
+    fixture.admit(
+        reuse_id,
+        ReuseDecision::DOMAIN,
+        &decision.to_canonical_bytes(),
+    );
+
+    let resolution_id = RecordId::generate(RecordKind::ActivationResolution);
+    let substituted =
+        ActivationResolution::of_substitution(resolution_id, activation, source_id, Vec::new())
+            .with_outcome(Name::new("rejected").unwrap())
+            .in_continuation(left_continuation);
+    fixture.admit(
+        resolution_id,
+        ActivationResolution::DOMAIN,
+        &substituted.to_canonical_bytes(),
+    );
+    let _left_leaf = fixture.child(graph, left, vec![reuse_id, resolution_id]);
+
+    let branch = fixture
+        .recover(right)
+        .expect("the sibling's selected lineage is independent");
+    assert!(!branch.contains(target_activation));
+    assert!(!branch.contains(reuse_id));
+    assert!(!branch.contains(resolution_id));
+}
+
+#[test]
+fn an_outcome_substitution_without_a_matching_hit_decision_fails_closed() {
+    let source = RecordId::generate(RecordKind::ActivationResolution);
+    let resolution = ActivationResolution::of_substitution(
+        RecordId::generate(RecordKind::ActivationResolution),
+        ActivationId::generate(),
+        source,
+        Vec::new(),
+    )
+    .with_outcome(Name::new("accepted").unwrap());
+    let facts = ActivationResolutionFacts::decode(&resolution.to_canonical_bytes())
+        .expect("the outcome substitution is a valid record");
+    let selected = SelectedControlRecords {
+        admission_decisions: Vec::new(),
+        loop_visits: Vec::new(),
+        group_stops: Vec::new(),
+        resolution_facts: vec![facts],
+        waking_results: Vec::new(),
+        reuse_decisions: Vec::new(),
+        resolved_input_sets: Vec::new(),
+    };
+
+    let failure = validate_selected_substitution_outcomes(&selected, &HashMap::new())
+        .expect_err("an outcome substitution requires a matching hit decision");
+    assert!(
+        failure
+            .to_string()
+            .contains("no matching admitted hit decision")
+    );
 }
 
 #[test]
@@ -7014,6 +3635,68 @@ fn child_reuse_and_substitution_resolution_enter_the_next_cut_under_child_owners
 }
 
 #[test]
+fn branch_recovery_rejects_a_substitution_that_changes_its_sources_outcome() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let activation = fixture.activation(root);
+    let child = fixture.child(graph, root, vec![activation]);
+    let child_typed = execution_continuation_id(child);
+
+    let source_activation = ActivationId::generate();
+    let source_id = RecordId::generate(RecordKind::ActivationResolution);
+    let source_resolution = ActivationResolution::new(
+        source_id,
+        source_activation,
+        Basis::Substitution(RecordId::generate(RecordKind::ActivationResolution)),
+        Vec::new(),
+    )
+    .with_outcome(Name::new("accepted").unwrap());
+    fixture.admit(
+        source_id,
+        ActivationResolution::DOMAIN,
+        &source_resolution.to_canonical_bytes(),
+    );
+
+    let reuse_id = RecordId::generate(RecordKind::ReuseDecision);
+    let key_digest = ContentDigest::compute(DigestDomain::ReuseKey, b"branch reuse key");
+    let reuse = ReuseDecision::new(
+        reuse_id,
+        ActivationId::from_uuid(activation.as_uuid()).unwrap(),
+        Some(ReuseKey::of_recorded(&key_digest.to_string()).unwrap()),
+        ReuseAnswer::Hit {
+            source: source_id,
+            witnesses: 1,
+        },
+    )
+    .in_continuation(child_typed);
+    fixture.admit(reuse_id, ReuseDecision::DOMAIN, &reuse.to_canonical_bytes());
+
+    let resolution_id = RecordId::generate(RecordKind::ActivationResolution);
+    let substituted = ActivationResolution::of_substitution(
+        resolution_id,
+        ActivationId::from_uuid(activation.as_uuid()).unwrap(),
+        source_id,
+        Vec::new(),
+    )
+    .with_outcome(Name::new("rejected").unwrap())
+    .in_continuation(child_typed);
+    fixture.admit(
+        resolution_id,
+        ActivationResolution::DOMAIN,
+        &substituted.to_canonical_bytes(),
+    );
+    let grandchild = fixture.child(graph, child, vec![reuse_id, resolution_id]);
+
+    let failure = fixture
+        .recover(grandchild)
+        .expect_err("recovery cannot trust a substituted outcome that differs from its source");
+    assert!(
+        failure.to_string().contains("changes selected outcome"),
+        "unexpected recovery refusal: {failure}"
+    );
+}
+
+#[test]
 fn post_cut_ancestor_facts_are_not_added_to_the_child_segment() {
     let fixture = BranchFixture::new();
     let (graph, root) = fixture.graph_and_root();
@@ -7025,7 +3708,10 @@ fn post_cut_ancestor_facts_are_not_added_to_the_child_segment() {
 
     assert!(branch.contains(at_cut));
     assert!(!branch.contains(after_cut));
-    assert_eq!(branch.segments()[0].record_ids(), &[at_cut]);
+    assert_eq!(
+        branch.segments()[0].record_ids(),
+        &[at_cut, fixture_decision(at_cut), fixture_input_set(at_cut)]
+    );
     assert_eq!(branch.segments()[1].record_ids(), &[]);
     assert_eq!(branch.frontier().activations().len(), 1);
 }
@@ -7047,4 +3733,625 @@ fn branch_recovery_rejects_nonleaf_and_cross_graph_parentage() {
         fixture.recover(foreign_child),
         Err(RecoveryFailure::InvalidBranch { .. })
     ));
+}
+
+#[test]
+fn branch_recovery_ties_selection_evidence_to_exactly_one_matching_resolved_result() {
+    for (shape, refusal) in [
+        (
+            AttemptShape {
+                results: 0,
+                ..AttemptShape::default()
+            },
+            "but no admitted WakingResult for Waking",
+        ),
+        (
+            AttemptShape {
+                results: 2,
+                ..AttemptShape::default()
+            },
+            "has 2 admitted WakingResults",
+        ),
+        (
+            AttemptShape {
+                resolution_elsewhere: true,
+                ..AttemptShape::default()
+            },
+            "but its WakingResult names",
+        ),
+        (
+            AttemptShape {
+                classification: TerminalClassification::detailed(
+                    crate::DispositionDetail::nonzero_exit(7),
+                ),
+                ..AttemptShape::default()
+            },
+            "is not resolved",
+        ),
+    ] {
+        let fixture = BranchFixture::new();
+        let (_graph, root) = fixture.graph_and_root();
+        let activation = fixture.activation_named(root, "only");
+        admit_shaped_attempt_resolution(
+            &fixture,
+            activation,
+            root,
+            TerminalOutcome::Exited { code: 7 },
+            crate::OutcomeSelectionEvidence::Exit { exit_code: 7 },
+            &shape,
+        );
+        let error = fixture
+            .recover(root)
+            .expect_err("the selection evidence is not tied to its attempt");
+        assert!(
+            error.to_string().contains(refusal),
+            "expected {refusal:?}, got: {error}"
+        );
+    }
+}
+
+/// A substitution with a selected outcome under each way its provenance can
+/// fail to carry that outcome.
+fn substituted_outcome_recovery(
+    source_outcome: Option<&str>,
+    admit_source: bool,
+    admit_hit: bool,
+    outcome: Option<&str>,
+) -> Result<(), String> {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let activation = fixture.activation(root);
+    let child = fixture.child(graph, root, vec![activation]);
+    let child_typed = execution_continuation_id(child);
+    let source_id = RecordId::generate(RecordKind::ActivationResolution);
+    let mut source = ActivationResolution::new(
+        source_id,
+        ActivationId::generate(),
+        Basis::Substitution(RecordId::generate(RecordKind::ActivationResolution)),
+        Vec::new(),
+    );
+    if let Some(outcome) = source_outcome {
+        source = source.with_outcome(Name::new(outcome).unwrap());
+    }
+    if admit_source {
+        fixture.admit(
+            source_id,
+            ActivationResolution::DOMAIN,
+            &source.to_canonical_bytes(),
+        );
+    }
+    let mut cut = Vec::new();
+    if admit_hit {
+        let reuse_id = RecordId::generate(RecordKind::ReuseDecision);
+        let key_digest = ContentDigest::compute(DigestDomain::ReuseKey, b"branch reuse key");
+        let reuse = ReuseDecision::new(
+            reuse_id,
+            ActivationId::from_uuid(activation.as_uuid()).unwrap(),
+            Some(ReuseKey::of_recorded(&key_digest.to_string()).unwrap()),
+            ReuseAnswer::Hit {
+                source: source_id,
+                witnesses: 1,
+            },
+        )
+        .in_continuation(child_typed);
+        fixture.admit(reuse_id, ReuseDecision::DOMAIN, &reuse.to_canonical_bytes());
+        cut.push(reuse_id);
+    }
+    let resolution_id = RecordId::generate(RecordKind::ActivationResolution);
+    let mut substituted = ActivationResolution::of_substitution(
+        resolution_id,
+        ActivationId::from_uuid(activation.as_uuid()).unwrap(),
+        source_id,
+        Vec::new(),
+    );
+    if let Some(outcome) = outcome {
+        substituted = substituted.with_outcome(Name::new(outcome).unwrap());
+    }
+    let substituted = substituted.in_continuation(child_typed);
+    fixture.admit(
+        resolution_id,
+        ActivationResolution::DOMAIN,
+        &substituted.to_canonical_bytes(),
+    );
+    cut.push(resolution_id);
+    let grandchild = fixture.child(graph, child, cut);
+    fixture
+        .recover(grandchild)
+        .map(drop)
+        .map_err(|failure| failure.to_string())
+}
+
+#[test]
+fn branch_recovery_refuses_a_substituted_outcome_it_cannot_trace() {
+    for (source_outcome, admit_source, admit_hit, refusal) in [
+        (
+            Some("accepted"),
+            true,
+            true,
+            "without recorded selector and exit-code evidence",
+        ),
+        (None, false, true, "has no admitted source"),
+        (
+            Some("accepted"),
+            true,
+            false,
+            "no matching admitted hit decision",
+        ),
+    ] {
+        let failure =
+            substituted_outcome_recovery(source_outcome, admit_source, admit_hit, Some("accepted"))
+                .expect_err("a substituted outcome without provenance is refused");
+        assert!(
+            failure.contains(refusal),
+            "expected {refusal:?}, got: {failure}"
+        );
+    }
+}
+
+/// A substitution that selects no outcome has nothing to trace, so neither
+/// a missing hit nor a missing historical source refuses it.
+#[test]
+fn branch_recovery_keeps_an_outcome_free_substitution_without_its_hit_or_source() {
+    assert_eq!(
+        substituted_outcome_recovery(None, true, false, None),
+        Ok(())
+    );
+    assert_eq!(
+        substituted_outcome_recovery(None, false, true, None),
+        Ok(())
+    );
+}
+
+#[test]
+fn branch_ownership_refuses_undecodable_group_results_and_member_claims() {
+    for kind in [RecordKind::GroupResult, RecordKind::MemberClaim] {
+        let fixture = BranchFixture::new();
+        let (_graph, _root) = fixture.graph_and_root();
+        let malformed = RecordId::generate(kind);
+        fixture.admit(malformed, DigestDomain::FileContent, b"not a record body");
+        let admissions = fixture
+            .registry
+            .enumerate(None)
+            .expect("the fixture registry enumerates all admitted records");
+        assert!(matches!(
+            BranchOwnership::read(&fixture.content, &admissions),
+            Err(RecoveryFailure::Undecodable { record, .. }) if record == malformed
+        ));
+    }
+}
+
+#[test]
+fn a_consumer_fact_stating_another_identity_is_refused_as_that_mismatch() {
+    let fixture = BranchFixture::new();
+    let (_graph, root) = fixture.graph_and_root();
+    let body = crate::ExhaustionRecord::new(
+        RecordId::generate(RecordKind::Exhaustion),
+        root,
+        root,
+        Name::new("review").unwrap(),
+        RecordId::generate(RecordKind::LoopVisit),
+    )
+    .unwrap();
+    let admitted = RecordId::generate(RecordKind::Exhaustion);
+    fixture.admit(
+        admitted,
+        crate::ExhaustionRecord::DOMAIN,
+        &body.to_canonical_bytes(),
+    );
+    let admissions = fixture
+        .registry
+        .enumerate(None)
+        .expect("the fixture registry enumerates all admitted records");
+    let failure = BranchOwnership::read(&fixture.content, &admissions)
+        .expect_err("the body states another identity");
+    assert!(
+        failure
+            .to_string()
+            .contains("contains a body stating identity"),
+        "{failure}"
+    );
+}
+
+/// The `AdmissionDecision` that admits a fixture Activation.
+fn fixture_decision(activation: RecordId) -> RecordId {
+    RecordId::new(RecordKind::AdmissionDecision, activation.as_uuid()).unwrap()
+}
+
+/// The `ResolvedInputSet` a fixture Activation's admission joins.
+fn fixture_input_set(activation: RecordId) -> RecordId {
+    RecordId::new(RecordKind::ResolvedInputSet, activation.as_uuid()).unwrap()
+}
+
+/// One consumer admission naming `activation`, minting `visit` when given.
+fn consumer_decision(
+    id: RecordId,
+    owner: RecordId,
+    consumer: &str,
+    kind: crate::AdmissionKind,
+    anchors: Vec<RecordId>,
+    activation: RecordId,
+    visit: Option<RecordId>,
+) -> crate::AdmissionRecord {
+    crate::AdmissionRecord::new(
+        id,
+        crate::AdmissionParts {
+            owner,
+            key: crate::AdmissionRecordKey::new(
+                owner,
+                Name::new(consumer).unwrap(),
+                Vec::new(),
+                anchors,
+            )
+            .unwrap(),
+            kind,
+            alternative: Vec::new(),
+            evidence: Vec::new(),
+            activation,
+            resolved_inputs: fixture_input_set(activation),
+            visit,
+        },
+    )
+    .unwrap()
+}
+
+fn consumer_activation(
+    owner: RecordId,
+    consumer: &str,
+    decision: &crate::AdmissionRecord,
+    visit: Option<RecordId>,
+) -> ActivationRecord {
+    ActivationRecord::admitted(
+        decision.activation(),
+        owner,
+        Name::new(consumer).unwrap(),
+        decision.id(),
+        visit,
+        crate::record_encoding::current_timestamp(),
+    )
+    .unwrap()
+}
+
+fn consumer_control(
+    decisions: Vec<crate::AdmissionRecord>,
+    visits: Vec<crate::LoopVisitRecord>,
+) -> SelectedControlRecords {
+    SelectedControlRecords {
+        admission_decisions: decisions,
+        loop_visits: visits,
+        group_stops: Vec::new(),
+        resolution_facts: Vec::new(),
+        waking_results: Vec::new(),
+        reuse_decisions: Vec::new(),
+        resolved_input_sets: Vec::new(),
+    }
+}
+
+#[test]
+fn a_consumer_branch_holds_only_lineage_its_admissions_state() {
+    use crate::AdmissionKind::{Again, FirstVisit, When};
+    let first = crate::loop_visit_record::tests_support_visit();
+    let owner = first.continuation();
+    let continuations = HashMap::new();
+    let entry_id = RecordId::generate(RecordKind::Activation);
+    let decision = || RecordId::generate(RecordKind::AdmissionDecision);
+    let entry = consumer_decision(
+        decision(),
+        owner,
+        "attempt",
+        FirstVisit,
+        Vec::new(),
+        entry_id,
+        Some(first.id()),
+    );
+    let again_id = RecordId::generate(RecordKind::Activation);
+    let again_decision = decision();
+    let second = crate::LoopVisitRecord::next(
+        RecordId::generate(RecordKind::LoopVisit),
+        owner,
+        &first,
+        again_decision,
+        crate::record_encoding::current_timestamp(),
+    )
+    .unwrap();
+    let again = consumer_decision(
+        again_decision,
+        owner,
+        "attempt",
+        Again,
+        vec![entry_id],
+        again_id,
+        Some(second.id()),
+    );
+    let activations = vec![
+        consumer_activation(owner, "attempt", &entry, Some(first.id())),
+        consumer_activation(owner, "attempt", &again, Some(second.id())),
+    ];
+    let sound = consumer_control(
+        vec![entry.clone(), again.clone()],
+        vec![first.clone(), second.clone()],
+    );
+    validate_lineage(&activations, &sound, &continuations, owner)
+        .expect("an entry and its next visit are a sound consumer lineage");
+
+    let refusal = |activations: &[ActivationRecord], control: &SelectedControlRecords| {
+        validate_lineage(activations, control, &continuations, owner)
+            .expect_err("the lineage is refused")
+            .to_string()
+    };
+    // The same admission recorded twice, and a different body for its key.
+    let duplicate = crate::AdmissionRecord::decode(&entry.to_canonical_bytes()).unwrap();
+    assert!(
+        refusal(
+            &activations,
+            &consumer_control(vec![entry.clone(), duplicate], Vec::new())
+        )
+        .contains("second occurrence")
+    );
+    let rival = consumer_decision(
+        decision(),
+        owner,
+        "attempt",
+        When,
+        Vec::new(),
+        entry_id,
+        None,
+    );
+    assert!(
+        refusal(
+            &activations,
+            &consumer_control(vec![entry.clone(), rival], Vec::new())
+        )
+        .contains("divergent")
+    );
+    // A decision whose Activation is missing; an Activation with no decision.
+    assert!(refusal(&activations[..1], &sound).contains("does not name"));
+    assert!(
+        refusal(
+            &activations,
+            &consumer_control(vec![entry.clone()], Vec::new())
+        )
+        .contains("no AdmissionDecision")
+    );
+    // A visit no decision mints, and one minted out of order.
+    let stray = consumer_control(
+        vec![entry.clone(), again.clone()],
+        vec![
+            first.clone(),
+            second.clone(),
+            crate::loop_visit_record::tests_support_visit(),
+        ],
+    );
+    assert!(refusal(&activations, &stray).contains("not minted"));
+    let unordered = consumer_control(vec![again.clone()], vec![second.clone()]);
+    assert!(refusal(&activations[1..], &unordered).contains("not minted"));
+    // A visit keyed under any continuation but the lineage's root.
+    let elsewhere = RecordId::generate(RecordKind::ExecutionContinuation);
+    assert!(
+        validate_lineage(&activations, &sound, &continuations, elsewhere)
+            .expect_err("the visit is keyed under another root")
+            .to_string()
+            .contains("not the lineage's root")
+    );
+}
+
+/// A whole recovery refuses a branch whose lineage its admissions do not
+/// state: here, a well-formed visit no decision minted.
+#[test]
+fn branch_recovery_refuses_a_visit_no_admission_minted() {
+    let fixture = BranchFixture::new();
+    let (_, root) = fixture.graph_and_root();
+    let recovered = fixture.recover(root).unwrap();
+    let visit = crate::LoopVisitRecord::first(
+        RecordId::generate(RecordKind::LoopVisit),
+        recovered.graph_instance_record(),
+        recovered.root_continuation_record(),
+        recovered.root_continuation_record().id(),
+        Name::new("review").unwrap(),
+        None,
+        2,
+        crate::record_encoding::current_timestamp(),
+    )
+    .unwrap();
+    fixture.admit(
+        visit.id(),
+        DigestDomain::LoopVisit,
+        &visit.to_canonical_bytes(),
+    );
+    let error = fixture
+        .recover(root)
+        .expect_err("an unminted visit is refused");
+    assert!(error.to_string().contains("not minted"), "{error}");
+}
+
+/// A well-formed stdio fact is classified by what it names: a fragment
+/// naming no recorded Waking joins nothing and changes no lifecycle.
+#[test]
+fn branch_recovery_classifies_a_well_formed_stdio_fact() {
+    let fixture = BranchFixture::new();
+    let (_, root) = fixture.graph_and_root();
+    let stream = crate::StreamFact::new(
+        crate::CaptureRetention::Discard,
+        true,
+        false,
+        0,
+        0,
+        None,
+        None,
+    );
+    let fragment = crate::stdio_fragment::StdioFragment::new(
+        RecordId::generate(RecordKind::StdioFragment),
+        giwri_domain::WakingId::generate(),
+        &crate::StdioFacts::new(stream.clone(), stream),
+    );
+    fixture.admit(
+        fragment.id(),
+        DigestDomain::StdioFragment,
+        &fragment.to_canonical_bytes(),
+    );
+    let recovered = fixture
+        .recover(root)
+        .expect("an unjoined fragment is inert");
+    assert_eq!(recovered.frontier().unresolved().count(), 0);
+}
+
+/// One guarded reader and its classifier, both admitted in one occurrence,
+/// the classifier settled with the outcome set `{pick}`.
+struct GuardedReader {
+    classifier: crate::AdmissionRecord,
+    reader: crate::AdmissionRecord,
+    classification: ActivationResolutionFacts,
+}
+
+impl GuardedReader {
+    fn new() -> Self {
+        let owner = crate::loop_visit_record::tests_support_visit().continuation();
+        let classifier_id = RecordId::generate(RecordKind::Activation);
+        let reader_id = RecordId::generate(RecordKind::Activation);
+        let admit = |consumer, activation| {
+            consumer_decision(
+                RecordId::generate(RecordKind::AdmissionDecision),
+                owner,
+                consumer,
+                crate::AdmissionKind::When,
+                Vec::new(),
+                activation,
+                None,
+            )
+        };
+        let resolution = ActivationResolution::new(
+            RecordId::generate(RecordKind::ActivationResolution),
+            ActivationId::from_uuid(classifier_id.as_uuid()).unwrap(),
+            Basis::Waking(WakingId::generate()),
+            Vec::new(),
+        )
+        .with_outcome_set(
+            std::collections::BTreeSet::from([Name::new("pick").unwrap()]),
+            crate::OutcomeSelectionEvidence::Exit { exit_code: 0 },
+        );
+        Self {
+            classifier: admit("classify", classifier_id),
+            reader: admit("join", reader_id),
+            classification: ActivationResolutionFacts::decode(&resolution.to_canonical_bytes())
+                .unwrap(),
+        }
+    }
+
+    /// The reader's recorded input set: one position guarded by `proof`.
+    fn set(&self, proof: crate::InputGuardProof) -> ResolvedInputSet {
+        let id = self.reader.resolved_inputs();
+        let activation = ActivationId::from_uuid(self.reader.activation().as_uuid()).unwrap();
+        let body = CanonicalJson::object_of_distinct_members(vec![
+            (
+                "activation".to_owned(),
+                CanonicalJson::string(activation.to_string()),
+            ),
+            ("id".to_owned(), CanonicalJson::string(id.to_string())),
+            ("inputs".to_owned(), CanonicalJson::array(Vec::new())),
+            ("schema".to_owned(), CanonicalJson::integer(1)),
+        ])
+        .to_canonical_bytes();
+        let pin = if proof.selected {
+            crate::AdmittedInput::Value {
+                fact: RecordId::generate(RecordKind::Activation),
+                resolution: crate::consumer_admission::InputResolution::SameVisit,
+                guard: Some(proof),
+            }
+        } else {
+            crate::AdmittedInput::Absent { guard: Some(proof) }
+        };
+        ResolvedInputSet::decode(&body)
+            .unwrap()
+            .with_admission(vec![pin])
+            .unwrap()
+    }
+
+    /// The proof the classification states: selected, for `pick`.
+    fn proof(&self) -> crate::InputGuardProof {
+        crate::InputGuardProof {
+            classifier: self.classifier.activation(),
+            classification: self.classification.id(),
+            label: Name::new("pick").unwrap(),
+            selected: true,
+        }
+    }
+
+    fn control(
+        &self,
+        decisions: Vec<crate::AdmissionRecord>,
+        proof: crate::InputGuardProof,
+    ) -> SelectedControlRecords {
+        let mut control = consumer_control(decisions, Vec::new());
+        control.resolution_facts = vec![self.classification.clone()];
+        control.resolved_input_sets = vec![self.set(proof)];
+        control
+    }
+
+    fn verdict(&self, proof: crate::InputGuardProof) -> Result<(), String> {
+        guard_verdict(&self.control(vec![self.classifier.clone(), self.reader.clone()], proof))
+    }
+}
+
+fn guard_verdict(control: &SelectedControlRecords) -> Result<(), String> {
+    validate_guard_proofs(control).map_err(|failure| failure.to_string())
+}
+
+#[test]
+fn a_recovered_guard_proof_states_its_classifiers_own_classification() {
+    let guarded = GuardedReader::new();
+    assert_eq!(guarded.verdict(guarded.proof()), Ok(()));
+    // An unselected label the outcome set does not carry is proven too.
+    let elsewhere = crate::InputGuardProof {
+        label: Name::new("elsewhere").unwrap(),
+        selected: false,
+        ..guarded.proof()
+    };
+    assert_eq!(guarded.verdict(elsewhere), Ok(()));
+    // A decision whose input set is not in the cut proves nothing here.
+    let unrecorded = consumer_control(vec![guarded.reader.clone()], Vec::new());
+    assert_eq!(guard_verdict(&unrecorded), Ok(()));
+
+    // A forged classification: some other resolution than the classifier's.
+    let forged = crate::InputGuardProof {
+        classification: RecordId::generate(RecordKind::ActivationResolution),
+        ..guarded.proof()
+    };
+    let refusal = guarded.verdict(forged).unwrap_err();
+    assert!(refusal.contains("not the recorded resolution"), "{refusal}");
+
+    // A classifier with no admission, or admitted in another occurrence.
+    let alone = guarded.control(vec![guarded.reader.clone()], guarded.proof());
+    let refusal = guard_verdict(&alone).unwrap_err();
+    assert!(refusal.contains("reader's occurrence"), "{refusal}");
+    let owner = guarded.classifier.owner();
+    let elsewhere = crate::AdmissionRecord::new(
+        guarded.classifier.id(),
+        crate::AdmissionParts {
+            owner,
+            key: crate::AdmissionRecordKey::new(
+                owner,
+                Name::new("classify").unwrap(),
+                vec![RecordId::generate(RecordKind::LoopVisit)],
+                Vec::new(),
+            )
+            .unwrap(),
+            kind: crate::AdmissionKind::When,
+            alternative: Vec::new(),
+            evidence: Vec::new(),
+            activation: guarded.classifier.activation(),
+            resolved_inputs: guarded.classifier.resolved_inputs(),
+            visit: None,
+        },
+    )
+    .unwrap();
+    let apart = guarded.control(vec![elsewhere, guarded.reader.clone()], guarded.proof());
+    let refusal = guard_verdict(&apart).unwrap_err();
+    assert!(refusal.contains("reader's occurrence"), "{refusal}");
+
+    // A tampered membership: unselected although the outcome set carries it.
+    let tampered = crate::InputGuardProof {
+        selected: false,
+        ..guarded.proof()
+    };
+    let refusal = guarded.verdict(tampered).unwrap_err();
+    assert!(refusal.contains("outcome set"), "{refusal}");
 }

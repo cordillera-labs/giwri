@@ -2,6 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 
+mod overlay;
+mod topology;
+mod understanding;
+pub use overlay::*;
+pub use topology::*;
+pub use understanding::*;
+
 pub const PROTOCOL_VERSION: u32 = 1;
 
 /// Stable machine-readable warning payload: a located condition that is valid
@@ -115,93 +122,9 @@ impl MachineErrorEnvelope {
     }
 }
 
-/// One authoritative execution fact, rendered for NDJSON streaming.
-///
-/// An [`EventEnvelope`] is emitted only *after* the fact it reports has
-/// finalized in the store: it is a rendering of an already-recorded fact,
-/// never a second authority racing the record itself. `kind` names which
-/// stable class of fact this is (for example `waking_launched`,
-/// `waking_terminal`, `activation_resolved`, `terminal`) and `detail` carries
-/// that fact's own machine-readable shape, so the outer envelope stays
-/// uniform while the inner detail varies by event kind. `protocol_version`
-/// and the warnings-omitted-when-empty discipline mirror [`MachineEnvelope`]
-/// exactly, so a consumer parsing NDJSON lines and a consumer parsing the
-/// terminal `--json` envelope share one mental model.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EventEnvelope<T> {
-    pub protocol_version: u32,
-    pub kind: String,
-    pub detail: T,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<MachineWarning>,
-}
-
-impl<T> EventEnvelope<T> {
-    #[must_use]
-    pub fn new(kind: impl Into<String>, detail: T) -> Self {
-        Self {
-            protocol_version: PROTOCOL_VERSION,
-            kind: kind.into(),
-            detail,
-            warnings: Vec::new(),
-        }
-    }
-
-    /// The same event, carrying warnings observed alongside it.
-    #[must_use]
-    pub fn with_warnings(
-        kind: impl Into<String>,
-        detail: T,
-        warnings: Vec<MachineWarning>,
-    ) -> Self {
-        Self {
-            protocol_version: PROTOCOL_VERSION,
-            kind: kind.into(),
-            detail,
-            warnings,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn event_envelope_has_a_fixed_protocol_version_and_a_kind_tag() {
-        let event = EventEnvelope::new("waking_terminal", "bones");
-        assert_eq!(event.protocol_version, 1);
-        assert_eq!(event.kind, "waking_terminal");
-        assert_eq!(event.detail, "bones");
-        assert_eq!(
-            serde_json::to_string(&event).unwrap(),
-            r#"{"protocol_version":1,"kind":"waking_terminal","detail":"bones"}"#
-        );
-    }
-
-    #[test]
-    fn event_envelope_warnings_are_carried_and_omitted_when_empty() {
-        let warning = MachineWarning::new("code", "loc", "message");
-        let event = EventEnvelope::with_warnings("terminal", "bones", vec![warning.clone()]);
-        assert_eq!(event.warnings, vec![warning]);
-        assert_eq!(
-            serde_json::to_string(&event).unwrap(),
-            concat!(
-                r#"{"protocol_version":1,"kind":"terminal","detail":"bones","#,
-                r#""warnings":[{"code":"code","location":"loc","message":"message"}]}"#
-            )
-        );
-        assert_eq!(
-            serde_json::to_string(&EventEnvelope::with_warnings(
-                "terminal",
-                "bones",
-                Vec::new()
-            ))
-            .unwrap(),
-            r#"{"protocol_version":1,"kind":"terminal","detail":"bones"}"#,
-            "an event with no warnings carries no warnings array"
-        );
-    }
 
     #[test]
     fn envelope_has_a_fixed_protocol_version_and_stable_shape() {

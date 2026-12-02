@@ -39,7 +39,6 @@
 //! it belongs in the identity.
 
 use crate::document_normalization::runtime_definition_record;
-use crate::graph::ValidatedRitual;
 use giwri_domain::{ContentDigest, DigestDomain};
 use giwri_grammar::Name;
 use giwri_grammar::RuntimeDefinition;
@@ -132,21 +131,24 @@ pub fn runtime_definition_identity(definition: &RuntimeDefinition) -> ContentDig
     )
 }
 
-/// The exact Runtime `summon` executes under in the pinned graph `graph`, or
-/// `None` when `graph` declares no such Summon.
+/// The exact Runtime `summon` executes under in the pinned Ritual `ritual`:
+/// its own selection, or the Ritual's default. `None` for an undeclared Summon
+/// or Runtime, which validation already refuses.
 ///
-/// The resolution itself already happened, once, during validation; this reads
-/// it. Nothing here consults `default-runtime` or an authored `runtime` key,
-/// because by this point there is no name left to interpret.
+/// Nothing here interprets an authored name beyond that one lookup: the
+/// selection was checked once, during validation, and this reads it.
 #[must_use]
-pub fn effective_runtime<'graph>(
-    graph: &'graph ValidatedRitual,
+pub fn effective_runtime<'ritual>(
+    ritual: &'ritual giwri_grammar::ConsumerRitual,
     summon: &Name,
-) -> Option<EffectiveRuntime<'graph>> {
-    let name = graph.runtime_selection().get(summon)?;
-    // The selection map only ever names a declared Runtime — validation
-    // refuses a dangling reference — so this lookup restates that invariant.
-    let definition = &graph.ritual().runtimes[name];
+) -> Option<EffectiveRuntime<'ritual>> {
+    let name = ritual
+        .summons
+        .get(summon)?
+        .runtime
+        .as_ref()
+        .or(ritual.default_runtime.as_ref())?;
+    let (name, definition) = ritual.runtimes.get_key_value(name)?;
     Some(EffectiveRuntime {
         name,
         definition,
@@ -158,11 +160,42 @@ pub fn effective_runtime<'graph>(
 mod tests {
     use super::*;
     use giwri_domain::DigestDomain;
-    use giwri_grammar::RitualDocument;
 
-    fn graph(text: &str) -> ValidatedRitual {
-        let document = RitualDocument::parse(text).expect("fixture must parse");
-        ValidatedRitual::validate(document.ritual).expect("fixture must validate")
+    #[test]
+    fn a_consumer_summon_runs_on_its_selection_or_the_default() {
+        let ritual = giwri_grammar::ConsumerRitualDocument::parse(
+            r#"
+giwri_schema = "0.6.0"
+[ritual]
+name = "r"
+entries = ["a"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.other]
+[ritual.summon.a]
+command = ["true"]
+[ritual.summon.b]
+command = ["true"]
+runtime = "other"
+when = { producer = "a", disposition = "resolved" }
+"#,
+        )
+        .unwrap()
+        .ritual;
+        let runtime = |name: &str| {
+            effective_runtime(&ritual, &Name::new(name).unwrap())
+                .map(|runtime| runtime.name().to_string())
+        };
+        assert_eq!(runtime("a").as_deref(), Some("local"));
+        assert_eq!(runtime("b").as_deref(), Some("other"));
+        assert_eq!(runtime("c"), None);
+    }
+    fn graph(text: &str) -> giwri_grammar::ConsumerRitual {
+        let document =
+            giwri_grammar::ConsumerRitualDocument::parse(text).expect("fixture must parse");
+        crate::ValidatedConsumerRitual::validate(document.ritual.clone())
+            .expect("fixture must validate");
+        document.ritual
     }
 
     fn name(text: &str) -> Name {
@@ -172,7 +205,7 @@ mod tests {
     /// One Summon, one Runtime table, everything else held still.
     fn ritual(runtimes: &str, default: &str, selection: &str) -> String {
         format!(
-            "giwri_schema = \"0.5.1\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
+            "giwri_schema = \"0.6.0\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\n\
              command = [\"make\"]\n{selection}"
         )
@@ -483,10 +516,7 @@ mod tests {
         let effective = effective_runtime(&graph, &name("only")).expect("declared Summon");
 
         assert_eq!(effective.name(), &name("net"));
-        assert_eq!(
-            effective.definition(),
-            graph.runtime(&name("only")).expect("declared Summon")
-        );
+        assert_eq!(effective.definition(), &graph.runtimes[&name("net")]);
         assert_eq!(
             effective.identity(),
             runtime_definition_identity(effective.definition())

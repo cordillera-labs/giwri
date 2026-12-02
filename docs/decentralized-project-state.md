@@ -89,7 +89,7 @@ The natural convergence model is an immutable object graph containing at least:
 
 - workflow-definition revisions;
 - lineage/entity-correspondence records;
-- canonical elaborated graph identities/snapshots;
+- normalized definition identities and the static topology documents they identify;
 - graph-instance definitions and pinned configuration snapshots;
 - activation and Waking observations;
 - outcome, retry, reuse, traversal, treatment, and resource observations;
@@ -230,7 +230,7 @@ Combining observations from many machines creates one evidence corpus, not one h
 
 Each observation must retain enough context to distinguish relevant cohorts, such as:
 
-- exact workflow and elaborated graph revision;
+- exact workflow-definition revision and normalized definition identity;
 - workload/input identity;
 - runtime/tool/model identity;
 - declared and observed resource context;

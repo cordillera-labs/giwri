@@ -1,4 +1,4 @@
-giwri_schema = "0.5.1"
+giwri_schema = "0.6.0"
 
 [ritual]
 name = "secret-delivery"
@@ -19,3 +19,9 @@ secrets = [{ ref = "api", env = "API_KEY" }]
 command = ["/bin/sh", "-c", "test -n \"$API_KEY\" && echo delivered > /dist/witness.txt"]
 binding = [{ kind = "create", path = "/dist/" }]
 slots.witness = { path = "/dist/witness.txt", kind = "file" }
+
+# What this Ritual leaves unhandled on purpose: a failed Summon ends its
+# path as a failure leaf, and nothing repairs it. `giwri check` marks these
+# reports acknowledged, and `giwri check --strict` fails on any other.
+[ritual.acknowledge]
+greet = { unhandled_failure = ["contract_failed", "execution_failed"] }

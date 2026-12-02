@@ -80,18 +80,9 @@ pub enum RecordKind {
     InvocationValues,
     /// One bounded recurrence entry visit and its exact carried values.
     LoopVisit,
-    /// One coordinator decision selecting a set of control edges.
-    RouteDecision,
-    /// One admitted control edge and its exact successor path.
-    EdgeObligation,
-    /// One durable AND-join decision scoped to a fork cohort and visit.
-    JoinDecision,
-    /// One closed realized path leaf in a continuation outcome projection.
-    TerminalOccurrence,
     ExecutionContinuation,
     Activation,
     ResolvedInputSet,
-    InputConflict,
     RuntimeResolution,
     RuntimeResolutionResult,
     ExpansionInstance,
@@ -122,6 +113,16 @@ pub enum RecordKind {
     /// refused. A Summon declaring `reuse = never` mints none — its absence
     /// beside the resolved keyword is the whole explanation.
     ReuseDecision,
+    /// The evaluated consumer predicate and its selected admission frontier.
+    AdmissionDecision,
+    /// A loop's exhausted final visit and the decision point that reached it.
+    Exhaustion,
+    /// A fail-fast cohort stop for one scoped group occurrence.
+    GroupStop,
+    /// A concurrency group occurrence's order-free cohort result.
+    GroupResult,
+    /// A launch, cancel, stop, or settlement claim on one fail-fast member.
+    MemberClaim,
 }
 
 impl RecordKind {
@@ -136,14 +137,9 @@ impl RecordKind {
         Self::GraphInstance,
         Self::InvocationValues,
         Self::LoopVisit,
-        Self::RouteDecision,
-        Self::EdgeObligation,
-        Self::JoinDecision,
-        Self::TerminalOccurrence,
         Self::ExecutionContinuation,
         Self::Activation,
         Self::ResolvedInputSet,
-        Self::InputConflict,
         Self::RuntimeResolution,
         Self::RuntimeResolutionResult,
         Self::ExpansionInstance,
@@ -160,6 +156,11 @@ impl RecordKind {
         Self::BoundaryFailure,
         Self::StdioFragment,
         Self::ReuseDecision,
+        Self::AdmissionDecision,
+        Self::Exhaustion,
+        Self::GroupStop,
+        Self::GroupResult,
+        Self::MemberClaim,
     ];
 
     /// Returns the stable canonical keyword naming this record family.
@@ -175,14 +176,9 @@ impl RecordKind {
             Self::GraphInstance => "graph_instance",
             Self::InvocationValues => "invocation_values",
             Self::LoopVisit => "loop_visit",
-            Self::RouteDecision => "route_decision",
-            Self::EdgeObligation => "edge_obligation",
-            Self::JoinDecision => "join_decision",
-            Self::TerminalOccurrence => "terminal_occurrence",
             Self::ExecutionContinuation => "execution_continuation",
             Self::Activation => "activation",
             Self::ResolvedInputSet => "resolved_input_set",
-            Self::InputConflict => "input_conflict",
             Self::RuntimeResolution => "runtime_resolution",
             Self::RuntimeResolutionResult => "runtime_resolution_result",
             Self::ExpansionInstance => "expansion_instance",
@@ -199,6 +195,11 @@ impl RecordKind {
             Self::BoundaryFailure => "boundary_failure",
             Self::StdioFragment => "stdio_fragment",
             Self::ReuseDecision => "reuse_decision",
+            Self::AdmissionDecision => "admission_decision",
+            Self::Exhaustion => "exhaustion",
+            Self::GroupStop => "group_stop",
+            Self::GroupResult => "group_result",
+            Self::MemberClaim => "member_claim",
         }
     }
 }
@@ -264,6 +265,12 @@ impl RecordId {
         Ok(Self { kind, uuid })
     }
 
+    /// The identity of `kind` over the UUID of an observation identity, which
+    /// its own constructor already validated as a `UUIDv7`.
+    pub(crate) const fn of_observation(kind: RecordKind, uuid: Uuid) -> Self {
+        Self { kind, uuid }
+    }
+
     #[must_use]
     pub const fn kind(&self) -> RecordKind {
         self.kind
@@ -323,14 +330,9 @@ mod tests {
             (RecordKind::GraphInstance, "graph_instance"),
             (RecordKind::InvocationValues, "invocation_values"),
             (RecordKind::LoopVisit, "loop_visit"),
-            (RecordKind::RouteDecision, "route_decision"),
-            (RecordKind::EdgeObligation, "edge_obligation"),
-            (RecordKind::JoinDecision, "join_decision"),
-            (RecordKind::TerminalOccurrence, "terminal_occurrence"),
             (RecordKind::ExecutionContinuation, "execution_continuation"),
             (RecordKind::Activation, "activation"),
             (RecordKind::ResolvedInputSet, "resolved_input_set"),
-            (RecordKind::InputConflict, "input_conflict"),
             (RecordKind::RuntimeResolution, "runtime_resolution"),
             (
                 RecordKind::RuntimeResolutionResult,
@@ -350,6 +352,11 @@ mod tests {
             (RecordKind::BoundaryFailure, "boundary_failure"),
             (RecordKind::StdioFragment, "stdio_fragment"),
             (RecordKind::ReuseDecision, "reuse_decision"),
+            (RecordKind::AdmissionDecision, "admission_decision"),
+            (RecordKind::Exhaustion, "exhaustion"),
+            (RecordKind::GroupStop, "group_stop"),
+            (RecordKind::GroupResult, "group_result"),
+            (RecordKind::MemberClaim, "member_claim"),
         ];
 
         assert_eq!(cases.len(), RecordKind::ALL.len());
@@ -513,6 +520,42 @@ mod tests {
         let same_uuid_other_kind = RecordId::new(RecordKind::Bloodline, id.as_uuid()).unwrap();
         assert_ne!(same_uuid_other_kind, id);
         assert_ne!(RecordId::generate(RecordKind::RitualRevision), id);
+    }
+
+    #[test]
+    fn admission_decision_identity_has_its_own_family_keyword() {
+        let id = RecordId::generate(RecordKind::AdmissionDecision);
+        assert_eq!(
+            id.to_string(),
+            format!("admission_decision:{}", id.as_uuid())
+        );
+        assert_eq!(id.to_string().parse::<RecordId>().unwrap(), id);
+        assert_eq!(
+            "admission_decision".parse::<RecordKind>(),
+            Ok(RecordKind::AdmissionDecision)
+        );
+    }
+
+    #[test]
+    fn exhaustion_identity_has_its_own_family_keyword() {
+        let id = RecordId::generate(RecordKind::Exhaustion);
+        assert_eq!(id.to_string(), format!("exhaustion:{}", id.as_uuid()));
+        assert_eq!(id.to_string().parse::<RecordId>().unwrap(), id);
+        assert_eq!(
+            "exhaustion".parse::<RecordKind>(),
+            Ok(RecordKind::Exhaustion)
+        );
+    }
+
+    #[test]
+    fn group_stop_identity_has_its_own_family_keyword() {
+        let id = RecordId::generate(RecordKind::GroupStop);
+        assert_eq!(id.to_string(), format!("group_stop:{}", id.as_uuid()));
+        assert_eq!(id.to_string().parse::<RecordId>().unwrap(), id);
+        assert_eq!(
+            "group_stop".parse::<RecordKind>(),
+            Ok(RecordKind::GroupStop)
+        );
     }
 
     #[test]

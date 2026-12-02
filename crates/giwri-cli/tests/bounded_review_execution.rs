@@ -1,128 +1,56 @@
-//! Execute the shipped bounded-review specimen through the actual CLI binary.
+//! Execute the shipped bounded-review example, and the loop-exhaustion
+//! fixtures, through the actual CLI binary.
 
 #![cfg(unix)]
 
 use assert_cmd::Command;
-use giwri_domain::RecordKind;
+use giwri_domain::{RecordId, RecordKind};
 use giwri_engine::{
-    EvaluatedRouteFact, ExecutionContinuationRecord, GraphInstanceRecord, JoinDecisionRecord,
-    RouteDecisionRecord, RouteValueSelector, TerminalOccurrenceCategory, TerminalOccurrencePath,
-    TerminalOccurrenceRecord, VisitValueSelector,
+    AdmissionKind, AdmissionParts, AdmissionRecord, AdmittedCondition, ExhaustionRecord,
+    GraphInstanceRecord, LoopVisitParent, LoopVisitRecord, RecordDecodeError,
 };
 use giwri_store::{
     ContentStore, DurableRecordRegistry, LocalObjectStore, RecordRegistry, RecordTransaction,
 };
 use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-fn graph_instance_id(root: &std::path::Path) -> String {
+fn store(root: &Path) -> (Arc<ContentStore<LocalObjectStore>>, DurableRecordRegistry) {
     let objects = LocalObjectStore::open_existing(root)
         .expect("the CLI leaves a readable object store")
         .expect("the CLI creates an object store");
     let content = Arc::new(ContentStore::new(objects));
     let registry = DurableRecordRegistry::create(root, content.clone())
         .expect("the CLI leaves a readable record registry");
-    let admissions = registry
-        .enumerate(Some(RecordKind::GraphInstance))
-        .expect("the registry enumerates GraphInstance records");
-    let [admission] = admissions.as_slice() else {
-        panic!("one invocation admits exactly one GraphInstance")
-    };
-    GraphInstanceRecord::decode(
-        &content
-            .load(&admission.digest())
-            .expect("the GraphInstance body remains available"),
-    )
-    .expect("the GraphInstance body decodes")
-    .id()
-    .to_string()
+    (content, registry)
 }
 
-fn route_decisions(root: &std::path::Path) -> Vec<RouteDecisionRecord> {
-    let objects = LocalObjectStore::open_existing(root)
-        .expect("the CLI leaves a readable object store")
-        .expect("the CLI creates an object store");
-    let content = Arc::new(ContentStore::new(objects));
-    let registry = DurableRecordRegistry::create(root, content.clone())
-        .expect("the CLI leaves a readable record registry");
-    registry
-        .enumerate(Some(RecordKind::RouteDecision))
-        .expect("the registry enumerates route decisions")
-        .iter()
-        .map(|admission| {
-            RouteDecisionRecord::decode(
-                &content
-                    .load(&admission.digest())
-                    .expect("the route decision body remains available"),
-            )
-            .expect("the route decision body decodes")
-        })
-        .collect()
+fn family<T>(
+    root: &Path,
+    kind: RecordKind,
+    decode: impl Fn(&[u8]) -> Result<T, RecordDecodeError>,
+) -> Vec<T> {
+    let (content, registry) = store(root);
+    giwri_engine::recorded_family(content.as_ref(), &registry, kind, decode)
+        .expect("the recorded family is readable")
 }
 
-fn terminal_occurrences(root: &std::path::Path) -> Vec<TerminalOccurrenceRecord> {
-    let objects = LocalObjectStore::open_existing(root)
-        .expect("the CLI leaves a readable object store")
-        .expect("the CLI creates an object store");
-    let content = Arc::new(ContentStore::new(objects));
-    let registry = DurableRecordRegistry::create(root, content.clone())
-        .expect("the CLI leaves a readable record registry");
-    registry
-        .enumerate(Some(RecordKind::TerminalOccurrence))
-        .expect("the registry enumerates terminal occurrences")
-        .iter()
-        .map(|admission| {
-            TerminalOccurrenceRecord::decode(
-                &content
-                    .load(&admission.digest())
-                    .expect("the terminal occurrence body remains available"),
-            )
-            .expect("the terminal occurrence body decodes")
-        })
-        .collect()
+fn graph_instance_id(root: &Path) -> String {
+    let [instance] = family(root, RecordKind::GraphInstance, GraphInstanceRecord::decode)
+        .try_into()
+        .expect("one invocation admits exactly one GraphInstance");
+    instance.id().to_string()
 }
 
-#[test]
-fn shipped_bounded_review_completes_its_recurrence_and_terminal_route() {
-    let project = TempDir::new().expect("a temporary project");
-    let root = project.path();
-    fs::write(
-        root.join("giwri.toml"),
-        include_str!("../../../examples/bounded-review/giwri.toml"),
-    )
-    .expect("the project configuration is written");
-    fs::write(
-        root.join("ritual.toml"),
-        include_str!("../../../examples/bounded-review/ritual.toml"),
-    )
-    .expect("the Ritual is written");
-    fs::write(
-        root.join("README.md"),
-        include_str!("../../../examples/bounded-review/README.md"),
-    )
-    .expect("the captured README is written");
-    fs::write(
-        root.join("plan.md"),
-        include_str!("../../../examples/bounded-review/plan.md"),
-    )
-    .expect("the captured plan is written");
-
+fn giwri_json(root: &Path, args: &[&str]) -> (bool, serde_json::Value) {
     let output = Command::cargo_bin("giwri")
         .expect("the CLI binary builds")
-        .args([
-            "--json",
-            "--project",
-            root.to_str().expect("a UTF-8 project path"),
-            "awaken",
-            root.join("ritual.toml")
-                .to_str()
-                .expect("a UTF-8 Ritual path"),
-            "--argument",
-            "max_rounds=3",
-            "--unsandboxed",
-            "--unlinked",
-        ])
+        .arg("--json")
+        .arg("--project")
+        .arg(root)
+        .args(args)
         .output()
         .expect("the actual binary runs");
     let envelope: serde_json::Value =
@@ -133,60 +61,361 @@ fn shipped_bounded_review_completes_its_recurrence_and_terminal_route() {
                 String::from_utf8_lossy(&output.stderr)
             )
         });
-    assert!(
-        output.status.success(),
-        "the bounded review finishes: {envelope}\nstderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    (output.status.success(), envelope)
+}
 
-    assert_awaken_projection(&envelope);
-    let graph_instance = graph_instance_id(root);
-    assert_report_and_why_reconstruct_history(root, &graph_instance);
+fn awaken(root: &Path, arguments: &[&str]) -> (bool, serde_json::Value) {
+    let ritual = root.join("ritual.toml");
+    let mut args = vec![
+        "awaken",
+        ritual.to_str().expect("a UTF-8 Ritual path"),
+        "--unsandboxed",
+        "--unlinked",
+    ];
+    for argument in arguments {
+        args.extend(["--argument", argument]);
+    }
+    giwri_json(root, &args)
+}
 
-    let original = join_decision(root);
-    let continuation = execution_continuation(root, original.continuation());
-    let rival = JoinDecisionRecord::new(
-        giwri_domain::RecordId::generate(RecordKind::JoinDecision),
-        &continuation,
-        original.join_summon().clone(),
-        giwri_domain::RecordId::generate(RecordKind::RouteDecision),
-        original.visit(),
-        original.required_branches().to_vec(),
-        original.outcome().clone(),
+/// The shipped example, as its directory ships: project marker, Ritual, and
+/// the captured README and plan.
+fn shipped_bounded_review() -> TempDir {
+    let project = TempDir::new().expect("a temporary project");
+    let root = project.path();
+    for (name, text) in [
+        (
+            "giwri.toml",
+            include_str!("../../../examples/bounded-review/giwri.toml"),
+        ),
+        (
+            "ritual.toml",
+            include_str!("../../../examples/bounded-review/ritual.toml"),
+        ),
+        (
+            "README.md",
+            include_str!("../../../examples/bounded-review/README.md"),
+        ),
+        (
+            "plan.md",
+            include_str!("../../../examples/bounded-review/plan.md"),
+        ),
+    ] {
+        fs::write(root.join(name), text).expect("the example file is written");
+    }
+    project
+}
+
+fn attempted(payload: &serde_json::Value, summon: &str) -> usize {
+    payload["visits"]
+        .as_array()
+        .expect("the execution reports its visits")
+        .iter()
+        .filter(|visit| visit["summon"] == summon && visit["attempted"] == true)
+        .count()
+}
+
+fn bare(fact: &serde_json::Value) -> &str {
+    fact.as_str()
+        .and_then(|fact| fact.split_once(':'))
+        .map(|(_, uuid)| uuid)
+        .expect("a typed record identity")
+}
+
+/// The decision that admitted `summon` in the visit with this `ordinal`.
+fn admission_in_visit<'a>(
+    decisions: &'a [AdmissionRecord],
+    visits: &[LoopVisitRecord],
+    summon: &str,
+    ordinal: u32,
+) -> &'a AdmissionRecord {
+    let visit = visits
+        .iter()
+        .find(|visit| visit.ordinal() == ordinal)
+        .expect("the visit is recorded")
+        .id();
+    decisions
+        .iter()
+        .find(|decision| {
+            decision.key().consumer().as_str() == summon
+                && decision.key().scope_path().last() == Some(&visit)
+        })
+        .expect("the Summon was admitted in that visit")
+}
+
+/// Each recorded resolution of `summon`: its label set and how it was
+/// selected (spelled for sorting), sorted.
+fn selections(root: &Path, summon: &str) -> Vec<(Vec<String>, String)> {
+    let activations: Vec<_> = family(
+        root,
+        RecordKind::Activation,
+        giwri_engine::ActivationRecord::decode,
     )
-    .expect("a rival can make an individually well-shaped immutable claim");
-    assert_eq!(rival.causal_key(), original.causal_key());
-    admit_join_decision(root, &rival);
+    .into_iter()
+    .filter(|activation| activation.summon().as_str() == summon)
+    .map(|activation| activation.id().as_uuid())
+    .collect();
+    let mut found: Vec<_> = family(
+        root,
+        RecordKind::ActivationResolution,
+        giwri_engine::ActivationResolutionFacts::decode,
+    )
+    .into_iter()
+    .filter(|facts| activations.contains(&facts.activation().as_uuid()))
+    .map(|facts| {
+        (
+            facts
+                .outcomes()
+                .into_iter()
+                .flatten()
+                .map(ToString::to_string)
+                .collect(),
+            format!("{:?}", facts.outcome_selection()),
+        )
+    })
+    .collect();
+    found.sort();
+    found
+}
 
-    let report = Command::cargo_bin("giwri")
-        .expect("the CLI binary builds")
-        .args([
-            "--project",
-            root.to_str().expect("a UTF-8 project path"),
-            "report",
-            &graph_instance,
-        ])
-        .output()
-        .expect("the report command runs against rival history");
-    let diagnostic = format!(
-        "{}{}",
-        String::from_utf8_lossy(&report.stdout),
-        String::from_utf8_lossy(&report.stderr)
-    );
-    assert!(!report.status.success(), "a rival join claim has no winner");
+/// `count` value-selected resolutions of `summon` with each of `labels`.
+fn valued(labels: &[(&[&str], usize)]) -> Vec<(Vec<String>, String)> {
+    let mut expected: Vec<_> = labels
+        .iter()
+        .flat_map(|(labels, count)| {
+            std::iter::repeat_n(
+                (
+                    labels.iter().map(|label| (*label).to_owned()).collect(),
+                    format!("{:?}", Some(giwri_engine::OutcomeSelectionEvidence::Value)),
+                ),
+                *count,
+            )
+        })
+        .collect();
+    expected.sort();
+    expected
+}
+
+#[test]
+fn shipped_bounded_review_revises_twice_and_exits_on_its_gate() {
+    let project = shipped_bounded_review();
+    let root = project.path();
+    let (success, envelope) = awaken(root, &["max_rounds=3"]);
+    assert!(success, "the bounded review finishes: {envelope}");
+    let payload = &envelope["payload"];
+    let outcome = &payload["outcome"];
+    assert_eq!(outcome["frontier"], "closed", "{payload}");
+    assert_eq!(outcome["successes"], 1, "{payload}");
+    assert_eq!(outcome["failures"], 0, "{payload}");
+    assert_eq!(outcome["exhausted"], 0, "{payload}");
+    assert_eq!(outcome["success_fraction"], "1/1", "{payload}");
+    for (summon, expected) in [
+        ("prepare", 1),
+        ("review", 3),
+        ("summarize", 3),
+        ("check", 3),
+        ("decide", 3),
+        ("fold", 2),
+        ("report", 1),
+    ] {
+        assert_eq!(attempted(payload, summon), expected, "{summon}: {payload}");
+    }
+    // Nothing is admitted that does not run: an unselected consumer has no
+    // Activation at all, rather than a skipped one.
     assert!(
-        diagnostic.contains("multiple JoinDecisions claim the same causal join key"),
-        "the report exposes branch-set divergence instead of selecting by arrival: {diagnostic}"
+        payload["visits"]
+            .as_array()
+            .expect("visits")
+            .iter()
+            .all(|visit| visit["attempted"] == true),
+        "{payload}"
+    );
+    // `decide` selects its label from its JSON assessment.
+    assert_eq!(
+        selections(root, "decide"),
+        valued(&[(&["done"], 1), (&["revise"], 2)])
+    );
+    let [leaf] = outcome["leaves"].as_array().expect("leaves").as_slice() else {
+        panic!("one terminal leaf: {payload}")
+    };
+    assert_eq!(leaf["node"], "report");
+    assert_eq!(leaf["class"], "success");
+    // `fold` is continuation-only: on the final visit it is closed by the
+    // gate's answer, not left waiting.
+    assert!(
+        outcome["claimants"]
+            .as_array()
+            .expect("claimants")
+            .iter()
+            .any(|claimant| claimant["summon"] == "fold"
+                && claimant["scope"] == "review#3"
+                && claimant["class"] == "closed"),
+        "{payload}"
+    );
+
+    // The loop is three recorded visits; each one after the first is minted
+    // by an `again` admission of `review`.
+    let visits = family(root, RecordKind::LoopVisit, LoopVisitRecord::decode);
+    let mut ordinals: Vec<u32> = visits.iter().map(LoopVisitRecord::ordinal).collect();
+    ordinals.sort_unstable();
+    assert_eq!(ordinals, [1, 2, 3]);
+    assert!(
+        visits
+            .iter()
+            .all(|visit| visit.cycle_entry().as_str() == "review"
+                && visit.parent() == LoopVisitParent::Root)
+    );
+    let decisions = family(root, RecordKind::AdmissionDecision, AdmissionRecord::decode);
+    let reviews: Vec<_> = decisions
+        .iter()
+        .filter(|decision| decision.key().consumer().as_str() == "review")
+        .map(AdmissionRecord::kind)
+        .collect();
+    assert_eq!(reviews.len(), 3);
+    assert_eq!(
+        reviews
+            .iter()
+            .filter(|kind| **kind == AdmissionKind::Again)
+            .count(),
+        2
+    );
+
+    // `report` reads the plan the deciding visit reviewed: the plan visit 2's
+    // `fold` wrote, which became visit 3's state.
+    let graph_instance = graph_instance_id(root);
+    let (explained, why) = giwri_json(root, &["why", "activation", bare(&leaf["fact"])]);
+    assert!(explained, "{why}");
+    let admission = &why["payload"]["provenance"]["admission"];
+    assert_eq!(admission["kind"], "when", "{why}");
+    assert_eq!(
+        admission["alternative"][0], "'decide' outcome in [done]",
+        "{why}"
+    );
+    let fold = admission_in_visit(&decisions, &visits, "fold", 2);
+    assert_eq!(admission["inputs"][0]["fact"]["of"], "fold", "{why}");
+    assert_eq!(
+        admission["inputs"][0]["fact"]["fact"],
+        fold.activation().to_string(),
+        "{why}"
+    );
+    assert_eq!(admission["inputs"][1]["fact"]["of"], "decide", "{why}");
+
+    let (reported, report) = giwri_json(root, &["report", &graph_instance]);
+    assert!(reported, "{report}");
+    assert_eq!(report["payload"]["outcome"]["success_fraction"], "1/1");
+    let (explained, why) = giwri_json(root, &["why", "graph-instance", &graph_instance]);
+    assert!(explained, "{why}");
+    assert_eq!(why["payload"]["graph_instance"], graph_instance);
+
+    assert_a_rival_admission_is_refused(root, &decisions, &graph_instance);
+}
+
+/// A rival decision for one of the recorded causal keys is a divergent
+/// claim: `report` refuses the branch instead of choosing by arrival.
+fn assert_a_rival_admission_is_refused(
+    root: &Path,
+    decisions: &[AdmissionRecord],
+    graph_instance: &str,
+) {
+    let original = decisions
+        .iter()
+        .find(|decision| decision.key().consumer().as_str() == "report")
+        .expect("report was admitted");
+    let rival = AdmissionRecord::new(
+        RecordId::generate(RecordKind::AdmissionDecision),
+        AdmissionParts {
+            owner: original.owner(),
+            key: original.key().clone(),
+            kind: original.kind(),
+            // The same Activation, claimed through the other alternative.
+            alternative: vec![AdmittedCondition::Exhausted(
+                giwri_grammar::Name::new("review").expect("a name"),
+            )],
+            evidence: original.evidence().to_vec(),
+            activation: original.activation(),
+            resolved_inputs: original.resolved_inputs(),
+            visit: original.visit(),
+        },
+    )
+    .expect("a rival can make an individually well-shaped claim");
+    let (content, registry) = store(root);
+    let body = content
+        .preserve(AdmissionRecord::DOMAIN, &rival.to_canonical_bytes())
+        .expect("the rival body is preserved");
+    let mut transaction = registry.begin().expect("the registry transaction begins");
+    transaction
+        .admit(rival.id(), body)
+        .expect("the rival admission is staged");
+    transaction
+        .finalize()
+        .expect("the rival becomes an immutable competing claim");
+    drop(registry);
+    let (reported, report) = giwri_json(root, &["report", graph_instance]);
+    assert!(!reported, "a rival admission has no winner: {report}");
+    assert!(
+        report["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("a divergent claim")),
+        "the report exposes the divergence: {report}"
     );
 }
 
+#[test]
+fn shipped_bounded_review_out_of_rounds_reports_through_the_exhaustion() {
+    let project = shipped_bounded_review();
+    let root = project.path();
+    let (success, envelope) = awaken(root, &["max_rounds=2", "approve_round=3"]);
+    assert!(success, "a handled exhaustion is a success: {envelope}");
+    let payload = &envelope["payload"];
+    assert_eq!(payload["outcome"]["successes"], 1, "{payload}");
+    assert_eq!(payload["outcome"]["exhausted"], 0, "{payload}");
+    // `fold` is not admitted on the final visit even though `decide` said
+    // `revise` there: no Waking is spent on a next visit that cannot happen.
+    for (summon, expected) in [("review", 2), ("decide", 2), ("fold", 1), ("report", 1)] {
+        assert_eq!(attempted(payload, summon), expected, "{summon}: {payload}");
+    }
+
+    // The exhaustion is recorded at visit 2's decision point and claimed by
+    // `report`, which receives the final visit's plan and assessment.
+    let visits = family(root, RecordKind::LoopVisit, LoopVisitRecord::decode);
+    let [exhaustion] = family(root, RecordKind::Exhaustion, ExhaustionRecord::decode)
+        .try_into()
+        .expect("one exhaustion");
+    assert_eq!(exhaustion.loop_entry().as_str(), "review");
+    let final_visit = visits
+        .iter()
+        .find(|visit| visit.ordinal() == 2)
+        .expect("visit 2");
+    assert_eq!(exhaustion.final_visit(), final_visit.id());
+    let decisions = family(root, RecordKind::AdmissionDecision, AdmissionRecord::decode);
+    let decide = admission_in_visit(&decisions, &visits, "decide", 2);
+    assert_eq!(exhaustion.anchors(), [decide.activation()]);
+    let report = decisions
+        .iter()
+        .find(|decision| decision.key().consumer().as_str() == "report")
+        .expect("report was admitted");
+    assert_eq!(report.key().anchors(), [exhaustion.id()]);
+    let leaf = &payload["outcome"]["leaves"][0];
+    let (explained, why) = giwri_json(root, &["why", "activation", bare(&leaf["fact"])]);
+    assert!(explained, "{why}");
+    let admission = &why["payload"]["provenance"]["admission"];
+    assert_eq!(admission["alternative"][0], "'review' exhausted", "{why}");
+    assert_eq!(
+        admission["inputs"][1]["fact"]["fact"],
+        decide.activation().to_string(),
+        "the final visit's assessment: {why}"
+    );
+}
+
+/// The unhandled exhaustion: `again` always holds, nothing claims the
+/// exhaustion, and the budget stops the loop without a third Waking.
 #[test]
 fn recurrence_ceiling_closes_the_requested_back_edge_without_a_next_waking() {
     let project = TempDir::new().expect("a temporary project");
     let root = project.path();
     fs::write(
         root.join("giwri.toml"),
-        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000002\"\nname = \"recurrence-exhaustion\"\n[capture]\ninclude = []\n",
+        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000002\"\nname = \"recurrence-exhaustion\"\n[capture]\ninclude = []\n",
     )
     .expect("the project configuration is written");
     fs::write(
@@ -195,257 +424,66 @@ fn recurrence_ceiling_closes_the_requested_back_edge_without_a_next_waking() {
     )
     .expect("the exhaustion Ritual is written");
 
-    let output = Command::cargo_bin("giwri")
-        .expect("the CLI binary builds")
-        .args([
-            "--json",
-            "--project",
-            root.to_str().expect("a UTF-8 project path"),
-            "awaken",
-            root.join("ritual.toml")
-                .to_str()
-                .expect("a UTF-8 Ritual path"),
-            "--argument",
-            "rounds=2",
-            "--unsandboxed",
-            "--unlinked",
-        ])
-        .output()
-        .expect("the actual binary runs");
-    let envelope: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("the CLI emits a JSON envelope");
+    let (success, envelope) = awaken(root, &["rounds=2"]);
     assert!(
-        !output.status.success(),
-        "an exhausted back edge is a failed outcome: {envelope}"
+        !success,
+        "an unhandled exhaustion is a failed outcome: {envelope}"
     );
-    assert_eq!(envelope["payload"]["outcome"]["frontier"], "closed");
-    assert_eq!(envelope["payload"]["outcome"]["successes"], 0);
-    assert_eq!(envelope["payload"]["outcome"]["failures"], 1);
-    assert_eq!(envelope["payload"]["outcome"]["exhausted"], 1);
-    assert_eq!(envelope["payload"]["outcome"]["success_fraction"], "0/1");
-
-    let visits = envelope["payload"]["visits"]
-        .as_array()
-        .expect("the execution reports its visits");
-    for summon in ["iterate", "again"] {
+    let outcome = &envelope["payload"]["outcome"];
+    assert_eq!(outcome["frontier"], "closed");
+    assert_eq!(outcome["successes"], 0);
+    assert_eq!(outcome["failures"], 1);
+    assert_eq!(outcome["exhausted"], 1);
+    assert_eq!(outcome["success_fraction"], "0/1");
+    for summon in ["iterate", "request"] {
         assert_eq!(
-            visits
-                .iter()
-                .filter(|visit| {
-                    visit["summon"] == summon && visit["attempted"].as_bool() == Some(true)
-                })
-                .count(),
+            attempted(&envelope["payload"], summon),
             2,
             "the ceiling prevents a third {summon} Waking: {envelope}"
         );
     }
-
-    let decisions = route_decisions(root);
-    let ceiling = decisions
-        .iter()
-        .find(|decision| {
-            decision.route_site().as_str() == "again"
-                && decision
-                    .requested_targets()
-                    .iter()
-                    .any(|target| target.as_str() == "iterate")
-                && decision.admitted_targets().is_empty()
-        })
-        .expect("the final back-edge decision retains its request but admits no successor");
-    let occurrences = terminal_occurrences(root);
-    assert!(occurrences.iter().any(|occurrence| {
-        occurrence.category() == TerminalOccurrenceCategory::Exhausted
-            && occurrence.visit() == ceiling.visit()
-            && matches!(
-                occurrence.path(),
-                TerminalOccurrencePath::RequestedEdge { decision, target }
-                    if *decision == ceiling.id() && target.as_str() == "iterate"
-            )
-    }));
-}
-
-fn join_decision(root: &std::path::Path) -> JoinDecisionRecord {
-    let objects = LocalObjectStore::open_existing(root)
-        .expect("the CLI leaves a readable object store")
-        .expect("the CLI creates an object store");
-    let content = Arc::new(ContentStore::new(objects));
-    let registry =
-        DurableRecordRegistry::create(root, content.clone()).expect("the record registry opens");
-    let admissions = registry
-        .enumerate(Some(RecordKind::JoinDecision))
-        .expect("the registry enumerates JoinDecision records");
-    let admission = admissions
-        .first()
-        .expect("the specimen records its structured joins");
-    JoinDecisionRecord::decode(
-        &content
-            .load(&admission.digest())
-            .expect("the JoinDecision body remains available"),
-    )
-    .expect("the JoinDecision body decodes")
-}
-
-fn execution_continuation(
-    root: &std::path::Path,
-    id: giwri_domain::RecordId,
-) -> ExecutionContinuationRecord {
-    let objects = LocalObjectStore::open_existing(root)
-        .expect("the CLI leaves a readable object store")
-        .expect("the CLI creates an object store");
-    let content = Arc::new(ContentStore::new(objects));
-    let registry =
-        DurableRecordRegistry::create(root, content.clone()).expect("the record registry opens");
-    let admissions = registry
-        .enumerate(Some(RecordKind::ExecutionContinuation))
-        .expect("the registry enumerates continuations");
-    let admission = admissions
-        .iter()
-        .find(|admission| admission.id() == id)
-        .expect("the JoinDecision continuation is admitted");
-    ExecutionContinuationRecord::decode(
-        &content
-            .load(&admission.digest())
-            .expect("the continuation body remains available"),
-    )
-    .expect("the continuation body decodes")
-}
-
-fn admit_join_decision(root: &std::path::Path, record: &JoinDecisionRecord) {
-    let objects = LocalObjectStore::open_existing(root)
-        .expect("the CLI leaves a readable object store")
-        .expect("the CLI creates an object store");
-    let content = Arc::new(ContentStore::new(objects));
-    let registry =
-        DurableRecordRegistry::create(root, content.clone()).expect("the record registry opens");
-    let body = content
-        .preserve(JoinDecisionRecord::DOMAIN, &record.to_canonical_bytes())
-        .expect("the rival JoinDecision body is preserved");
-    let mut transaction = registry.begin().expect("the registry transaction begins");
-    transaction
-        .admit(record.id(), body)
-        .expect("the rival JoinDecision admission is staged");
-    transaction
-        .finalize()
-        .expect("the rival JoinDecision becomes an immutable competing claim");
-}
-
-#[test]
-fn visit_number_predicate_routes_and_persists_its_typed_selector() {
-    const RITUAL: &str = r#"
-giwri_schema = "0.5.1"
-
-[ritual]
-name = "visit-number-route"
-entries = ["iterate"]
-default-runtime = "local"
-
-[ritual.runtime.local]
-
-[ritual.argument.rounds]
-kind = "json"
-shape = { type = "integer", min = 2, max = 2 }
-default = 2
-
-[ritual.summon.iterate]
-command = ["true"]
-after = ["again"]
-max_visits = { from = "invocation.rounds" }
-route = [
-  { when = { disposition = "resolved", source = "visit.number", lt = 2 }, to = ["again"] },
-  { when = { disposition = "resolved", source = "visit.number", ge = 2 }, to = ["finish"] },
-]
-
-[ritual.summon.again]
-command = ["true"]
-after = ["iterate"]
-policy.resolved = ["iterate"]
-
-[ritual.summon.finish]
-command = ["true"]
-after = ["iterate"]
-"#;
-
-    let project = TempDir::new().expect("a temporary project");
-    let root = project.path();
-    fs::write(
-        root.join("giwri.toml"),
-        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"visit-number-route\"\n[capture]\ninclude = []\n",
-    )
-    .expect("the project configuration is written");
-    fs::write(root.join("ritual.toml"), RITUAL).expect("the Ritual is written");
-
-    let output = Command::cargo_bin("giwri")
-        .expect("the CLI binary builds")
-        .args([
-            "--json",
-            "--project",
-            root.to_str().expect("a UTF-8 project path"),
-            "awaken",
-            root.join("ritual.toml")
-                .to_str()
-                .expect("a UTF-8 Ritual path"),
-            "--max-in-flight",
-            "1",
-            "--unsandboxed",
-            "--unlinked",
-        ])
-        .output()
-        .expect("the actual binary runs");
-    let envelope: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("the CLI emits a JSON envelope");
-    assert!(
-        output.status.success(),
-        "the visit-number route completes: {envelope}\nstderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(envelope["payload"]["outcome"]["success_fraction"], "1/1");
-
-    let objects = LocalObjectStore::open_existing(root)
-        .expect("the CLI leaves a readable object store")
-        .expect("the CLI creates an object store");
-    let content = Arc::new(ContentStore::new(objects));
-    let registry = DurableRecordRegistry::create(root, content.clone())
-        .expect("the CLI leaves a readable record registry");
-    let continuations = registry
-        .enumerate(Some(RecordKind::ExecutionContinuation))
-        .expect("the registry enumerates continuation policy facts");
-    let [continuation] = continuations.as_slice() else {
-        panic!("the fresh bounded execution has one root continuation");
+    let [leaf] = outcome["leaves"].as_array().expect("leaves").as_slice() else {
+        panic!("one terminal leaf: {envelope}")
     };
-    let continuation = ExecutionContinuationRecord::decode(
-        &content
-            .load(&continuation.digest())
-            .expect("the continuation body remains available"),
-    )
-    .expect("the continuation body decodes");
-    assert_eq!(continuation.max_in_flight(), Some(1));
-    drop(registry);
-
-    let decisions = route_decisions(root);
-    let first_visit = decisions
+    assert_eq!(leaf["class"], "exhausted");
+    assert_eq!(leaf["node"], "iterate");
+    assert_eq!(leaf["scope"], "iterate#2");
+    // The next visit is still claimed — `again` held — and only the budget
+    // closes it.
+    let next = outcome["claimants"]
+        .as_array()
+        .expect("claimants")
         .iter()
-        .find(|decision| {
-            decision.route_site().as_str() == "iterate"
-                && decision
-                    .requested_targets()
-                    .iter()
-                    .any(|target| target.as_str() == "again")
-        })
-        .expect("visit one routes to another visit");
-    assert!(first_visit.evaluated_facts().iter().any(|fact| matches!(
-        fact,
-        EvaluatedRouteFact::Value(RouteValueSelector::Visit {
-            value: VisitValueSelector::Number,
-            fields,
-            ..
-        }) if fields.is_empty()
-    )));
+        .find(|claimant| claimant["summon"] == "iterate" && claimant["kind"] == "again")
+        .expect("the requested next visit is a claimant");
+    assert_eq!(next["scope"], "iterate#3");
+    assert_eq!(next["class"], "closed");
+    assert_eq!(next["misses"][0]["kind"], "visit_budget");
+
+    let visits = family(root, RecordKind::LoopVisit, LoopVisitRecord::decode);
+    assert_eq!(visits.len(), 2, "no third visit is minted");
+    let [exhaustion] = family(root, RecordKind::Exhaustion, ExhaustionRecord::decode)
+        .try_into()
+        .expect("one exhaustion");
+    assert_eq!(leaf["fact"], exhaustion.id().to_string());
+    let final_visit = visits
+        .iter()
+        .find(|visit| visit.ordinal() == 2)
+        .expect("visit 2");
+    assert_eq!(exhaustion.final_visit(), final_visit.id());
+    let decisions = family(root, RecordKind::AdmissionDecision, AdmissionRecord::decode);
+    let request = admission_in_visit(&decisions, &visits, "request", 2);
+    assert_eq!(
+        exhaustion.anchors(),
+        [request.activation()],
+        "the exhaustion is anchored on the decision point that requested visit 3"
+    );
 }
 
 #[test]
 fn actual_cli_reports_a_fractional_mixed_terminal_outcome() {
     const RITUAL: &str = r#"
-giwri_schema = "0.5.1"
+giwri_schema = "0.6.0"
 
 [ritual]
 name = "fractional-terminal-outcome"
@@ -456,7 +494,6 @@ default-runtime = "local"
 
 [ritual.summon.fork]
 command = ["true"]
-route = [{ when = "otherwise", to = ["passed", "failed"] }]
 
 [ritual.summon.passed]
 command = ["true"]
@@ -471,54 +508,24 @@ after = ["fork"]
     let root = project.path();
     fs::write(
         root.join("giwri.toml"),
-        "giwri_schema = \"0.5.1\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fractional-terminal-outcome\"\n[capture]\ninclude = []\n",
+        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fractional-terminal-outcome\"\n[capture]\ninclude = []\n",
     )
     .expect("the project configuration is written");
     fs::write(root.join("ritual.toml"), RITUAL).expect("the Ritual is written");
 
-    let awaken = Command::cargo_bin("giwri")
-        .expect("the CLI binary builds")
-        .args([
-            "--json",
-            "--project",
-            root.to_str().expect("a UTF-8 project path"),
-            "awaken",
-            root.join("ritual.toml")
-                .to_str()
-                .expect("a UTF-8 Ritual path"),
-            "--unsandboxed",
-            "--unlinked",
-        ])
-        .output()
-        .expect("the actual binary runs");
-    let awaken_envelope: serde_json::Value =
-        serde_json::from_slice(&awaken.stdout).expect("awaken emits a JSON envelope");
+    let (_, awaken_envelope) = awaken(root, &[]);
+    let outcome = &awaken_envelope["payload"]["outcome"];
     assert_eq!(
-        awaken_envelope["payload"]["outcome"]["frontier"], "closed",
+        outcome["frontier"], "closed",
         "awaken must complete the mixed outcome: {awaken_envelope}"
     );
-    assert_eq!(awaken_envelope["payload"]["outcome"]["successes"], 1);
-    assert_eq!(awaken_envelope["payload"]["outcome"]["failures"], 1);
-    assert_eq!(
-        awaken_envelope["payload"]["outcome"]["success_fraction"],
-        "1/2"
-    );
+    assert_eq!(outcome["successes"], 1);
+    assert_eq!(outcome["failures"], 1);
+    assert_eq!(outcome["success_fraction"], "1/2");
 
     let graph_instance = graph_instance_id(root);
-    let report = Command::cargo_bin("giwri")
-        .expect("the CLI binary builds")
-        .args([
-            "--json",
-            "--project",
-            root.to_str().expect("a UTF-8 project path"),
-            "report",
-            &graph_instance,
-        ])
-        .output()
-        .expect("the actual report command runs");
-    let report_envelope: serde_json::Value =
-        serde_json::from_slice(&report.stdout).expect("report emits a JSON envelope");
-    assert!(report.status.success(), "{report_envelope}");
+    let (reported, report_envelope) = giwri_json(root, &["report", &graph_instance]);
+    assert!(reported, "{report_envelope}");
     assert_eq!(report_envelope["payload"]["outcome"]["successes"], 1);
     assert_eq!(report_envelope["payload"]["outcome"]["failures"], 1);
     assert_eq!(
@@ -528,125 +535,15 @@ after = ["fork"]
 
     let human_report_output = Command::cargo_bin("giwri")
         .expect("the CLI binary builds")
-        .args([
-            "--project",
-            root.to_str().expect("a UTF-8 project path"),
-            "report",
-            &graph_instance,
-        ])
+        .arg("--project")
+        .arg(root)
+        .args(["report", &graph_instance])
         .output()
         .expect("the human report command runs");
     assert!(human_report_output.status.success());
     let human_report = String::from_utf8_lossy(&human_report_output.stdout);
     assert!(
-        human_report
-            .contains("ritual partially succeeded: 1 successes out of 2 terminal occurrence(s)"),
+        human_report.contains("ritual partially succeeded: 1 successes out of 2 leaves"),
         "human report explains the fractional terminal outcome: {human_report}"
-    );
-}
-
-fn assert_awaken_projection(envelope: &serde_json::Value) {
-    let payload = &envelope["payload"];
-    assert_eq!(payload["outcome"]["frontier"], "closed", "{payload}");
-    assert_eq!(payload["outcome"]["successes"], 1, "{payload}");
-    assert_eq!(payload["outcome"]["failures"], 0, "{payload}");
-    assert_eq!(payload["outcome"]["success_fraction"], "1/1", "{payload}");
-    let visits = payload["visits"].as_array().expect("visits are reported");
-    for (summon, expected) in [
-        ("review", 3),
-        ("summarize", 3),
-        ("check", 3),
-        ("decide", 3),
-        ("fold", 3),
-        ("report", 3),
-    ] {
-        assert_eq!(
-            visits
-                .iter()
-                .filter(|visit| visit["summon"] == summon)
-                .count(),
-            expected,
-            "{summon} visit count: {payload}"
-        );
-    }
-    for (summon, expected) in [("fold", 2), ("report", 1)] {
-        assert_eq!(
-            visits
-                .iter()
-                .filter(|visit| {
-                    visit["summon"] == summon && visit["attempted"].as_bool() == Some(true)
-                })
-                .count(),
-            expected,
-            "{summon} attempted visit count: {payload}"
-        );
-    }
-}
-
-fn assert_report_and_why_reconstruct_history(root: &std::path::Path, graph_instance: &str) {
-    let report = Command::cargo_bin("giwri")
-        .expect("the CLI binary builds")
-        .args([
-            "--json",
-            "--project",
-            root.to_str().expect("a UTF-8 project path"),
-            "report",
-            graph_instance,
-        ])
-        .output()
-        .expect("the report command runs against persisted history");
-    let report_envelope: serde_json::Value =
-        serde_json::from_slice(&report.stdout).expect("report emits a JSON envelope");
-    assert!(report.status.success(), "{report_envelope}");
-    assert_eq!(
-        report_envelope["payload"]["outcome"]["success_fraction"],
-        "1/1"
-    );
-
-    let why = Command::cargo_bin("giwri")
-        .expect("the CLI binary builds")
-        .args([
-            "--json",
-            "--project",
-            root.to_str().expect("a UTF-8 project path"),
-            "why",
-            "graph-instance",
-            graph_instance,
-        ])
-        .output()
-        .expect("why reconstructs the bounded history");
-    let why_envelope: serde_json::Value =
-        serde_json::from_slice(&why.stdout).expect("why emits a JSON envelope");
-    assert!(why.status.success(), "{why_envelope}");
-    assert_eq!(why_envelope["payload"]["graph_instance"], graph_instance);
-    let activations = why_envelope["payload"]["activations"]
-        .as_array()
-        .expect("why reports activations with provenance");
-    let review_visits: Vec<_> = activations
-        .iter()
-        .filter(|activation| activation["summon"] == "review")
-        .collect();
-    assert_eq!(review_visits.len(), 3);
-    assert_eq!(
-        review_visits
-            .iter()
-            .map(
-                |activation| activation["provenance"]["loop_visit"]["ordinal"]
-                    .as_u64()
-                    .expect("why retains the typed visit ordinal")
-            )
-            .collect::<Vec<_>>(),
-        [1, 2, 3]
-    );
-    let route_decision_obligations = activations
-        .iter()
-        .filter_map(|activation| activation["provenance"]["obligations"].as_array())
-        .flatten()
-        .collect::<Vec<_>>();
-    assert!(
-        route_decision_obligations
-            .iter()
-            .any(|obligation| obligation["route_decision"]["route_site"] == "decide"),
-        "why traces the final branch to its typed route decision"
     );
 }

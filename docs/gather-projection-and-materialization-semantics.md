@@ -6,7 +6,9 @@ This document refines the Gather commitments in `control-execution-semantics.md`
 
 > **Expansion defines who exists. Gather declares which facts about that population become data. Summons decide what those facts mean.**
 
-A Gather is a **projection declaration** over one authoritative terminal `ExpansionInstance` population. It is not an acceptance policy, a winner selector, a reconciliation operator, or a control-flow node.
+A Gather is a **projection declaration** over one authoritative terminal `ExpansionInstance` population. It is not a winner selector or a reconciliation operator. Under the consumer-declared surface a Gather may additionally declare **count outcomes**, which make it a cohort gate (see [Gather completion and outcomes](#gather-completion-and-outcomes)); that is the only acceptance judgment it can make.
+
+**Runtime status (2026-11-27).** Expansion and Gather are validated on the `giwri_schema = "0.6.0"` surface, and `giwri awaken` refuses them: runtime Expansion/Gather is a later plan, which must meet §4.9 of the [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md).
 
 The engine has one canonical total population model. Gather authoring narrows that model into named semantic outputs. Downstream Summons consume those outputs through the ordinary `input` mechanism. A shell command therefore never needs to know how to dereference CAS identities.
 
@@ -116,7 +118,7 @@ They may narrow the total source population by selecting, for example:
 - retained candidate evidence for selected slots;
 - other members of the closed population vocabulary.
 
-They do not answer whether the population is acceptable, what fraction is sufficient, which candidates are best, how divergent trees reconcile, or which control branch should run.
+They do not answer which candidates are best, how divergent trees reconcile, or what a consumer should do. Whether a count threshold holds is a separate, declared Gather outcome (below), not a projection option.
 
 A lightweight decision Summon may need only `resolved/total` plus score-like result data. A failure evaluator may instead need the mapped item, terminal disposition/detail, and retained workspace evidence. An experimental analysis may deliberately request a richer projection. These are different projections over the same underlying population facts, not different Gather semantics.
 
@@ -149,13 +151,13 @@ results.failed-workspaces
     -> GIWRI materializes the declared retained tree values
 ```
 
-The exact richer projection/materialization syntax beyond the V0.0.1 surface remains subject to schema evolution, but the authority boundary is settled now:
+The exact richer projection/materialization syntax beyond the current surface remains subject to schema evolution, but the authority boundary is settled now:
 
 > **Gather projects an Expansion population into named semantic outputs. Consumer input bindings determine how those outputs are materialized into downstream execution views.**
 
-## V0.0.1 authored Gather surface
+## Authored Gather surface
 
-The V0.0.1 authored Gather remains intentionally small:
+The authored Gather remains intentionally small:
 
 ```toml
 [ritual.gather.results]
@@ -166,32 +168,19 @@ slots.population = { kind = "collection" }
 
 `member-slot` is the first projection shorthand: it selects one declared template slot for the population projection. `population` is the one defined Gather output of this schema version and is a collection semantic value.
 
-Accordingly, the V0.0.1 parser must accept exactly this Gather output shape. Arbitrary Gather slot names or `file`/`tree` Gather-slot kinds would claim projection/materialization semantics the schema has not defined and therefore require a future `giwri_schema` version rather than permissive acceptance today.
+Accordingly, the parser must accept exactly this Gather output shape. Arbitrary Gather slot names or `file`/`tree` Gather-slot kinds would claim projection/materialization semantics the schema has not defined and therefore require a future `giwri_schema` version rather than permissive acceptance today.
 
 The underlying total population model is richer than this first shorthand. Future schema versions may expose richer projection declarations and named materializable outputs without changing what an Expansion population means.
 
 The minimal/default projection may legitimately omit failure facts that its consumer did not request; that does **not** make failed members disappear from the authoritative total population. A consumer that cares about dispositions, failure membership, mapped items, counts, ordering, retained candidate evidence, or typed terminal detail binds a projection that carries those facts, and those projected facts then correctly participate in its reuse identity.
 
-## Gather completion and outgoing dataflow
+## Gather completion and outcomes
 
-Gather closes only when every authoritative Expansion member is terminal. It has no Summon terminal disposition and no producer output policy.
+Gather closes only when every authoritative Expansion member is terminal. When a Gather projection is authoritatively recorded, its named semantic output slots are resolved, and consumers that read them through ordinary `input` become admissible like readers of any other resolved producer. A Gather never names its consumers.
 
-When a Gather projection is authoritatively recorded, its named semantic output slots are resolved. Ordinary outgoing value bindings from those slots are therefore satisfied and may participate in downstream fan-in. Gather cannot choose among successors; any judgment or conditional branching happens in an ordinary Summon consuming the Gather outputs.
+A Gather may declare count outcomes in the shared cohort vocabulary (plan §4.7): `at-least`, `fewer-than`, `all`, `any`, and `"vacuous"`, over criteria naming authored member labels or `{ disposition = … }` atoms. Its cohort result is then one disposition, `resolved`, plus the **set** of every declared outcome that holds — possibly empty — evaluated once every member has settled. Consumers test membership with `when = { producer = "<gather>", outcome = "<label>" }`, and `<gather>.disposition` delivers the order-free cohort body `{ outcomes, n, schema }`. Each member occurrence counts once per criterion, however many of its labels match, and the full frozen membership is the denominator. A Gather whose expansion is a member of a fail-fast group may not declare outcomes. Richer population logic stays in an ordinary Summon over the Gather outputs.
 
-This is not a second branching mechanism:
-
-```text
-Summon producer
-    terminal disposition
-        -> Summon output policy chooses outgoing edges
-
-Gather producer
-    projection recorded
-        -> declared Gather value bindings become available
-        -> no policy, no alternative routing
-```
-
-Mixed fan-in remains the ordinary V1 AND-join: a downstream Summon waits for each ordinary predecessor binding to become decided/available according to that predecessor's own semantics.
+Mixed fan-in is the ordinary consumer-declared join: a downstream Summon is admitted once each of its required inputs has resolved, the Gather's among them (plan §5.3). A conditionally selected Expansion/Gather branch joins only on the selected Gather's complete population, including a genuine zero-member one, as [conditional outcomes and causal eligibility](conditional-outcomes-and-causal-eligibility.md) §4 states.
 
 ## Population interpretation remains ordinary computation
 
@@ -207,7 +196,7 @@ A downstream Summon may implement arbitrary deterministic or agentic logic over 
 - reconcile divergent immutable trees;
 - score, filter, compare, or synthesize member results.
 
-GIWRI may ship reusable ordinary Summons or authoring sugar for common cases such as require-all, require-any, resolved-fraction gates, or split-success/failure handling. Such helpers must consume the same Gather semantic outputs available to user-authored Summons and route through the same ordinary Summon result/output-policy machinery.
+Common count thresholds (require-all, require-any, a resolved fraction) are expressible directly as Gather count outcomes. Any further helper GIWRI may ship must consume the same Gather semantic outputs available to user-authored Summons, and declare its own outcomes like any ordinary Summon.
 
 > **Any supplied population helper must be reproducible by an ordinary Summon from Gather-exposed semantic values.**
 

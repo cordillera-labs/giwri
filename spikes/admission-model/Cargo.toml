@@ -1,0 +1,19 @@
+[package]
+name = "admission-model"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Throwaway executable reference model of consumer-declared admission (spike; never merged)"
+
+# Its own workspace: outside the GIWRI workspace, its lints, and its coverage gate.
+[workspace]
+
+[dependencies]
+
+[profile.test]
+opt-level = 3
+debug = "line-tables-only"
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"

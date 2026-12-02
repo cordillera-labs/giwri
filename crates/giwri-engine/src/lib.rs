@@ -49,25 +49,23 @@
 //! Three further modules sit *before* view assembly rather than beneath it, and
 //! implement `docs/state-transition-and-dataflow-semantics.md` §§3–6:
 //!
-//! - [`projection`] is the composition algebra — whether two immutable values
-//!   bound into one view can both be true at once. Agreement composes,
-//!   disagreement is witnessed, and neither case merges anything.
-//! - [`input_resolution`] routes declared bindings to the exact values their
-//!   predecessors' recorded facts supply, and produces either one
-//!   [`ResolvedInputSet`] or the fact that the projections contradict — never a
-//!   partially valid set. A coherent set becomes durable through
-//!   [`record_resolved_inputs`] before the Waking that names it, because §4.1
-//!   requires an Activation's semantic inputs to be reconstructable rather than
-//!   rediscovered.
-//! - [`input_conflict`] carries that contradiction as a deterministic witness
-//!   and records it, atomically with the `input_conflicted` terminal
-//!   disposition, with no Waking anywhere in the picture.
+//! - [`projection`] is the immutable value bound into one view: the kind of
+//!   node it fills and the content identity that fills it.
+//! - [`input_resolution`] pairs declared bindings with the exact values their
+//!   predecessors' recorded facts supply, and produces one
+//!   [`ResolvedInputSet`]. Validation refuses overlapping input targets, so the
+//!   values of one set never describe one node. The set becomes durable
+//!   through [`record_resolved_inputs`] before the Waking that names it,
+//!   because §4.1 requires an Activation's semantic inputs to be
+//!   reconstructable rather than rediscovered.
+//! - [`terminal_disposition`] is the semantic fate of one Activation, and the
+//!   one way a Waking-free fate is recorded.
 //!
 //! [`record_encoding`] holds the canonical body frame those three share.
 //!
 //! Nothing here plans reuse, authorizes a Waking, or schedules anything. This
 //! layer answers only the question that must be settled first: *what immutable
-//! values does this Activation execute against, and can they all be true?*
+//! values does this Activation execute against?*
 
 //! # And before *that*: how anything becomes immutable at all
 //!
@@ -107,7 +105,7 @@
 //! `docs/control-execution-semantics.md` freezes:
 //!
 //! ```text
-//! resolve Activation inputs            (input_resolution, input_conflict)
+//! resolve Activation inputs            (input_resolution)
 //!         |
 //!  reuse planning                      (activation)
 //!         |
@@ -123,7 +121,7 @@
 //! ```
 //!
 //! - [`activation`] is the effective envelope one attempt executes under, and
-//!   the reuse decision that stands between a coherent input set and a Waking.
+//!   the reuse decision that stands between a resolved input set and a Waking.
 //! - [`exec_records`] holds the three execution record families and the two
 //!   moments they become authoritative: the Waking alone, and the terminal
 //!   group atomically.
@@ -133,8 +131,8 @@
 //!   terminal view, per slot and independently.
 //! - [`waking`] is the lifecycle itself — the one place in GIWRI a process
 //!   comes into being, and the only place a `SandboxSpec` is built.
-//! - [`scheduler`] walks the elaborated graph's derived edges, one Activation
-//!   at a time, routing each producer's effective output policy.
+//! - [`consumer_admission`] decides, from recorded facts alone, which
+//!   consumer-declared Summons are admitted, and in which visit and branch.
 //!
 //! This is where the crate stops being able to say it is not a sandbox: it
 //! composes one. The mechanism still is not here — `giwri-sandbox` owns
@@ -193,29 +191,43 @@
 //! no result proves no workflow payload ran, so it reaches no replay decision
 //! and the Summon's `ambiguous_retry` policy has no jurisdiction over it.
 
+#[cfg(test)]
+extern crate self as giwri_engine;
+
 mod activation;
+#[cfg(test)]
+mod admission_conformance;
 mod ambiguous;
 mod bootstrap_runtime;
 mod boundary_failure;
 mod capture;
 mod capture_walk;
-mod edge_obligation_record;
+pub mod consumer_admission;
+mod consumer_admission_record;
+mod consumer_group_records;
+mod consumer_inputs;
+mod consumer_record_writes;
 mod engine_private_location;
+mod entry_selection;
 mod exec_records;
 mod execution_view;
+mod exhaustion_record;
 mod git_provenance;
+mod group_stop_record;
 mod harvest;
 mod history_payload_refs;
-mod input_conflict;
 mod input_resolution;
 mod instance_recovery;
 mod invocation_record;
 mod invocation_values;
-mod join_decision_record;
 mod local_cas_reclamation;
 mod loop_visit_record;
 mod materialization_cache;
+mod member_arbitration;
+mod member_recovery;
 mod name_acquisition;
+mod observed_condition;
+mod outcome_set_classification;
 mod process_environment;
 mod projection;
 mod provenance;
@@ -227,18 +239,16 @@ mod resource_ceilings;
 mod reuse_decision;
 mod reuse_key;
 mod reuse_lookup;
-mod route_decision_record;
-mod route_evaluator;
 mod runtime_realization;
 mod runtime_resolution;
-mod scheduler;
 mod secret_placement;
 mod secret_resolution;
 mod semantic_delivery;
+mod settlement_staging;
 mod slot_observation;
 mod stdio_fragment;
 mod terminal;
-mod terminal_occurrence_record;
+mod terminal_disposition;
 mod typed_input_delivery;
 mod view_assembly;
 
@@ -339,8 +349,11 @@ mod hermetic_least_authority_conformance;
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_store_least_authority_conformance;
 
-pub use activation::{ActivationPlan, AttemptCoordinates, ReuseOutcome, plan_reuse};
+pub use activation::{
+    ActivationPlan, AttemptCoordinates, OutcomeContract, OutcomeSelectors, ReuseOutcome, plan_reuse,
+};
 pub use ambiguous::{AmbiguousWaking, ReplayDecision, ReplayPermission};
+pub use observed_condition::observed_condition_holds;
 // One name, and it is this crate's own vocabulary rather than the walk's:
 // `EnginePrivateLocation` says which half of a path is somebody's claim about
 // where their storage is and which half is nobody's. The mechanism that
@@ -366,35 +379,40 @@ pub use capture_walk::{
     ExclusionReason, IncludedRoot, PatternOrigin, RefinedBoundary, UnmatchedPattern, WholeRoot,
     classify_root_at, preserve_anchored, preserve_root, preserve_subtree, preserve_subtree_at,
 };
-pub use edge_obligation_record::{
-    EdgeBindingDestination, EdgeBindingReference, EdgeBindingSourceReference, EdgeObligationOrigin,
-    EdgeObligationRecord, VisitValueReference,
+pub use consumer_admission_record::{
+    AdmissionKind, AdmissionParts, AdmissionRecord, AdmissionRecordKey, AdmittedCondition,
+    AdmittedEvidence,
+};
+pub use consumer_group_records::{
+    GroupResultRecord, MemberClaim, MemberClaimRecord, SettlementBinding,
+};
+pub use consumer_inputs::{AdmittedInput, InputGuardProof};
+pub use consumer_record_writes::{
+    ConsumerAdmissionWrite, ConsumerFactWrite, record_consumer_admission, record_consumer_fact,
 };
 pub use engine_private_location::EnginePrivateLocation;
+pub use entry_selection::{EntrySelectionError, EntrySelectionSource, resolve_entry_selection};
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, Basis, CaptureRetention,
     CleanupOutcome, EnvelopeScope, EnvelopeSummary, EvidenceRetention, ExecutionRecordError,
-    HarvestEvidenceError, HarvestedChange, HarvestedValue, ObtainedRuntimeReference, RecordedSlot,
-    StdioFacts, StreamEnvelope, StreamFact, TerminalGroupError, WAKING_RECORD_SCHEMA, Waking,
-    WakingAdmissions, WakingResult, WakingResultEvidence, WakingResultFacts,
-    WakingResultRoutingFacts, harvest_evidence, record_terminal, record_waking,
-    recorded_slot_values,
+    HarvestEvidenceError, HarvestedChange, HarvestedValue, ObtainedRuntimeReference,
+    OutcomeSelectionEvidence, RecordedSlot, StdioFacts, StreamEnvelope, StreamFact,
+    TerminalGroupError, WAKING_RECORD_SCHEMA, Waking, WakingAdmissions, WakingResult,
+    WakingResultConditionFacts, WakingResultEvidence, WakingResultFacts, harvest_evidence,
+    publish_staged_terminal, record_terminal, record_waking, recorded_slot_values, stage_terminal,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope, discard_tree,
 };
+pub use exhaustion_record::ExhaustionRecord;
 pub use git_provenance::{DirtySummary, GitProvenance, HeadState, observe_git};
+pub use group_stop_record::{GroupStopKey, GroupStopRecord};
 pub use harvest::{
     CandidateChange, HarvestCandidate, HarvestError, harvest_candidates, harvestable_roots,
 };
-pub use input_conflict::{
-    ConflictGroupError, ConflictGroupOutcome, InputConflictFact, InputConflictFacts,
-    OverlapWitness, TerminalDisposition, WitnessedOverlap, record_input_conflict,
-    record_terminal_disposition,
-};
 pub use input_resolution::{
-    InputResolutionError, PredecessorValue, Resolution, ResolvedInput, ResolvedInputSet,
-    ResolvedStdin, RoutedInput, record_resolved_inputs, resolve_inputs,
+    BoundInput, InputResolutionError, PredecessorValue, ResolvedInput, ResolvedInputSet,
+    ResolvedStdin, record_resolved_inputs, resolve_inputs,
 };
 pub use instance_recovery::{
     ActivationFrontier, BranchRecovery, ContinuationSegment, ExecutionFrontier, FrontierState,
@@ -407,19 +425,18 @@ pub use invocation_values::{
     ArgumentDeclaration, EffectiveInvocationValue, InvocationValueOrigin, InvocationValues,
     InvocationValuesError,
 };
-pub use join_decision_record::{
-    JoinBranchEvidence, JoinDecisionKey, JoinDecisionOutcome, JoinDecisionRecord, JoinPathClosure,
-    JoinRequiredBranch,
-};
 pub use local_cas_reclamation::{
     LocalCasReclamationCandidate, LocalCasReclamationError, LocalCasReclamationPlan,
     LocalCasReclamationReport, apply_local_cas_reclamation, plan_local_cas_reclamation,
 };
 pub use loop_visit_record::{
-    LoopCarryOrigin, LoopCarryStage, LoopCarryValueOrigin, LoopCarryValueReference, LoopVisitKey,
-    LoopVisitRecord, MAX_LOOP_VISITS, PreviousLoopVisit,
+    LoopVisitKey, LoopVisitParent, LoopVisitRecord, MAX_LOOP_VISITS, PreviousLoopVisit,
 };
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
+pub use member_arbitration::{GroupArbiter, MemberGate, SettlementArbitration, WakingAdmission};
+pub use member_recovery::{
+    MemberRecovery, MemberRecoveryError, recover_group_members, stopped_member_fate,
+};
 pub use process_environment::{
     EffectiveEnvironment, EffectiveVariable, EnvironmentVariableSource,
     InvocationEnvironmentSelection, secret_path_variable,
@@ -430,14 +447,13 @@ pub use publish::{
     publish_safe, publish_safe_file, safe_publish_disposition,
 };
 pub use publish_mutation::MergeConflict;
+pub use settlement_staging::{STAGING_DIRECTORY, SettlementStaging};
 
 pub use provenance::{
     ActivationRecord, EffectiveArgumentReference, EffectiveConfigurationSnapshot,
     ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource,
     admit_execution_continuation, admit_execution_root, admit_execution_root_with_invocation,
-    record_activation, record_join_activation, record_loop_visit, record_obligation_activation,
-    record_route_admission, record_route_admission_with_next_visit,
-    record_route_admission_with_outcome, record_skipped_join_activation, source_path_spelling,
+    source_path_spelling,
 };
 
 pub use record_encoding::RecordDecodeError;
@@ -454,19 +470,8 @@ pub use reuse_decision::{
 };
 pub use reuse_key::{KeyedInput, REUSE_KEY_LAYOUT, ReuseKey, ReuseKeyBody};
 pub use reuse_lookup::{FaultPresence, LookupFailure, Substitution, find_substitution};
-pub use route_decision_record::{
-    CanonicalRouteRuleIdentity, EvaluatedRouteFact, RouteDecisionKey, RouteDecisionMatch,
-    RouteDecisionRecord, RouteDetailEvidenceMember, RouteValueSelector, VisitValueSelector,
-};
-pub use route_evaluator::{
-    RouteEvaluation, RouteEvaluationError, RouteFactInputs, SuccessfulJsonOutput, evaluate_route,
-};
 pub use semantic_delivery::{
     SemanticDeliveryEncodingError, canonical_json_file_bytes, encode_process_environment_value,
-};
-pub use terminal_occurrence_record::{
-    TerminalOccurrenceCategory, TerminalOccurrenceCause, TerminalOccurrenceKey,
-    TerminalOccurrencePath, TerminalOccurrenceRecord,
 };
 
 pub use runtime_realization::{
@@ -492,18 +497,10 @@ pub use runtime_cache_reclamation::{
     provider_cache_root_anchored, stage_reclamation,
 };
 
-pub use projection::{
-    Coherence, Disagreement, ImmutableValue, Overlap, Projection, ValueError, compose,
-    relation_keyword,
+pub use outcome_set_classification::{
+    OutcomeSetClassification, OutcomeSetError, classify_outcome_set,
 };
-pub use scheduler::{
-    ActivationContext, ActivationDecider, ActivationEdgeOrigin, ActivationOrigin, DecisionDispatch,
-    EntrySelectionError, EntrySelectionSource, ResumedActivation, RouteTargetSelection, Traversal,
-    TraversalError, UnsupportedExecution, Visit, reachable_from, resolve_entry_selection, traverse,
-    traverse_bounded_routed, traverse_bounded_routed_resuming, traverse_resuming, traverse_routed,
-    traverse_routed_resuming, unsupported_execution, unsupported_execution_bounded_routed,
-    unsupported_execution_routed,
-};
+pub use projection::{ImmutableValue, ValueError};
 pub use secret_placement::{
     EphemeralCaptureDirectory, EphemeralSecretDirectory, PlacementBoundary, PlacementError,
     PlacementRefusal, SANDBOX_SECRET_FACILITY, SECRET_DIRECTORY_MODE, SECRET_FILE_MODE,
@@ -521,10 +518,11 @@ pub use slot_observation::{
     observe_stream,
 };
 pub use terminal::{
-    AttemptAuthority, AttemptOutcome, ConflictBinding, DetailCode, DispositionDetail,
-    EvidenceShape, PreLaunchFailure, RecordedAttempt, SecretUnavailable, TerminalClassification,
-    TerminalEvidence, classify,
+    AttemptAuthority, AttemptOutcome, DetailCode, DispositionDetail, EvidenceShape,
+    PreLaunchFailure, RecordedAttempt, SecretUnavailable, TerminalClassification, TerminalEvidence,
+    classify,
 };
+pub use terminal_disposition::TerminalDisposition;
 pub use typed_input_delivery::{
     PreparedTypedInputs, TypedDeliveryEncoding, TypedDeliveryProvenance, TypedDeliveryTarget,
     TypedInputDeliveryError, VerifiedTypedValue, VerifiedTypedValueKind,
@@ -538,6 +536,6 @@ pub use view_assembly::{
 #[cfg(target_os = "linux")]
 pub use stdio_fragment::{StdioFragment, record_stdio_fragment};
 pub use waking::{
-    ActivationOutcome, Attempt, ExecutionFailure, Executor, StreamRouting, observed_slots,
-    retained_evidence, sandbox_spec, scope_grant,
+    ActivationOutcome, Attempt, ExecutionFailure, Executor, SettlementGate, StagedOutcome,
+    StreamRouting, observed_slots, retained_evidence, sandbox_spec, scope_grant,
 };

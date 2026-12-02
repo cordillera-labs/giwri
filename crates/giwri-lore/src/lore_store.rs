@@ -60,7 +60,7 @@ use giwri_history::{
     SourceEvidence, advance_frontier, establish_grimoire, load_history, record_observation, scion,
     verify_history,
 };
-use giwri_ritual::DocumentIdentity;
+use giwri_ritual::{DocumentIdentity, NORMALIZATION_SCHEMA};
 use giwri_store::{
     CONTENT_INDEX_LOCATION, ContentIndex, ContentStore, DurabilityObservation, DurableContentIndex,
     DurableRecordRegistry, LocalObjectStore, StoreError, StoreErrorKind,
@@ -1035,7 +1035,7 @@ impl LoreStore {
             ancestry,
             preserved.digest(),
             normalized_domains(id, identity),
-            schema_version(),
+            normalization_schema(identity),
             authority.clone(),
             None,
             source,
@@ -1068,8 +1068,18 @@ impl LoreStore {
     /// identity rejection when the preserved bytes are not a document or do not
     /// compute to what the record declares.
     pub fn check_derived_identity(&self, revision: &RitualRevision) -> LoreResult<()> {
-        let bytes = self.definition_of(revision)?;
         let location = revision.id().to_string();
+        let recorded = revision.normalization_schema().to_string();
+        if recorded != NORMALIZATION_SCHEMA {
+            return Err(LoreError::new(
+                format!("{location}:normalization_schema"),
+                LoreErrorKind::UnsupportedNormalizationSchema {
+                    recorded,
+                    supported: NORMALIZATION_SCHEMA,
+                },
+            ));
+        }
+        let bytes = self.definition_of(revision)?;
         let text = std::str::from_utf8(&bytes).map_err(|_| not_a_document(&location))?;
         let identity = identity_of(&location, text)?;
         let claimed = revision.normalized();
@@ -1079,15 +1089,6 @@ impl LoreStore {
                 format!("{location}:normalized"),
                 HistoryErrorKind::MalformedMemberValue(
                     "the record's normalized identities are not what the definition it names computes to".to_owned(),
-                ),
-            )
-            .into());
-        }
-        if revision.normalization_schema() != schema_version() {
-            return Err(HistoryError::new(
-                format!("{location}:normalization_schema"),
-                HistoryErrorKind::MalformedMemberValue(
-                    "the record's normalization schema is not the version this build normalizes under".to_owned(),
                 ),
             )
             .into());
@@ -1118,12 +1119,16 @@ fn normalized_domains(id: RitualRevisionId, identity: &DocumentIdentity) -> Norm
     .expect("a document identity's digests are already in the domains this pins")
 }
 
-/// The authored-surface version this build normalizes under.
-fn schema_version() -> SchemaVersion {
-    SchemaVersion::new(giwri_grammar::SCHEMA_VERSION)
-        .expect("the build's own schema constant is well-formed")
+/// The authored-surface version whose normalizer produced `identity`: the
+/// version a revision records, so a later build that normalizes another
+/// surface refuses to verify it rather than recomputing it under the wrong
+/// normalizer (owner decision 2026-11-27).
+fn normalization_schema(identity: &DocumentIdentity) -> SchemaVersion {
+    SchemaVersion::new(identity.normalization_schema())
+        .expect("every normalizer names a well-formed surface version")
 }
 
+/// The identities of `text`.
 fn identity_of(location: &str, text: &str) -> LoreResult<DocumentIdentity> {
     DocumentIdentity::compute(text)
         .map(|(identity, _)| identity)
@@ -1755,6 +1760,74 @@ mod tests {
         );
     }
 
+    /// Owner decision 2026-11-27: a revision records the normalization schema
+    /// that produced it, and a schema this build has no normalizer for fails
+    /// verification closed, naming the schema, rather than being recomputed
+    /// under another surface's normalizer. Cross-schema lineage and an
+    /// explicit, recorded schema migration are deferred (`DEFERRED.md`).
+    #[test]
+    fn a_revision_under_a_schema_this_build_cannot_normalize_fails_closed() {
+        let probe = Probe::new();
+        let root = probe.store.history().revision(probe.root).unwrap().clone();
+        assert_eq!(
+            root.normalization_schema().to_string(),
+            NORMALIZATION_SCHEMA
+        );
+        assert!(probe.store.check_derived_identity(&root).is_ok());
+        let foreign = RitualRevision::new(
+            root.id(),
+            root.grimoire(),
+            root.ancestry().clone(),
+            root.document_snapshot(),
+            root.normalized().clone(),
+            SchemaVersion::new("0.5.1").unwrap(),
+            authority(),
+            None,
+            None,
+        )
+        .unwrap();
+        let error = probe.store.check_derived_identity(&foreign).unwrap_err();
+        assert!(error.location().ends_with(":normalization_schema"));
+        assert_eq!(error.kind().code(), "unsupported_normalization_schema");
+        assert!(
+            error
+                .to_string()
+                .contains("normalized under schema 0.5.1, and this build normalizes only 0.6.0"),
+            "{error}"
+        );
+    }
+
+    /// A Ritual is tracked from its own Root, and a revision whose derived
+    /// claims are not what its definition computes to is not vouched for.
+    #[test]
+    fn a_tracked_ritual_has_its_derived_claims_checked() {
+        let (_directory, mut store) = Probe::bare();
+        let registration = store
+            .track(&authority(), &name("ci"), "ci.toml", Probe::BASE)
+            .unwrap();
+        let root = registration.root_revision;
+        assert_eq!(root.normalization_schema().to_string(), "0.6.0");
+        assert_eq!(
+            root.normalized().ritual(),
+            identity(Probe::BASE).normalized_definition()
+        );
+        assert!(store.check_derived_identity(&root).is_ok());
+        let mislabelled = RitualRevision::new(
+            root.id(),
+            root.grimoire(),
+            root.ancestry().clone(),
+            root.document_snapshot(),
+            normalized_domains(root.id(), &identity(&Probe::edited())),
+            root.normalization_schema(),
+            authority(),
+            None,
+            None,
+        )
+        .unwrap();
+        let error = store.check_derived_identity(&mislabelled).unwrap_err();
+        assert!(error.location().ends_with(":normalized"));
+    }
+
     /// The M1 compare-and-set refused before any record was constructed. That
     /// was the wrong shape: a stale expectation never made the authoring
     /// observation false. The revision is now recorded either way, and only the
@@ -2320,7 +2393,7 @@ mod tests {
             Ancestry::Parents(ParentSet::assert("forged", vec![other.root_revision.id()]).unwrap()),
             preserved.digest(),
             normalized_domains(id, &working),
-            schema_version(),
+            normalization_schema(&identity(Probe::BASE)),
             authority(),
             None,
             None,
@@ -2368,7 +2441,7 @@ mod tests {
             // The normalized identities of a *different* document, over these
             // bytes.
             normalized_domains(id, &identity(&Probe::edited())),
-            schema_version(),
+            normalization_schema(&identity(Probe::BASE)),
             authority(),
             None,
             None,
@@ -2753,7 +2826,7 @@ mod tests {
             Ancestry::Unresolved,
             preserved.digest(),
             normalized_domains(id, &identity(Probe::BASE)),
-            schema_version(),
+            normalization_schema(&identity(Probe::BASE)),
             authority(),
             None,
             None,
@@ -2793,7 +2866,7 @@ mod tests {
         )
         .unwrap();
         let error = probe.store.check_derived_identity(&revision).unwrap_err();
-        assert_eq!(error.code(), "malformed_member_value");
+        assert_eq!(error.code(), "unsupported_normalization_schema");
         assert!(error.location().ends_with(":normalization_schema"));
     }
 

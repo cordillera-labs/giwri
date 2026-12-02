@@ -7,12 +7,13 @@ Runtime, each receiving only the credentials its own Runtime declares.
 ```sh
 cd examples/least-authority
 MODEL_TOKEN=model-credential PUBLISH_TOKEN=publish-credential \
-  giwri awaken ritual.toml \
+  giwri awaken ritual.toml --unlinked \
     --secret model=MODEL_TOKEN \
     --secret publish=PUBLISH_TOKEN
 ```
 
-Expected: `awakened: 3/3 summon(s) resolved`.
+Expected: `ritual succeeded: 1 successes out of 1 leaf` — the
+one leaf is `publish`, at the end of the chain.
 
 ## What the witnesses say
 
@@ -38,8 +39,9 @@ equivalent ambient credentials on the host by its own means.
 ## Ask the history
 
 ```sh
-giwri awaken ritual.toml --events   # note the three waking_terminal lines
-giwri why waking <waking-id>
+giwri why activation 'activation:<uuid>'           # the `publish` leaf of the --json outcome
+giwri why graph-instance 'graph_instance:<uuid>'    # named by `why activation`: all three Wakings
+giwri why waking 'waking:<uuid>'
 ```
 
 Each Waking names the exact Runtime definition it was pinned to (three

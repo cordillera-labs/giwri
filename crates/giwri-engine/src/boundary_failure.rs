@@ -50,11 +50,11 @@ use giwri_store::{ContentStore, Finalized, PhysicalObjectStore, RecordRegistry};
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::input_conflict::{Evidence, TerminalDisposition, record_disposition};
 use crate::input_resolution::InputResolutionError;
 use crate::record_encoding::{
     BodyReader, RecordDecodeError, body, member, parsed, path_array, paths, record_identity,
 };
+use crate::terminal_disposition::{Evidence, TerminalDisposition, record_disposition};
 
 /// Which of the two boundary crossings failed.
 ///
@@ -296,8 +296,7 @@ impl From<BoundaryPairError> for BoundaryFailureError {
 /// preserved they are both authoritative, and `why boundary` finds the detail by
 /// the Activation the disposition names — so a mismatched pair is not a caller's
 /// private mistake but durable history that contradicts itself. The recorder
-/// refuses it in the same shape, and for the same reason, that
-/// [`crate::record_input_conflict`] refuses its own.
+/// refuses it before anything is preserved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoundaryPairError {
     /// The detail's own identity belongs to another record family.
@@ -419,8 +418,8 @@ impl From<InputResolutionError> for BoundaryFailureError {
 /// the failure detail beside it when the crossing did not resolve.
 ///
 /// A boundary Capture or Publish is decided in the engine, before and without
-/// any Waking, exactly as an input conflict is. So it shares the recording
-/// sequence rather than restating it: both bodies are preserved before either
+/// any Waking. So it uses the one Waking-free recording sequence rather than
+/// restating it: both bodies are preserved before either
 /// identity is admitted, and the admissions finalize together. An interruption
 /// therefore leaves either both records or neither, and a disposition never
 /// becomes authoritative while the detail beside it is content the store cannot

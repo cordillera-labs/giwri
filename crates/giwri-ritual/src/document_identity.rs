@@ -22,15 +22,22 @@
 //! A domain that is absent from the document has no record and therefore no
 //! identity in its domain — absence is not an empty record.
 
+use crate::consumer_normalization::normalized_consumer_ritual_record;
 use crate::document_normalization::{
-    NormalizationError, normalized_fault_overlay_record, normalized_ritual_record,
-    normalized_run_metadata_record,
+    NormalizationError, normalized_fault_overlay_record, normalized_run_metadata_record,
 };
 use giwri_domain::CanonicalJson;
 use giwri_domain::{ContentDigest, DigestDomain};
-use giwri_grammar::DefinitionError;
-use giwri_grammar::RitualDocument;
+use giwri_grammar::{ConsumerRitualDocument, DefinitionError, DomainSchemas, FaultOverlay};
 use std::fmt;
+
+/// The version of the one normalizer this build has
+/// ([`normalized_consumer_ritual_record`]): the authored surface it
+/// implements, which a `RitualRevision` records as its normalization schema.
+///
+/// A revision recorded under any other schema cannot be re-derived by this
+/// build, and verification says so rather than guessing.
+pub const NORMALIZATION_SCHEMA: &str = giwri_grammar::SCHEMA_VERSION;
 
 /// Why one authored text has no identity.
 ///
@@ -77,23 +84,36 @@ impl DocumentIdentity {
     /// makes that pairing unspellable, and the returned document is the parse
     /// the identities were taken over, so no caller parses twice.
     ///
+    /// The normalized definition carries the Ritual domain's version inside
+    /// the digested bytes, so normalized identities are scoped to the schema
+    /// they were taken under: a Bloodline spanning a schema change records the
+    /// change rather than matching across it.
+    ///
     /// # Errors
     ///
     /// Returns [`IdentityError::Definition`] when `text` is not a well-formed
     /// Ritual root document, and [`IdentityError::Normalization`] when a
     /// domain holds a value with no canonical JSON representation — a metadata
-    /// datetime, a non-finite number, or an integer outside the exactly
-    /// representable range.
-    pub fn compute(text: &str) -> Result<(Self, RitualDocument), IdentityError> {
-        let document = RitualDocument::parse(text).map_err(IdentityError::Definition)?;
+    /// datetime, a non-finite number, an integer outside the exactly
+    /// representable range, or a cohort threshold beyond it.
+    pub fn compute(text: &str) -> Result<(Self, ConsumerRitualDocument), IdentityError> {
+        let document = ConsumerRitualDocument::parse(text).map_err(IdentityError::Definition)?;
         let normalized = normalized_identities(&document).map_err(IdentityError::Normalization)?;
         let identity = Self {
             definition_text: ContentDigest::compute(DigestDomain::DefinitionText, text.as_bytes()),
             normalized_definition: normalized.definition,
-            normalized_fault_overlay: normalized.fault_overlay,
-            normalized_run_metadata: normalized.run_metadata,
+            normalized_fault_overlay: normalized.unchanged.fault_overlay,
+            normalized_run_metadata: normalized.unchanged.run_metadata,
         };
         Ok((identity, document))
+    }
+
+    /// The authored-surface version whose normalization produced these
+    /// identities: the version a `RitualRevision` records as its
+    /// normalization schema ([`NORMALIZATION_SCHEMA`]).
+    #[must_use]
+    pub const fn normalization_schema(&self) -> &'static str {
+        NORMALIZATION_SCHEMA
     }
 
     /// The exact authored bytes of the whole root document.
@@ -123,11 +143,17 @@ impl DocumentIdentity {
     }
 }
 
+/// The identities of the two domains beside the Ritual domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct UnchangedIdentities {
+    fault_overlay: Option<ContentDigest>,
+    run_metadata: Option<ContentDigest>,
+}
+
 /// The identities taken over a parse alone, with no authored text in reach.
 struct NormalizedIdentities {
     definition: ContentDigest,
-    fault_overlay: Option<ContentDigest>,
-    run_metadata: Option<ContentDigest>,
+    unchanged: UnchangedIdentities,
 }
 
 /// Digests each present domain's canonical record.
@@ -135,27 +161,41 @@ struct NormalizedIdentities {
 /// Nothing here takes the authored text, so the domain identities cannot be
 /// taken over one document while the snapshot is taken over another.
 fn normalized_identities(
-    document: &RitualDocument,
+    document: &ConsumerRitualDocument,
 ) -> Result<NormalizedIdentities, NormalizationError> {
-    let fault_overlay = match &document.fault_overlay {
+    Ok(NormalizedIdentities {
+        unchanged: unchanged_identities(
+            &document.schemas,
+            document.fault_overlay.as_ref(),
+            document.metadata.as_ref(),
+        )?,
+        definition: digest_of(
+            DigestDomain::NormalizedDefinition,
+            &normalized_consumer_ritual_record(document)?,
+        ),
+    })
+}
+
+fn unchanged_identities(
+    schemas: &DomainSchemas,
+    fault_overlay: Option<&FaultOverlay>,
+    metadata: Option<&toml::Table>,
+) -> Result<UnchangedIdentities, NormalizationError> {
+    let fault_overlay = match fault_overlay {
         Some(overlay) => Some(digest_of(
             DigestDomain::NormalizedFaultOverlay,
-            &normalized_fault_overlay_record(&document.schemas, overlay)?,
+            &normalized_fault_overlay_record(schemas, overlay)?,
         )),
         None => None,
     };
-    let run_metadata = match &document.metadata {
+    let run_metadata = match metadata {
         Some(metadata) => Some(digest_of(
             DigestDomain::NormalizedRunMetadata,
             &normalized_run_metadata_record(metadata)?,
         )),
         None => None,
     };
-    Ok(NormalizedIdentities {
-        definition: digest_of(
-            DigestDomain::NormalizedDefinition,
-            &normalized_ritual_record(document),
-        ),
+    Ok(UnchangedIdentities {
         fault_overlay,
         run_metadata,
     })
@@ -168,6 +208,32 @@ fn digest_of(domain: DigestDomain, record: &CanonicalJson) -> ContentDigest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_identity_names_the_one_normalizer_this_build_has() {
+        let (identity, _) = DocumentIdentity::compute(KEYED_STYLE).unwrap();
+        assert_eq!(identity.normalization_schema(), NORMALIZATION_SCHEMA);
+        assert_eq!(NORMALIZATION_SCHEMA, giwri_grammar::SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn a_consumer_document_is_refused_like_any_other() {
+        assert!(matches!(
+            DocumentIdentity::compute("giwri_schema = "),
+            Err(IdentityError::Definition(_))
+        ));
+        let dated = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\ncommand = [\"true\"]\n[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n";
+        assert!(matches!(
+            DocumentIdentity::compute(dated),
+            Err(IdentityError::Normalization(_))
+        ));
+        let overlay = dated
+            .replace("[metadata]\nstarted_at = 2026-08-23T10:00:00Z", "[fault_overlay]\nroot_seed = \"b\"\nderivation = \"d\"\n[[fault_overlay.rule]]\ntarget = \"other\"\nfamily = \"f\"\nprobability = 0.5");
+        assert!(matches!(
+            DocumentIdentity::compute(&overlay),
+            Err(IdentityError::Definition(_))
+        ));
+    }
     use giwri_grammar::Name;
     use giwri_grammar::WORKED_EXAMPLE;
     use giwri_grammar::{FaultOverlay, FaultRule};
@@ -178,7 +244,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n",
+        "giwri_schema = \"0.6.0\"\n",
         "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"styled\"\n",
@@ -200,7 +266,7 @@ mod tests {
     /// order, array-of-tables instead of inline tables, and different
     /// whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n",
+        "giwri_schema = \"0.6.0\"\n",
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",
@@ -309,64 +375,6 @@ mod tests {
         );
     }
 
-    const DECLARATIONS: &str = concat!(
-        "giwri_schema = \"0.5.1\"\n",
-        "[ritual]\nname = \"recurrence\"\nentries = [\"review\"]\n",
-        "default-runtime = \"local\"\n",
-        "[ritual.runtime.local]\n",
-        "[ritual.argument.rounds]\nkind = \"json\"\n",
-        "shape = { type = \"integer\", min = 1, max = 8 }\ndefault = 3\n",
-        "[ritual.argument.seed]\nkind = \"json\"\nshape = { type = \"string\", max_bytes = 32 }\n",
-        "[ritual.summon.review]\ncommand = [\"true\"]\n",
-        "max_visits = { from = \"invocation.rounds\" }\n",
-        "carry.plan = { kind = \"tree\", first = \"invocation.seed\", next = \"fold.plan\" }\n",
-        "input = [\n",
-        " { from = \"invocation.seed\", env = \"SEED\" },\n",
-        " { from = \"visit.number\", env = \"ROUND\" },\n",
-        "]\nstdin = { from = \"visit.plan\" }\n",
-        "slots.result = { path = \"/out/result\", kind = \"json\" }\n",
-        "route = [\n",
-        " { when = { output = \"result.status\", eq = \"revise\" }, to = [\"again\"] },\n",
-        " { when = { output = \"result.status\", eq = \"done\" }, to = [\"finish\"] },\n",
-        "]\n",
-    );
-
-    #[test]
-    fn typed_declarations_and_recurrence_controls_contribute_to_definition_identity() {
-        let baseline = identity(DECLARATIONS).normalized_definition();
-        for edited in [
-            DECLARATIONS.replace("default = 3", "default = 4"),
-            DECLARATIONS.replace("env = \"SEED\"", "env = \"PLAN\""),
-            DECLARATIONS.replace(
-                "stdin = { from = \"visit.plan\" }",
-                "stdin = { from = \"invocation.seed\" }",
-            ),
-            DECLARATIONS.replace("path = \"/out/result\"", "path = \"/out/other\""),
-            DECLARATIONS.replace("eq = \"revise\"", "eq = \"retry\""),
-            DECLARATIONS.replace("invocation.rounds", "invocation.seed"),
-            DECLARATIONS.replace("next = \"fold.plan\"", "next = \"fold.other\""),
-        ] {
-            assert_ne!(baseline, identity(&edited).normalized_definition());
-        }
-    }
-
-    #[test]
-    fn typed_input_and_route_order_do_not_change_definition_identity() {
-        let reordered = DECLARATIONS
-            .replace(
-                " { from = \"invocation.seed\", env = \"SEED\" },\n { from = \"visit.number\", env = \"ROUND\" },",
-                " { from = \"visit.number\", env = \"ROUND\" },\n { from = \"invocation.seed\", env = \"SEED\" },",
-            )
-            .replace(
-                " { when = { output = \"result.status\", eq = \"revise\" }, to = [\"again\"] },\n { when = { output = \"result.status\", eq = \"done\" }, to = [\"finish\"] },",
-                " { when = { output = \"result.status\", eq = \"done\" }, to = [\"finish\"] },\n { when = { output = \"result.status\", eq = \"revise\" }, to = [\"again\"] },",
-            );
-        assert_eq!(
-            identity(DECLARATIONS).normalized_definition(),
-            identity(&reordered).normalized_definition()
-        );
-    }
-
     /// DB-INV-04: the fault overlay carries its own lineage, and an unfaulted
     /// Ritual has no identity in that domain at all.
     #[test]
@@ -411,29 +419,23 @@ mod tests {
     /// the layout deliberately changes, and regenerating them is that
     /// decision.
     ///
-    /// The `giwri_schema` `0.2.0`, `0.2.1`, `0.2.2`, `0.2.3`, `0.2.4`,
-    /// `0.3.0`, `0.3.1`, `0.4.0`, `0.5.0` and `0.5.1` bumps were such decisions, and
-    /// their shape is visible here: the definition text changed each time (the
-    /// document declares a new constant), while the overlay and metadata
-    /// digests below are byte-for-byte the ones taken under `0.0.1`. Every bump
-    /// up to `0.3.1` also moved the normalized Ritual, because its row moved
-    /// the `ritual` domain version, which is inside the digested bytes.
-    /// `0.4.0` — the project's own durable identity — and `0.5.0` — Capture as
-    /// an explicit allowlist — moved only the `giwri.toml` surface, so they
-    /// are the two bumps whose normalized-Ritual digest below is unchanged as
-    /// well. `0.5.1` moves the Ritual domain to `0.3.2`, so the current worked
-    /// example has a new normalized-definition digest while the overlay and
-    /// metadata remain byte-identical.
+    /// The `giwri_schema` `0.2.0` through `0.6.0` bumps were such decisions,
+    /// and their shape is visible here: the definition text changed each time
+    /// (the document declares a new constant), while the overlay and metadata
+    /// digests below are byte-for-byte the ones taken under `0.0.1`. `0.6.0`
+    /// replaced the worked example with the consumer-declared one and moved
+    /// the Ritual domain to `0.4.0`, so it has a new normalized-definition
+    /// digest while the overlay and metadata remain byte-identical.
     #[test]
     fn the_worked_example_pins_the_canonical_record_layout() {
         let identity = identity(WORKED_EXAMPLE);
         assert_eq!(
             identity.definition_text().to_string(),
-            "definition-text:b3:a308e7a4a1330b6ac810b4377a7cb14d834bcabd097ea20471c3140bfe6afed8"
+            "definition-text:b3:7515514811764033c57eb2d75408211bc71e71d82a7aadb7ec6656387124c6a4"
         );
         assert_eq!(
             identity.normalized_definition().to_string(),
-            "normalized-definition:b3:5ee73d94dd6eab6ea4b2cd8fb078c645df48d007b6975a563c0eda30f8bbeee4"
+            "normalized-definition:b3:cef77090af3639811f1b84c53706320e5fb29bdb8b281afc2d6fc535ba2ad2fd"
         );
         assert_eq!(
             identity.normalized_fault_overlay().unwrap().to_string(),
@@ -470,7 +472,7 @@ mod tests {
     /// the parse-free helper, over a document built by hand.
     #[test]
     fn a_fault_overlay_with_no_canonical_form_refuses_to_produce_an_identity() {
-        let mut faulted = RitualDocument::parse(KEYED_STYLE).unwrap();
+        let mut faulted = ConsumerRitualDocument::parse(KEYED_STYLE).unwrap();
         faulted.fault_overlay = Some(FaultOverlay {
             root_seed: "b7f2".to_owned(),
             derivation: "giwri-fault-prng-v1".to_owned(),
@@ -489,7 +491,10 @@ mod tests {
     #[test]
     fn computing_an_identity_yields_the_parse_it_was_taken_over() {
         let (computed, document) = DocumentIdentity::compute(WORKED_EXAMPLE).unwrap();
-        assert_eq!(document, RitualDocument::parse(WORKED_EXAMPLE).unwrap());
+        assert_eq!(
+            document,
+            ConsumerRitualDocument::parse(WORKED_EXAMPLE).unwrap()
+        );
         assert_eq!(computed, identity(WORKED_EXAMPLE));
     }
 

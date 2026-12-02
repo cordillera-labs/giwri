@@ -59,8 +59,8 @@ impl fmt::Display for CaptureRetention {
 /// value, so that a diagnostic fragment's discontinuity is *structural*:
 /// nothing a payload can write makes its own output look continuous across the
 /// gap. A semantic capture has a `head` and no `tail`; a successful collection
-/// stream names its canonical `CollectionValue` there, while file captures and
-/// diagnostic fragments name `FileContent`. A diagnostic fragment has a
+/// or JSON stream names its canonical `CollectionValue` or `JsonValue` there,
+/// while file captures and diagnostic fragments name `FileContent`. A diagnostic fragment has a
 /// `tail` only when something was dropped between the two; a resolved Waking's
 /// diagnostic streams and every discarded stream have neither.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,12 +189,14 @@ impl StreamFact {
     }
 }
 
-/// A semantic stream can name a file or its canonical collection value; every
-/// retained diagnostic fragment is ordinary file content.
+/// A semantic stream names the value its slot kind preserved: file content,
+/// a canonical collection, or a canonical JSON value, each validated by the
+/// same slot observation as a path slot of that kind. Every retained
+/// diagnostic fragment is ordinary file content.
 fn optional_stream_digest(
     reader: &BodyReader<'_>,
     member: &str,
-    collection_allowed: bool,
+    semantic: bool,
 ) -> Result<Option<ContentDigest>, RecordDecodeError> {
     if reader.optional_member(member).is_none() {
         return Ok(None);
@@ -202,8 +204,12 @@ fn optional_stream_digest(
     reader
         .named(member, |value| {
             let digest = value.parse::<ContentDigest>().ok()?;
-            let allowed = digest.domain() == DigestDomain::FileContent
-                || (collection_allowed && digest.domain() == DigestDomain::CollectionValue);
+            let value_domain = matches!(
+                digest.domain(),
+                DigestDomain::CollectionValue | DigestDomain::JsonValue
+            );
+            let allowed =
+                digest.domain() == DigestDomain::FileContent || (semantic && value_domain);
             allowed.then_some(digest)
         })
         .map(Some)
@@ -262,5 +268,52 @@ impl StdioFacts {
             stdout: reader.object("stdout", StreamFact::decode)?,
             stderr: reader.object("stderr", StreamFact::decode)?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stream fact read back from its own canonical value, as a
+    /// `WakingResult` reads its `stdio` member.
+    fn round_trip(fact: &StreamFact) -> Result<StreamFact, RecordDecodeError> {
+        let body = CanonicalJson::object_of_distinct_members(vec![member(
+            "stream",
+            fact.to_canonical_value(),
+        )]);
+        BodyReader::item("body", &body, |reader| {
+            reader.object("stream", StreamFact::decode)
+        })
+    }
+
+    fn headed(mode: CaptureRetention, domain: DigestDomain) -> StreamFact {
+        StreamFact::new(
+            mode,
+            true,
+            false,
+            2,
+            8,
+            Some(ContentDigest::compute(domain, b"{}")),
+            None,
+        )
+    }
+
+    /// A semantic stream's head is the value its slot kind preserved: file
+    /// content, a collection, or a JSON value. A diagnostic fragment is only
+    /// ever file content.
+    #[test]
+    fn a_semantic_head_names_its_slot_kinds_value() {
+        for domain in [
+            DigestDomain::FileContent,
+            DigestDomain::CollectionValue,
+            DigestDomain::JsonValue,
+        ] {
+            let fact = headed(CaptureRetention::Semantic, domain);
+            assert_eq!(round_trip(&fact), Ok(fact));
+        }
+        for domain in [DigestDomain::CollectionValue, DigestDomain::JsonValue] {
+            assert!(round_trip(&headed(CaptureRetention::Diagnostic, domain)).is_err());
+        }
     }
 }

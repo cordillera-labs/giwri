@@ -1,5 +1,11 @@
 # Control and execution semantic commitments
 
+**Version boundary (2026-11-27):** GIWRI's control model is consumer-declared
+admission, the `giwri_schema = "0.6.0"` surface: the
+[consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md),
+as amended by [conditional outcome sets and causal eligibility](conditional-outcomes-and-causal-eligibility.md).
+The earlier producer-routed model has been removed and is not described here.
+
 This document records semantic decisions that should survive independent of eventual Ritual authoring syntax. It is intentionally **pre-format**: field names and TOML representation remain open, but these behaviors should not be re-decided accidentally as surface-syntax questions.
 
 These commitments complement [`technical-spec.md`](technical-spec.md), [`causal-history-and-convergence-semantics.md`](causal-history-and-convergence-semantics.md), [`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md), [`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md), [`waking-resource-ceiling-semantics.md`](waking-resource-ceiling-semantics.md), [`workflow-definition-lineage.md`](workflow-definition-lineage.md), [`decentralized-project-state.md`](decentralized-project-state.md), [`effect-authority-semantics.md`](effect-authority-semantics.md), and [`effect-ambiguity-and-retry-semantics.md`](effect-ambiguity-and-retry-semantics.md).
@@ -14,7 +20,7 @@ The kernel executes a pinned graph definition, resolves activations, assigns phy
 
 Where practical, a graph instance and its activation/attempt history should retain or reference enough immutable information to reconstruct:
 
-- exact definition revision and elaborated graph;
+- exact definition revision and its normalized definition;
 - normalized effective execution configuration;
 - declared inputs, private filesystem bindings, resources, effective Waking external-effect authority, reuse/retry policy, and result contract;
 - exact resolved semantic input values for each Activation, or the exact immutable input facts that made resolution conflict;
@@ -24,7 +30,7 @@ Where practical, a graph instance and its activation/attempt history should reta
 - preserved artifacts and retained failure evidence;
 - resource/runtime/tool/environment identities where useful and safe;
 - fault campaign/intervention evidence;
-- control-edge traversal and reason.
+- admission decisions: the matched alternative, its anchor facts, and the evaluated facts it read.
 
 > **Preserve observations; recompute interpretations.**
 
@@ -78,13 +84,13 @@ Per-Waking resource ceilings are independent from graph cardinality. Hard concur
 
 ---
 
-## Activation dataflow is immutable value routing
+## Activation dataflow is by immutable value reference
 
 The CAS may contain many concurrent branch states. No Activation discovers ordinary graph inputs by searching for “latest,” by producer name, by pathname, or by object insertion order.
 
 > **Data flows through the graph by immutable value reference.**
 
-Before reuse planning or execution, each Activation attempts to construct one immutable resolved input set selected through its realized causal predecessors and declared sources. The incoming immutable values must compose into one coherent process-visible execution view. If they cannot, input resolution itself terminalizes the Activation as `input_conflicted`; no Waking exists.
+Before reuse planning or execution, each Activation constructs one immutable resolved input set selected through its realized causal predecessors and declared sources. The incoming immutable values have disjoint targets: validation refuses two inputs of one Summon whose targets are identical or nested (`overlapping_input_targets`), so no value can make an Activation's inputs contradict.
 
 The same logical/process path may therefore differ between Activations:
 
@@ -104,11 +110,9 @@ This ordering is frozen:
 ```text
 causal predecessors resolve
         |
-assemble declared immutable input projections
+assemble declared immutable input projections (targets disjoint by validation)
         |
-        +-- contradictory -> input_conflicted, no ResolvedInputSet, no Waking
-        |
-        +-- coherent -> construct immutable ResolvedInputSet
+        +-- construct immutable ResolvedInputSet
                            |
                     construct effective Activation envelope
                            |
@@ -119,7 +123,7 @@ assemble declared immutable input projections
                            +-- execute -> Waking(s) -> ActivationResolution
 ```
 
-A cache/reuse decision never chooses which inputs an Activation receives, and a Waking never exists merely to discover that the immutable inputs contradict each other.
+A cache/reuse decision never chooses which inputs an Activation receives.
 
 ---
 
@@ -169,8 +173,6 @@ ActivationResolution A
 ```
 
 Ordinary downstream dependencies consume Activation-resolution values. Retained evidence from W0 remains available as historical evidence but does not automatically become downstream input.
-
-An `input_conflicted` Activation has neither an `ActivationResolution` nor a `WakingResult`: the contradiction is discovered while assembling immutable inputs, before physical execution is authorized. Its durable conflict fact records the incoming immutable values and projections that could not coexist.
 
 ---
 
@@ -248,11 +250,11 @@ GIWRI must not combine state using completion order, last-writer-wins behavior, 
 
 > **Combining divergent state is computation. It is never implicit storage behavior.**
 
-Coherent overlap during input materialization does not violate this law. Two incoming values may redundantly assert the same process-visible state at overlapping scopes; accepting that assertion creates no new semantic value and performs no reconciliation. If the assertions differ, input resolution conflicts instead of merging them.
+Input materialization cannot violate this law: the inputs of one Summon have disjoint targets, so no two incoming values ever describe one process-visible node, and there is nothing to reconcile.
 
 ---
 
-## Execution failure, contract failure, input conflict, and declared outcomes
+## Execution failure, contract failure, and declared outcomes
 
 Process exit status is not sufficient to define workflow success/failure, and not every terminal Activation has a process outcome at all.
 
@@ -260,110 +262,170 @@ GIWRI distinguishes at least:
 
 1. **Execution failure** — spawn failure, timeout, kill, resource exhaustion, infrastructure error, etc.
 2. **Contract failure** — process ran but declared outputs/result contract were not satisfied.
-3. **Input conflict** — the Activation was causally reached and its required incoming edges were activated, but the resolved immutable input projections cannot form one coherent execution view. This is discovered before reuse or Waking; no process ran.
-4. **Declared semantic outcome** — process produced a valid result whose meaning may be positive or negative.
+3. **Declared semantic outcomes** — a successfully resolved Activation may establish zero or more ritual-authored labels whose meaning may be positive, negative, or incomparable. Several labels may simultaneously hold. The engine disposition remains singular.
 
-A valid negative result is not necessarily failed execution. An input conflict is likewise not an engine crash or execution failure: it is a deterministic semantic outcome of the immutable values that reached the Activation.
+A valid negative result is not necessarily failed execution. There is no input-conflict class: overlapping input targets are an authoring mistake that validation refuses, never a runtime outcome. An author who wants two values asserted equal declares a check Summon that reads both at distinct targets.
 
-Policy may map terminal disposition classes to control edges, terminal graph state, and attention/human review. Retry applies to physical attempts; an `input_conflicted` Activation has no Waking to retry. Different inputs require a new Activation through ordinary control/revenance or an explicit recovery path.
+Consumers declare admission predicates over authoritative dispositions and outcome-set membership; a producer records its disposition and outcomes and names no successor. Retry applies to physical attempts. Different inputs require a new Activation through ordinary control/revenance or an explicit recovery path.
 
 GIWRI remains semantically opaque to domain meanings such as candidate, evaluator, or score.
 
 ---
 
-## Edge activation policy and fan-in resolution — settled for V1
+## Consumer-declared admission and guarded dataflow
 
-### One derived dependency representation
+A producer records one engine-defined terminal
+disposition and, **only when resolved**, a canonical finite set of
+ritual-authored outcome labels. A failed classifier is not a classifier
+that selected an empty set. Multiple labels may co-hold on one completed
+Activation. Exact-compatible substitution preserves the same result
+classification under a current Activation identity; a source Waking may
+not be replaced solely on artifact bytes while a selector contract differs.
 
-A consumer-side dependency is represented by one derived producer→consumer relation, optionally carrying one or more value bindings into the consumer's declared targets. “Artifact-derived” and “order-only” describe whether a value binding is present; they are not separate edge classes with separate cycle, hashing, or diagnostic machinery.
+Consumers independently declare `when` predicates and their source
+requirements. Two consumers asking for different labels from the same
+classifier can both admit. A single consumer's OR over multiple labels of
+the same classifier is one atomic membership test and admits once, even
+when more than one label holds. Independent-producer alternatives remain
+subject to determinism/exclusivity validation.
 
-The producer's **source mechanism** still matters. A Summon-produced dependency is disposition-routed by that Summon's effective output policy. A Gather-produced dependency carries an ordinary Gather slot value and becomes available when the Gather projection is recorded; Gather has no terminal disposition and no output policy. `project.capture` is instance-initial immutable state rather than a runtime producer edge at all.
+A **conditionally required current-occurrence input** binds its presence
+to a named label on a specific classifier in the consumer's scope visit.
+After the classifier settles:
 
-The shared derived-relation representation therefore does **not** imply one universal readiness rule. It means graph identity and downstream dependency accounting do not invent parallel edge type systems merely because different producer kinds establish availability differently.
+- **selected**: wait for the required producer's resolved slot from the
+  *same visit*. Pending/failed/slotless results cannot be replaced by an
+  earlier visit's output;
+- **excluded**: pin `Absent` as an authoritative negative eligibility
+  proof, citing the exact settled classifier fact. No Activation or Waking
+  exists for the unadmitted conditional producer;
+- **classifier failed or unsettled**: do not invent an empty set or infer
+  non-selection from a missing producer record.
 
-### Summon output policy activates Summon-produced edges
+This does **not** alter the distinct contract for an explicitly ordinary
+historical/optional input: its bounded causal walk may find an earlier
+value within the reader's round. In recurrence the occurrence identity
+includes every enclosing parent visit, so a nested loop's first visit of
+a new parent round cannot see a prior parent's guarded source.
 
-For a Summon producer, edge activation is a **producer-side declared output policy**, not a property of the edge or a consumer-side gating rule. When an Activation reaches a terminal disposition, its Summon's declared policy maps the closed disposition vocabulary (`resolved` / `execution_failed` / `contract_failed` / `input_conflicted` / `abandoned` / `skipped`, with typed detail classes as applicable) to the set of outgoing Summon-produced edges activated next: none (a declared halt or a dead-end leaf), one, or several (ordinary fan-out, including parallel dead-end branches such as an audit/logging spur).
+A join over statically declared conditional branches derives its finite
+selected required set from their authoritative classifier facts. It waits
+for all selected branches, pins proven absences for all excluded ones, and
+maintains no branch counter. The immutable
+`ResolvedInputSet` and `AdmissionDecision` must retain the classifier
+fact identities and membership decisions underpinning their selection,
+sufficient for replay, `--why`, and continuation-cut recovery.
 
-“Producer-side” identifies the fact and authored policy used for routing; it does not give the Summon command or its worker authority to choose successors. The scheduler evaluates the pinned policy against the durable terminal facts and activates the declared edge set. A worker completion notification is not itself a routing decision.
+**Evidence boundary.** The earlier 2026-11-12 reference-model head validated
+three-visit selected/excluded/failed recurrence, nested visit reset,
+all eight subsets of a three-branch fan-in, independent classifier
+settlement-order invariance, and same-producer OR. Additional standalone
+specimens now cover multi-label cohorts and mixed conditional
+Expansion/Gather joins; these are **not** evidence of production runtime
+behavior. The current consolidated PR carries real-binary tests as
+conformance targets, not verified passes. Full exit/value classification,
+canonical admission and outcome records, crash cuts, sibling continuation
+isolation, exact reuse and `giwri why` proof reconstruction remain
+production freeze gates in [persistence requirements](persistence-schema-freeze-requirements.md)
+and the [candidate record protocol](conditional-admission-record-freeze.md).
+Full semantics and the supported corpus are linked in
+[conditional outcomes and eligibility](conditional-outcomes-and-causal-eligibility.md).
 
-The **default Summon policy** is: activate all outgoing Summon-produced edges on `resolved`, activate none otherwise.
+---
 
-A workflow-stopping outcome is a policy that activates nothing and declares a terminal graph state; always-continue is a policy that activates its Summon-produced edges on every semantically valid disposition class; conditional branching switches disposition classes to different edge sets. These are all the same mechanism.
+## Admission, fan-in, and input resolution
 
-**Envelope predicates are reserved, not V1.** The durable policy record shape must reserve switching on declared keys/values of a typed result envelope, with predicates that are deterministic, declared in the pinned definition, and evaluated only against recorded resolution values — never against retained Waking evidence. The predicate language itself is deliberately deferred with the rest of rich conditional control; V1 policies switch on disposition classes only.
+**Superseded (2026-11-27):** the producer-routed V1 model that stood here
+(Summon output policy activating outgoing edges, synthetic `skipped`
+Activations for non-activated consumers, and the binding-derived AND-join) is
+removed from GIWRI, with its records. It is replaced by consumer-declared
+admission ([plan](../agent-plans/2026-11-07-consumer-declared-admission.md)
+§5.3 admission, §5.4 input resolution, §6 quiescence; see its §8
+supersession table). The authored forms are in
+[`authored-surface-schema.md`](authored-surface-schema.md).
 
-A consumer whose Summon-produced incoming edge is not activated receives the ordinary `skipped` disposition through its own policy, so non-activation propagates by the same mechanism rather than a separate rule.
+### Admission is a function of recorded facts
 
-`input_conflicted` is a pre-Waking terminal disposition. Therefore a recovery edge activated by `input_conflicted` cannot obtain an ordinary `from` value or `evidence-from` value from the conflicted Activation itself: there is neither an `ActivationResolution` nor a triggering Waking. Recovery successors consume the conflicting operands through explicit bindings from their original producers (or, in a future schema, an explicitly declared engine-projected conflict value). An order-only policy edge from the conflicted Activation is sufficient to carry the control dependency.
+A Summon never names its consumers. A consumer declares what it reads (`input`,
+`stdin`) and, where the trigger is a decision rather than data, a `when`
+predicate over settled facts; a loop entry also declares `again`. With no
+`when`, a Summon is admitted once its non-optional inputs resolve. The
+scheduler repeatedly asks of every Summon whether its conditions now hold on
+recorded facts and admits it at most once per visit of its computed scope.
+Each admission records an `AdmissionDecision` naming its matched alternative,
+its anchor facts, and the evaluated facts it read, in the same registry
+transaction that creates the Activation.
 
-Gather does not participate in this disposition-routing machinery. Once its authoritative population is terminal and the declared projection is recorded, its output slots are available to every declared consumer binding from that Gather. Gather cannot selectively activate one consumer and suppress another; any acceptance, branching, or winner-selection logic belongs in an ordinary downstream Summon.
+A Summon that is never admitted has no Activation. Nothing is minted for it:
+there is no `skipped` Activation and no "not activated" propagation. Whether a
+run has finished, and which settled facts are terminal leaves, is derived from
+facts by quiescence (plan §6), never from a stored frontier.
 
-### Fan-in is an AND-join over ordinary declared dependencies
+`project.capture` is instance-initial immutable state established at
+GraphInstance admission, not a producer that is admitted. A Gather becomes a
+fact when its authoritative population is terminal and its projection is
+recorded; a Gather may also declare count outcomes and is then a cohort gate
+(plan §4.7, §4.9).
 
-A consumer with multiple incoming dependencies becomes eligible when **every** incoming dependency has been decided according to its producer mechanism. A Summon-produced dependency is decided by the predecessor Activation's effective policy; a Gather-produced value dependency is decided when the Gather projection is recorded and its declared slot becomes available. Any Summon-produced incoming edge decided as not activated makes the consumer `skipped` under the default V1 AND-join rule.
+### Several requirements: every one must resolve
 
-Multiple available incoming value bindings are assembled using the same target-path and materialization rules as any other Activation input regardless of whether their values came from Summon resolutions, retained failure evidence, Gather projections, or instance-initial project state. Fan-in does not introduce a second state-combination algebra.
+A consumer with several requirements is admitted only when every requirement of
+its matched alternative resolves (plan §5.3). Each input resolves by the
+bounded causal walk of plan §5.4: the causally latest fact of the named
+producer in the consumer's history, without leaving the consumer's enclosing
+visit. A conditionally required current-occurrence input binds to its
+producer in the same occurrence, or is pinned `Absent` with its classifier's
+settled outcome set as proof (above). An optional input is never awaited and
+is recorded absent when no matching fact exists. Selected facts and explicit
+absences are pinned in the `ResolvedInputSet`, each with its resolution kind.
 
-Each immutable input binding contributes a deterministic **materialization projection** into the consumer's private execution view at its declared target. Those projections compose when one process-visible view can satisfy all of them simultaneously:
+Multiple resolved input values are assembled using the same target-path and
+materialization rules as any other Activation input regardless of whether
+their values came from Summon resolutions, retained failure evidence, Gather
+projections, engine-projected dispositions, or instance-initial project state.
+Several inputs do not introduce a second state-combination algebra.
+
+Each immutable input binding contributes a deterministic **materialization projection** into the consumer's private execution view at its declared target. **[Amended 2026-11-27]** The projections of one Summon's inputs must not overlap:
 
 - bindings to disjoint target scopes coexist;
-- overlapping bindings may coexist when every process-visible node in their intersection has the same kind and immutable content under both projections;
-- multiple bindings of the same immutable value to the same target are the trivial exact-overlap case and converge when their access semantics are compatible;
-- an ancestor tree and a narrower file/tree projection may therefore coexist when the narrower projection is exactly the state already present at that relative path in the ancestor projection;
-- if one projection requires a node to be absent, have a different kind, or have different immutable content from another projection, the input set is contradictory.
+- two bindings whose targets name the same node of the view, or one a node beneath the other, are refused by validation as `overlapping_input_targets`, located at the second input and naming both and the overlapping node;
+- the rule reads declared targets alone, so it holds whatever the values are, across every admission alternative, and for optional, guarded, loop-state, evidence, Gather, and template inputs alike; two reads of one source fact at overlapping targets are refused too;
+- environment deliveries and standard input have no view target and never overlap anything.
 
-Coherent overlap is **not** recursive union or implicit merge. GIWRI does not synthesize a new tree from partially disjoint changes merely because two tree inputs overlap. Two different trees bound at the same target contradict because their complete projections differ; if a workflow wants to preserve or reconcile divergent trees it binds them to distinct targets and runs explicit merge/reconciliation computation.
+Earlier revisions let overlapping inputs coexist when their values agreed and terminalized a disagreement as `input_conflicted`. That is withdrawn: overlap is decidable from the definition, coherent overlap adds nothing, and a value-dependent conflict turned an authoring mistake into a runtime event. An "assert these agree" intent belongs in an explicit check Summon that reads both values at distinct targets. The disposition, its record family, and `giwri why input-conflict` are removed.
 
-> **Fan-in waits for its predecessors and asks whether their declared immutable facts can all be true in one execution view. It never reconciles facts that disagree.**
+GIWRI never synthesizes a new tree from two tree inputs. If a workflow wants to preserve or reconcile divergent trees it binds them to distinct targets and runs explicit merge/reconciliation computation.
 
-When the projections are coherent, GIWRI records the ordinary `ResolvedInputSet` and proceeds to reuse planning. When they are contradictory, GIWRI records a typed input-resolution conflict and terminalizes the Activation as `input_conflicted` **before any Waking exists**. The conflict evidence preserves enough information to explain the contradiction, including the participating source references/source classes, target paths, access semantics, exact immutable values, and a deterministic overlap witness. A failed resolved-input set does not masquerade as a successfully constructed `ResolvedInputSet`.
+> **Several inputs describe disjoint parts of one execution view. GIWRI never reconciles facts that disagree.**
 
-This makes same-target or overlapping fan-in usable as a declarative agreement assertion. Agreement proceeds through ordinary materialization; disagreement routes through ordinary `input_conflicted` control policy when the author declares a recovery path. No separate equality node or fan-in `join_mode` is required.
-
-### Evidence inputs — settled for V1
+### Evidence inputs
 
 A declared input may bind **retained failure evidence** instead of a resolution value. The two source classes share ordinary input materialization once resolved, but they name deliberately different semantic authorities:
 
 - an ordinary `from` input resolves a named slot against the producer's recorded `ActivationResolution` and is available only when that producer is `resolved`;
-- an `evidence-from` input resolves the same slot vocabulary against the **retained evidence of the triggering failed Waking** and is available in V1 only when that producer is `execution_failed` or `contract_failed`.
-
-The V1 availability matrix for Summon-produced value bindings is therefore closed:
-
-```text
-from             -> resolved
-evidence-from    -> execution_failed | contract_failed
-```
+- an `evidence-from` input resolves the same slot vocabulary against the retained candidate of the failed Activation whose fact the consumer's alternative names, and is available only when that producer is `execution_failed` or `contract_failed`.
 
 This is a semantic boundary, not merely a convenience rule. A successful producer's downstream dataflow must go through its `ActivationResolution`. `evidence-from` is therefore invalid on `resolved` even when that particular resolution happened to follow a physical Waking. Exact substitution makes the distinction load-bearing: a producer may be `resolved` with no Waking at all, and graph satisfiability must not change according to whether reuse or physical execution happened to satisfy the Activation.
 
-Likewise, `input_conflicted` has neither an `ActivationResolution` nor a triggering Waking, so it can supply neither source class from the conflicted Activation itself. `skipped` supplies neither. `abandoned` is not a V1 evidence-producing failure disposition; failure recovery that requires retained Waking evidence routes from `execution_failed` or `contract_failed`.
+`abandoned` is not an evidence-producing failure disposition.
 
-A slot declaration tells the engine what candidate value may be observed and harvested into retained evidence, subject to persistence policy, even when the result contract as a whole failed. A representative case: an implementation Summon exposes its whole workspace as a tree slot; on `resolved` a review Summon consumes it with ordinary `from`, while on `contract_failed` a diagnosis Summon consumes the same slot with `evidence-from`. Whole-view access is slot granularity, not a separate mechanism.
+A slot declaration tells the engine what candidate value may be observed and harvested into retained evidence, subject to persistence policy, even when the result contract as a whole failed. A representative case: an implementation Summon exposes its whole workspace as a tree slot; a review Summon consumes it with ordinary `from`, while a diagnosis Summon whose `when` names the implementation's `contract_failed` consumes the same slot with `evidence-from`. Whole-view access is slot granularity, not a separate mechanism.
 
-Evidence availability after a statically valid failure route remains factual. A failed Waking may not have produced a valid candidate for the requested slot, or retention policy may not have preserved it. That runtime absence is distinct from a statically impossible source class: validation establishes that the route *can* have the required kind of source, not that every failed process will have produced every candidate value.
+Evidence availability remains factual. A failed Waking may not have produced a valid candidate for the requested slot, or retention policy may not have preserved it; an `evidence-from` input declared `optional = true` is then absent. Validation refuses an `evidence-from` input outside the failure dispositions that carry evidence (plan §7.3); it does not promise that every failed process produced every candidate.
 
-To the consumer and to the reuse envelope both source classes are identical once resolved — an immutable value bound at a target path. In durable input-resolution evidence they remain explicitly distinct, preserving the law that retained evidence becomes visible to a fresh execution only through an explicit failure-recovery binding and never as ambient context. The triggering-Waking rule makes evidence references deterministic: no evidence input ever selects among historical attempts by recency or search.
+To the consumer and to the reuse envelope both source classes are identical once resolved — an immutable value bound at a target path. In durable input-resolution evidence they remain explicitly distinct, preserving the law that retained evidence becomes visible to a fresh execution only through an explicit failure-recovery binding and never as ambient context. Evidence references are deterministic: no evidence input ever selects among historical attempts by recency or search.
 
-Static routing validation is therefore a **possibility-safety** rule over the producer's effective policy. Every input-derived Summon edge must be activatable by at least one disposition, and **every** disposition that can activate that producer→consumer edge must be capable of supplying every value binding carried on it. A `from` edge routed on both `resolved` and `contract_failed` is invalid; an `evidence-from` edge routed on both `contract_failed` and `resolved` is likewise invalid. Guaranteed-unsatisfiable combinations are definition errors rather than runtime scheduler states.
+### Entry declaration and selection
 
-`project.capture` and Gather outputs are separate source mechanisms rather than Summon terminal-disposition outputs: `project.capture` is instance-initial immutable state, while a Gather slot becomes available when its authoritative projection is recorded. Ordinary `from` bindings from those sources do not use the Summon disposition matrix above.
-
-### Entry declaration and selection — settled for V1
-
-A Ritual **declares its activation roots explicitly**; entry is never inferred from in-degree. A Summon with no derived incoming edges that is neither a declared entry nor an expansion template is a validation error rather than a silent additional root, and every Summon must be reachable from a declared entry or be an expansion template. An entry Summon has no derived incoming edges.
-
-Which declared entries activate is an **invocation-time selection**, supplied when the graph instance is created or later queued:
+A Ritual **declares its activation roots explicitly** in `entries`; entry is never inferred from graph structure. Which declared entries activate is an **invocation-time selection**, supplied when the graph instance is created or later queued:
 
 - a Ritual with exactly one declared entry needs no selection — the sole entry is selected automatically;
 - with two or more declared entries, selection is mandatory, and an invocation without one fails with a diagnostic enumerating the configured entry points;
 - several entries may be selected together; each selected entry activates as an ordinary root.
 
-The selected entry set is part of the **effective instance configuration**, recorded in the configuration snapshot and explainable by `--why` — never a mutation of the definition. The precondition that motivated a selection is external reality: GIWRI records which entries were selected, not why, per semantic opacity.
+The selected entry set is part of the **effective instance configuration**, recorded in the configuration snapshot and explainable by `--why` — never a mutation of the definition. The precondition that motivated a selection is external reality: GIWRI records which entries were selected, not why, per semantic opacity. A Summon whose required inputs come only from an unselected entry is never admitted; it has no Activation.
 
-Reserved, not V1: alternative entries whose branches reconverge on a shared downstream consumer. V1 fan-in is an AND-join, so a consumer fed by an unselected branch is `skipped` through ordinary propagation; alternative-entry convergence belongs to the later OR-join/conditional-control work.
-
-Mapped-expansion population handling is **not** another fan-in join mode. Ordinary fan-in above remains the fixed V1 AND-join over incoming graph edges. Expansion success/failure tolerance, candidate selection, and other population-level decisions are expressed after Gather as ordinary computation; they do not add a `join_mode` to fan-in or Gather.
+Mapped-expansion population handling is a cohort decision, not another kind of input. Expansion success/failure tolerance is expressed by a Gather's count outcomes or by ordinary computation over the Gather's projection (below).
 
 ---
 
@@ -375,13 +437,11 @@ Successful declared values enter normal durable lineage through the recorded `Ac
 
 Failed Wakings may retain configurable evidence separately. Different failures have different research/debugging value.
 
-An `input_conflicted` Activation retains conflict evidence about its incoming immutable facts, not Waking evidence: no Waking occurred.
-
 Scratch remains disposable execution state and never becomes retained artifact/failure-evidence bytes.
 
 > **Preservation makes values durable; recording makes terminal facts authoritative. Neither means successful execution.**
 
-A failed Waking may therefore preserve valuable evidence and record its terminal facts without becoming a successful Activation resolution; a pre-Waking input conflict may likewise record valuable conflict evidence without creating a Waking at all.
+A failed Waking may therefore preserve valuable evidence and record its terminal facts without becoming a successful Activation resolution.
 
 ---
 
@@ -393,7 +453,7 @@ The central ordering law is:
 
 > **Record authority before action; preserve content before recording references.**
 
-Input resolution and reuse planning happen before a Waking is authorized to execute. Sandbox preparation, immutable-input retrieval, and materialization of a successfully resolved input set also happen before Waking authorization. Failure in those pre-launch engine/staging steps is not a half-created Waking. A semantic input contradiction is different again: it terminalizes the Activation as `input_conflicted` and never attempts staging. A physical Waking becomes authoritative only at the point GIWRI is prepared to permit user code to run.
+Input resolution and reuse planning happen before a Waking is authorized to execute. Sandbox preparation, immutable-input retrieval, and materialization of a successfully resolved input set also happen before Waking authorization. Failure in those pre-launch engine/staging steps is not a half-created Waking. A physical Waking becomes authoritative only at the point GIWRI is prepared to permit user code to run.
 
 ### Waking existence is the launch-authorization boundary
 
@@ -406,9 +466,7 @@ The required ordering is:
 ```text
 resolve Activation inputs
         |
-        +-- input conflict -> record input_conflicted terminal fact, stop before Waking
-        |
-        +-- coherent ResolvedInputSet
+        +-- ResolvedInputSet (targets disjoint by validation)
                     |
              select the pinned Runtime definition
                     |
@@ -476,7 +534,7 @@ The execution boundary has four semantically distinct states. They are not inter
 
 | State | Durable Waking? | `WakingResult`? | What GIWRI may conclude |
 | --- | --- | --- | --- |
-| **pre-Waking refusal / staging** | no | no | no payload attempt was authorized; other operation records such as `RuntimeResolutionResult` or an input-conflict fact may still exist |
+| **pre-Waking refusal / staging** | no | no | no payload attempt was authorized; other operation records such as `RuntimeResolutionResult` may still exist |
 | **authorized, known never launched** | yes | yes, `never_launched` | this Waking's payload definitely did not start |
 | **authorized, outcome missing** | yes | no | the payload is **potentially executed**; absence of a start/exit observation proves nothing stronger |
 | **authorized, terminal result recorded** | yes | yes | the physical attempt has a known terminal fact; Activation resolution/terminality is still a separate semantic question |
@@ -506,11 +564,11 @@ A recorded `WakingResult` is the authoritative terminal attempt fact and contain
 - retained failure evidence;
 - harvested immutable output references.
 
-Normal node failures such as spawn failure, non-zero exit, timeout, kill, resource failure, or contract failure record a `WakingResult` whenever GIWRI remains capable of recording authoritative history. GIWRI-engine failure that prevents such a record is a crash-consistency/correctness problem for GIWRI's own test suite, not a new workflow outcome class. Input conflict is not a `WakingResult` class because it is discovered before a Waking exists.
+Normal node failures such as spawn failure, non-zero exit, timeout, kill, resource failure, or contract failure record a `WakingResult` whenever GIWRI remains capable of recording authoritative history. GIWRI-engine failure that prevents such a record is a crash-consistency/correctness problem for GIWRI's own test suite, not a new workflow outcome class.
 
 ### Referenced content becomes durable before result authority
 
-Novel immutable objects may be inserted into physical CAS before they become authoritative workflow results. Before a `WakingResult`, `ActivationResolution`, input-conflict fact, Capture, Gather population, or other authoritative record references immutable content, all referenced content required by that record must satisfy the local durability contract.
+Novel immutable objects may be inserted into physical CAS before they become authoritative workflow results. Before a `WakingResult`, `ActivationResolution`, Capture, Gather population, or other authoritative record references immutable content, all referenced content required by that record must satisfy the local durability contract.
 
 A crash during object insertion may therefore leave unreachable immutable objects. Their presence does not imply a recorded semantic result and they may later be reclaimed by administrative lifecycle policy.
 
@@ -518,22 +576,18 @@ A crash during object insertion may therefore leave unreachable immutable object
 
 ### Activation semantic terminality is a separate fact
 
-A `WakingResult` answers what happened to one physical attempt. The Activation remains unresolved after a retryable Waking result. When an attempt, control decision, or input-resolution decision makes the Activation semantically terminal, the corresponding semantic fact is recorded:
+A `WakingResult` answers what happened to one physical attempt. The Activation remains unresolved after a retryable Waking result. When an attempt or control decision makes the Activation semantically terminal, the corresponding semantic fact is recorded:
 
 - successful/declared-valid resolution -> `ActivationResolution`;
-- contradictory immutable input projections -> `input_conflicted` terminal disposition plus durable conflict evidence, with no Waking;
 - terminal without a semantic value after/without execution -> the ordinary terminal disposition such as execution failure, contract failure, abandonment, or skip.
 
-Where a terminal `WakingResult` directly determines the Activation's final semantic fate, the authority-store implementation should record the `WakingResult` and the corresponding `ActivationResolution` or terminal disposition atomically in one local transaction. A retryable failure records its `WakingResult` while leaving the Activation unresolved. An input conflict instead records its conflict evidence and `input_conflicted` terminal disposition atomically, without a `WakingResult`.
+Where a terminal `WakingResult` directly determines the Activation's final semantic fate, the authority-store implementation should record the `WakingResult` and the corresponding `ActivationResolution` or terminal disposition atomically in one local transaction. A retryable failure records its `WakingResult` while leaving the Activation unresolved.
 
 Thus ordinary recovery can infer lifecycle from records GIWRI needs anyway:
 
 ```text
 Activation exists, no Waking, no terminal disposition
     -> no physical attempt is authorized yet
-
-Activation input-conflict fact + input_conflicted terminal disposition
-    -> immutable inputs contradicted before execution; no Waking is expected
 
 Waking exists, no WakingResult
     -> attempt may have executed; outcome is incomplete/ambiguous
@@ -558,7 +612,7 @@ Concurrent independent resumes create sibling `ExecutionContinuation`s and may l
 
 > **GIWRI coordinates within a continuation and reconciles between continuations.**
 
-Crash-injection conformance should kill GIWRI around at least input-conflict record, Waking record, process spawn/execution, output/CAS insertion, terminal result record, Activation terminal record, and downstream eligibility, and demonstrate that no authoritative success is inferred from stray bytes or missing records, no process is deliberately spawned without a durable Waking, and no downstream Activation consumes a half-published result.
+Crash-injection conformance should kill GIWRI around at least resolved-input record, Waking record, process spawn/execution, output/CAS insertion, terminal result record, Activation terminal record, and downstream eligibility, and demonstrate that no authoritative success is inferred from stray bytes or missing records, no process is deliberately spawned without a durable Waking, and no downstream Activation consumes a half-published result.
 
 ---
 
@@ -584,11 +638,11 @@ Normative details live in [`state-transition-and-dataflow-semantics.md`](state-t
 
 Resume must not depend on retaining one live scheduler continuation.
 
-Recorded Activation/Waking history, resolved input sets or input-conflict facts, collection/expansion membership, and Activation resolutions are durable.
+Recorded Activation/Waking history, resolved input sets, collection/expansion membership, and Activation resolutions are durable.
 
 Restarting reconstructs unresolved work from the exact recorded frontier under the pinned GraphInstance definition/configuration.
 
-A recorded Waking without a `WakingResult` is an incomplete physical attempt that may have executed; it must not masquerade as completed work or be treated as definitely never-started. An `input_conflicted` Activation, by contrast, is already terminal and must not be converted into an incomplete or retryable Waking state on resume.
+A recorded Waking without a `WakingResult` is an incomplete physical attempt that may have executed; it must not masquerade as completed work or be treated as definitely never-started.
 
 Once a runtime collection and expansion membership are recorded, ordinary resume uses those exact recorded facts rather than rerunning a stochastic producer to discover a potentially different membership.
 
@@ -640,7 +694,7 @@ Ordinal position may be retained as ordering/display metadata and may be deliber
 
 Every mapped occurrence creates a current mapped Activation of the already-declared Summon/template. A retry is another Waking of that same mapped Activation. A later recurrence through the expansion site creates a new expansion instance with new occurrences and new child Activations.
 
-Each current mapped Activation resolves its immutable inputs and then independently undergoes the ordinary Summon reuse/substitution policy. An input-conflicted mapped Activation terminalizes before reuse or Waking exactly like any other Activation. This means a revenant or repeated fan-out may reuse only a compatible subset of prior child results while physically waking the rest.
+Each current mapped Activation resolves its immutable inputs and then independently undergoes the ordinary Summon reuse/substitution policy. This means a revenant or repeated fan-out may reuse only a compatible subset of prior child results while physically waking the rest.
 
 For example, a later expansion may resolve five current mapped Activations where three are exactly substitutable and two require Wakings. GIWRI does not need a separate "partial fan-out cache" mechanism; partial fan-out reuse is ordinary per-Activation substitution applied to the current expansion membership.
 
@@ -658,11 +712,11 @@ If a proposed nested-map feature requires special runtime machinery beyond ordin
 
 Expansion membership becomes authoritative before any mapped child is eligible. Gather therefore observes the exact recorded population, not whichever outputs happen to exist.
 
-For V1, the primitive Gather barrier closes when every authoritative member has reached a terminal disposition. A member may be terminal with an `ActivationResolution`, or terminal without one because execution/contract failure, input conflict, abandonment, skip/control disposition, or another explicitly modeled terminal class prevented a semantic result.
+For V1, the primitive Gather barrier closes when every authoritative member has reached a terminal disposition. A member may be terminal with an `ActivationResolution`, or terminal without one because execution/contract failure, abandonment, fail-fast cancellation, or another explicitly modeled terminal class prevented a semantic result.
 
 > **Terminality is an observation. Acceptability is ordinary workflow computation.**
 
-A zero-cardinality expansion is a valid recorded empty population. It is not globally equivalent to `SKIPPED`.
+A zero-cardinality expansion is a valid recorded empty population; a Gather count outcome may name it as `"vacuous"`.
 
 The engine must preserve a raw factual population representation sufficient to reconstruct the expansion without hidden scheduler state. Conceptually it includes, for every authoritative occurrence:
 
@@ -673,7 +727,7 @@ The engine must preserve a raw factual population representation sufficient to r
 - child Activation identity;
 - terminal disposition;
 - `ActivationResolution` and exposed immutable output references when one exists;
-- structured execution/contract/input-conflict/abandonment information when no resolution exists;
+- structured execution/contract/abandonment information when no resolution exists;
 - references to retained terminal evidence where retention policy preserved it.
 
 At population level it preserves the expansion instance, exact authoritative membership/cardinality, completeness/terminality, and counts or equivalent derivable facts by disposition.
@@ -692,26 +746,28 @@ A narrow projection might expose only successful result values plus `resolved/to
 
 The complete provenance manifest and the ordinary semantic population exposed by Gather are therefore distinct concerns. Incidental current-run observation identities need not perturb downstream exact-reuse compatibility unless the workflow explicitly projects them as semantic inputs. Full provenance remains inspectable and may be deliberately bound or projected when a workflow needs it.
 
-Gather itself does **not** decide whether the population is acceptable, choose winners, reconcile divergent outputs, classify failures, request retries, or branch control flow. Those are ordinary computations over Gather outputs.
+Gather itself does **not** choose winners, reconcile divergent outputs, or classify failures. Its one judgment is optional: a Gather may declare **count outcomes** in the shared cohort vocabulary (`at-least`, `fewer-than`, `all`, `any`, `"vacuous"`), and is then a cohort gate whose resolved outcome set consumers name in `when` (plan §4.7, §4.9). Anything richer is ordinary computation over Gather outputs.
+
+Expansion and Gather validate on the 0.6 surface, but the runtime refuses them today; the runtime Expansion/Gather plan must honour plan §4.9.
 
 ### Population interpretation and branching are ordinary Summon computation
 
 A downstream Summon consumes Gather slots through ordinary `input` bindings and may implement arbitrary deterministic or agentic population logic: acceptance thresholds, top-k selection, scoring, reconciliation, failure classification, retry-set construction, or any other workflow-specific decision.
 
-For example, an authored Summon may express: select the top five candidates if at least 80% of the Expansion members resolved successfully; otherwise produce a different declared outcome and route another evaluation pass. Nothing about that rule belongs in Gather.
+For example, an authored Summon may express: select the top five candidates if at least 80% of the Expansion members resolved successfully; otherwise resolve with a different declared outcome, which another evaluation pass names in its `when`. Nothing about that rule belongs in Gather.
 
 GIWRI may ship **predefined reusable Summons or authoring sugar that expands to ordinary Summons** for common population decisions. Representative conveniences include:
 
 - require all members to have resolved, appropriate for all-required work such as parallel compilation;
 - require at least one member to have resolved, appropriate for lossy best-of workflows;
-- expose/use successful results while separately routing a failure path when any members failed, appropriate for code-review-style workflows where completed reviews remain useful evidence;
+- expose/use successful results while a separate failure path runs when any members failed, appropriate for code-review-style workflows where completed reviews remain useful evidence;
 - require a declared resolved fraction or count before advancing.
 
-These conveniences are examples and composition sugar, not privileged Gather modes. They consume the same projected Gather values an author-written Summon can consume and branch through the same ordinary Summon result/output-policy machinery.
+These conveniences are examples and composition sugar, not privileged Gather modes. They consume the same projected Gather values an author-written Summon can consume and resolve with ordinary declared Summon outcomes.
 
 > **Any supplied population helper must be reproducible by an ordinary Summon from Gather-exposed semantic values.**
 
-This keeps the decision space open-ended without growing the engine. New acceptance, selection, reconciliation, or branching rules are authored computation rather than requests for new engine-level join semantics.
+This keeps the decision space open-ended without growing the engine. New acceptance, selection, reconciliation, or branching rules are authored computation rather than requests for new engine-level cohort semantics.
 
 If successful per-member results need to drive work **before** the full Expansion population is terminal, that early work proceeds on ordinary per-member causal paths. Gather remains the full-population terminal barrier; it does not become a streaming or partial-population control mechanism.
 
@@ -744,7 +800,7 @@ A Vigil:
 - resolves by selecting/supplying one of its declared outcomes;
 - is separate from notification delivery.
 
-A request for more authority, budget, clarification, review, or any other domain-specific judgment is **not** a special engine event. An ordinary Summon may emit a typed result value whose declared output policy routes to a Vigil. The Vigil consumes that request/evidence and selects one of the Ritual's declared continuations. It does not rewrite the requesting Waking, widen an already-authorized execution envelope, or invent a continuation that was not declared in the pinned graph.
+A request for more authority, budget, clarification, review, or any other domain-specific judgment is **not** a special engine event. An ordinary Summon may resolve with a declared outcome whose label a Vigil names in its `when`. The Vigil consumes that request/evidence and selects one of the Ritual's declared continuations. It does not rewrite the requesting Waking, widen an already-authorized execution envelope, or invent a continuation that was not declared in the pinned graph.
 
 This is the generic composition:
 
@@ -776,7 +832,6 @@ Important requirements remain:
 - campaign identity and fault family are preserved;
 - reuse planning occurs before Waking-scoped fault assignment;
 - exact-substituted Activations have no Waking and therefore no Waking-level fault decision;
-- input-conflicted Activations have no Waking and therefore no Waking-level fault decision;
 - retry always creates another Waking and retry-coordinate fault decision;
 - revenance creates a new Activation and receives a new revenance-coordinate fault decision only if it physically executes;
 - destructive fault authority remains separate from normal workflow, reclamation, Publish, and engine-private authority.

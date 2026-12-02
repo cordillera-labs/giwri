@@ -36,10 +36,12 @@
 //! stream capture ceilings — is engine-enforced identically on both backends,
 //! so there is none this path must refuse.
 
+use crate::boundary::StopRequest;
 use crate::boundary::{Sandbox, SandboxHandle, SandboxKind};
 use crate::failure::SandboxError;
+use crate::protocol::STOP_REQUEST_GRACE;
 use crate::spec::{InputRouting, OutputRouting, SandboxSpec};
-use crate::supervision::Supervised;
+use crate::supervision::{StopDelivery, Supervised};
 use std::fs::{File, OpenOptions};
 use std::process::{Command, Stdio};
 
@@ -93,6 +95,29 @@ impl Sandbox for Unsandboxed {
     }
 
     fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError> {
+        let supervised = Self::supervised(spec)?;
+        Ok(SandboxHandle::of_payload(supervised, spec.timeout()))
+    }
+
+    /// The same payload, stopped by `SIGTERM` to its own process group, then
+    /// `SIGKILL` once [`STOP_REQUEST_GRACE`] has run out — the one line there
+    /// is here, since there is no PID namespace to collapse.
+    fn launch_stoppable(
+        &self,
+        spec: &SandboxSpec,
+        stop: &StopRequest,
+    ) -> Result<SandboxHandle, SandboxError> {
+        let supervised = Self::supervised(spec)?.stoppable(
+            stop.clone(),
+            StopDelivery::Signal,
+            STOP_REQUEST_GRACE,
+        );
+        Ok(SandboxHandle::of_payload(supervised, spec.timeout()))
+    }
+}
+
+impl Unsandboxed {
+    fn supervised(spec: &SandboxSpec) -> Result<Supervised, SandboxError> {
         spec.validate()?;
         if !spec.runtime().is_empty() {
             // The one authorization this implementation must not approximate.
@@ -138,9 +163,8 @@ impl Sandbox for Unsandboxed {
                     .map(|(name, value)| (name, value.expose_for_delivery())),
             );
 
-        let supervised = Supervised::start(command, spec.timeout())
-            .map_err(|error| SandboxError::unstartable(program, &error))?;
-        Ok(SandboxHandle::of_payload(supervised, spec.timeout()))
+        Supervised::start(command, spec.timeout())
+            .map_err(|error| SandboxError::unstartable(program, &error))
     }
 }
 
@@ -173,6 +197,29 @@ mod tests {
             vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
             Duration::from_secs(30),
         )
+    }
+
+    /// The development implementation stops a running payload through its
+    /// own process group, and refuses what it would refuse to launch.
+    #[test]
+    fn a_stoppable_payload_is_ended_through_its_group() {
+        let scratch = tempfile::tempdir().unwrap();
+        let stop = StopRequest::new();
+        let handle = Unsandboxed::new()
+            .launch_stoppable(&spec(scratch.path(), "exec sleep 30"), &stop)
+            .unwrap();
+        stop.request();
+        assert_eq!(
+            handle.wait().unwrap(),
+            TerminalOutcome::Signalled { signal: 15 }
+        );
+
+        let empty = SandboxSpec::new(
+            scratch.path().to_path_buf(),
+            Vec::new(),
+            Duration::from_secs(1),
+        );
+        assert!(Unsandboxed::new().launch_stoppable(&empty, &stop).is_err());
     }
 
     #[test]

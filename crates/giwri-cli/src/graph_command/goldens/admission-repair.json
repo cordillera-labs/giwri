@@ -1,0 +1,374 @@
+{
+  "ceilings": {
+    "activations": {
+      "limit": 100000,
+      "nodes": [
+        {
+          "count": 1,
+          "id": "a"
+        },
+        {
+          "count": 1,
+          "id": "b"
+        },
+        {
+          "count": 1,
+          "id": "c"
+        },
+        {
+          "count": 1,
+          "id": "d"
+        }
+      ],
+      "total": 4
+    },
+    "expansion_population": {
+      "limit": 1000
+    },
+    "loop_depth": {
+      "deepest": 0,
+      "limit": 8
+    }
+  },
+  "claimants": [
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "b",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "c",
+              "covers": "all"
+            },
+            {
+              "alternative": 1,
+              "by": "admission",
+              "claimant": "c",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "a"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "d",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "c",
+              "covers": "some"
+            },
+            {
+              "alternative": 1,
+              "by": "admission",
+              "claimant": "c",
+              "covers": "some"
+            }
+          ],
+          "claimed": "some",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "b"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "c"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "d"
+    }
+  ],
+  "cohorts": [],
+  "diagnostics": [
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.a",
+      "message": "results of 'a' ending contract_failed are handled by nothing and end as a failure leaf; b, c required it",
+      "nodes": [
+        "a"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.a",
+      "message": "results of 'a' ending execution_failed are handled by nothing and end as a failure leaf; b, c required it",
+      "nodes": [
+        "a"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.b",
+      "message": "results of 'b' ending execution_failed are handled by nothing and end as a failure leaf; c, d required it",
+      "nodes": [
+        "b"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.b",
+      "message": "some results of 'b' ending contract_failed are handled by nothing and end as a failure leaf; d required it",
+      "nodes": [
+        "b"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.c",
+      "message": "results of 'c' ending execution_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "c"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.d",
+      "message": "results of 'd' ending execution_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "d"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "a.context",
+      "source": "a",
+      "target": "b"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "a.context",
+      "source": "a",
+      "target": "c"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "b.disposition",
+      "source": "b",
+      "target": "c"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "detail": {
+          "code": "slot_kind_mismatch",
+          "slot": "file"
+        },
+        "disposition": "contract_failed",
+        "producer": "b",
+        "test": "disposition"
+      },
+      "kind": "when",
+      "source": "b",
+      "target": "c"
+    },
+    {
+      "alternatives": [
+        1
+      ],
+      "back_edge": false,
+      "condition": {
+        "detail": {
+          "code": "slot_missing",
+          "slot": "file"
+        },
+        "disposition": "contract_failed",
+        "producer": "b",
+        "test": "disposition"
+      },
+      "kind": "when",
+      "source": "b",
+      "target": "c"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "b.file",
+      "source": "b",
+      "target": "d"
+    }
+  ],
+  "giwri_schema": "0.6.0",
+  "loops": [],
+  "nodes": [
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": []
+        }
+      ],
+      "id": "a",
+      "kind": "summon",
+      "roles": [
+        "ritual_entry"
+      ],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "a"
+          ]
+        }
+      ],
+      "id": "b",
+      "kind": "summon",
+      "roles": [],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "detail": {
+                "code": "slot_kind_mismatch",
+                "slot": "file"
+              },
+              "disposition": "contract_failed",
+              "producer": "b",
+              "test": "disposition"
+            }
+          ],
+          "frontier": [
+            "b"
+          ]
+        },
+        {
+          "conditions": [
+            {
+              "detail": {
+                "code": "slot_missing",
+                "slot": "file"
+              },
+              "disposition": "contract_failed",
+              "producer": "b",
+              "test": "disposition"
+            }
+          ],
+          "frontier": [
+            "b"
+          ]
+        }
+      ],
+      "id": "c",
+      "kind": "summon",
+      "roles": [],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "b"
+          ]
+        }
+      ],
+      "id": "d",
+      "kind": "summon",
+      "roles": [],
+      "scope": null
+    }
+  ],
+  "normalized_definition": "normalized-definition:b3:b7130f6d3dad1310c8c45f8310ec564dac74c11ce6219def51ae1808e6bac267",
+  "ritual": "repair-example",
+  "topology_schema": 1
+}

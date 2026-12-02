@@ -17,7 +17,6 @@
 use crate::error::DefinitionErrorKind;
 use crate::name::Name;
 use crate::reader::{Result, ValueReader};
-use crate::ritual::Ritual;
 use crate::vocabulary::fault_overlay::{overlay, rule};
 
 /// One authored fault rule.
@@ -31,14 +30,18 @@ pub struct FaultRule {
 }
 
 impl FaultRule {
-    /// Parses one rule against the Ritual it targets and the rules already
+    /// Parses one rule against the Summons it may target and the rules already
     /// parsed, which together decide whether this rule's target is a declared
     /// Summon and whether that Summon is still unclaimed.
-    fn parse(value: &ValueReader<'_>, ritual: &Ritual, declared: &[Self]) -> Result<Self> {
+    fn parse(
+        value: &ValueReader<'_>,
+        is_summon: &dyn Fn(&Name) -> bool,
+        declared: &[Self],
+    ) -> Result<Self> {
         let mut reader = value.table()?;
         let target_entry = reader.required(rule::TARGET)?;
         let target = target_entry.name()?;
-        if !ritual.summons.contains_key(&target) {
+        if !is_summon(&target) {
             return Err(
                 target_entry.error(DefinitionErrorKind::UndeclaredFaultTarget(target.clone()))
             );
@@ -76,9 +79,9 @@ pub struct FaultOverlay {
 }
 
 impl FaultOverlay {
-    /// Parses the overlay against the Ritual it layers over.
+    /// Parses the overlay against the Summons it may target.
     ///
-    /// The Ritual is the only cross-domain fact the overlay needs: a rule
+    /// The declared Summons are the only cross-domain fact the overlay needs: a rule
     /// targets the Wakings of a declared Summon, so an unresolvable target is
     /// an orphaned rule rather than an inert one. Reading it here keeps the
     /// check at the one place that sees both a rule and the declared Summons.
@@ -87,7 +90,10 @@ impl FaultOverlay {
     /// `giwri_schema` selects the overlay domain's schema version through the
     /// table in [`crate::document`], so overlay lineage stays separate from
     /// Ritual lineage without a second authored constant to keep consistent.
-    pub(crate) fn parse(value: &ValueReader<'_>, ritual: &Ritual) -> Result<Self> {
+    pub(crate) fn parse(
+        value: &ValueReader<'_>,
+        is_summon: &dyn Fn(&Name) -> bool,
+    ) -> Result<Self> {
         let mut reader = value.table()?;
         let root_seed = reader.required(overlay::ROOT_SEED)?.string()?.to_owned();
         let derivation = reader.required(overlay::DERIVATION)?.string()?.to_owned();
@@ -95,7 +101,7 @@ impl FaultOverlay {
         let mut rules = Vec::new();
         if let Some(entry) = reader.optional(overlay::RULE) {
             for rule in entry.array()? {
-                let parsed = FaultRule::parse(&rule, ritual, &rules)?;
+                let parsed = FaultRule::parse(&rule, is_summon, &rules)?;
                 rules.push(parsed);
             }
         }
@@ -111,14 +117,14 @@ impl FaultOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::RitualDocument;
+    use crate::document::ConsumerRitualDocument;
     use crate::error::{DefinitionError, DefinitionErrorKind};
     use crate::name::NameError;
 
     fn overlay(body: &str) -> std::result::Result<FaultOverlay, DefinitionError> {
         let text = format!(
             concat!(
-                "giwri_schema = \"0.5.1\"\n",
+                "giwri_schema = \"0.6.0\"\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"r\"\n",
                 "entries = [\"only\"]\n",
@@ -131,7 +137,7 @@ mod tests {
             ),
             body
         );
-        RitualDocument::parse(&text).map(|document| document.fault_overlay.unwrap())
+        ConsumerRitualDocument::parse(&text).map(|document| document.fault_overlay.unwrap())
     }
 
     const SEEDED: &str = concat!(

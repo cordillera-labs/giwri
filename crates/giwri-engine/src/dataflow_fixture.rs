@@ -16,11 +16,8 @@ use giwri_store::{
     AssumedDurable, ContentStore, MemoryObjectStore, MemoryRecordRegistry, PhysicalObjectStore,
 };
 
-use crate::input_conflict::InputConflictFact;
-use crate::input_resolution::{
-    PredecessorValue, Resolution, ResolvedInputSet, RoutedInput, resolve_inputs,
-};
-use crate::projection::{Coherence, ImmutableValue, Overlap, Projection, compose};
+use crate::input_resolution::{BoundInput, PredecessorValue, ResolvedInputSet, resolve_inputs};
+use crate::projection::ImmutableValue;
 
 pub(crate) fn store() -> (
     ContentStore<AssumedDurable<MemoryObjectStore>>,
@@ -90,30 +87,6 @@ pub(crate) fn name(value: &str) -> Name {
     Name::new(value).expect("a valid name")
 }
 
-pub(crate) fn projection(target: &str, value: ImmutableValue) -> Projection {
-    Projection::new(
-        ViewPath::new(target).expect("a valid view path"),
-        value,
-        AccessMode::Read,
-    )
-}
-
-/// The overlap two projections produce, or `None` when they cohere.
-///
-/// Every arm of every fixture verdict is total and reachable, so a test that
-/// asserts a contradiction and a test that asserts its absence use one helper
-/// and neither can pass by never having been evaluated.
-pub(crate) fn contradiction<P: PhysicalObjectStore>(
-    store: &ContentStore<P>,
-    first: &Projection,
-    second: &Projection,
-) -> Option<Overlap> {
-    match compose(store, first, second).expect("composes") {
-        Coherence::Contradict(overlap) => Some(overlap),
-        Coherence::Agree | Coherence::Disjoint => None,
-    }
-}
-
 pub(crate) fn binding(slot: &str, target: &str, source: ValueSource) -> EdgeBinding {
     EdgeBinding {
         slot: name(slot),
@@ -130,18 +103,18 @@ pub(crate) fn provenance() -> RecordId {
 }
 
 /// One binding paired with the value a fresh predecessor supplies for it.
-pub(crate) fn routed(slot: &str, target: &str, value: ImmutableValue) -> RoutedInput {
-    routed_from(provenance(), slot, target, value)
+pub(crate) fn bound(slot: &str, target: &str, value: ImmutableValue) -> BoundInput {
+    bound_from(provenance(), slot, target, value)
 }
 
 /// The same, with the predecessor's recorded identity pinned by the caller.
-pub(crate) fn routed_from(
+pub(crate) fn bound_from(
     provenance: RecordId,
     slot: &str,
     target: &str,
     value: ImmutableValue,
-) -> RoutedInput {
-    RoutedInput::new(
+) -> BoundInput {
+    BoundInput::new(
         binding(slot, target, ValueSource::Resolution),
         PredecessorValue::new(ValueSource::Resolution, provenance, name(slot), value)
             .expect("a resolution value"),
@@ -149,76 +122,34 @@ pub(crate) fn routed_from(
     .expect("the binding declares exactly this value")
 }
 
-fn resolve<P: PhysicalObjectStore>(store: &ContentStore<P>, routed: &[RoutedInput]) -> Resolution {
-    resolve_inputs(store, ActivationId::generate(), routed, None).expect("the store answers")
-}
-
-/// The set a resolution produces, or `None` when it conflicted instead.
-pub(crate) fn coherent<P: PhysicalObjectStore>(
-    store: &ContentStore<P>,
-    routed: &[RoutedInput],
-) -> Option<ResolvedInputSet> {
-    reading(store, routed, None)
+/// The set a resolution produces, or `None` when its targets overlap.
+pub(crate) fn resolved_set(bound: &[BoundInput]) -> Option<ResolvedInputSet> {
+    reading(bound, None)
 }
 
 /// The same, additionally resolving one payload standard input.
-pub(crate) fn reading<P: PhysicalObjectStore>(
-    store: &ContentStore<P>,
-    routed: &[RoutedInput],
+pub(crate) fn reading(
+    bound: &[BoundInput],
     stdin: Option<crate::input_resolution::ResolvedStdin>,
 ) -> Option<ResolvedInputSet> {
-    reading_at(store, ActivationId::generate(), routed, stdin)
+    reading_at(ActivationId::generate(), bound, stdin)
 }
 
 /// The set a named Activation's resolution produces, for a caller that has to
 /// name the Activation because a later record will name it too.
-pub(crate) fn coherent_at<P: PhysicalObjectStore>(
-    store: &ContentStore<P>,
+pub(crate) fn resolved_set_at(
     activation: ActivationId,
-    routed: &[RoutedInput],
+    bound: &[BoundInput],
 ) -> Option<ResolvedInputSet> {
-    reading_at(store, activation, routed, None)
+    reading_at(activation, bound, None)
 }
 
-/// The one place a resolution's two answers are turned into an option, so no
-/// caller states the coherent-or-not distinction a second time.
-pub(crate) fn reading_at<P: PhysicalObjectStore>(
-    store: &ContentStore<P>,
+/// The one place a resolution's answer is turned into an option, so no caller
+/// states the disjoint-or-not distinction a second time.
+pub(crate) fn reading_at(
     activation: ActivationId,
-    routed: &[RoutedInput],
+    bound: &[BoundInput],
     stdin: Option<crate::input_resolution::ResolvedStdin>,
 ) -> Option<ResolvedInputSet> {
-    match resolve_inputs(store, activation, routed, stdin).expect("the store answers") {
-        Resolution::Coherent(set) => Some(set),
-        Resolution::Conflicted(_) => None,
-    }
-}
-
-/// The fact a resolution produces, or `None` when it cohered instead.
-pub(crate) fn conflicted<P: PhysicalObjectStore>(
-    store: &ContentStore<P>,
-    routed: &[RoutedInput],
-) -> Option<InputConflictFact> {
-    match resolve(store, routed) {
-        Resolution::Conflicted(fact) => Some(fact),
-        Resolution::Coherent(_) => None,
-    }
-}
-
-/// The smallest genuine contradiction: a broad tree and a narrower file that
-/// disagrees with what the tree already holds there.
-pub(crate) fn simple_conflict<P: PhysicalObjectStore>(
-    store: &ContentStore<P>,
-) -> InputConflictFact {
-    let held = file(store, b"{}");
-    let other = file(store, b"{\"changed\":true}");
-    let workspace = tree(store, &[("config.json", held)]);
-    conflicted(
-        store,
-        &[
-            routed("workspace", "/app", tree_value(workspace)),
-            routed("config", "/app/config.json", file_value(other)),
-        ],
-    )
-    .expect("a narrow value the broad tree contradicts")
+    resolve_inputs(activation, bound, stdin).ok()
 }

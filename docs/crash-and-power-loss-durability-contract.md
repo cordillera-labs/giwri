@@ -267,19 +267,11 @@ FINALIZE
 
 A retryable WakingResult may validly leave its Activation unresolved where the execution semantics permit another Waking.
 
-### Pre-Waking input conflict
+### Waking-free terminal dispositions
 
-An `input_conflicted` Activation has no Waking.
+A boundary Activation that does not resolve has no Waking. Its terminal disposition and the boundary-failure detail beside it must become authoritative atomically in one record group, and no Waking or WakingResult may be synthesized merely to fit the ordinary execution path.
 
-Its conflict fact and `input_conflicted` terminal disposition must become authoritative atomically in the record group already required by the execution semantics:
-
-```text
-input-conflict fact
-+
-input_conflicted terminal disposition
-```
-
-No Waking or WakingResult may be synthesized merely to fit the ordinary execution path.
+**[Amended 2026-11-27]** Earlier revisions also listed a pre-Waking input conflict here. Validation now refuses overlapping input targets, so no Activation can fail on its inputs before a Waking, and the input-conflict record group no longer exists.
 
 ---
 

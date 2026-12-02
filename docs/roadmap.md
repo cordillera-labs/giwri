@@ -20,7 +20,7 @@ V1 must include:
 - authoritative CAS/admin namespaces inaccessible and ungrantable to workflow actions;
 - transactional authoritative result record and safe interruption recovery, including explicit ambiguous-Waking replay policy;
 - exact-reuse semantics for controlled actions plus explicit `reuse=never`;
-- immutable snapshots or references sufficient to identify the exact normalized workflow definition, elaborated graph, and effective execution configuration used by each graph instance;
+- immutable snapshots or references sufficient to identify the exact normalized workflow definition, its exact definition text, and the effective execution configuration used by each graph instance;
 - exact preserved definition revisions even when lineage is unbound or imported provenance is apocryphal;
 - globally portable stable identities for mergeable definition and execution history so copied evidence can reconverge without double-counting;
 - opaque UUIDv7 identities for independently created durable historical observations, while keeping explicit timestamps, causal relationships, and semantic order separate from identifier ordering;
@@ -64,11 +64,11 @@ This prevents a static-only persistence model from hardening into the implementa
 
 ### Milestone 1: static graph, canonical identity, and definition history
 
-- Implement artifact/task model and validation with one directed edge kind carrying an optional value binding; implement producer-side terminal-disposition output policy rather than separate artifact-derived and order-only edge classes.
-- Implement V1 multi-predecessor AND-join using ordinary declared input bindings; conflicting overlaps fail before Waking, and divergent immutable values require explicit workflow reconciliation rather than implicit fan-in merging.
+- Implement artifact/task model and validation with one directed dependency kind carrying an optional value binding. *(Delivered with producer-side terminal-disposition output policy; superseded on 2026-11-27 by consumer-declared admission, in which each consumer declares its inputs and `when` condition and a Summon never names its consumers — [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md) §8.)*
+- Implement multi-predecessor fan-in using ordinary declared input bindings: a consumer is admitted once its required inputs resolve; conflicting overlaps fail before Waking, and divergent immutable values require explicit workflow reconciliation rather than implicit fan-in merging.
 - Implement canonical graph/config hashing and deterministic planning.
 - Parse and validate declared expansion sites and their legal connectivity even though runtime expansion is deferred until the late-V1 mapped-expansion milestone.
-- Persist or reference the normalized authored definition and canonical elaborated graph selected for a graph instance.
+- Persist or reference the normalized authored definition and the exact definition text selected for a graph instance. *(The 0.6 surface defines no separate elaborated graph; a consumer-declared `GraphInstance` records `definition_text`.)*
 - Record effective non-secret configuration/policy snapshots or stable references sufficient to explain the instance later.
 - Add the minimal authoritative workflow-definition revision store, separate from workflow-visible artifact state.
 - Add CLI-first tracked-Ritual registration/status and structured revision creation sufficient to capture basic lineage intent.
@@ -77,7 +77,7 @@ This prevents a static-only persistence model from hardening into the implementa
 - Allow explicit execution of unreconciled definitions by preserving an exact immutable revision with unbound lineage; allow provenance-incomplete imports to become explicit new roots or remain marked apocryphal until origin is established.
 - Keep copy/paste transport independent from provenance status: exact content identity may recover a known recorded/imported origin.
 - Add output/input-binding conflict and chant-circle diagnostics.
-- Implement `validate`, `inspect`, and `scheme --why`.
+- Implement `validate`, `inspect`, and `scheme --why`. *(`inspect` was later removed: `giwri graph` and `giwri check` show the computed structure of a 0.6 Ritual.)*
 
 ### Milestone 2: V1 transactional shell execution and private state
 
@@ -128,7 +128,7 @@ M2 executed payloads against whatever userspace the host happened to have, and c
 As landed:
 
 - **Named Runtime definitions** declared once at Ritual scope (`[ritual.runtime.<name>]`), selected by Ritual `default-runtime` or per-Summon `runtime`, with the per-Summon `runtime` table retired and `timeout` staying a Summon-level key. A Summon selects a Runtime; it never narrows or extends one. `giwri_schema` reached `0.2.0`.
-- **Exact Runtime-definition identity** under its own digest domain, so an elaborated graph pins the definitions themselves rather than names whose meaning may since have changed.
+- **Exact Runtime-definition identity** under its own digest domain, so a pinned Ritual definition fixes the definitions themselves rather than names whose meaning may since have changed.
 - **`RuntimeResolution` / `RuntimeResolutionResult` as authoritative retained records.** Obtaining executable userspace is externally observable work, so it gets durable authority before it happens and a durable result afterwards. Provider work is forbidden before resolution authority, and a Waking is forbidden without a successful result it names — so a provider refusal stops before any Waking exists while still leaving evidence that the work was attempted. Locally available successful results are reused opportunistically; cache loss or an executor change resolves afresh.
 - **A provider-neutral realization boundary**, with no provider integration behind it yet.
 - **The bootstrap provider**: the M2 unsandboxed path moved *underneath* Runtime selection rather than staying beside it. Its realization is always **weak** and fresh per Waking, it is fail-closed, and it serves sandboxed Wakings too until a hermetic provider exists — a truthful weakness rather than a hermeticity claim.
@@ -184,8 +184,8 @@ The storage substrate this milestone was to introduce moved into Milestone 2, be
 - ~~Implement exact reuse for controlled contracts and recorded task records.~~ **Done:** `reuse = "exact"` substitutes an eligible prior resolved result without a Waking, keyed on the process-visible execution contract, recorded as its own `ReuseDecision` family and explained by `why`. Evidence-based substitution stays out of the first durable schema by decision.
 - **Implemented and validated on this branch — first execution-provenance slice:** give each successful fresh `awaken` a pinned `GraphInstance`, root `ExecutionContinuation`, and causal `Activation` records; preserve the exact loaded definition and effective non-secret invocation snapshot after admission Capture; explain the root with `why graph-instance`; and associate a uniquely matching bound RitualRevision automatically without treating it as source origin or ancestry. This closes the run-root join for static traversal, not M3 as a whole.
 - **Implemented on this branch — pinned static-traversal resume:** `giwri resume <execution_continuation:UUID>` selects an exact leaf, reconstructs only its frozen lineage cuts, and continues the same GraphInstance from CAS-pinned definition/configuration. A child is durable before resumed work; settled effects are not repeated; retries keep Activation/input identity and coordinates; an empty composed branch reports no-work without a child. Exact-reuse candidates remain the existing project-global projection, but each new decision is frozen under the child and source attempts are paired to their own basis-matched resolutions. `why graph-instance` validates and renders every continuation and separate leaf projection. Capture replay is anchored at the current verified project root but governed by the admission Capture grant. An unresolved Publish is refused pre-child because its prior crossing may have partially changed the destination and explicit reconciliation is not implemented.
-- **Implemented on this branch — timing coverage for every implemented execution observation:** `ExecutionContinuation`, `Activation`, resolved-input/conflict facts, `ActivationResolution`, terminal dispositions, reuse decisions, and `StdioFragment` now carry explicit advisory timestamps. Legacy bodies that predate the field still decode and re-encode without byte changes or fabricated UUID-derived time; new bodies use the existing `ObservationTimestamp` representation and report clock quality as `unknown` when the executor has no stronger signal. Timestamps do not create causal order. M4 expansion/mapped observation families remain future work.
-- **Implemented in this M3 follow-up — inspectable observation chronology:** existing `why` reports expose the timestamp for a resolved input set, Activation resolution, reuse decision, input conflict, diagnostic stdio fragment, and recorded terminal disposition (including boundary failures). JSON leaves legacy timestamps absent; human output labels each value advisory and never changes causal, branch, or attempt ordering. A state explained directly by a Waking result or substitution does not invent a separate terminal-disposition timestamp when no such record exists.
+- **Implemented on this branch — timing coverage for every implemented execution observation:** `ExecutionContinuation`, `Activation`, resolved-input facts (and the input-conflict facts, removed 2026-11-27), `ActivationResolution`, terminal dispositions, reuse decisions, and `StdioFragment` now carry explicit advisory timestamps. Legacy bodies that predate the field still decode and re-encode without byte changes or fabricated UUID-derived time; new bodies use the existing `ObservationTimestamp` representation and report clock quality as `unknown` when the executor has no stronger signal. Timestamps do not create causal order. M4 expansion/mapped observation families remain future work.
+- **Implemented in this M3 follow-up — inspectable observation chronology:** existing `why` reports expose the timestamp for a resolved input set, Activation resolution, reuse decision, diagnostic stdio fragment, and recorded terminal disposition (including boundary failures). JSON leaves legacy timestamps absent; human output labels each value advisory and never changes causal, branch, or attempt ordering. A state explained directly by a Waking result or substitution does not invent a separate terminal-disposition timestamp when no such record exists.
 - **Implemented on this branch — complete timestamp visibility across current recorded `why` targets:** `why waking` exposes Waking authorization, WakingResult, and its linked RuntimeResolution/RuntimeResolutionResult times; `why activation` exposes each Waking and optional result time in attempt order; `why runtime-resolution` exposes authorization and optional result time; `why boundary` exposes the crossing/failure authority time; and `why graph-instance` exposes admission Capture time. All new JSON time members are optional for old report decoding, but current records emit their stored values. Missing facts remain absent, human labels are advisory, and timestamps never sort or order the causal projection.
 - **Implemented on this branch — local workflow-history inspection:** `why grimoire`, `why ritual-revision`, and `why bloodline` project admitted local history through a non-creating, non-recovering read path. They expose revision ancestry and placement, explicit source/authorship/derivation evidence, and complete Bloodline advance frontiers, retaining unselected and rival-claimant states. Exact content equality and identity ordering are not treated as provenance or chronology. This makes the current definition-history facts inspectable; it does not close the broader typed causal-history/provenance surface below.
 - Complete the deterministic typed **causal history/provenance** surface with enough raw detail for later timing, traversal, retry, reuse, failure, and resource analysis; do not introduce one authoritative global event order where the causal fact graph is only partially ordered. This remains open for the full surface; current observation families and timing/`why` projections are recorded above, and M4 expansion/mapped observations are still future work.
@@ -222,8 +222,8 @@ This is the final major V1 capability. It is intentionally implemented after the
 - Keep mapped cardinality independent from both per-Waking `EffectiveResourceCeilings` and the later execution-machine admission / Servitor scheduling design.
 - Allow mapped children to execute or exact-substitute independently according to the ordinary reuse rules.
 - Implement gather/completion against the authoritative expected membership set rather than inferring completeness from whichever outputs happen to exist.
-- Represent zero-cardinality expansion as a valid recorded empty membership rather than globally treating it as `SKIPPED`.
-- Preserve explicit per-member resolution so gather can distinguish pending, resolved, failed, skipped/abandoned where those states exist, and validly empty membership.
+- Represent zero-cardinality expansion as a valid recorded empty membership rather than as an absence or a failure.
+- Preserve explicit per-member resolution so gather can distinguish pending, resolved, failed, and cancelled members, and validly empty membership.
 - Resume from recorded collection and expansion membership without rerunning a producer merely to reconstruct cardinality.
 - Make `--why` trace any mapped Activation through its expansion instance, recorded collection occurrence, declared expansion site, bindings, and eventual gather relationship.
 - Add conformance fixtures for duplicate content, stable-key reorder, zero-member maps, interruption around collection/membership record, partial child completion, mixed per-item reuse, collection-producer reuse, and nested mapped structure where permitted by the definition model. Concurrency fixtures belong to the later execution-machine admission / Servitor scheduling design, not mapped-expansion semantics.
@@ -245,9 +245,11 @@ The research sequence therefore has three explicit gates:
 
 This milestone pulls forward the subset of the former general-control milestone required to represent the EAGE paper's reference workflows. It does **not** pull forward all graph composition, human-gate, or daemon machinery.
 
-- Add the declarative workflow-control layer above the artifact DAG where V1 producer-disposition routing is insufficient.
-- Extend V1 disposition-based producer output policy with deterministic predicates over declared typed result envelopes.
-- Support explicit conditional routing and recovery paths without encoding domain-specific meanings such as evaluator, reviewer, planner, or fixer into GIWRI.
+*(Restated 2026-11-27. This milestone was first delivered on producer-side disposition routing; that model is superseded and removed. The bullets below describe the consumer-declared model of the [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md).)*
+
+- Add the declarative workflow-control layer above the artifact DAG as consumer-declared admission: each Summon declares its inputs and, where needed, a `when` condition; whether it runs is a deterministic function of recorded facts.
+- Let consumers declare deterministic predicates over producers' declared outcome sets, dispositions and their detail, typed JSON values, and loop exhaustion.
+- Support explicit conditional and recovery paths, each declared by its consumer, without encoding domain-specific meanings such as evaluator, reviewer, planner, or fixer into GIWRI.
 - Add bounded revenance/corrective recurrence, explicit stop predicates, and hard iteration/budget ceilings.
 - Preserve the semantic distinction between retry and recurrence: retry is another Waking of one Activation under the same exact contract; revenance creates a new semantic Activation that resolves current inputs anew.
 - Keep control decisions and recurrence ancestry reconstructable from authoritative history and explainable through `--why`.
@@ -286,11 +288,11 @@ This milestone is intentionally **analysis-side rather than execution-kernel ont
 
 ### Milestone 8: static Ritual analysis and workflow verification
 
-This milestone makes static verification a first-class consumer of the same exact normalized/elaborated Ritual representation that GIWRI executes. It should not introduce a second manually maintained formal model merely to answer graph-level questions. Detailed design and prior-art notes live in [`static-analysis-and-workflow-verification.md`](static-analysis-and-workflow-verification.md).
+This milestone makes static verification a first-class consumer of the same exact validated Ritual representation that GIWRI executes. It should not introduce a second manually maintained formal model merely to answer graph-level questions. Detailed design and prior-art notes live in [`static-analysis-and-workflow-verification.md`](static-analysis-and-workflow-verification.md).
 
-- Implement a versioned analyzer over the exact normalized/elaborated Ritual graph, with no framework extraction layer.
+- Implement a versioned analyzer over the exact validated Ritual and its static topology document, with no framework extraction layer.
 - Implement reachability, reverse reachability, dead-end, strongly-connected-component/cycle, dominance/post-dominance, and witness-path infrastructure.
-- Implement GIWRI-aware control-shape checks for conditional routing, recurrence, mapped expansion/gather, and terminal dispositions.
+- Implement GIWRI-aware control-shape checks for conditional admission, recurrence, mapped expansion/gather, and terminal dispositions.
 - Implement bounded-recurrence checks that distinguish retry from semantic recurrence and verify finite recurrence/exhaustion structure where statically decidable.
 - Implement mapped expansion/gather template checks plus membership-aware validation for concrete recorded expansion instances where static template analysis alone is insufficient.
 - Implement Vigil path/dominance analysis, including whether a selected target or external-effect boundary is reachable without crossing a Vigil.
@@ -298,7 +300,7 @@ This milestone makes static verification a first-class consumer of the same exac
 - Implement contract-completeness checks instead of special-purpose `tool` declarations.
 - Generate machine-readable and human-readable witness paths/counterexamples for every failed path property.
 - Define a small generic path/temporal-policy representation and prototype graph × automaton verification for high-value safety forms before considering full LTL.
-- Version analyzer and policy definitions so verification results name the exact Ritual/elaborated-graph revision and can be recomputed.
+- Version analyzer and policy definitions so verification results name the exact Ritual revision and normalized-definition identity and can be recomputed.
 - Add conformance fixtures for bypassed Vigils, trapped recurrence regions, impossible termination, malformed gather/expansion structures, effect-authority bypass paths, and conservative/unknown outcomes.
 - Explicitly classify analyses as complete, conservative, membership-dependent, or unsupported rather than converting inability to prove into a defect claim.
 - Investigate classical workflow/model-checking prior art — workflow-net soundness, BPM temporal compliance, SPIN/Promela, NuSMV, YAWL verification, and related decidability results — before freezing native analysis claims.
@@ -337,8 +339,8 @@ This milestone broadens Milestone 5's deliberately narrow research-capable contr
 - Add richer reduce policies and reusable graph components while retaining global scheduler/provenance visibility; V1 map/gather remains the primitive population foundation.
 - Add durable manual gates/Vigils, `pending`, `review`, and `resume`.
 - Add capability attenuation across nested scopes.
-- Broaden control/composition features beyond the bounded recurrence and conditional routing required for the initial EAGE specimens, while preserving declared connectivity and explicit authority.
-- Model requests for additional authority, budget, review, clarification, or other judgment through ordinary typed result-envelope values, producer output policy, and Vigils. Do not add a generic escalation node/operation; a Vigil selects among declared continuations and never mutates an existing Waking's authority.
+- Broaden control/composition features beyond the bounded recurrence and conditional admission required for the initial EAGE specimens, while preserving declared connectivity and explicit authority.
+- Model requests for additional authority, budget, review, clarification, or other judgment through ordinary typed result values, declared outcomes, and Vigils. Do not add a generic escalation node/operation; a Vigil records a declared outcome, which its declared consumers act on, and never mutates an existing Waking's authority.
 
 ### Milestone 12: Bell Tower attention and optional daemon infrastructure
 

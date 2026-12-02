@@ -4,11 +4,10 @@ use super::LocalCasReclamationError;
 use crate::history_payload_refs;
 use crate::record_encoding::RecordDecodeError;
 use crate::{
-    ActivationResolution, BoundaryFailure, CaptureRecord, EdgeObligationRecord,
-    ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource, ImmutableValue,
-    InputConflictFact, InvocationValuesRecord, JoinDecisionRecord, PublishAttempt,
-    ResolvedInputSet, RouteDecisionRecord, RuntimeResolution, RuntimeResolutionResult,
-    StdioFragment, TerminalDisposition, TerminalOccurrenceRecord, Waking, WakingResult,
+    ActivationResolution, BoundaryFailure, CaptureRecord, ExecutionContinuationRecord,
+    GraphInstanceRecord, GraphInstanceSource, ImmutableValue, InvocationValuesRecord,
+    PublishAttempt, ResolvedInputSet, RuntimeResolution, RuntimeResolutionResult, StdioFragment,
+    TerminalDisposition, Waking, WakingResult,
 };
 use giwri_domain::{ContentDigest, DigestDomain, RecordId, RecordKind};
 use giwri_history::HistoryRecord;
@@ -61,14 +60,9 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::GraphInstance => GraphInstanceRecord::DOMAIN,
         RecordKind::InvocationValues => InvocationValuesRecord::DOMAIN,
         RecordKind::LoopVisit => crate::LoopVisitRecord::DOMAIN,
-        RecordKind::RouteDecision => RouteDecisionRecord::DOMAIN,
-        RecordKind::EdgeObligation => EdgeObligationRecord::DOMAIN,
-        RecordKind::JoinDecision => JoinDecisionRecord::DOMAIN,
-        RecordKind::TerminalOccurrence => TerminalOccurrenceRecord::DOMAIN,
         RecordKind::ExecutionContinuation => ExecutionContinuationRecord::DOMAIN,
         RecordKind::Activation => crate::ActivationRecord::DOMAIN,
         RecordKind::ResolvedInputSet => ResolvedInputSet::DOMAIN,
-        RecordKind::InputConflict => InputConflictFact::DOMAIN,
         RecordKind::RuntimeResolution => RuntimeResolution::DOMAIN,
         RecordKind::RuntimeResolutionResult => RuntimeResolutionResult::DOMAIN,
         RecordKind::ExpansionInstance
@@ -87,6 +81,11 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::BoundaryFailure => BoundaryFailure::DOMAIN,
         RecordKind::StdioFragment => StdioFragment::DOMAIN,
         RecordKind::ReuseDecision => crate::ReuseDecision::DOMAIN,
+        RecordKind::AdmissionDecision => crate::AdmissionRecord::DOMAIN,
+        RecordKind::Exhaustion => crate::ExhaustionRecord::DOMAIN,
+        RecordKind::GroupStop => crate::GroupStopRecord::DOMAIN,
+        RecordKind::GroupResult => crate::GroupResultRecord::DOMAIN,
+        RecordKind::MemberClaim => crate::MemberClaimRecord::DOMAIN,
     })
 }
 
@@ -106,12 +105,8 @@ fn decode_typed_body(
         | RecordKind::InvocationValues
         | RecordKind::ExecutionContinuation
         | RecordKind::LoopVisit
-        | RecordKind::RouteDecision
-        | RecordKind::EdgeObligation
-        | RecordKind::JoinDecision
         | RecordKind::Activation => decode_provenance(kind, bytes),
-        RecordKind::TerminalOccurrence => decode_terminal_occurrence(kind, bytes),
-        RecordKind::ResolvedInputSet | RecordKind::InputConflict => decode_inputs(kind, bytes),
+        RecordKind::ResolvedInputSet => decode_inputs(kind, bytes),
         RecordKind::RuntimeResolution
         | RecordKind::RuntimeResolutionResult
         | RecordKind::Waking
@@ -123,12 +118,60 @@ fn decode_typed_body(
         | RecordKind::BoundaryFailure
         | RecordKind::StdioFragment
         | RecordKind::ReuseDecision => decode_boundary(kind, bytes),
+        RecordKind::GroupResult | RecordKind::MemberClaim => decode_group(kind, bytes),
+        RecordKind::AdmissionDecision | RecordKind::Exhaustion | RecordKind::GroupStop => {
+            decode_consumer_control(kind, bytes)
+        }
         RecordKind::ExpansionInstance
         | RecordKind::MappedOccurrence
         | RecordKind::Promotion
         | RecordKind::Interment
         | RecordKind::Resurrection => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
     }
+}
+
+/// A 0.6 admission decision, loop exhaustion, or fail-fast group stop.
+/// Each body names only other records, never a payload, so it keeps no
+/// object reachable by itself; decoding it still proves the body is the
+/// family's canonical form and names the admitted identity.
+fn decode_consumer_control(
+    kind: RecordKind,
+    bytes: &[u8],
+) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
+    let id = match kind {
+        RecordKind::AdmissionDecision => {
+            crate::AdmissionRecord::decode(bytes).map(|body| body.id())
+        }
+        RecordKind::Exhaustion => crate::ExhaustionRecord::decode(bytes).map(|body| body.id()),
+        RecordKind::GroupStop => crate::GroupStopRecord::decode(bytes).map(|body| body.id()),
+        _ => return Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
+    }
+    .map_err(|error| decode_error(kind, &error))?;
+    Ok((id, Vec::new()))
+}
+
+/// A fail-fast group's result and member claims (plan §4.8). A result
+/// names records, not payloads; a settlement claim's binding names every
+/// object its member's staging published into the CAS.
+fn decode_group(
+    kind: RecordKind,
+    bytes: &[u8],
+) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
+    let malformed = |error: RecordDecodeError| decode_error(kind, &error);
+    if kind == RecordKind::GroupResult {
+        return crate::GroupResultRecord::decode(bytes)
+            .map(|body| (body.id(), Vec::new()))
+            .map_err(malformed);
+    }
+    crate::MemberClaimRecord::decode(bytes)
+        .map(|body| {
+            let staged = body
+                .settlement_binding()
+                .map(|binding| binding.staged().to_vec())
+                .unwrap_or_default();
+            (body.id(), staged)
+        })
+        .map_err(malformed)
 }
 
 fn decode_history(
@@ -183,22 +226,7 @@ fn decode_provenance(
         RecordKind::LoopVisit => {
             let body = crate::LoopVisitRecord::decode(bytes)
                 .map_err(|error| decode_error(kind, &error))?;
-            Ok((body.id(), body.content_references().collect()))
-        }
-        RecordKind::RouteDecision => {
-            let body =
-                RouteDecisionRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
-            Ok((body.id(), body.content_references().collect()))
-        }
-        RecordKind::EdgeObligation => {
-            let body =
-                EdgeObligationRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
-            Ok((body.id(), body.content_references().collect()))
-        }
-        RecordKind::JoinDecision => {
-            let body =
-                JoinDecisionRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
-            Ok((body.id(), body.content_references().collect()))
+            Ok((body.id(), Vec::new()))
         }
         RecordKind::ExecutionContinuation => {
             let body = ExecutionContinuationRecord::decode(bytes)
@@ -234,34 +262,8 @@ fn decode_inputs(
                 .collect();
             Ok((body.id(), references))
         }
-        RecordKind::InputConflict => {
-            let body =
-                InputConflictFact::decode(bytes).map_err(|error| decode_error(kind, &error))?;
-            let references = body
-                .witness()
-                .overlaps()
-                .iter()
-                .flat_map(|overlap| {
-                    [overlap.first().value(), overlap.second().value()]
-                        .into_iter()
-                        .chain(overlap.overlap().held())
-                        .chain(std::iter::once(overlap.overlap().asserted()))
-                        .flat_map(input_value_references)
-                })
-                .collect();
-            Ok((body.id(), references))
-        }
         _ => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
     }
-}
-
-fn decode_terminal_occurrence(
-    kind: RecordKind,
-    bytes: &[u8],
-) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
-    let body =
-        TerminalOccurrenceRecord::decode(bytes).map_err(|error| decode_error(kind, &error))?;
-    Ok((body.id(), body.content_references().collect()))
 }
 
 fn decode_execution(

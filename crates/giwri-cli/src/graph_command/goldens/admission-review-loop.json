@@ -1,0 +1,848 @@
+{
+  "ceilings": {
+    "activations": {
+      "limit": 100000,
+      "nodes": [
+        {
+          "count": 10,
+          "id": "check"
+        },
+        {
+          "count": 10,
+          "id": "decide"
+        },
+        {
+          "count": 10,
+          "id": "fold"
+        },
+        {
+          "count": 1,
+          "id": "prepare"
+        },
+        {
+          "count": 1,
+          "id": "report"
+        },
+        {
+          "count": 10,
+          "id": "review"
+        },
+        {
+          "count": 10,
+          "id": "summarize"
+        }
+      ],
+      "total": 52
+    },
+    "expansion_population": {
+      "limit": 1000
+    },
+    "loop_depth": {
+      "deepest": 1,
+      "limit": 8
+    }
+  },
+  "claimants": [
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "decide",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "check"
+    },
+    {
+      "cases": [
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "report",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "done"
+        },
+        {
+          "case": "outcome",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "fold",
+              "covers": "all"
+            },
+            {
+              "alternative": 1,
+              "by": "admission",
+              "claimant": "report",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "continuation",
+              "claimant": "review",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "exhaustion",
+              "claimant": "review.exhaustion",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "revise"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "decide"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "continuation",
+              "claimant": "review",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "fold"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "review",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "prepare"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "success",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        }
+      ],
+      "producer": "report"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "check",
+              "covers": "all"
+            },
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "summarize",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "review"
+    },
+    {
+      "cases": [
+        {
+          "case": "exhaustion",
+          "claimants": [
+            {
+              "alternative": 1,
+              "by": "admission",
+              "claimant": "report",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "exhausted"
+        }
+      ],
+      "producer": "review.exhaustion"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "alternative": 0,
+              "by": "admission",
+              "claimant": "decide",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "execution_failed"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "summarize"
+    }
+  ],
+  "cohorts": [],
+  "diagnostics": [
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.check",
+      "message": "results of 'check' ending contract_failed are handled by nothing and end as a failure leaf; decide required it",
+      "nodes": [
+        "check"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.check",
+      "message": "results of 'check' ending execution_failed are handled by nothing and end as a failure leaf; decide required it",
+      "nodes": [
+        "check"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.decide",
+      "message": "results of 'decide' ending contract_failed are handled by nothing and end as a failure leaf; fold, report required it",
+      "nodes": [
+        "decide"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.decide",
+      "message": "results of 'decide' ending execution_failed are handled by nothing and end as a failure leaf; fold, report required it",
+      "nodes": [
+        "decide"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.fold",
+      "message": "results of 'fold' ending contract_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "fold"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.fold",
+      "message": "results of 'fold' ending execution_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "fold"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.prepare",
+      "message": "results of 'prepare' ending contract_failed are handled by nothing and end as a failure leaf; review required it",
+      "nodes": [
+        "prepare"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.prepare",
+      "message": "results of 'prepare' ending execution_failed are handled by nothing and end as a failure leaf; review required it",
+      "nodes": [
+        "prepare"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.report",
+      "message": "results of 'report' ending execution_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "report"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.review",
+      "message": "results of 'review' ending contract_failed are handled by nothing and end as a failure leaf; check, decide, fold, report, summarize required it",
+      "nodes": [
+        "review"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.review",
+      "message": "results of 'review' ending execution_failed are handled by nothing and end as a failure leaf; check, decide, fold, report, summarize required it",
+      "nodes": [
+        "review"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.summarize",
+      "message": "results of 'summarize' ending contract_failed are handled by nothing and end as a failure leaf; decide required it",
+      "nodes": [
+        "summarize"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.summon.summarize",
+      "message": "results of 'summarize' ending execution_failed are handled by nothing and end as a failure leaf; decide required it",
+      "nodes": [
+        "summarize"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "check.findings",
+      "source": "check",
+      "target": "decide"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "decide.assessment",
+      "source": "decide",
+      "target": "fold"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "revise"
+        ],
+        "producer": "decide",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "decide",
+      "target": "fold"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "decide.assessment",
+      "source": "decide",
+      "target": "report"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "done"
+        ],
+        "producer": "decide",
+        "test": "outcome"
+      },
+      "kind": "when",
+      "source": "decide",
+      "target": "report"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": true,
+      "condition": {
+        "any_of": [
+          "revise"
+        ],
+        "producer": "decide",
+        "test": "outcome"
+      },
+      "kind": "again",
+      "source": "decide",
+      "target": "review"
+    },
+    {
+      "alternatives": [
+        0
+      ],
+      "back_edge": false,
+      "condition": {
+        "any_of": [
+          "revise"
+        ],
+        "producer": "decide",
+        "test": "outcome"
+      },
+      "kind": "exhaustion",
+      "source": "decide",
+      "target": "review.exhaustion"
+    },
+    {
+      "back_edge": true,
+      "kind": "previous",
+      "reads": "fold.plan",
+      "source": "fold",
+      "state": "plan",
+      "target": "review"
+    },
+    {
+      "back_edge": false,
+      "kind": "initial",
+      "reads": "prepare.plan",
+      "source": "prepare",
+      "state": "plan",
+      "target": "review"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "review.notes",
+      "source": "review",
+      "target": "check"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "review.iteration.max_visits",
+      "source": "review",
+      "target": "decide"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "review.iteration.number",
+      "source": "review",
+      "target": "decide"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "review.state.plan",
+      "source": "review",
+      "target": "fold"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "review.state.plan",
+      "source": "review",
+      "target": "report"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "review.notes",
+      "source": "review",
+      "target": "summarize"
+    },
+    {
+      "alternatives": [
+        1
+      ],
+      "back_edge": false,
+      "condition": {
+        "producer": "review.exhaustion",
+        "test": "exhausted"
+      },
+      "kind": "when",
+      "source": "review.exhaustion",
+      "target": "report"
+    },
+    {
+      "back_edge": false,
+      "kind": "input",
+      "reads": "summarize.summary",
+      "source": "summarize",
+      "target": "decide"
+    }
+  ],
+  "giwri_schema": "0.6.0",
+  "loops": [
+    {
+      "again": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "revise"
+              ],
+              "producer": "decide",
+              "test": "outcome"
+            }
+          ],
+          "decision_point": [
+            "decide"
+          ],
+          "frontier": [
+            "fold"
+          ]
+        }
+      ],
+      "back_edges": [
+        5,
+        7
+      ],
+      "budget": {
+        "argument": "max_rounds",
+        "maximum": 10
+      },
+      "continuation_only": [
+        "fold"
+      ],
+      "entry": "review",
+      "exits": [
+        {
+          "alternative": 0,
+          "anchors": [
+            {
+              "conditions": [
+                {
+                  "any_of": [
+                    "done"
+                  ],
+                  "producer": "decide",
+                  "test": "outcome"
+                }
+              ],
+              "node": "decide"
+            }
+          ],
+          "claimant": "report",
+          "reaches_continuation": false
+        },
+        {
+          "alternative": 1,
+          "anchors": [
+            {
+              "conditions": [
+                {
+                  "producer": "review.exhaustion",
+                  "test": "exhausted"
+                }
+              ],
+              "node": "review.exhaustion"
+            }
+          ],
+          "claimant": "report",
+          "reaches_continuation": false
+        }
+      ],
+      "members": [
+        "check",
+        "decide",
+        "fold",
+        "review",
+        "summarize"
+      ],
+      "order": 0,
+      "parent": null,
+      "side_branches": []
+    }
+  ],
+  "nodes": [
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "review"
+          ]
+        }
+      ],
+      "id": "check",
+      "kind": "summon",
+      "roles": [
+        "member"
+      ],
+      "scope": "review"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "check",
+            "summarize"
+          ]
+        }
+      ],
+      "id": "decide",
+      "kind": "summon",
+      "outcomes": {
+        "label_sets": [
+          [
+            "done"
+          ],
+          [
+            "revise"
+          ]
+        ],
+        "labels": [
+          "done",
+          "revise"
+        ]
+      },
+      "roles": [
+        "member"
+      ],
+      "scope": "review"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "revise"
+              ],
+              "producer": "decide",
+              "test": "outcome"
+            }
+          ],
+          "frontier": [
+            "decide"
+          ]
+        }
+      ],
+      "id": "fold",
+      "kind": "summon",
+      "roles": [
+        "continuation_only",
+        "member"
+      ],
+      "scope": "review"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": []
+        }
+      ],
+      "id": "prepare",
+      "kind": "summon",
+      "roles": [
+        "lead_in",
+        "ritual_entry"
+      ],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [
+            {
+              "any_of": [
+                "done"
+              ],
+              "producer": "decide",
+              "test": "outcome"
+            }
+          ],
+          "frontier": [
+            "decide"
+          ]
+        },
+        {
+          "conditions": [
+            {
+              "producer": "review.exhaustion",
+              "test": "exhausted"
+            }
+          ],
+          "frontier": [
+            "review.exhaustion"
+          ]
+        }
+      ],
+      "id": "report",
+      "kind": "summon",
+      "roles": [
+        "exit_consumer"
+      ],
+      "scope": null
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "prepare"
+          ]
+        }
+      ],
+      "id": "review",
+      "kind": "summon",
+      "roles": [
+        "loop_entry"
+      ],
+      "scope": "review"
+    },
+    {
+      "alternatives": [],
+      "id": "review.exhaustion",
+      "kind": "exhaustion",
+      "owner": "review",
+      "roles": [],
+      "scope": "review"
+    },
+    {
+      "alternatives": [
+        {
+          "conditions": [],
+          "frontier": [
+            "review"
+          ]
+        }
+      ],
+      "id": "summarize",
+      "kind": "summon",
+      "roles": [
+        "member"
+      ],
+      "scope": "review"
+    }
+  ],
+  "normalized_definition": "normalized-definition:b3:60fa7f352bb3e8ba391e8502942a6d95523848b215dee58955a0fc5889a269a5",
+  "ritual": "review-loop",
+  "topology_schema": 1
+}

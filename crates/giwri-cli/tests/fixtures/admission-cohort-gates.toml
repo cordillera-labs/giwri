@@ -1,0 +1,88 @@
+giwri_schema = "0.6.0"
+
+# Plan §2.4: cohort gates, made complete. Three reviewers in a quorum group
+# that tolerates dissent; a fail-fast group over an expansion of shards that
+# tolerates flaky ones; and a Gather quorum over an expansion of voters.
+
+[ritual]
+name = "cohort-gates"
+entries = ["prepare"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.summon.prepare]
+command = ["scripts/prepare"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.change = { path = "/out/change", kind = "tree" }
+slots.shards = { path = "/out/shards.json", kind = "collection" }
+slots.voters = { path = "/out/voters.json", kind = "collection" }
+
+[ritual.summon.security_review]
+command = ["agents/review", "security"]
+input = [{ from = "prepare.change", target = "/in/change", access = "read" }]
+outcomes.approve = { exit = 0 }
+
+[ritual.summon.perf_review]
+command = ["agents/review", "perf"]
+input = [{ from = "prepare.change", target = "/in/change", access = "read" }]
+outcomes.approve = { exit = 0 }
+
+[ritual.summon.api_review]
+command = ["agents/review", "api"]
+input = [{ from = "prepare.change", target = "/in/change", access = "read" }]
+outcomes.approve = { exit = 0 }
+
+[ritual.group.reviewers]
+members = ["security_review", "perf_review", "api_review"]
+outcomes.approve = { at-least = 2, of = "approve" }
+outcomes.changes = { fewer-than = 2, of = "approve" }   # a crashed reviewer is simply not counted as approving
+outcomes.broken = { any = { disposition = ["execution_failed", "contract_failed"] } }   # co-holds with either
+
+[ritual.expansion.shard_runs]
+template = "shard"
+collection = "prepare.shards"
+key = "shard_id"
+
+[ritual.summon.shard]
+command = ["scripts/run-shard", "/shard.json"]
+input = [{ from = "expansion.item", target = "/shard.json", access = "read" }]
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+
+[ritual.group.shards]
+members = ["shard_runs"]               # one expansion site, e.g. 100 shards
+fail-fast = { stop-on = ["fail", { disposition = ["execution_failed", "contract_failed"] }], tolerate = "2%" }
+outcomes.pass = { at-least = "98%", of = "pass" }
+outcomes.fail = "stopped"
+
+[ritual.expansion.voters]
+template = "voter"
+collection = "prepare.voters"
+key = "voter_id"
+
+[ritual.summon.voter]
+command = ["agents/vote", "/voter.json"]
+input = [{ from = "expansion.item", target = "/voter.json", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.ballot = { path = "/out/ballot.json", kind = "file" }
+outcomes.yes = { exit = 0 }
+outcomes.no = { exit = 1 }
+
+[ritual.gather.votes]
+expansion = "voters"
+member-slot = "ballot"
+slots.population = { kind = "collection" }
+outcomes.accept = { at-least = "75%", of = "yes" }
+outcomes.reject = { fewer-than = "75%", of = "yes" }    # complementary for every population size, including 0
+outcomes.broken = { any = { disposition = ["execution_failed", "contract_failed"] } }
+outcomes.none = "vacuous"                               # n = 0; holds beside `reject`
+
+[ritual.summon.merge]
+command = ["scripts/merge"]
+when = { all = [
+  { producer = "reviewers", outcome = "approve" },
+  { producer = "shards", outcome = "pass" },
+  { producer = "votes", outcome = "accept" },
+] }
+input = [{ from = "votes.population", target = "/in/votes", access = "read" }]

@@ -14,10 +14,10 @@ pub const PROJECT_MANIFEST: &str = "giwri.toml";
 /// one constant under one key.
 pub const SCHEMA_KEY: &str = "giwri_schema";
 
-/// The only authored [`SCHEMA_KEY`] value this build accepts.
+/// The only authored [`SCHEMA_KEY`] value this build executes.
 ///
 /// The authored surface is versioned semantically: a release increments the
 /// major, a breaking change to the surface the minor while the major is 0,
 /// and a backward-compatible addition the patch. `1.0.0` is reserved for the
 /// complete public release.
-pub const SCHEMA_VERSION: &str = "0.5.1";
+pub const SCHEMA_VERSION: &str = "0.6.0";

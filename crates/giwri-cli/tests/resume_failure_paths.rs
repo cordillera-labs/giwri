@@ -9,21 +9,22 @@ use giwri_domain::{
 };
 use giwri_engine::{
     CaptureRecord, EffectiveConfigurationSnapshot, EntrySelectionSource,
-    ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource, SourceRootEvidence,
-    admit_execution_root,
+    ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource, InvocationValues,
+    InvocationValuesRecord, SourceRootEvidence, admit_execution_root_with_invocation,
 };
 use giwri_grammar::{Name, ProjectConfig, ReservedPaths};
-use giwri_ritual::{DocumentIdentity, ValidatedRitual, elaborated_graph_digest};
+use giwri_ritual::{DocumentIdentity, ValidatedConsumerRitual};
 use giwri_store::{
     ContentStore, DurableRecordRegistry, LocalObjectStore, RecordRegistry, RecordTransaction,
 };
 use redb::{Database, TableDefinition};
+use std::collections::BTreeMap;
 use std::fs;
 use std::sync::Arc;
 use tempfile::TempDir;
 
 const MANIFEST: &str = concat!(
-    "giwri_schema = \"0.5.1\"\n",
+    "giwri_schema = \"0.6.0\"\n",
     "[project]\n",
     "id = \"01920000-0000-7000-8000-000000000001\"\n",
     "name = \"resume-failure-paths\"\n",
@@ -32,7 +33,7 @@ const MANIFEST: &str = concat!(
 );
 
 const RITUAL: &str = concat!(
-    "giwri_schema = \"0.5.1\"\n\n",
+    "giwri_schema = \"0.6.0\"\n\n",
     "[ritual]\n",
     "name = \"resume-failure-paths\"\n",
     "entries = [\"work\"]\n",
@@ -53,10 +54,15 @@ fn pending_root() -> (TempDir, ExecutionContinuationId) {
 
     let config = ProjectConfig::parse(MANIFEST).expect("the manifest parses");
     let (identity, document) = DocumentIdentity::compute(RITUAL).expect("the Ritual parses");
-    let graph = ValidatedRitual::validate(document.ritual).expect("the graph validates");
+    ValidatedConsumerRitual::validate(document.ritual).expect("the Ritual validates");
     let name = Name::new("work").expect("the selected entry is a valid name");
-    let effective =
-        EffectiveConfigurationSnapshot::new(&[name], EntrySelectionSource::AutomaticSoleEntry);
+    let values = InvocationValues::from_pinned(&BTreeMap::new(), &BTreeMap::new())
+        .expect("a Ritual with no arguments has an empty invocation");
+    let effective = EffectiveConfigurationSnapshot::with_invocation_values(
+        &[name],
+        EntrySelectionSource::AutomaticSoleEntry,
+        &values,
+    );
 
     let objects = LocalObjectStore::create(project_root).expect("the object store opens");
     let content = Arc::new(ContentStore::new(objects));
@@ -103,7 +109,6 @@ fn pending_root() -> (TempDir, ExecutionContinuationId) {
         identity.normalized_definition(),
         identity.normalized_fault_overlay(),
         identity.normalized_run_metadata(),
-        elaborated_graph_digest(&graph),
         effective.digest(),
         capture.id(),
         tree,
@@ -117,13 +122,22 @@ fn pending_root() -> (TempDir, ExecutionContinuationId) {
     let continuation_id = RecordId::generate(RecordKind::ExecutionContinuation);
     let continuation = ExecutionContinuationRecord::root(continuation_id, instance.id())
         .expect("the root continuation is valid");
-    admit_execution_root(
+    let invocation = InvocationValuesRecord::new(
+        RecordId::generate(RecordKind::InvocationValues),
+        &instance,
+        &continuation,
+        &effective,
+    )
+    .expect("the invocation fact names the pinned configuration");
+    admit_execution_root_with_invocation(
         content.as_ref(),
         &registry,
         &instance,
         &continuation,
         RITUAL.as_bytes(),
         &effective,
+        &values,
+        &invocation,
     )
     .expect("the GraphInstance and root continuation are admitted atomically");
 

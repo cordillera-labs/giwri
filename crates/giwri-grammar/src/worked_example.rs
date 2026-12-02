@@ -1,7 +1,7 @@
 //! The worked example of `docs/authored-surface-schema.md`, verbatim.
 //!
 //! One document, authored once, exercised everywhere: parsing, identity,
-//! graph validation, elaboration, planning, and every CLI command are all
+//! validation, the static topology, and the CLI's static commands are all
 //! tested against the same real Ritual rather than against a family of ad hoc
 //! fragments that could each drift from the documented surface on their own.
 //! The fidelity test below is what makes that claim checkable: the constant is
@@ -10,7 +10,7 @@
 
 /// The worked example of the `docs/authored-surface-schema.md` "Worked
 /// example" section, byte for byte.
-pub const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.5.1"
+pub const WORKED_EXAMPLE: &str = r#"giwri_schema = "0.6.0"
 
 [ritual]
 name = "ci-pipeline"
@@ -59,11 +59,6 @@ binding = [
 ]
 slots.test-report = { path = "/results/report.json", kind = "file" }
 slots.workspace   = { path = "/test-workspace/", kind = "tree" }
-policy.resolved         = ["report", "audit-log"]
-policy.contract_failed  = ["diagnose", "audit-log"]
-policy.execution_failed = ["audit-log"]
-policy.abandoned        = ["audit-log"]
-policy.skipped          = ["audit-log"]
 
 [ritual.summon.lint]
 command = ["make", "lint"]
@@ -77,6 +72,7 @@ slots.lint-report = { path = "/results/lint.json", kind = "file" }
 
 [ritual.summon.diagnose]
 command = ["scripts/diagnose.sh"]
+when = { producer = "unit-tests", disposition = "contract_failed" }
 input = [
   { evidence-from = "unit-tests.workspace", target = "/evidence/workspace/", access = "read" },
 ]
@@ -89,6 +85,9 @@ slots.diagnosis = { path = "/diagnosis.json", kind = "file" }
 command = ["scripts/send-audit.sh"]
 runtime = "networked"
 diagnostic_capture = "discard"
+input = [
+  { from = "unit-tests.disposition", target = "/inputs/unit-tests.json", access = "read" },
+]
 
 [ritual.summon.list-scenarios]
 command = ["scripts/list-scenarios.sh"]
@@ -99,6 +98,9 @@ slots.scenarios = { stream = "stdout", limit = "8MiB", kind = "collection" }
 
 [ritual.summon.run-scenario]
 command = ["scripts/run-scenario.sh", "/scenario.json"]
+input = [
+  { from = "expansion.item", target = "/scenario.json", access = "read" },
+]
 binding = [
   { kind = "create", path = "/result.json" },
 ]
@@ -108,7 +110,6 @@ slots.result = { path = "/result.json", kind = "file" }
 template   = "run-scenario"
 collection = "list-scenarios.scenarios"
 key        = "scenario_id"
-item       = { target = "/scenario.json", access = "read" }
 
 [ritual.gather.scenario-results]
 expansion   = "scenario-runs"

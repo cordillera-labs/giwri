@@ -8,12 +8,12 @@
 //! spawning a process.
 
 use crate::document_loading::FileArgs;
-use crate::why_execution_command::RecordedQuestion;
+use crate::why_execution_command::{ExplainedQuestion, RecordedQuestion};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
-/// Static analysis of GIWRI Ritual documents — parse, graph-validate, inspect
-/// the derived plan, explain why a fact holds — and the durable history of
+/// Static analysis of GIWRI Ritual documents — parse, validate, render the
+/// static topology, explain why a recorded fact holds — and the durable history of
 /// those documents: registering a tracked Ritual, reporting how the working
 /// file diverges from its recorded revision, recording new revisions, and
 /// auditing the store that keeps them.
@@ -33,7 +33,7 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// For `validate`/`inspect` and the static `why` questions: the tracked
+    /// For `validate`, `graph`, and `check` of a document: the tracked
     /// `giwri.toml` project configuration file, parsed and validated when
     /// given (V1 static analysis of a Ritual document does not otherwise
     /// depend on it). For `status`, `ritual`, `awaken`, `capture`, `publish`,
@@ -72,23 +72,34 @@ pub enum Command {
         #[command(flatten)]
         file: FileArgs,
     },
-    /// Report the static plan, derived edges, and wiring of a Ritual root
-    /// document.
-    Inspect {
+    /// Describe the static topology of a 0.6.0 Ritual: nodes, edges, loops,
+    /// cohorts, claimants, diagnostics, and work ceilings. Given a typed
+    /// `graph_instance:<uuid>` instead of a document, overlay that recorded
+    /// run on its pinned definition's topology: visits, Activations, group
+    /// results, live claimants, and leaves. `--file` always names a document.
+    Graph {
         #[command(flatten)]
         file: FileArgs,
+        /// Render only one Summon's neighbourhood of a document: its
+        /// inputs and their producers, its cases and their potential
+        /// claimants, its loops and groups, and the reports that name it.
+        #[arg(long)]
+        summon: Option<String>,
     },
-    /// Explain why a fact holds: a static Ritual fact, an immutable workflow-
-    /// history fact, or a recorded execution fact from the project.
-    ///
-    /// `subcommand_precedence_over_arg` is what lets these three query domains
-    /// share one question family. Static questions name a Ritual document;
-    /// history questions name a typed identity and no document. Without it the
-    /// optional document positional would swallow a history noun as a filename.
-    #[command(subcommand_precedence_over_arg = true)]
-    Why {
+    /// Validate a 0.6.0 Ritual and list the reports that do not refuse it:
+    /// unhandled outcomes and failures, cohort coverage gaps, timing-dependent
+    /// reads, and per-visit work. Each one `[ritual.acknowledge]` accepts is
+    /// marked acknowledged.
+    Check {
         #[command(flatten)]
         file: FileArgs,
+        /// Exit 3 when any report is not acknowledged.
+        #[arg(long)]
+        strict: bool,
+    },
+    /// Explain why a fact holds: an immutable workflow-history fact, or a
+    /// recorded execution fact from the project.
+    Why {
         #[command(subcommand)]
         question: WhyQuestion,
     },
@@ -112,9 +123,9 @@ pub enum Command {
         /// Repeatable, once per named argument.
         #[arg(long = "argument", value_name = "NAME=JSON")]
         argument: Vec<String>,
-        /// Stream one `EventEnvelope` NDJSON line per authoritative
-        /// execution fact as it is recorded, ending with the same terminal
-        /// envelope `--json` alone would print.
+        /// Refused: this build defines no event stream for a run yet, so
+        /// the flag fails as a usage error rather than silently writing
+        /// nothing.
         #[arg(long)]
         events: bool,
         /// Maximum number of independent Awakenings the local scheduler may
@@ -158,8 +169,7 @@ pub enum Command {
     Resume {
         /// The typed `ExecutionContinuation` record id to continue.
         continuation: String,
-        /// Stream one `EventEnvelope` NDJSON line per newly recorded
-        /// execution fact, ending with the terminal result envelope.
+        /// Refused, as for `awaken`.
         #[arg(long)]
         events: bool,
         /// Maximum number of independent Awakenings the local scheduler may
@@ -331,7 +341,7 @@ pub struct IdleArgs {
 /// One operation against the definition-revision store for a tracked Ritual.
 ///
 /// Every variant that names a document takes exactly one path, given
-/// positionally: unlike `validate`/`inspect`/`why`, there is no `--file`
+/// positionally: unlike `validate`/`graph`/`check`, there is no `--file`
 /// alternative form, because a store operation also has to say *where in the
 /// project* that document lives, and one plain positional path keeps that one
 /// unambiguous. [`Self::Verify`] names no document at all — it audits the
@@ -410,24 +420,51 @@ pub enum RitualCommand {
 
 /// One question the `why` family answers.
 ///
-/// The first three are settled by static analysis of one Ritual document and
-/// name it. Execution and workflow-history questions name no document: a
-/// recorded fact is explained from its admitted history rather than by
-/// re-elaborating today's definition.
+/// No question names a document: a recorded fact is explained from its
+/// admitted history rather than by re-reading today's definition.
 #[derive(Debug, PartialEq, Subcommand)]
 pub enum WhyQuestion {
-    /// Why a derived edge exists between two named producers.
-    Edge { producer: String, consumer: String },
-    /// Why a Summon is placed in the plan.
-    Summon { name: String },
-    /// Which upstream dispositions would leave a Summon skipped.
-    SkippedIf { name: String },
     /// What the recorded facts of one physical attempt say.
     Waking { id: String },
-    /// Where the recorded facts leave one Activation.
-    Activation { id: String },
-    /// The deterministic witness of one Activation's input contradiction.
-    InputConflict { id: String },
+    /// Where the recorded facts leave one Activation. With `--trace`, where
+    /// its inputs came from: its pins followed back through each pinned
+    /// fact's producer to invocation values, the admission Capture, state
+    /// seeds and visit counters.
+    Activation {
+        id: String,
+        #[arg(long)]
+        trace: bool,
+    },
+    /// Why one Summon was admitted, or not, in each scope of each selected
+    /// branch of a recorded run: its recorded admissions, and the
+    /// frontier's first failed check for each claimant not admitted.
+    Summon {
+        /// The Summon, by its name in the run's pinned definition.
+        name: String,
+        /// The typed `GraphInstance` record id of the run.
+        #[arg(long)]
+        instance: String,
+    },
+    /// Which consumers used one fact (an Activation, `Exhaustion` or
+    /// `GroupResult`, or `<activation>.<slot>` for one slot's pins), read
+    /// off what they recorded: so far, before the branch is quiescent.
+    Fact {
+        id: String,
+        /// The typed `GraphInstance` record id the fact must belong to.
+        #[arg(long)]
+        instance: Option<String>,
+    },
+    /// Why one loop exhausted: its final visit, the decision point at the
+    /// budget, and who claimed the `Exhaustion`.
+    Exhaustion { id: String },
+    /// Why one group occurrence resolved as it did: its members' final
+    /// records, each declared outcome and whether it held, its claimants.
+    #[command(name = "group-result")]
+    GroupResult { id: String },
+    /// Why one fail-fast group stopped: the member that fired it, the
+    /// members it cancelled or left unsettled, and the result it led to.
+    #[command(name = "group-stop")]
+    GroupStop { id: String },
     /// What one engine-side boundary Activation did at the mutable
     /// filesystem: which direction it crossed, what it observed or created,
     /// and — for an ambiguous Publish — what may be done about it.
@@ -450,34 +487,19 @@ pub enum WhyQuestion {
     Bloodline { id: String },
 }
 
-/// One question about a validated Ritual document, narrowed away from
-/// immutable workflow and execution history.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StaticQuestion<'a> {
-    /// Why a derived edge exists between two named producers.
-    Edge {
-        producer: &'a str,
-        consumer: &'a str,
-    },
-    /// Why a Summon is placed in the plan.
-    Summon(&'a str),
-    /// Which upstream dispositions would leave a Summon skipped.
-    SkippedIf(&'a str),
-}
-
 /// Which query domain a parsed `why` question belongs to.
 ///
-/// Static analysis reads one Ritual document; both history domains read
-/// `--project` as a project root. Splitting them once here keeps each command
-/// half from carrying an arm for a question it cannot answer.
+/// Both domains read `--project` as a project root. Splitting them once here
+/// keeps each command half from carrying an arm for a question it cannot
+/// answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WhyTarget<'a> {
     /// Answered from recorded execution facts, about the named identity.
     Recorded(RecordedQuestion, &'a str),
     /// Answered from the project's immutable Ritual workflow history.
     Workflow(WorkflowQuestion, &'a str),
-    /// Answered from one Ritual document's static analysis.
-    Static(StaticQuestion<'a>),
+    /// An execution-understanding question about a recorded run.
+    Explained(ExplainedQuestion<'a>),
 }
 
 /// A query over immutable Grimoire, `RitualRevision`, and Bloodline facts.
@@ -496,14 +518,23 @@ impl WhyQuestion {
     #[must_use]
     pub fn target(&self) -> WhyTarget<'_> {
         match self {
-            Self::Edge { producer, consumer } => {
-                WhyTarget::Static(StaticQuestion::Edge { producer, consumer })
-            }
-            Self::Summon { name } => WhyTarget::Static(StaticQuestion::Summon(name)),
-            Self::SkippedIf { name } => WhyTarget::Static(StaticQuestion::SkippedIf(name)),
             Self::Waking { id } => WhyTarget::Recorded(RecordedQuestion::Waking, id),
-            Self::Activation { id } => WhyTarget::Recorded(RecordedQuestion::Activation, id),
-            Self::InputConflict { id } => WhyTarget::Recorded(RecordedQuestion::InputConflict, id),
+            Self::Activation { id, trace: false } => {
+                WhyTarget::Recorded(RecordedQuestion::Activation, id)
+            }
+            Self::Activation { id, trace: true } => {
+                WhyTarget::Explained(ExplainedQuestion::Trace(id))
+            }
+            Self::Summon { name, instance } => {
+                WhyTarget::Explained(ExplainedQuestion::Summon { name, instance })
+            }
+            Self::Fact { id, instance } => WhyTarget::Explained(ExplainedQuestion::Fact {
+                fact: id,
+                instance: instance.as_deref(),
+            }),
+            Self::Exhaustion { id } => WhyTarget::Explained(ExplainedQuestion::Exhaustion(id)),
+            Self::GroupResult { id } => WhyTarget::Explained(ExplainedQuestion::GroupResult(id)),
+            Self::GroupStop { id } => WhyTarget::Explained(ExplainedQuestion::GroupStop(id)),
             Self::Boundary { id } => WhyTarget::Recorded(RecordedQuestion::Boundary, id),
             Self::RuntimeResolution { id } => {
                 WhyTarget::Recorded(RecordedQuestion::RuntimeResolution, id)
@@ -533,16 +564,18 @@ mod tests {
             Command::Init { .. } => "init".to_owned(),
             Command::Status => "status".to_owned(),
             Command::Validate { .. } => "validate".to_owned(),
-            Command::Inspect { .. } => "inspect".to_owned(),
+            Command::Graph { .. } => "graph".to_owned(),
+            Command::Check { .. } => "check".to_owned(),
             Command::Why { question, .. } => format!(
                 "why.{}",
                 match question {
-                    WhyQuestion::Edge { .. } => "edge",
-                    WhyQuestion::Summon { .. } => "summon",
-                    WhyQuestion::SkippedIf { .. } => "skipped-if",
                     WhyQuestion::Waking { .. } => "waking",
                     WhyQuestion::Activation { .. } => "activation",
-                    WhyQuestion::InputConflict { .. } => "input-conflict",
+                    WhyQuestion::Summon { .. } => "summon",
+                    WhyQuestion::Fact { .. } => "fact",
+                    WhyQuestion::Exhaustion { .. } => "exhaustion",
+                    WhyQuestion::GroupResult { .. } => "group-result",
+                    WhyQuestion::GroupStop { .. } => "group-stop",
                     WhyQuestion::Boundary { .. } => "boundary",
                     WhyQuestion::RuntimeResolution { .. } => "runtime-resolution",
                     WhyQuestion::GraphInstance { .. } => "graph-instance",
@@ -688,18 +721,18 @@ mod tests {
     }
 
     #[test]
-    fn inspect_parses_a_flagged_file_and_a_project() {
+    fn check_parses_a_flagged_file_and_a_project() {
         let cli = Cli::try_parse_from([
             "giwri",
             "--project",
             "giwri.toml",
-            "inspect",
+            "check",
             "--file",
             "r.toml",
         ])
         .unwrap();
         assert_eq!(cli.project, Some(PathBuf::from("giwri.toml")));
-        assert_eq!(shape(&cli.command), "inspect");
+        assert_eq!(shape(&cli.command), "check");
     }
 
     #[test]
@@ -716,17 +749,13 @@ mod tests {
     /// a string rather than a matched pattern.
     fn narrowed(question: &WhyQuestion) -> String {
         match question.target() {
-            WhyTarget::Static(StaticQuestion::Edge { producer, consumer }) => {
-                format!("static edge {producer} {consumer}")
-            }
-            WhyTarget::Static(StaticQuestion::Summon(name)) => format!("static summon {name}"),
-            WhyTarget::Static(StaticQuestion::SkippedIf(name)) => {
-                format!("static skipped-if {name}")
-            }
             WhyTarget::Recorded(recorded, id) => {
                 format!("recorded {} {id}", recorded.location())
             }
             WhyTarget::Workflow(question, id) => format!("workflow {question:?} {id}"),
+            WhyTarget::Explained(question) => {
+                format!("explained {} {question:?}", question.location())
+            }
         }
     }
 
@@ -737,32 +766,52 @@ mod tests {
         let named = |value: &str| value.to_owned();
         let cases: Vec<(WhyQuestion, &str)> = vec![
             (
-                WhyQuestion::Edge {
-                    producer: named("a"),
-                    consumer: named("b"),
-                },
-                "static edge a b",
-            ),
-            (WhyQuestion::Summon { name: named("a") }, "static summon a"),
-            (
-                WhyQuestion::SkippedIf { name: named("a") },
-                "static skipped-if a",
-            ),
-            (
                 WhyQuestion::Waking { id: named("i") },
                 "recorded why.waking i",
             ),
             (
-                WhyQuestion::Activation { id: named("i") },
+                WhyQuestion::Activation {
+                    id: named("i"),
+                    trace: false,
+                },
                 "recorded why.activation i",
+            ),
+            (
+                WhyQuestion::Activation {
+                    id: named("i"),
+                    trace: true,
+                },
+                "explained why.activation Trace(\"i\")",
+            ),
+            (
+                WhyQuestion::Summon {
+                    name: named("s"),
+                    instance: named("g"),
+                },
+                "explained why.summon Summon { name: \"s\", instance: \"g\" }",
+            ),
+            (
+                WhyQuestion::Fact {
+                    id: named("f"),
+                    instance: None,
+                },
+                "explained why.fact Fact { fact: \"f\", instance: None }",
+            ),
+            (
+                WhyQuestion::Exhaustion { id: named("i") },
+                "explained why.exhaustion Exhaustion(\"i\")",
+            ),
+            (
+                WhyQuestion::GroupResult { id: named("i") },
+                "explained why.group-result GroupResult(\"i\")",
+            ),
+            (
+                WhyQuestion::GroupStop { id: named("i") },
+                "explained why.group-stop GroupStop(\"i\")",
             ),
             (
                 WhyQuestion::Boundary { id: named("i") },
                 "recorded why.boundary i",
-            ),
-            (
-                WhyQuestion::InputConflict { id: named("i") },
-                "recorded why.input-conflict i",
             ),
             (
                 WhyQuestion::RuntimeResolution { id: named("i") },
@@ -790,31 +839,17 @@ mod tests {
         }
     }
 
-    #[test]
-    fn why_parses_every_question_shape() {
-        let edge = Cli::try_parse_from(["giwri", "why", "r.toml", "edge", "a", "b"]).unwrap();
-        assert_eq!(shape(&edge.command), "why.edge");
-
-        let summon = Cli::try_parse_from(["giwri", "why", "r.toml", "summon", "a"]).unwrap();
-        assert_eq!(shape(&summon.command), "why.summon");
-
-        let skipped_if =
-            Cli::try_parse_from(["giwri", "why", "r.toml", "skipped-if", "a"]).unwrap();
-        assert_eq!(shape(&skipped_if.command), "why.skipped-if");
-    }
-
-    /// The execution questions name no Ritual document, so the `why`
-    /// positional must not swallow the question keyword.
-    ///
-    /// That the document positional really is left unfilled is settled where
-    /// it matters — `execute` answers these questions without ever resolving
-    /// one — and this establishes the parse that makes it possible.
+    /// No `why` question names a Ritual document, and the static
+    /// producer-routed questions are gone.
     #[test]
     fn why_parses_every_recorded_history_question_without_a_document() {
         for (argument, shape_name) in [
             ("waking", "why.waking"),
             ("activation", "why.activation"),
-            ("input-conflict", "why.input-conflict"),
+            ("fact", "why.fact"),
+            ("exhaustion", "why.exhaustion"),
+            ("group-result", "why.group-result"),
+            ("group-stop", "why.group-stop"),
             ("boundary", "why.boundary"),
             ("runtime-resolution", "why.runtime-resolution"),
             ("graph-instance", "why.graph-instance"),
@@ -822,9 +857,11 @@ mod tests {
             let cli = Cli::try_parse_from(["giwri", "why", argument, "an-id"]).unwrap();
             assert_eq!(shape(&cli.command), shape_name);
         }
+        let summon =
+            Cli::try_parse_from(["giwri", "why", "summon", "s", "--instance", "g"]).unwrap();
+        assert_eq!(shape(&summon.command), "why.summon");
 
-        // Durable workflow-history questions use typed entity nouns and also
-        // leave the optional Ritual document positional unfilled.
+        // Durable workflow-history questions use typed entity nouns.
         for (entity, id) in [
             ("grimoire", "grimoire:01920000-0000-7000-8000-000000000001"),
             (
@@ -841,10 +878,14 @@ mod tests {
             assert_eq!(shape(&cli.command), format!("why.{entity}"));
         }
 
-        // And the document positional still parses ahead of a static question.
-        let static_question =
-            Cli::try_parse_from(["giwri", "why", "r.toml", "summon", "build"]).unwrap();
-        assert_eq!(shape(&static_question.command), "why.summon");
+        for removed in [
+            vec!["giwri", "why", "r.toml", "summon", "build"],
+            vec!["giwri", "why", "edge", "a", "b"],
+            vec!["giwri", "why", "skipped-if", "a"],
+            vec!["giwri", "inspect", "r.toml"],
+        ] {
+            assert!(Cli::try_parse_from(removed).is_err());
+        }
     }
 
     #[test]
@@ -1102,11 +1143,9 @@ mod tests {
     }
 
     #[test]
-    fn awaken_json_and_events_both_parse_at_the_clap_level() {
-        // `--json` and `--events` sit at different parser levels (global vs.
-        // subcommand-local), so clap cannot express their conflict; `execute`
-        // enforces it instead, as a usage error, the same way `FileArgs`
-        // does for its own two-forms-at-once case.
+    fn awaken_events_parses_so_that_it_can_be_refused() {
+        // `--events` still parses, with or without `--json`, so that
+        // `execute` can refuse it with the one message that says why.
         let cli = Cli::try_parse_from(["giwri", "--json", "awaken", "r.toml", "--events"]).unwrap();
         assert!(cli.json);
         assert_eq!(
@@ -1221,5 +1260,22 @@ mod tests {
             .is_err(),
             "a mode this build does not implement is not read as the default"
         );
+    }
+
+    #[test]
+    fn graph_parses_its_document() {
+        let cli = Cli::try_parse_from(["giwri", "--json", "graph", "r.toml"]).unwrap();
+        assert!(cli.json);
+        assert_eq!(shape(&cli.command), "graph");
+    }
+
+    #[test]
+    fn check_parses_its_document() {
+        let cli = Cli::try_parse_from(["giwri", "check", "r.toml"]).unwrap();
+        assert!(!cli.json);
+        assert_eq!(shape(&cli.command), "check");
+        assert!(matches!(cli.command, Command::Check { strict: false, .. }));
+        let cli = Cli::try_parse_from(["giwri", "check", "--strict", "r.toml"]).unwrap();
+        assert!(matches!(cli.command, Command::Check { strict: true, .. }));
     }
 }

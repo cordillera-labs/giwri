@@ -68,7 +68,6 @@ fn seed_graph_root(project_root: &std::path::Path) -> (ContentDigest, ContentDig
         ContentDigest::compute(DigestDomain::NormalizedDefinition, b"identity only"),
         None,
         None,
-        ContentDigest::compute(DigestDomain::ElaboratedGraph, b"identity only"),
         configuration.digest(),
         RecordId::generate(RecordKind::Capture),
         live_tree.digest(),

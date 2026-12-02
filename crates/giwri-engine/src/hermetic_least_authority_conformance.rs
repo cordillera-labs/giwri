@@ -68,8 +68,8 @@ use crate::waking::{runtime_projections, sandbox_spec};
 use giwri_domain::{
     ActivationId, ClockQuality, ExecutionContinuationId, ExecutorInstanceId, RecordId, RecordKind,
 };
-use giwri_grammar::{Name, RitualDocument};
-use giwri_ritual::{ValidatedRitual, effective_runtime};
+use giwri_grammar::{ConsumerRitualDocument, Name};
+use giwri_ritual::{ValidatedConsumerRitual, effective_runtime};
 use giwri_sandbox::{
     NetworkAuthority, SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID, SandboxKind, SandboxSpec,
 };
@@ -130,9 +130,9 @@ impl SecretSource for Vault {
 /// fixture image (the specimen is about secret/network separation, not about
 /// distinct realizations), each declaring a different capability and secret
 /// contract.
-fn graph(source: &str) -> ValidatedRitual {
+fn graph(source: &str) -> ValidatedConsumerRitual {
     let document = format!(
-        r#"giwri_schema = "0.5.1"
+        r#"giwri_schema = "0.6.0"
 
 [ritual]
 name = "oci-least-authority"
@@ -177,10 +177,10 @@ slots.receipt = {{ path = "/published/receipt", kind = "file" }}
 input = [{{ from = "test.report", target = "/in", access = "read" }}]
 "#
     );
-    let ritual = RitualDocument::parse(&document)
+    let ritual = ConsumerRitualDocument::parse(&document)
         .expect("the specimen document parses")
         .ritual;
-    ValidatedRitual::validate(ritual).expect("the specimen is a valid graph")
+    ValidatedConsumerRitual::validate(ritual).expect("the specimen is a valid graph")
 }
 
 /// The durable authority a fresh Waking-domain admission grants, mirroring
@@ -227,12 +227,13 @@ fn spec_for<P: giwri_store::PhysicalObjectStore, R: giwri_store::RecordRegistry>
     content: &ContentStore<P>,
     registry: &R,
     provider: &OciRuntimeProvider,
-    graph: &ValidatedRitual,
+    graph: &ValidatedConsumerRitual,
     summon_name: &Name,
     root: &Path,
     secrets: &Vault,
 ) -> SandboxSpec {
-    let runtime = effective_runtime(graph, summon_name).expect("the summon declares a runtime");
+    let runtime =
+        effective_runtime(graph.ritual(), summon_name).expect("the summon declares a runtime");
     let summon = graph
         .ritual()
         .summons

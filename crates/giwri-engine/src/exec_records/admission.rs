@@ -1,4 +1,5 @@
 use crate::reuse_decision::ReuseDecision;
+use crate::terminal::AttemptOutcome;
 use giwri_domain::{ActivationId, ContentDigest, RecordId, RecordKind, WakingId};
 use giwri_grammar::Disposition;
 use giwri_store::{
@@ -6,7 +7,9 @@ use giwri_store::{
 };
 use std::fmt;
 
-use super::activation_resolution::{ActivationFate, ActivationResolution, Basis};
+use super::activation_resolution::{
+    ActivationFate, ActivationResolution, Basis, OutcomeSelectionEvidence,
+};
 use super::waking::Waking;
 use super::waking_result::WakingResult;
 
@@ -35,6 +38,33 @@ pub enum TerminalGroupError {
         result: WakingId,
         /// The basis the resolution names.
         basis: Basis,
+    },
+    /// A schema-3 selected outcome was paired with no physical exit result.
+    OutcomeSelectionRequiresExit {
+        /// The resolution whose evidence requires a physical exit.
+        resolution: RecordId,
+    },
+    /// An exit-selected outcome records a different code from the attempt.
+    ExitSelectionCodeMismatch {
+        /// The resolution carrying selection evidence.
+        resolution: RecordId,
+        /// The code stated by the resolution.
+        expected: i32,
+        /// The code the process actually returned.
+        actual: i32,
+    },
+    /// A value-selected outcome may resolve only after physical exit zero.
+    ValueSelectionRequiresZeroExit {
+        /// The resolution carrying selection evidence.
+        resolution: RecordId,
+        /// The nonzero code the process returned.
+        actual: i32,
+    },
+    /// A fail-fast member's attempt did not settle its Activation, so there
+    /// is no final record for a settlement claim to bind.
+    UnsettledStage {
+        /// The attempt whose terminal group was to be staged.
+        attempt: WakingId,
     },
     /// No admitted `Waking` authorizes the attempt this result reports. A
     /// terminal fact of an attempt that was never launch-authorized is forged
@@ -71,6 +101,26 @@ impl fmt::Display for TerminalGroupError {
             Self::DivergentBasis { result, basis } => write!(
                 f,
                 "this is the result of {result} and the resolution is based on {basis}"
+            ),
+            Self::OutcomeSelectionRequiresExit { resolution } => write!(
+                f,
+                "resolution {resolution} records gate selection evidence but the attempt did not exit"
+            ),
+            Self::ExitSelectionCodeMismatch {
+                resolution,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "resolution {resolution} records selected exit code {expected}, but the attempt exited {actual}"
+            ),
+            Self::ValueSelectionRequiresZeroExit { resolution, actual } => write!(
+                f,
+                "value-selected resolution {resolution} requires exit code 0, but the attempt exited {actual}"
+            ),
+            Self::UnsettledStage { attempt } => write!(
+                f,
+                "attempt {attempt} does not settle its Activation, so it has no final record to stage"
             ),
             Self::UnauthorizedAttempt { attempt } => write!(
                 f,
@@ -272,6 +322,37 @@ where
     P: PhysicalObjectStore,
     R: RecordRegistry,
 {
+    let (result_body, fate_body) =
+        preserve_terminal(content, content, registry, admissions, result, fate)?;
+    let mut transaction = registry.begin()?;
+    transaction.admit(result.id(), result_body)?;
+    if let (Some(fate), Some(body)) = (fate, fate_body) {
+        transaction.admit(fate.id(), body)?;
+    }
+    Ok(transaction.finalize()?)
+}
+
+/// Checks a terminal group and preserves its bodies into `target`, after
+/// every value it references is already there. `authority` is the store
+/// whose admitted `Waking` authorizes the attempt.
+///
+/// The one implementation behind [`record_terminal`], which preserves into
+/// the CAS, and [`stage_terminal`], which preserves into a fail-fast
+/// member's private staging.
+fn preserve_terminal<P, Q, R>(
+    authority: &ContentStore<P>,
+    target: &ContentStore<Q>,
+    registry: &R,
+    admissions: &WakingAdmissions,
+    result: &WakingResult,
+    fate: Option<&ActivationFate>,
+) -> Result<(giwri_store::Preserved, Option<giwri_store::Preserved>), ExecutionRecordError>
+where
+    P: PhysicalObjectStore,
+    Q: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let content = target;
     if let Some(fate) = fate {
         agree(result, fate)?;
     }
@@ -282,7 +363,7 @@ where
     // Waking is admitted before its result on the executor recording both — so
     // it needs no distributed coordination, only that the authorization it
     // names is present here and for the Activation it claims.
-    authorize_attempt(content, registry, admissions, result)?;
+    authorize_attempt(authority, registry, admissions, result)?;
 
     // Every referenced value first — the result's and, when the attempt
     // settles the Activation, the resolution's. `Preserved` is unforgeable, so
@@ -308,13 +389,108 @@ where
         Some(fate) => Some(content.preserve(fate.domain(), &fate.to_canonical_bytes())?),
         None => None,
     };
+    Ok((result_body, fate_body))
+}
 
-    let mut transaction = registry.begin()?;
-    transaction.admit(result.id(), result_body)?;
-    if let (Some(fate), Some(body)) = (fate, fate_body) {
-        transaction.admit(fate.id(), body)?;
+/// Checks one fail-fast member's terminal group exactly as
+/// [`record_terminal`] does, and preserves its bodies into `staging` rather
+/// than the CAS. Nothing is admitted: the group becomes authoritative only
+/// through [`publish_staged_terminal`], once the member's settlement claim
+/// has won. Returns the two body identities the claim binds.
+///
+/// # Errors
+///
+/// As [`record_terminal`]; also [`TerminalGroupError::UnsettledStage`] for
+/// an attempt that does not settle its Activation, which has no final record
+/// to stage.
+///
+/// # Panics
+///
+/// Never: a fate checked above has its body preserved beside the result's.
+pub fn stage_terminal<P, Q, R>(
+    content: &ContentStore<P>,
+    staging: &ContentStore<Q>,
+    registry: &R,
+    admissions: &WakingAdmissions,
+    result: &WakingResult,
+    fate: Option<&ActivationFate>,
+) -> Result<(ContentDigest, ContentDigest), ExecutionRecordError>
+where
+    P: PhysicalObjectStore,
+    Q: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    if fate.is_none() {
+        return Err(ExecutionRecordError::Group(
+            TerminalGroupError::UnsettledStage {
+                attempt: result.waking(),
+            },
+        ));
     }
-    Ok(transaction.finalize()?)
+    let (result_body, fate_body) =
+        preserve_terminal(content, staging, registry, admissions, result, fate)?;
+    Ok((
+        result_body.digest(),
+        fate_body
+            .expect("a fate was preserved beside its result")
+            .digest(),
+    ))
+}
+
+/// Publishes a won settlement: every staged object is preserved into the
+/// CAS, verified against the identity the claim bound, and then the bound
+/// `WakingResult` and fate are admitted together.
+///
+/// Idempotent, because preservation converges and so does re-admitting an
+/// identity with its own body: recovery repeats exactly this after a crash
+/// at any point of it, and never decides anything new.
+///
+/// # Errors
+///
+/// A staged object that is missing or does not verify is refused with the
+/// store's own vocabulary and nothing is admitted; such a settlement is held
+/// for repair, never turned into a different result.
+///
+/// # Panics
+///
+/// Never: a [`crate::SettlementBinding`] stages both of its final bodies.
+pub fn publish_staged_terminal<P, Q, R>(
+    content: &ContentStore<P>,
+    staging: &ContentStore<Q>,
+    registry: &R,
+    binding: &crate::SettlementBinding,
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    Q: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let mut bodies = (None, None);
+    for digest in binding.staged() {
+        let bytes = staging.load(digest)?;
+        let preserved = content.preserve(digest.domain(), &bytes)?;
+        if preserved.digest() == binding.result().1 {
+            bodies.0 = Some(preserved);
+        } else if preserved.digest() == binding.fate().1 {
+            bodies.1 = Some(preserved);
+        }
+    }
+    let mut transaction = registry.begin()?;
+    for (id, body) in [
+        (
+            binding.result().0,
+            bodies
+                .0
+                .expect("a SettlementBinding stages its WakingResult body"),
+        ),
+        (
+            binding.fate().0,
+            bodies.1.expect("a SettlementBinding stages its fate body"),
+        ),
+    ] {
+        transaction.admit(id, body)?;
+    }
+    transaction.finalize()
 }
 
 /// The first value of `referenced` the store cannot produce, or `None` when it
@@ -470,6 +646,33 @@ fn agree(result: &WakingResult, fate: &ActivationFate) -> Result<(), TerminalGro
             result: result.waking(),
             basis: resolution.basis(),
         });
+    }
+    if let ActivationFate::Resolved(resolution) = fate
+        && let Some(selection) = resolution.outcome_selection()
+    {
+        let AttemptOutcome::Ended(giwri_sandbox::TerminalOutcome::Exited { code }) =
+            result.outcome()
+        else {
+            return Err(TerminalGroupError::OutcomeSelectionRequiresExit {
+                resolution: resolution.id(),
+            });
+        };
+        match selection {
+            OutcomeSelectionEvidence::Exit { exit_code } if exit_code != *code => {
+                return Err(TerminalGroupError::ExitSelectionCodeMismatch {
+                    resolution: resolution.id(),
+                    expected: exit_code,
+                    actual: *code,
+                });
+            }
+            OutcomeSelectionEvidence::Value if *code != 0 => {
+                return Err(TerminalGroupError::ValueSelectionRequiresZeroExit {
+                    resolution: resolution.id(),
+                    actual: *code,
+                });
+            }
+            OutcomeSelectionEvidence::Exit { .. } | OutcomeSelectionEvidence::Value => {}
+        }
     }
     Ok(())
 }

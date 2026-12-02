@@ -52,14 +52,9 @@ impl ContentKind {
             | DigestDomain::GraphInstance
             | DigestDomain::InvocationValues
             | DigestDomain::LoopVisit
-            | DigestDomain::RouteDecision
-            | DigestDomain::EdgeObligation
-            | DigestDomain::JoinDecision
-            | DigestDomain::TerminalOccurrence
             | DigestDomain::ExecutionContinuation
             | DigestDomain::Activation
             | DigestDomain::ResolvedInputSet
-            | DigestDomain::InputConflict
             | DigestDomain::RuntimeResolution
             | DigestDomain::RuntimeResolutionResult
             | DigestDomain::Waking
@@ -70,12 +65,16 @@ impl ContentKind {
             | DigestDomain::PublishAttempt
             | DigestDomain::BoundaryFailure
             | DigestDomain::StdioFragment
-            | DigestDomain::ReuseDecision => Self::Record,
+            | DigestDomain::ReuseDecision
+            | DigestDomain::AdmissionDecision
+            | DigestDomain::Exhaustion
+            | DigestDomain::GroupStop
+            | DigestDomain::GroupResult
+            | DigestDomain::MemberClaim => Self::Record,
             DigestDomain::DefinitionText
             | DigestDomain::NormalizedDefinition
             | DigestDomain::NormalizedFaultOverlay
             | DigestDomain::NormalizedRunMetadata
-            | DigestDomain::ElaboratedGraph
             | DigestDomain::RuntimeDefinition
             | DigestDomain::EffectiveConfiguration
             | DigestDomain::CollectionValue
