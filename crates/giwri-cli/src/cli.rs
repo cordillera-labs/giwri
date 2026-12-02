@@ -1145,7 +1145,11 @@ mod tests {
             ],
         ] {
             let error = Cli::try_parse_from(args.iter().copied()).unwrap_err();
-            assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument, "{args:?}");
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::UnknownArgument,
+                "{args:?}"
+            );
         }
     }
 

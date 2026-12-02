@@ -171,14 +171,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             max_in_flight,
             secret,
         } => {
-            return dispatch_resume(
-                &cli,
-                continuation,
-                *max_in_flight,
-                secret,
-                out,
-                err,
-            );
+            return dispatch_resume(&cli, continuation, *max_in_flight, secret, out, err);
         }
         Command::Report { graph_instance } => {
             return dispatch_report(&cli, graph_instance, out, err);
