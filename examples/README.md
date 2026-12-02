@@ -86,9 +86,8 @@ outcome lists a settled fact that a waiting Summon may still consume as
 `why activation` takes an outcome leaf's `activation:<uuid>` as printed (a
 bare UUID is still accepted), and it and `why waking` print every identity
 typed, so the Waking and GraphInstance they name paste straight into the
-next question. No
-event stream is defined for this surface (`awaken --events` is refused with a
-usage error), so the `--json` outcome's leaves and `why activation` are the
+next question. There is no
+event stream, so the `--json` outcome's leaves and `why activation` are the
 way in. Nothing in these reports is
 reconstructed from the live run: it is all read back from the durable
 records.

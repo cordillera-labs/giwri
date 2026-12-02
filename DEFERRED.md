@@ -36,10 +36,10 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** Runtime Expansion/Gather is outside phase 8; the example keeps the specimen's control flow without it. (The value-selector half of this entry was closed by `agent-plans/2026-11-29-value-selector-outcomes-runtime.md`: both examples select their gate labels from JSON verdicts again.)
 - **Status:** Pending
 
-## `--events` and a GraphInstance handle for 0.6 runs (2026-11-27)
-- **Deferred from:** phase 8 of `agent-plans/2026-11-07-consumer-declared-admission.md` (found while migrating the examples); decision log 2026-11-27 phase 8 entry; narrowed by the push-model removal (plan item 6.6, 2026-11-27).
-- **What remains:** An NDJSON event stream for consumer-declared runs. The push-model removal made `giwri awaken --events` and `giwri resume --events` refuse with a usage error (exit 2, before any project is resolved) rather than silently write nothing: the plan defines no 0.6 event kinds, and the 0.5.1 kinds (`waking_terminal`, `boundary_terminal`) were removed with the producer-routed driver. Define admission/settlement event kinds, then accept the flag again. Separately, the awaken payload names no GraphInstance, and `why activation` takes a bare UUID while every outcome `fact` is a typed `activation:<uuid>` id, so a leaf cannot be pasted back as given.
-- **Why deferred:** It is a CLI-surface contract the plan does not define; refusing is the fail-closed answer until it does.
+## A GraphInstance handle for 0.6 runs (2026-11-27)
+- **Deferred from:** phase 8 of `agent-plans/2026-11-07-consumer-declared-admission.md` (found while migrating the examples); decision log 2026-11-27 phase 8 entry; narrowed by the push-model removal (plan item 6.6, 2026-11-27) and by the `--events` removal (decision log, 2026-12-01 entry, ratified recommendation 1).
+- **What remains:** The awaken payload names no GraphInstance; it is reached from an outcome leaf through `giwri why activation`. (`why activation` has accepted the typed `activation:<uuid>` a leaf prints since `ab49e488`, 2026-11-28. The `--events` flag is gone: nothing consumed a stream, so `awaken` and `resume` no longer offer one. If a viewer needs a stream, define 0.6 admission/settlement event kinds and add the flag back.)
+- **Why deferred:** It is a CLI-surface contract the plan does not define.
 - **Status:** Pending
 
 ## Drop the retired GatherPopulation schema-1 classes (2026-11-28)
@@ -450,7 +450,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 
 ## Canonical-rendering flag for bare-hex operator surfaces (2026-09-01)
 - **Deferred from:** `agent-plans/2026-08-30-content-index-and-file-publish-plan.md` slice C2.
-- **What remains:** An explicit CLI flag that renders the full canonical `domain:algorithm:hex` digest instead of the bare 64-hex content id on the operator surfaces that now print bare by default (`capture`'s summary line, the `why waking` / `why runtime-resolution` value and slot renderings). No information is unreachable today: every surface that takes a reference accepts either spelling, and the machine payloads — `capture --json`'s tree field, `why`'s `--json` value and slot `content` fields, and the `--events` envelopes — keep the canonical self-describing digest.
+- **What remains:** An explicit CLI flag that renders the full canonical `domain:algorithm:hex` digest instead of the bare 64-hex content id on the operator surfaces that now print bare by default (`capture`'s summary line, the `why waking` / `why runtime-resolution` value and slot renderings). No information is unreachable today: every surface that takes a reference accepts either spelling, and the machine payloads — `capture --json`'s tree field, and `why`'s `--json` value and slot `content` fields — keep the canonical self-describing digest.
 - **Why deferred:** The bare rendering also appears inside the statement strings `why`'s `--json` payload carries, so the flag forces a surface-design decision — whether it reshapes those recorded-fact statements too, while the payload's `content` fields stay canonical per the recorded machine-payload decision — that deserves its own review rather than a mechanical flag added during documentation reconciliation.
 - **Status:** Pending
 

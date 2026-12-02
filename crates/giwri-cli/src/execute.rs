@@ -49,11 +49,6 @@ use std::io::{BufRead, IsTerminal as _, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// Why `--events` is refused: no event stream is defined for a
-/// consumer-declared run yet (`DEFERRED.md`), and writing nothing under the
-/// flag would let a caller mistake silence for a run with no facts.
-const EVENTS_UNSUPPORTED: &str = "--events is not supported: this build defines no event stream for a run yet; use --json and `giwri why activation`";
-
 const EXIT_SUCCESS: u8 = 0;
 const EXIT_FAILURE: u8 = 1;
 const EXIT_USAGE: u8 = 2;
@@ -151,7 +146,6 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             path,
             entry,
             argument,
-            events,
             max_in_flight,
             unsandboxed,
             secret,
@@ -163,7 +157,6 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 path,
                 entry,
                 argument,
-                *events,
                 *max_in_flight,
                 *unsandboxed,
                 secret,
@@ -175,14 +168,12 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         }
         Command::Resume {
             continuation,
-            events,
             max_in_flight,
             secret,
         } => {
             return dispatch_resume(
                 &cli,
                 continuation,
-                *events,
                 *max_in_flight,
                 secret,
                 out,
@@ -533,7 +524,6 @@ fn dispatch_awaken(
     path: &Path,
     entry: &[String],
     argument: &[String],
-    events: bool,
     max_in_flight: u8,
     unsandboxed: bool,
     secret: &[String],
@@ -542,10 +532,6 @@ fn dispatch_awaken(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    if events {
-        let _ = writeln!(err, "{EVENTS_UNSUPPORTED}");
-        return ExitCode::from(EXIT_USAGE);
-    }
     let anchored = match resolved_project(cli, out, err) {
         Ok(anchored) => anchored,
         Err(reported) => return reported,
@@ -589,16 +575,11 @@ fn dispatch_awaken(
 fn dispatch_resume(
     cli: &Cli,
     continuation: &str,
-    events: bool,
     max_in_flight: u8,
     secret: &[String],
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    if events {
-        let _ = writeln!(err, "{EVENTS_UNSUPPORTED}");
-        return ExitCode::from(EXIT_USAGE);
-    }
     let continuation = match continuation.parse::<giwri_domain::RecordId>() {
         Ok(continuation)
             if continuation.kind() == giwri_domain::RecordKind::ExecutionContinuation =>
@@ -2183,12 +2164,11 @@ mod tests {
         assert_eq!(wrong_family.2, ExitCode::from(EXIT_FAILURE));
     }
 
-    /// `--events` is refused, before any project is resolved or any record
-    /// read: this build defines no event stream for a run, so `awaken` and
-    /// `resume` each say so and exit with the usage status, with or without
-    /// `--json`, rather than streaming anything.
+    /// `--events` is not a flag of `awaken` or `resume`: it is a usage
+    /// error, reported before any project is resolved or any record read,
+    /// with or without `--json`, and nothing is written to stdout.
     #[test]
-    fn events_is_refused_as_a_usage_error_by_awaken_and_resume() {
+    fn events_is_a_usage_error_for_awaken_and_resume() {
         let continuation =
             giwri_domain::RecordId::generate(giwri_domain::RecordKind::ExecutionContinuation)
                 .to_string();
@@ -2204,7 +2184,7 @@ mod tests {
                 args.extend(command);
                 let (stdout, stderr, status) = run_args_with_status(&args);
                 assert_eq!(stdout, "", "{args:?}");
-                assert_eq!(stderr, format!("{EVENTS_UNSUPPORTED}\n"), "{args:?}");
+                assert!(stderr.contains("'--events'"), "{args:?}: {stderr}");
                 assert_eq!(status, ExitCode::from(EXIT_USAGE), "{args:?}");
             }
         }
