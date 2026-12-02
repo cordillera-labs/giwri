@@ -123,11 +123,6 @@ pub enum Command {
         /// Repeatable, once per named argument.
         #[arg(long = "argument", value_name = "NAME=JSON")]
         argument: Vec<String>,
-        /// Refused: this build defines no event stream for a run yet, so
-        /// the flag fails as a usage error rather than silently writing
-        /// nothing.
-        #[arg(long)]
-        events: bool,
         /// Maximum number of independent Awakenings the local scheduler may
         /// execute at once (1–64; default 2).
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=64), default_value_t = 2)]
@@ -169,9 +164,6 @@ pub enum Command {
     Resume {
         /// The typed `ExecutionContinuation` record id to continue.
         continuation: String,
-        /// Refused, as for `awaken`.
-        #[arg(long)]
-        events: bool,
         /// Maximum number of independent Awakenings the local scheduler may
         /// execute at once (1–64; default 2).
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=64), default_value_t = 2)]
@@ -988,7 +980,6 @@ mod tests {
                 path: PathBuf::from("r.toml"),
                 entry: vec!["a".to_owned(), "b".to_owned()],
                 argument: Vec::new(),
-                events: false,
                 max_in_flight: 2,
                 unsandboxed: true,
                 secret: Vec::new(),
@@ -1058,7 +1049,6 @@ mod tests {
                 path: PathBuf::from("r.toml"),
                 entry: Vec::new(),
                 argument: Vec::new(),
-                events: false,
                 max_in_flight: 2,
                 unsandboxed: false,
                 secret: Vec::new(),
@@ -1110,7 +1100,6 @@ mod tests {
                 path: PathBuf::from("r.toml"),
                 entry: Vec::new(),
                 argument: Vec::new(),
-                events: false,
                 max_in_flight: 2,
                 unsandboxed: false,
                 secret: vec![
@@ -1143,25 +1132,25 @@ mod tests {
     }
 
     #[test]
-    fn awaken_events_parses_so_that_it_can_be_refused() {
-        // `--events` still parses, with or without `--json`, so that
-        // `execute` can refuse it with the one message that says why.
-        let cli = Cli::try_parse_from(["giwri", "--json", "awaken", "r.toml", "--events"]).unwrap();
-        assert!(cli.json);
-        assert_eq!(
-            cli.command,
-            Command::Awaken {
-                path: PathBuf::from("r.toml"),
-                entry: Vec::new(),
-                argument: Vec::new(),
-                events: true,
-                max_in_flight: 2,
-                unsandboxed: false,
-                secret: Vec::new(),
-                history_revision: None,
-                unlinked: false,
-            }
-        );
+    fn events_is_not_a_flag_of_awaken_or_resume() {
+        // No event stream is defined for a run, so neither verb offers one:
+        // the parser refuses the flag as it would any unknown argument.
+        for args in [
+            vec!["giwri", "awaken", "r.toml", "--events"],
+            vec![
+                "giwri",
+                "resume",
+                "execution_continuation:01920000-0000-7000-8000-000000000001",
+                "--events",
+            ],
+        ] {
+            let error = Cli::try_parse_from(args.iter().copied()).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::UnknownArgument,
+                "{args:?}"
+            );
+        }
     }
 
     #[test]
@@ -1170,7 +1159,6 @@ mod tests {
             "giwri",
             "resume",
             "execution_continuation:01920000-0000-7000-8000-000000000001",
-            "--events",
             "--secret",
             "agent-api=OPENAI_API_KEY",
         ])
@@ -1180,7 +1168,6 @@ mod tests {
             Command::Resume {
                 continuation: "execution_continuation:01920000-0000-7000-8000-000000000001"
                     .to_owned(),
-                events: true,
                 max_in_flight: 2,
                 secret: vec!["agent-api=OPENAI_API_KEY".to_owned()],
             }

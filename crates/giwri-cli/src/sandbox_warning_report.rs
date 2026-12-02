@@ -8,7 +8,7 @@
 //! reinstalling the package. That crate reports the fact as data; this
 //! module is the one place that turns it into the two shapes this binary
 //! reports: a `warning:` line on stderr, and a [`MachineWarning`] in the
-//! `--json`/`--events` envelope's `warnings` array, exactly as
+//! `--json` envelope's `warnings` array, exactly as
 //! [`crate::capture_warning_report`] does for a useless Capture narrowing.
 
 use crate::error_code::SANDBOX_HELPER_SHADOWED_CODE;

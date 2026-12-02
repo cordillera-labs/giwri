@@ -441,11 +441,6 @@ fn json_file_projection<P: PhysicalObjectStore>(
 /// Runs `giwri awaken <path> [--entry ...]` and returns the rendered report
 /// plus whether every attempted Activation resolved.
 ///
-/// NDJSON events, when `out` is given, are written as each fact finalizes:
-/// [`Executor::execute`] has already recorded the Waking and its terminal
-/// group synchronously before this function ever writes a line, so nothing
-/// here can emit an event ahead of the record it reports.
-///
 /// `warnings` is appended to, never replaced, so a caller can seed it with
 /// warnings collected before this call (a `--project` Capture narrowing, for
 /// instance) and still see everything in one place afterward. The one
@@ -458,9 +453,8 @@ fn json_file_projection<P: PhysicalObjectStore>(
 ///
 /// Returns [`GiwriError`] when the document does not parse/validate, the
 /// entry selection is not one this Ritual offers, the sandbox this
-/// invocation would run under is unavailable, an NDJSON event cannot be
-/// written to the requested stream, or the engine infrastructure itself
-/// fails.
+/// invocation would run under is unavailable, or the engine infrastructure
+/// itself fails.
 ///
 /// # The pathname form, and why it is a test seam
 ///
@@ -855,8 +849,8 @@ fn default_workspace_root() -> std::path::PathBuf {
 /// insertion and registry transaction this invocation performs, and rooting
 /// the executor's private workspace beneath `workspace_root` rather than the
 /// default system temporary location. Both are seams a test uses: the first
-/// to prove NDJSON event ordering against the store's own durability
-/// boundaries rather than a second, parallel notion of "recorded"; the
+/// to inject failures and crashes at the store's own durability boundaries
+/// rather than at a second, parallel notion of "recorded"; the
 /// second to exercise a workspace the engine cannot create, without
 /// disturbing the shared system temporary directory every other test (and
 /// every concurrently running `awaken` invocation) also uses.

@@ -304,8 +304,7 @@ built, and says nothing by default. When resolution chooses the packaged
 helper while a build-layout helper also exists, `awaken` reports a
 `sandbox_helper_shadowed` warning naming both paths — a `warning:` line on
 stderr in human mode, and a `MachineWarning` in the `--json`
-envelope's `warnings` array otherwise (`--events` is refused with a usage error,
-because no 0.6 event stream is defined). It changes nothing about which helper
+envelope's `warnings` array otherwise. It changes nothing about which helper
 runs or how the command exits; it only says so. The warning never fires for
 an override (`GIWRI_SANDBOX_HELPER` is an explicit choice) or for a
 development-layout resolution (nothing was shadowed to reach it). The two
