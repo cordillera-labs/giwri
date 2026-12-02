@@ -19,8 +19,11 @@ for index in "${!dirs[@]}"; do
     dir="${dirs[$index]}"
     manifest="${dir}/Cargo.toml"
     lock="${dir}/Cargo.lock"
-    if [ ! -f "$manifest" ] || [ ! -f "$lock" ]; then
-        echo "security bump: missing manifest or lockfile in ${dir}" >&2
+    # The workspace's cargo-deny policy is its one record of accepted
+    # advisories; audit findings it ignores are not remediation work.
+    policy="${dir}/deny.toml"
+    if [ ! -f "$manifest" ] || [ ! -f "$lock" ] || [ ! -f "$policy" ]; then
+        echo "security bump: missing manifest, lockfile or deny.toml in ${dir}" >&2
         exit 1
     fi
 
@@ -36,7 +39,7 @@ for index in "${!dirs[@]}"; do
     fi
     # Read a structured advisory inventory, never parse the human diagnostic.
     # A malformed/truncated report fails closed rather than appearing clean.
-    python3 "${script_dir}/security-bump-cargo-report.py" "$before" > "${scratch}/${index}.packages"
+    python3 "${script_dir}/security-bump-cargo-report.py" "$before" "$policy" > "${scratch}/${index}.packages"
 
     while IFS= read -r package; do
         [ -n "$package" ] || continue
@@ -60,7 +63,7 @@ for index in "${!dirs[@]}"; do
         echo "security bump: post-update cargo audit failed to query ${dir}" >&2
         exit 1
     fi
-    python3 "${script_dir}/security-bump-cargo-report.py" "$after" > "${scratch}/${index}.remaining"
+    python3 "${script_dir}/security-bump-cargo-report.py" "$after" "$policy" > "${scratch}/${index}.remaining"
     if [ -s "${scratch}/${index}.remaining" ]; then
         unresolved=true
         echo "security bump: unresolved RustSec findings in ${dir}:" >&2
