@@ -3,6 +3,9 @@
 
 #![cfg(unix)]
 
+#[path = "support/shipped_example.rs"]
+mod shipped_example;
+
 use assert_cmd::Command;
 use giwri_domain::{RecordId, RecordKind};
 use giwri_engine::{
@@ -53,15 +56,15 @@ fn run(arguments: &[&str]) -> (TempDir, bool, serde_json::Value) {
     let project = TempDir::new().expect("a temporary project");
     let root = project.path();
     fs::create_dir(root.join("src")).expect("the source directory");
+    let shipped_ritual = shipped_example::on_the_local_runtime(include_str!(
+        "../../../examples/feature-loop/ritual.toml"
+    ));
     for (name, text) in [
         (
             "giwri.toml",
             include_str!("../../../examples/feature-loop/giwri.toml"),
         ),
-        (
-            "ritual.toml",
-            include_str!("../../../examples/feature-loop/ritual.toml"),
-        ),
+        ("ritual.toml", &shipped_ritual),
         (
             "src/greeting.txt",
             include_str!("../../../examples/feature-loop/src/greeting.txt"),

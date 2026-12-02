@@ -8,3 +8,5 @@ name = "feature-loop"
 # capture is the code being changed.
 [capture]
 include = ["src"]
+# The Ritual and its README are not the project content it works on.
+exclude = ["README.md", "ritual.toml"]

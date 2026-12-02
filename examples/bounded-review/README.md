@@ -21,8 +21,9 @@ needs one, the condition under which it runs:
 - `report` is the loop's exit. It runs on `done`, or on the loop's
   `Exhaustion` when the last round still said `revise`.
 
-Run it from this directory with the built `giwri` binary and the normal
-sandbox:
+Run it from this directory with the installed `giwri` and the normal
+sandbox. The payloads are shell, so the Runtime names `busybox`; the first
+run pulls it from `docker.io` and caches it under `.giwri/`:
 
 ```sh
 giwri --json awaken ritual.toml --argument max_rounds=3 --unlinked
