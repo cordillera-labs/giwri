@@ -107,12 +107,25 @@ fi
 # Hand the checkout over. actions/checkout wrote it as root; the user must be
 # able to write target/ and anything the tests create beside the sources.
 # Only a checkout is ever given away, never whatever directory this happens to
-# be started in. A later job's checkout runs as root again and reclaims it.
+# be started in.
 workspace="${GITHUB_WORKSPACE:-${PWD}}"
 if [[ "${workspace}" == / || ! -e "${workspace}/.git" ]]; then
     refuse "${workspace} is not a checkout, so it will not be handed to '${user}'"
 fi
 chown -R "${uid}:${gid}" "${workspace}"
+
+# The checkout stays the build user's after this job. On a persistent runner the
+# next job's checkout reuses it in place without reclaiming it, and that job's
+# steps that are not wrapped run git as root, which refuses a repository another
+# user owns ("detected dubious ownership"; actions/checkout's own safe.directory
+# entry is temporary and gone by then). Restoring ownership afterwards would not
+# survive a cancelled job, which never reaches the restore, so root instead
+# trusts this one checkout in its system git config, once. That grants nothing
+# new: the same job's root steps already run this checkout's own scripts.
+if command -v git >/dev/null 2>&1 &&
+    ! git config --system --get-all safe.directory 2>/dev/null | grep -qxF -- "${workspace}"; then
+    git config --system --add safe.directory "${workspace}"
+fi
 
 as_user=(setpriv "--reuid=${uid}" "--regid=${gid}" --init-groups --
     env "HOME=${home}" "USER=${user}" "LOGNAME=${user}"
