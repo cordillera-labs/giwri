@@ -1213,3 +1213,83 @@ fn a_released_materialization_is_rebuilt_from_cached_blobs_and_repulled_when_the
          yielding an approximation"
     );
 }
+
+/// The provider an awakening project actually composes: caching beneath the
+/// engine-private root of a project the invocation *holds*, derived exactly as
+/// `Executor` derives it, but speaking plain HTTP to the loopback fixture.
+fn anchored_provider(anchored: &crate::ProjectAnchor) -> OciRuntimeProvider {
+    let cache = crate::MaterializationCache::under_anchored(anchored);
+    OciRuntimeProvider::plainly_under(crate::runtime_cache_reclamation::provider_cache_beneath(
+        cache.engine_root(),
+    ))
+}
+
+/// The projection source a realization hands the sandbox is read by the
+/// sandbox helper, which is a separately executed program. A
+/// `/proc/self/fd/<n>` name — what an anchored project's caches are rooted at —
+/// resolves against *that* program's descriptor table, where it names nothing
+/// or something else, and the shipped OCI example failed at runtime projection
+/// with `ENOTDIR` for exactly that reason. So the name is put to a separately
+/// executed program here, the same way the helper meets it.
+#[test]
+fn a_realization_beneath_a_held_project_names_a_root_another_program_can_resolve() {
+    let project = workspace();
+    let anchored = crate::ProjectAnchor::open(project.path()).expect("the project opens");
+    let registry = FixtureRegistry::start();
+    registry.publish_image(Some("v1"), layered_deletion());
+    let graph = sourced_graph(&registry.reference("v1"));
+
+    let realization =
+        realize(&anchored_provider(&anchored), &graph).expect("the fixture image realizes");
+    let source = realization.userspace()[0].source().to_path_buf();
+
+    let resolved_elsewhere = std::process::Command::new("/bin/sh")
+        .args(["-c", "test -f \"$1/bin/tool\"", "sh"])
+        .arg(&source)
+        .status()
+        .expect("a shell runs");
+    assert!(
+        resolved_elsewhere.success(),
+        "the root must be named so that a program not sharing this process's descriptor \
+         table resolves it"
+    );
+    let project_name = fs::canonicalize(project.path()).expect("the project has a canonical name");
+    assert_eq!(
+        source
+            .strip_prefix(&project_name)
+            .ok()
+            .map(Path::to_path_buf),
+        Some(Path::new(".giwri/runtime/roots").join(source.file_name().expect("a root name"))),
+        "the name is the held project's own, not a descriptor alias"
+    );
+}
+
+/// A materialized root is handed out only when it is reached through the
+/// engine-composed remainder without a link. The cache's reuse check reads
+/// the root by pathname, so a `runtime` directory replaced by a link into
+/// another project's would otherwise hand that project's tree to this one's
+/// sandbox.
+#[test]
+fn a_root_reached_through_a_link_in_the_engine_remainder_is_refused() {
+    let elsewhere = workspace();
+    let registry = FixtureRegistry::start();
+    registry.publish_image(Some("v1"), layered_deletion());
+    let graph = sourced_graph(&registry.reference("v1"));
+    let honest = OciRuntimeProvider::plainly_under(
+        crate::runtime_cache_reclamation::provider_cache_root(elsewhere.path()),
+    );
+    realize(&honest, &graph).expect("the other project materializes the root");
+
+    let project = workspace();
+    fs::create_dir(project.path().join(".giwri")).expect("this project's engine root");
+    std::os::unix::fs::symlink(
+        elsewhere.path().join(".giwri/runtime"),
+        project.path().join(".giwri/runtime"),
+    )
+    .expect("a link where the provider cache belongs");
+    let anchored = crate::ProjectAnchor::open(project.path()).expect("the project opens");
+
+    let refusal = realize(&anchored_provider(&anchored), &graph)
+        .expect_err("the root behind the link is not this project's");
+    assert_eq!(refusal.code(), &name(UNMATERIALIZED));
+}

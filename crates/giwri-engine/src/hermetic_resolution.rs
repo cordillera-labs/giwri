@@ -276,13 +276,19 @@ async fn obtain(
     let (environment, environment_malformed) = image_environment(&described);
 
     let held = acquire(client, cache, &addressed, &manifest).await?;
-    let root = if cache.materialized(&manifest_digest) {
-        // The spike measured this as the ordinary case across an interrupted
-        // run: complete content is content, whoever wrote it.
-        cache.root_filesystem(&manifest_digest)
-    } else {
-        materialize(cache, &manifest_digest, &manifest, held).await?
-    };
+    // A cache that already holds the tree is the ordinary case across an
+    // interrupted run, which the spike measured: complete content is content,
+    // whoever wrote it.
+    if !cache.materialized(&manifest_digest) {
+        materialize(cache, &manifest_digest, &manifest, held).await?;
+    }
+    // The root is handed to the sandbox helper, a separately executed program,
+    // so it is named the way that program can resolve — never by this
+    // process's descriptor alias for an anchored project. See
+    // [`BlobCache::exported_root`].
+    let root = cache
+        .exported_root(&manifest_digest)
+        .map_err(|error| Unrealized::new(UNMATERIALIZED, error))?;
 
     Ok(ResolvedUserspace {
         manifest: manifest_digest,
@@ -397,7 +403,7 @@ async fn materialize(
     digest: &OciDigest,
     manifest: &OciImageManifest,
     held: Vec<PathBuf>,
-) -> Result<PathBuf, Unrealized> {
+) -> Result<(), Unrealized> {
     let staging = cache
         .staging(digest)
         .map_err(|error| Unrealized::new(UNMATERIALIZED, error))?;
@@ -433,6 +439,7 @@ async fn materialize(
 
     cache
         .publish(&staging, digest)
+        .map(drop)
         .map_err(|error| Unrealized::new(UNMATERIALIZED, error))
 }
 

@@ -131,8 +131,12 @@ impl BlobCache {
         cache
     }
 
-    /// The pathname of `name` beneath this cache, for reading and for handing
-    /// on as a projection source.
+    /// The pathname of `name` beneath this cache, for reading.
+    ///
+    /// Never for handing on as a projection source: this joins the cache's
+    /// root as it was spelled, and an anchored project spells it as a
+    /// `/proc/self/fd/<n>` name that only this process can resolve. See
+    /// [`Self::exported_root`].
     fn at(&self, name: &str) -> PathBuf {
         self.root.path().join(name)
     }
@@ -200,6 +204,31 @@ impl BlobCache {
     /// lives, held or not.
     pub(crate) fn root_filesystem(&self, digest: &OciDigest) -> PathBuf {
         self.at(ROOTS).join(flattened(digest))
+    }
+
+    /// The root filesystem materialized for `digest`, named for a program
+    /// that is not this one — the sandbox helper that projects it.
+    ///
+    /// [`Self::root_filesystem`] is this process's own name for the tree, and
+    /// beneath an anchored project it runs through the anchor's
+    /// `/proc/self/fd/<n>`, which the separately executed helper resolves
+    /// against its own descriptor table. So the tree is reached here through
+    /// the engine-composed remainder one no-follow component at a time, and
+    /// what is handed out is the kernel's own current name for the directory
+    /// that walk arrived at, confirmed to still resolve to it
+    /// ([`giwri_threshold::anchored_walk::Directory::exported_path`]). A link
+    /// at any component of the remainder is refused rather than projected.
+    ///
+    /// # Errors
+    ///
+    /// Returns the walk's refusal, and the refusal of a directory that is no
+    /// longer reachable by the name the kernel gives it.
+    pub(crate) fn exported_root(&self, digest: &OciDigest) -> io::Result<PathBuf> {
+        self.root
+            .join(ROOTS)
+            .join(flattened(digest))
+            .open()?
+            .exported_path()
     }
 
     /// Whether this cache holds the blob `digest` names, *and* its bytes still
