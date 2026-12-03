@@ -203,12 +203,15 @@ pub(crate) mod tests {
     /// procfs creates `/proc/version` root:root 0444, never a symlink, which is
     /// that shape on an ordinary host. Inside a rootless container (the mercury
     /// CI runner) host root is unmapped, so procfs entries read as the overflow
-    /// uid 65534; there the container's own `/etc/passwd`, which its root owns,
-    /// is the stand-in. A distribution binary such as `/bin/true` is neither: its
-    /// ownership and symlink-ness follow the host's filesystem layout, which made
-    /// these tests pass locally and fail on hosts laid out differently.
+    /// uid 65534; there a file from the container's own image, which its root
+    /// owns, is the stand-in. Which image files are regular rather than symlinks
+    /// varies with the distribution, so the first candidate the trust check
+    /// accepts is taken rather than any one path being assumed; a fixed binary
+    /// path made these tests pass locally and fail on hosts laid out differently.
+    /// (Host identity files such as the passwd database are not candidates:
+    /// `network_conformance` forbids naming them in the sandbox crate.)
     fn trusted_file() -> &'static Path {
-        ["/proc/version", "/etc/passwd"]
+        ["/proc/version", "/usr/bin/env", "/etc/shells"]
             .into_iter()
             .map(Path::new)
             .find(|path| {
@@ -216,7 +219,9 @@ pub(crate) mod tests {
                     .trust()
                     .is_trusted()
             })
-            .expect("this host has a root-owned, unwritable /proc/version or /etc/passwd")
+            .expect(
+                "this host has a root-owned, unwritable /proc/version, /usr/bin/env or /etc/shells",
+            )
     }
 
     /// A stand-in stage-1 helper: an ordinary program at an ordinary path,
