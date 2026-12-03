@@ -569,10 +569,11 @@ full tests.
 
 **Runner labels and non-root.** Each self-hosted runner label means only
 what it says. Capacity is a ladder of **cumulative threshold labels**: CPU
-`cpu-1 cpu-2 cpu-4 cpu-8 cpu-16` and memory `mem-1g mem-2g mem-4g mem-8g
-mem-16g mem-32g`, powers of two. A runner carries *every* rung it meets (an
-8-core / 11G host carries `cpu-1 cpu-2 cpu-4 cpu-8 mem-1g mem-2g mem-4g
-mem-8g`), and a job lists only its minimums, because `runs-on` matches a
+`cpu-2 cpu-4 cpu-8 cpu-16` and memory `mem-1g mem-2g mem-4g mem-8g
+mem-16g mem-32g`, powers of two. There is no `cpu-1`: every runner has a
+core, so a job that needs one names no CPU label. A runner carries *every*
+rung it meets (an 8-core / 11G host carries `cpu-2 cpu-4 cpu-8 mem-1g mem-2g
+mem-4g mem-8g`), and a job lists only its minimums, because `runs-on` matches a
 runner holding every listed label and has no "at least" form. `smoke`,
 `test` and `coverage-library` require `cpu-4` and `mem-8g` (provisional
 numbers; change them in `ci.yml` and in `scripts/ci-smoke-graph.test.py`'s
