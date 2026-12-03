@@ -218,8 +218,8 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
     ),
     // Runtime-authored non-secret `env` moves the Ritual surface: it is a
     // backward-compatible addition to the named Runtime definition (R4), so
-    // the authored constant advances by patch rather than by minor, per the
-    // pre-1.0 rule stated on `SCHEMA_VERSION`. The overlay and project
+    // the authored constant advanced by patch rather than by minor, per the
+    // pre-1.0 rule then in force (since replaced; see `SCHEMA_VERSION`). The overlay and project
     // surfaces are untouched, so both versions deliberately stay where they
     // were — every normalized-Ritual identity that declares `env` changes
     // across this row, and no ritual that omits it does, because an omitted
@@ -359,8 +359,8 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
     // `stdin`, a `stream` slot adapter with its own `limit`, and
     // `diagnostic_capture` at both Summon and Ritual level. Every one of them
     // is an addition — nothing already authorable changes meaning or spelling —
-    // so the authored constant advances by patch, per the pre-1.0 rule stated
-    // on `SCHEMA_VERSION`. The overlay and project surfaces are untouched.
+    // so the authored constant advanced by patch, per the pre-1.0 rule then in
+    // force (since replaced; see `SCHEMA_VERSION`). The overlay and project surfaces are untouched.
     (
         "0.3.1",
         DomainSchemas {

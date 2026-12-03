@@ -1,7 +1,7 @@
 # Plan: Pre-1.0 schema-version policy and a single source for the version in tests
 
 **Date:** 2026-12-03
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Docs say that before 1.0 `giwri_schema` changes only for breaking changes. Rust test fixtures spell the version through one macro; a script converts them now and rules-check keeps them converted. The parser stays exact-match. Identity, verify, lore and recorded history are unchanged.
 **Does not implement:** A compatibility window, gating, a bump tool, or a real version bump.
 
@@ -49,15 +49,15 @@ Bare assertions are converted to `SCHEMA_VERSION` by hand: `"valid: schema 0.6.0
 ## Checklist
 
 ### 1. Tests first (red)
-- [ ] 1.1 Write `scripts/schema-literals.test.py` and see it fail.
+- [x] 1.1 Write `scripts/schema-literals.test.py` and see it fail.
   - **Lexer:** comments containing quotes, `'"'` versus lifetimes, `r##"…"#…"##`, escapes.
   - **`convert`:** each rule and its precedence, including a format string that starts with the schema line and captures `{body}`. Also: the exact-line and leading-newline cases; hits in a `tests.rs` file and after a `#[cfg(test)]`; the `matches!` expression slot; each refusal; a continuation; other versions left alone; a wrong rewrite rejected by the value check; a second run that changes nothing.
   - **`check`:** a new literal is flagged; a converted tree passes; the keep list applies by path and by item; a root without the macro passes; the real repo's macro is found.
-- [ ] 1.2 Add the vocabulary test pinning `schema_line!()`. It is red until the macro exists.
+- [x] 1.2 Add the vocabulary test pinning `schema_line!()`. It is red until the macro exists.
 
 ### 2. Implement and convert
-- [ ] 2.1 Add the macros and derive `SCHEMA_VERSION` from them (makes 1.2 green).
-- [ ] 2.2 Write the script and the keep list until 1.1 is green. Wire the witness into CI and pre-commit.
+- [x] 2.1 Add the macros and derive `SCHEMA_VERSION` from them (makes 1.2 green).
+- [x] 2.2 Write the script and the keep list until 1.1 is green. Wire the witness into CI and pre-commit.
 - [ ] 2.3 Run `convert`, hand-convert the refused cases and the bare assertions, and run `cargo fmt --all`. Commit this alone. Expect about 288 literals in about 80 files; record the real counts here.
 - [ ] 2.4 Run `check`, then wire it into `rules-check.sh` with a `rules-check.test.sh` case, in its own commit. This must come after the conversion because `check` judges the working tree.
 - [ ] 2.5 Make the doc edits of §1, and add both recipes to `docs/engineering-rules.md`.

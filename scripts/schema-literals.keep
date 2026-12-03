@@ -1,0 +1,7 @@
+# Rust document literals whose giwri_schema version is the point, kept literal
+# by scripts/schema-literals.py. One entry per line: `path`, `dir/`, or
+# `path::item` (the enclosing fn, const, or static), then `# reason`.
+crates/giwri-grammar/src/worked_example.rs  # byte-for-byte copy of the schema doc's worked example; its digests are layout goldens
+crates/giwri-grammar/src/project.rs::EXAMPLE  # byte-for-byte copy of the schema doc's giwri.toml example
+crates/giwri-ritual/src/consumer_normalization/tests.rs::KITCHEN  # pins the consumer record layout by digest
+spikes/  # separate crate without giwri-grammar; generates the admission expectations

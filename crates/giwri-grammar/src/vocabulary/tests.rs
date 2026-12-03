@@ -116,6 +116,22 @@ fn the_schema_version_constant_has_one_home() {
     assert_eq!(documents::SCHEMA_VERSION, crate::document::SCHEMA_VERSION);
 }
 
+/// Test fixtures spell a document's version line through `schema_line!()`,
+/// so the macro must say exactly what an author writes: the vocabulary's key
+/// and the one version constant, on a line of its own.
+#[test]
+fn the_schema_line_spells_the_key_and_the_version() {
+    assert_eq!(crate::schema_version!(), documents::SCHEMA_VERSION);
+    assert_eq!(
+        crate::schema_line!(),
+        format!(
+            "{} = \"{}\"\n",
+            documents::SCHEMA_KEY,
+            documents::SCHEMA_VERSION
+        )
+    );
+}
+
 /// The reserved authored names are `Name` invariants rather than TOML keys, so
 /// they stay on `Name` and are re-exported — not redeclared — here. Naming
 /// them through the grammar module is the whole check: this compiles only
