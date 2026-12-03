@@ -594,7 +594,12 @@ witnesses, if it cannot drop or still finds itself uid 0. It never runs the
 command as root. `scripts/ci-drop-root.test.sh` witnesses that contract with
 the root paths stubbed (and, with `GIWRI_TEST_DOCKER=1`, once as real uid 0 in
 a throwaway container); `scripts/ci-smoke-graph.test.py` requires the labels
-and the wrapped commands.
+and the wrapped commands. The checkout stays the build user's after the job,
+and a persistent runner reuses it, so every job runs
+`scripts/ci-trust-checkout.sh` right after `actions/checkout`: as root over a
+checkout root does not own, it adds that one checkout to the system git
+`safe.directory` list, once, so root's git does not refuse it as "dubious
+ownership" (`scripts/ci-trust-checkout.test.sh` witnesses it).
 
 Smoke **does not** replace the root and satellite workspace tests, kernel/
 crash conformance, LLVM coverage, license/security audits, or CI's merge gates.

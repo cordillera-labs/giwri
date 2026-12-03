@@ -114,18 +114,11 @@ if [[ "${workspace}" == / || ! -e "${workspace}/.git" ]]; then
 fi
 chown -R "${uid}:${gid}" "${workspace}"
 
-# The checkout stays the build user's after this job. On a persistent runner the
-# next job's checkout reuses it in place without reclaiming it, and that job's
-# steps that are not wrapped run git as root, which refuses a repository another
-# user owns ("detected dubious ownership"; actions/checkout's own safe.directory
-# entry is temporary and gone by then). Restoring ownership afterwards would not
-# survive a cancelled job, which never reaches the restore, so root instead
-# trusts this one checkout in its system git config, once. That grants nothing
-# new: the same job's root steps already run this checkout's own scripts.
-if command -v git >/dev/null 2>&1 &&
-    ! git config --system --get-all safe.directory 2>/dev/null | grep -qxF -- "${workspace}"; then
-    git config --system --add safe.directory "${workspace}"
-fi
+# The checkout stays the build user's after this job. Root's git in this
+# job's later steps, and in the next job on a persistent runner, would refuse it
+# as "dubious ownership"; ci-trust-checkout.sh says why it is trusted rather
+# than handed back.
+GITHUB_WORKSPACE="${workspace}" bash "$(dirname "${self}")/ci-trust-checkout.sh"
 
 as_user=(setpriv "--reuid=${uid}" "--regid=${gid}" --init-groups --
     env "HOME=${home}" "USER=${user}" "LOGNAME=${user}"

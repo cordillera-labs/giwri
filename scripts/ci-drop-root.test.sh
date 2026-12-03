@@ -358,7 +358,7 @@ fi
 if [[ "${GIWRI_TEST_DOCKER:-0}" == 1 ]]; then
     image="${GIWRI_TEST_DOCKER_IMAGE:-ubuntu:24.04}"
     set +e
-    docker_out="$(docker run --rm -v "${wrapper}:/opt/ci-drop-root.sh:ro" "${image}" bash -c '
+    docker_out="$(docker run --rm -v "${wrapper}:/opt/ci-drop-root.sh:ro" -v "${script_dir}/ci-trust-checkout.sh:/opt/ci-trust-checkout.sh:ro" "${image}" bash -c '
         set -u
         mkdir -p /w/.git /w/sealed && cd /w && chmod 000 /w/sealed
         check="test \"\$(id -u)\" -ne 0 && ! ls /w/sealed >/dev/null 2>&1 && touch /w/written"

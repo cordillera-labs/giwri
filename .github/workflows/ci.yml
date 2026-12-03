@@ -77,6 +77,10 @@ jobs:
           # for full history up front, which would be the wrong shape for the
           # common case.
           fetch-depth: 1
+      - name: Trust a checkout an earlier job handed to the build user
+        # See scripts/ci-trust-checkout.sh: root's git otherwise refuses a
+        # persistent runner's checkout that ci-drop-root.sh chowned.
+        run: bash ./scripts/ci-trust-checkout.sh
       - name: Classify this revision as docs-only or full-gate
         id: classify
         # ci.yml sets no `shell:` anywhere, so this `run:` block executes
@@ -122,6 +126,8 @@ jobs:
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
+      - name: Trust a checkout an earlier job handed to the build user
+        run: bash ./scripts/ci-trust-checkout.sh
       - name: Host tooling the shell scripts need
         # `runs-on: [self-hosted, linux]` promises only a Linux box, and a
         # freshly registered runner has whatever its distro shipped: Ubuntu
@@ -197,6 +203,7 @@ jobs:
           # The non-root wrapper smoke, test and coverage run their commands
           # through; stubbed root paths only, no account is created here.
           bash ./scripts/ci-drop-root.test.sh
+          bash ./scripts/ci-trust-checkout.test.sh
           bash ./scripts/security-bump-cargo.test.sh
       - name: Duplication ratchet
         # Blocking: a production clone occurrence with no clone-accepted
@@ -255,6 +262,8 @@ jobs:
       GIWRI_REQUIRE_SANDBOX: "1"
     steps:
       - uses: actions/checkout@v7
+      - name: Trust a checkout an earlier job handed to the build user
+        run: bash ./scripts/ci-trust-checkout.sh
       - name: Install Rust toolchain
         run: |
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -278,6 +287,8 @@ jobs:
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
+      - name: Trust a checkout an earlier job handed to the build user
+        run: bash ./scripts/ci-trust-checkout.sh
       - name: Install Rust toolchain
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: |
@@ -357,6 +368,8 @@ jobs:
       GIWRI_REQUIRE_SANDBOX: "1"
     steps:
       - uses: actions/checkout@v7
+      - name: Trust a checkout an earlier job handed to the build user
+        run: bash ./scripts/ci-trust-checkout.sh
       - name: Install Rust toolchain
         run: |
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -395,6 +408,8 @@ jobs:
     runs-on: [self-hosted, linux, tauri-build]
     steps:
       - uses: actions/checkout@v7
+      - name: Trust a checkout an earlier job handed to the build user
+        run: bash ./scripts/ci-trust-checkout.sh
       - name: Node for the desktop application
         uses: actions/setup-node@v4
         with:
@@ -475,6 +490,8 @@ jobs:
     runs-on: [self-hosted, linux, cpu-4, mem-8g]
     steps:
       - uses: actions/checkout@v7
+      - name: Trust a checkout an earlier job handed to the build user
+        run: bash ./scripts/ci-trust-checkout.sh
       - name: Install Rust toolchain
         run: |
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -511,6 +528,8 @@ jobs:
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v7
+      - name: Trust a checkout an earlier job handed to the build user
+        run: bash ./scripts/ci-trust-checkout.sh
       - name: Require all applicable CI gates
         env:
           GIWRI_CI_DOCS_ONLY: ${{ needs.classify.outputs.docs_only }}
@@ -567,6 +586,8 @@ jobs:
       GIWRI_TARGET: x86_64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v7
+      - name: Trust a checkout an earlier job handed to the build user
+        run: bash ./scripts/ci-trust-checkout.sh
       - name: Install Rust toolchain
         # Bootstrap rustup the same way the quality, test, and coverage jobs
         # do: this job may land on a different runner than they did, so their
