@@ -11,8 +11,7 @@
 - Before 1.0, an optional additive field does **not** change `giwri_schema`. A document that does not use the field keeps its identity, because absent elements are omitted from the record.
 - Only a breaking change bumps the minor, and only then must documents be edited. Patch bumps for additions resume at 1.0.
 
-Related edits:
-- Update the comments that still state the old rule: `vocabulary/documents.rs:19-22`, and `document.rs:222` and `:363`.
+Related edits: update the comments that still state the old rule (`vocabulary/documents.rs:19-22`, `document.rs:222` and `:363`).
 - Correct the verify error code to `unsupported_normalization_schema` (`lore_error.rs:80`) in `authored-surface-schema.md`, `definition-revision-store.md` and `workflow-definition-lineage.md:137`.
 - `name_service` stays under `0.6.0` permanently. When `plans/sandbox-home-etc-installable` rebases, replace its "exception pending a compatibility plan" paragraph with a reference to this policy.
 
@@ -26,32 +25,17 @@ Related edits:
 3. **Starts with the schema line:** an exact line becomes `schema_line!()`, a leading `\n` becomes `concat!("\n", schema_line!(), rest)`, and anything else becomes `concat!(schema_line!(), rest)`.
 4. **Otherwise:** split around the version and insert `schema_version!()`.
 
-`convert` refuses the following, listing each for a hand edit:
-- byte strings (`capture.rs:2805`);
-- explicit `{0}` arguments;
-- positions that require a literal;
-- grammar-crate production code, because `extern crate self` is test-only there (`lib.rs:24`).
+`convert` refuses, listing each for a hand edit, byte strings (`capture.rs:2805`), explicit `{0}` arguments, positions that require a literal, and grammar-crate production code, where `extern crate self` is test-only (`lib.rs:24`).
 
 What counts as test code follows `rules-check.sh`'s existing rule: anything after the first top-level `#[cfg(test)]`, a `tests.rs` file, or a `tests/` directory. Argument positions are modelled for `matches!` as well.
 
 Each rewrite's value is compared with the original, including `\`-newline continuations; if any differs, nothing is written. A second run changes nothing. Literals declaring other versions are refusal tests and are left alone.
 
-Bare assertions are converted to `SCHEMA_VERSION` by hand:
-- `"valid: schema 0.6.0"` in `execute.rs` and `validate_command.rs:69`;
-- `graph_command/tests.rs:168`;
-- the `.replace("0.6.0", "0.5.1")` tests at `document_loading.rs:229` and `graph_command/tests.rs:675` and `:950`.
+Bare assertions are converted to `SCHEMA_VERSION` by hand: `"valid: schema 0.6.0"` in `execute.rs` and `validate_command.rs:69`, `graph_command/tests.rs:168`, and the `.replace("0.6.0", "0.5.1")` tests at `document_loading.rs:229` and `graph_command/tests.rs:675`/`:950`.
 
-**Keep list.** `scripts/schema-literals.keep` names literals where the version is the point, each with a reason:
-- `vocabulary/documents.rs`;
-- the schema-table tests in `document.rs`;
-- the doc copies `worked_example.rs` and `project.rs::EXAMPLE`;
-- the digest goldens in `document_identity.rs` and `consumer_normalization/tests.rs::KITCHEN`;
-- `spikes/`.
+**Keep list.** `scripts/schema-literals.keep` names literals where the version is the point, each with a reason: `vocabulary/documents.rs`, the schema-table tests in `document.rs`, the doc copies `worked_example.rs` and `project.rs::EXAMPLE`, the digest goldens in `document_identity.rs` and `consumer_normalization/tests.rs::KITCHEN`, and `spikes/`.
 
-**`check [--root DIR]`** exits 1 on any unconverted, unkept current-version document literal in a tracked `*.rs` file:
-- The keep list is read from the script's own directory.
-- The version is read from `macro_rules! schema_version` under `--root`, which defaults to `GIWRI_REPO_ROOT`. If that macro is absent, as in the `rules-check.test.sh` scratch repos, the check passes. The script's own test runs `check` on the real repo and asserts that it found the macro.
-- `rules-check.sh` runs `python3 -I "${script_dir}/schema-literals.py" check --root "${repo_root}"` and adds the output to its `violations` list.
+**`check [--root DIR]`** exits 1 on any unconverted, unkept current-version document literal in a tracked `*.rs` file. The keep list is read from the script's own directory. The version is read from `macro_rules! schema_version` under `--root` (default `GIWRI_REPO_ROOT`); if that macro is absent, as in the `rules-check.test.sh` scratch repos, the check passes, and the script's own test asserts the macro is found in the real repo. `rules-check.sh` runs `python3 -I "${script_dir}/schema-literals.py" check --root "${repo_root}"` and adds the output to its `violations` list.
 
 **Witnesses.** `scripts/schema-literals.test.py` loads the script by path. It runs in the CI "Repository rules" step before `rules-check.sh`, and through `all_witnesses` and `witnesses_for` in `scripts/lib/pre-commit-witnesses.sh`; changes to the script or its keep list also oblige `rules-check.test.sh`. `pre-commit.sh` dispatches `.py` witnesses with `python3 -I`, both in its main loop and in `--witness`, and `pre-commit.test.sh:119` and `:122` are updated to match.
 
@@ -60,10 +44,7 @@ Bare assertions are converted to `SCHEMA_VERSION` by hand:
 2. Run `git grep -l '0\.6\.0' -- examples docs crates | xargs sed -i 's/0\.6\.0/0.7.0/g'` with the real versions. Review the diff, and revert anything that is history: table rows, row notes, and version-subject tests.
 3. Hand-fix or re-bless the goldens. Edit `spikes/admission-model/src/record.rs:291` and rerun `scripts/record-admission-expectations.sh`. Run the full gate.
 
-**Rebase of `plans/sandbox-home-etc-installable`:**
-1. `git rebase origin/main`, keeping the branch's semantic edits. Never resolve conflicts with `checkout --theirs`.
-2. Run `convert`, then `check`, then `cargo fmt --all`.
-3. Replace the exception paragraph.
+**Rebase of `plans/sandbox-home-etc-installable`:** `git rebase origin/main` (keep the branch's semantic edits; never resolve with `checkout --theirs`), then `convert`, `check`, `cargo fmt --all`, and replace the exception paragraph.
 
 ## Checklist
 
