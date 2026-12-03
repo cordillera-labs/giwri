@@ -401,6 +401,30 @@ if [[ -f "${manifest}" ]]; then
     done < <(python3 "${script_dir}/alias-check.py" "${manifest}" || true)
 fi
 
+# The authored schema version is written once, as `schema_version!()`, and
+# Rust fixtures spell it through that macro so a version change does not touch
+# them. scripts/schema-literals.py owns the Rust lexing; like the layering
+# check above, its exit status is checked explicitly so that a crash in the
+# checker fails this script instead of passing with the rule unevaluated. It
+# exits 0 when clean, 1 with one violation per line, and anything else is a
+# crash. A root without the macro has nothing to check and passes.
+set +e
+schema_literals_output="$(python3 -I "${script_dir}/schema-literals.py" check \
+    --root "${repo_root}")"
+schema_literals_status=$?
+set -e
+if (( schema_literals_status > 1 )); then
+    printf 'rules-check.sh: schema-literals.py exited %d unexpectedly:\n%s\n' \
+        "${schema_literals_status}" "${schema_literals_output}" >&2
+    exit 1
+fi
+if (( schema_literals_status == 1 )); then
+    while IFS= read -r violation; do
+        [[ -z "${violation}" ]] && continue
+        violations+=("${violation}")
+    done <<< "${schema_literals_output}"
+fi
+
 if (( ${#violations[@]} > 0 )); then
     printf 'GIWRI repository rules check failed:\n' >&2
     for violation in "${violations[@]}"; do
