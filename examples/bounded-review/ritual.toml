@@ -7,9 +7,13 @@ giwri_schema = "0.6.0"
 [ritual]
 name = "bounded-review"
 entries = ["prepare"]
-default-runtime = "local"
+default-runtime = "busybox"
 
-[ritual.runtime.local]
+# The payloads are POSIX shell, so they need a userspace with /bin/sh. A
+# sandboxed Waking sees only what its Runtime supplies, never the host's own
+# /bin, so the Runtime names an image.
+[ritual.runtime.busybox]
+source = { oci = "docker.io/library/busybox:latest" }
 
 [ritual.argument.max_rounds]
 kind = "json"

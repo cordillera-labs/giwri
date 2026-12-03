@@ -3,6 +3,9 @@
 
 #![cfg(unix)]
 
+#[path = "support/shipped_example.rs"]
+mod shipped_example;
+
 use assert_cmd::Command;
 use giwri_domain::{RecordId, RecordKind};
 use giwri_engine::{
@@ -83,15 +86,15 @@ fn awaken(root: &Path, arguments: &[&str]) -> (bool, serde_json::Value) {
 fn shipped_bounded_review() -> TempDir {
     let project = TempDir::new().expect("a temporary project");
     let root = project.path();
+    let shipped_ritual = shipped_example::on_the_local_runtime(include_str!(
+        "../../../examples/bounded-review/ritual.toml"
+    ));
     for (name, text) in [
         (
             "giwri.toml",
             include_str!("../../../examples/bounded-review/giwri.toml"),
         ),
-        (
-            "ritual.toml",
-            include_str!("../../../examples/bounded-review/ritual.toml"),
-        ),
+        ("ritual.toml", &shipped_ritual),
         (
             "README.md",
             include_str!("../../../examples/bounded-review/README.md"),

@@ -13,6 +13,9 @@
 
 #![cfg(unix)]
 
+#[path = "support/shipped_example.rs"]
+mod shipped_example;
+
 use assert_cmd::Command;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -44,15 +47,15 @@ fn overlay(max_in_flight: &str) -> Value {
     let project = TempDir::new().expect("a temporary project");
     let root = project.path();
     fs::create_dir(root.join("src")).expect("the source directory");
+    let shipped_ritual = shipped_example::on_the_local_runtime(include_str!(
+        "../../../examples/feature-loop/ritual.toml"
+    ));
     for (name, text) in [
         (
             "giwri.toml",
             include_str!("../../../examples/feature-loop/giwri.toml"),
         ),
-        (
-            "ritual.toml",
-            include_str!("../../../examples/feature-loop/ritual.toml"),
-        ),
+        ("ritual.toml", &shipped_ritual),
         (
             "src/greeting.txt",
             include_str!("../../../examples/feature-loop/src/greeting.txt"),

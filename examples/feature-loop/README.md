@@ -27,11 +27,14 @@ example reviews with a static group of two reviewers.
 
 ## Running it
 
-From this directory:
+From this directory, with the installed `giwri` and the normal sandbox:
 
 ```sh
 giwri --json awaken ritual.toml --unlinked
 ```
+
+The payloads are shell, so the Runtime names `busybox`. The first run pulls
+it from `docker.io` and caches it under `.giwri/`; later runs reuse it.
 
 With the defaults, one feature round runs:
 
