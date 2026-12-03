@@ -18,6 +18,16 @@ script="${script_dir}/ci-trust-checkout.sh"
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "${tmp_dir}"' EXIT
 
+# These witnesses drive the root paths by shadowing `id`, and the scripts
+# under test also consult $EUID, which no stub can change. Run as real root,
+# every non-root case would take the root path and fail confusingly, so refuse
+# up front. CI runs this harness through scripts/ci-drop-root.sh, which leaves
+# a non-root runner's job as it is and drops a root runner's to the build user.
+if [[ "${EUID}" -eq 0 ]]; then
+    echo "ci-trust-checkout test: run this as a non-root user (CI wraps it in scripts/ci-drop-root.sh)" >&2
+    exit 1
+fi
+
 failures=0
 
 fail() {

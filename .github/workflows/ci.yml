@@ -202,8 +202,10 @@ jobs:
           bash ./scripts/ci-quality-gate.test.sh
           # The non-root wrapper smoke, test and coverage run their commands
           # through; stubbed root paths only, no account is created here.
-          bash ./scripts/ci-drop-root.test.sh
-          bash ./scripts/ci-trust-checkout.test.sh
+          # Both harnesses need a non-root uid (they stub `id`, which cannot
+          # change $EUID), so on a root runner they run as the build user.
+          bash ./scripts/ci-drop-root.sh bash ./scripts/ci-drop-root.test.sh
+          bash ./scripts/ci-drop-root.sh bash ./scripts/ci-trust-checkout.test.sh
           bash ./scripts/security-bump-cargo.test.sh
       - name: Duplication ratchet
         # Blocking: a production clone occurrence with no clone-accepted

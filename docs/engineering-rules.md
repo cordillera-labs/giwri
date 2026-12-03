@@ -599,7 +599,9 @@ and a persistent runner reuses it, so every job runs
 `scripts/ci-trust-checkout.sh` right after `actions/checkout`: as root over a
 checkout root does not own, it adds that one checkout to the system git
 `safe.directory` list, once, so root's git does not refuse it as "dubious
-ownership" (`scripts/ci-trust-checkout.test.sh` witnesses it).
+ownership" (`scripts/ci-trust-checkout.test.sh` witnesses it). Both witness
+harnesses stub `id`, which cannot change `$EUID`, so they refuse to run as
+root; CI runs them through `scripts/ci-drop-root.sh` like the jobs it wraps.
 
 Smoke **does not** replace the root and satellite workspace tests, kernel/
 crash conformance, LLVM coverage, license/security audits, or CI's merge gates.

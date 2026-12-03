@@ -26,6 +26,22 @@ wrapper="${script_dir}/ci-drop-root.sh"
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "${tmp_dir}"' EXIT
 
+# These witnesses drive the root paths by shadowing `id`, and the scripts
+# under test also consult $EUID, which no stub can change. Run as real root,
+# every non-root case would take the root path and fail confusingly, so refuse
+# up front. CI runs this harness through scripts/ci-drop-root.sh, which leaves
+# a non-root runner's job as it is and drops a root runner's to the build user.
+if [[ "${EUID}" -eq 0 ]]; then
+    echo "ci-drop-root test: run this as a non-root user (CI wraps it in scripts/ci-drop-root.sh)" >&2
+    exit 1
+fi
+
+# CI runs this harness through ci-drop-root.sh itself, so the build user's
+# environment carries the wrapper's re-run marker; every wrapper started here
+# would otherwise take the re-run branch. Each case starts the wrapper afresh,
+# and the one that wants the re-run branch sets the marker itself.
+unset GIWRI_CI_DROPPED_ROOT
+
 failures=0
 
 fail() {
