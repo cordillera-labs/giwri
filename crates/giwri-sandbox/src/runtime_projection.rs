@@ -653,6 +653,62 @@ mod tests {
         );
     }
 
+    /// A real closure is not all directories, and each kind is carried as
+    /// itself: a nixpkgs toolchain closure holds `*-wrapper-*-man` members
+    /// that are links to sibling members, and a `*-strip.sh` member that is a
+    /// regular file. The link is reproduced pointing exactly where it pointed —
+    /// never bound, which would follow it — so it resolves inside the private
+    /// root to the sibling projected beside it.
+    #[test]
+    fn a_closure_member_projects_as_the_kind_of_thing_it_is() {
+        let held = tempfile::tempdir().unwrap();
+        let store = held.path();
+        fs::create_dir(store.join("aaa-rustc-man")).unwrap();
+        symlink(
+            "/nix/store/aaa-rustc-man",
+            store.join("bbb-rustc-wrapper-man"),
+        )
+        .unwrap();
+        fs::write(store.join("ccc-strip.sh"), b"#!/bin/sh\n").unwrap();
+
+        let members = ["aaa-rustc-man", "bbb-rustc-wrapper-man", "ccc-strip.sh"];
+        let closure = SandboxSpec::new(
+            PathBuf::from("/engine/sandbox"),
+            vec!["/nix/store/aaa-rustc-man/bin/sh".to_owned()],
+            Duration::from_secs(1),
+        )
+        .projecting(
+            members
+                .iter()
+                .map(|member| {
+                    RuntimeProjection::new(
+                        store.join(member),
+                        PathBuf::from("/nix/store").join(member),
+                    )
+                })
+                .collect(),
+        );
+        closure.validate().unwrap();
+
+        assert_eq!(
+            projected_entries(&closure).unwrap(),
+            [
+                ProjectedEntry::Directory {
+                    source: store.join("aaa-rustc-man"),
+                    target: PathBuf::from("/nix/store/aaa-rustc-man"),
+                },
+                ProjectedEntry::Link {
+                    target: PathBuf::from("/nix/store/bbb-rustc-wrapper-man"),
+                    link: PathBuf::from("/nix/store/aaa-rustc-man"),
+                },
+                ProjectedEntry::File {
+                    source: store.join("ccc-strip.sh"),
+                    target: PathBuf::from("/nix/store/ccc-strip.sh"),
+                },
+            ]
+        );
+    }
+
     /// The one arrangement the store shape could still get wrong: a member
     /// projected over the ancestor its siblings sit under.
     ///
