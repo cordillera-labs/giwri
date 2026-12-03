@@ -567,6 +567,34 @@ skips, missing results and the docs-only path. Both run in preflight and
 without requiring a branch-protection change or serializing static checks after
 full tests.
 
+**Runner labels and non-root.** Each self-hosted runner label means only
+what it says. Capacity is a ladder of **cumulative threshold labels**: CPU
+`cpu-1 cpu-2 cpu-4 cpu-8 cpu-16` and memory `mem-1g mem-2g mem-4g mem-8g
+mem-16g mem-32g`, powers of two. A runner carries *every* rung it meets (an
+8-core / 11G host carries `cpu-1 cpu-2 cpu-4 cpu-8 mem-1g mem-2g mem-4g
+mem-8g`), and a job lists only its minimums, because `runs-on` matches a
+runner holding every listed label and has no "at least" form. `smoke`,
+`test` and `coverage-library` require `cpu-4` and `mem-8g` (provisional
+numbers; change them in `ci.yml` and in `scripts/ci-smoke-graph.test.py`'s
+`capacity` together). That is why truenas-dind (2 CPU / 3G, so `cpu-2 mem-2g`
+at most) can never draw them: a full workspace build runs out of memory there.
+`kernel-sandbox` means only that the host grants the user namespaces,
+Landlock and seccomp the sandbox suites need under `GIWRI_REQUIRE_SANDBOX=1`;
+it says nothing about capacity. `smoke` and `test` require it;
+`coverage-library` (`--lib`, no real sandbox) does not. Non-root is **not** a
+label: the workspace's permission-denied witnesses (chmod-000/0555
+refusal tests) need a uid that mode bits bind, and the jobs establish that
+themselves by running every toolchain, build and test command through
+`scripts/ci-drop-root.sh`. On a non-root runner it execs the command
+unchanged; on a root runner (for example a rootless-podman container) it runs
+the command as a non-root build user with its own `HOME`, `CARGO_HOME` and
+`RUSTUP_HOME`, after handing it the checkout, and it refuses, naming the
+witnesses, if it cannot drop or still finds itself uid 0. It never runs the
+command as root. `scripts/ci-drop-root.test.sh` witnesses that contract with
+the root paths stubbed (and, with `GIWRI_TEST_DOCKER=1`, once as real uid 0 in
+a throwaway container); `scripts/ci-smoke-graph.test.py` requires the labels
+and the wrapped commands.
+
 Smoke **does not** replace the root and satellite workspace tests, kernel/
 crash conformance, LLVM coverage, license/security audits, or CI's merge gates.
 Nor does it implement the deferred affected-crate incremental CI classifier.

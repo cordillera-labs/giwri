@@ -48,8 +48,8 @@ def violations(source: str) -> list[str]:
     if ("needs.classify.outputs.docs_only != 'true'" not in guard(smoke)
             or "needs.preflight.result == 'success'" not in guard(smoke)):
         errors.append("smoke must skip docs-only and require a successful preflight")
-    if "run: bash ./scripts/smoke.sh" not in smoke:
-        errors.append("smoke must execute the real, fail-closed smoke script")
+    if "run: bash ./scripts/ci-drop-root.sh bash ./scripts/smoke.sh" not in smoke:
+        errors.append("smoke must execute the real, fail-closed smoke script as non-root")
     if 'GIWRI_REQUIRE_SANDBOX: "1"' not in smoke:
         errors.append("smoke must enforce the full test job's sandbox expectation")
     if "bash ./scripts/require-git-floor.sh" not in smoke:
@@ -81,18 +81,35 @@ def violations(source: str) -> list[str]:
     if "cargo +stable test --workspace --all-features" in quality:
         errors.append("required quality must not re-run workspace tests")
 
-    # Permission-sensitive Rust tests must never land on root-runner jobs.
-    # Smoke and tests also refuse to skip sandbox criteria, so their host must
-    # grant the kernel namespaces the sandbox needs. Desktop needs the WebKitGTK
-    # development libraries, which runners labelled tauri-build provide.
+    # Each label means only what it says. `cpu-N`/`mem-Ng` are cumulative
+    # capacity thresholds (a runner carries every rung it meets; a job names
+    # its minimums), and these minimums keep the full workspace build off
+    # truenas-dind (2 CPU / 3G), where it runs out of memory. `kernel-sandbox`:
+    # the host grants the user namespaces, Landlock and seccomp that smoke and
+    # tests refuse to skip. Desktop needs the WebKitGTK development libraries,
+    # which runners labelled tauri-build provide. The minimums are spelled once
+    # here so the owner can adjust them alongside ci.yml.
+    capacity = "cpu-4, mem-8g"
     for name, labels in (
-        ("smoke", "unprivileged, kernel-sandbox"),
-        ("test", "unprivileged, kernel-sandbox"),
-        ("coverage", "unprivileged"),
+        ("smoke", f"{capacity}, kernel-sandbox"),
+        ("test", f"{capacity}, kernel-sandbox"),
+        ("coverage", capacity),
         ("desktop", "tauri-build"),
     ):
         if f"runs-on: [self-hosted, linux, {labels}]\n" not in found[name]:
             errors.append(f"{name} requires a runner labelled {labels}")
+
+    # Permission-sensitive Rust tests must never run as root. Non-root is not a
+    # runner label any more: a root runner's job drops to a build user through
+    # scripts/ci-drop-root.sh, which refuses rather than run as root. So every
+    # command that builds or runs those tests must go through it.
+    for name, command in (
+        ("smoke", "bash ./scripts/ci-drop-root.sh bash ./scripts/smoke.sh"),
+        ("test", "bash ./scripts/ci-drop-root.sh cargo +stable test --workspace --all-features"),
+        ("coverage", "bash ./scripts/ci-drop-root.sh bash ./scripts/coverage.sh"),
+    ):
+        if f"run: {command}\n" not in found[name]:
+            errors.append(f"{name} must run its tests through ci-drop-root.sh")
 
     # Exactly one full workspace test runner, in the dedicated test job.
     suite = "cargo +stable test --workspace --all-features"
@@ -136,7 +153,7 @@ def main() -> int:
     # Negative witnesses: every protected edge and the fail-closed required
     # quality status must be able to detect a representative regression.
     mutations = (
-        ("smoke", "run: bash ./scripts/smoke.sh", "run: true"),
+        ("smoke", "run: bash ./scripts/ci-drop-root.sh bash ./scripts/smoke.sh", "run: true"),
         ("smoke", "needs.classify.outputs.docs_only != 'true'", "true"),
         ("quality_checks", "needs: [classify, preflight, smoke]",
          "needs: [classify, preflight]"),
@@ -149,12 +166,30 @@ def main() -> int:
         ("test", "cargo +stable test --workspace --all-features", "echo no full suite"),
         ("desktop", "needs.smoke.result == 'success'", "true"),
         ("coverage", "needs.smoke.result == 'success'", "true"),
-        ("coverage", "runs-on: [self-hosted, linux, unprivileged]",
-         "runs-on: [self-hosted, linux]"),
-        ("smoke", "runs-on: [self-hosted, linux, unprivileged, kernel-sandbox]",
-         "runs-on: [self-hosted, linux, unprivileged]"),
-        ("test", "runs-on: [self-hosted, linux, unprivileged, kernel-sandbox]",
-         "runs-on: [self-hosted, linux, kernel-sandbox]"),
+        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g]",
+         "runs-on: [self-hosted, linux, mem-8g]"),
+        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g]",
+         "runs-on: [self-hosted, linux, cpu-4]"),
+        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g]",
+         "runs-on: [self-hosted, linux, cpu-4, mem-2g]"),
+        ("smoke", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",
+         "runs-on: [self-hosted, linux, mem-8g, kernel-sandbox]"),
+        ("smoke", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",
+         "runs-on: [self-hosted, linux, cpu-4, kernel-sandbox]"),
+        ("smoke", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",
+         "runs-on: [self-hosted, linux, cpu-4, mem-8g]"),
+        ("test", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",
+         "runs-on: [self-hosted, linux, mem-8g, kernel-sandbox]"),
+        ("test", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",
+         "runs-on: [self-hosted, linux, cpu-4, kernel-sandbox]"),
+        ("test", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",
+         "runs-on: [self-hosted, linux, cpu-4, mem-8g]"),
+        ("smoke", "run: bash ./scripts/ci-drop-root.sh bash ./scripts/smoke.sh",
+         "run: bash ./scripts/smoke.sh"),
+        ("test", "run: bash ./scripts/ci-drop-root.sh cargo +stable test --workspace --all-features",
+         "run: cargo +stable test --workspace --all-features"),
+        ("coverage", "run: bash ./scripts/ci-drop-root.sh bash ./scripts/coverage.sh",
+         "run: ./scripts/coverage.sh"),
         ("desktop", "runs-on: [self-hosted, linux, tauri-build]",
          "runs-on: [self-hosted, linux]"),
     )

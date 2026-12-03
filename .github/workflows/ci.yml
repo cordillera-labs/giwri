@@ -194,6 +194,9 @@ jobs:
           bash ./scripts/smoke.test.sh
           python3 ./scripts/ci-smoke-graph.test.py
           bash ./scripts/ci-quality-gate.test.sh
+          # The non-root wrapper smoke, test and coverage run their commands
+          # through; stubbed root paths only, no account is created here.
+          bash ./scripts/ci-drop-root.test.sh
           bash ./scripts/security-bump-cargo.test.sh
       - name: Duplication ratchet
         # Blocking: a production clone occurrence with no clone-accepted
@@ -228,9 +231,24 @@ jobs:
     # desktop and instrumented-coverage builds. A docs-only change skips this
     # stage; preflight failure never starts expensive work.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
-    # Non-root for the permission-denied witnesses, and a host whose kernel
-    # grants the namespaces the sandbox suites refuse to skip.
-    runs-on: [self-hosted, linux, unprivileged, kernel-sandbox]
+    # Each label means only what it says (docs/engineering-rules.md, "Runner
+    # labels and non-root"):
+    #   - `cpu-4`, `mem-8g`: this job's capacity minimums for a full workspace
+    #     build and test. Capacity labels are cumulative thresholds, so a
+    #     runner carries every rung it meets and a job names only its
+    #     minimums. truenas-dind (2 CPU / 3G: `cpu-2`, `mem-2g` at most)
+    #     cannot draw this job, which would run out of memory there.
+    #   - `kernel-sandbox`: the host grants the user namespaces, Landlock and
+    #     seccomp the sandbox suites need, which GIWRI_REQUIRE_SANDBOX below
+    #     refuses to skip. Nothing about capacity.
+    # Non-root is not a runner label: the job establishes it itself. The
+    # permission-denied witnesses need a uid that mode bits bind, so on a
+    # runner whose jobs run as root every build and test command goes through
+    # scripts/ci-drop-root.sh, which runs it as a non-root build user or
+    # refuses; on a non-root runner the wrapper changes nothing. The toolchain
+    # is installed through the same wrapper, so on a root runner it lands in
+    # the build user's HOME.
+    runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]
     env:
       # Same sandbox expectation as the full workspace test job. A host that
       # cannot test its required isolation must not report success.
@@ -239,15 +257,16 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
         run: |
-          command -v rustup >/dev/null 2>&1 || \
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install stable --profile minimal
+          bash ./scripts/ci-drop-root.sh bash -euo pipefail -c '
+            command -v rustup >/dev/null 2>&1 || \
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            export PATH="$HOME/.cargo/bin:$PATH"
+            rustup toolchain install stable --profile minimal'
       - name: Host Git meets the provenance floor
         run: bash ./scripts/require-git-floor.sh
       - name: Real smoke tests
-        run: bash ./scripts/smoke.sh
+        run: bash ./scripts/ci-drop-root.sh bash ./scripts/smoke.sh
 
   quality_checks:
     name: quality-checks
@@ -325,7 +344,10 @@ jobs:
     # A failed classify takes the full code route; unsuccessful preflight or
     # smoke keeps the complete workspace test suite off the runners.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
-    runs-on: [self-hosted, linux, unprivileged, kernel-sandbox]
+    # Capacity minimums `cpu-4` and `mem-8g` (which keep truenas-dind off) and
+    # `kernel-sandbox` (a real sandbox), as in smoke; non-root is established
+    # by scripts/ci-drop-root.sh rather than by a runner label.
+    runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]
     # These runners provide a real sandbox, so a skipped sandbox criterion here
     # is a regression rather than a host that cannot measure. Without this the
     # suites skip by early return, which cargo reports as passing: a suite that
@@ -337,11 +359,12 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
         run: |
-          command -v rustup >/dev/null 2>&1 || \
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install stable --profile minimal
+          bash ./scripts/ci-drop-root.sh bash -euo pipefail -c '
+            command -v rustup >/dev/null 2>&1 || \
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            export PATH="$HOME/.cargo/bin:$PATH"
+            rustup toolchain install stable --profile minimal'
       - name: Host Git meets the provenance floor
         # The fourteen provenance tests scripts/require-git-floor.sh
         # describes run under this job's cargo test too, so the same refusal
@@ -352,7 +375,7 @@ jobs:
         # Coverage is intentionally --lib and cannot stand in for execution of
         # Cargo integration tests or doctests. Keep ordinary test execution as
         # an independent merge gate.
-        run: cargo +stable test --workspace --all-features
+        run: bash ./scripts/ci-drop-root.sh cargo +stable test --workspace --all-features
 
   desktop:
     # The desktop application: the Svelte frontend under apps/giwri-desktop and
@@ -443,18 +466,23 @@ jobs:
     # Failed preflight or smoke withholds the instrumented workspace build.
     # The full library coverage threshold is unchanged.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
-    # Non-root: the permission-denied witnesses fail when the runner is root,
-    # which reads and writes through any mode bits.
-    runs-on: [self-hosted, linux, unprivileged]
+    # Capacity minimums only (`cpu-4`, `mem-8g`, cumulative thresholds as in
+    # smoke): the instrumented workspace build would run out of memory on
+    # truenas-dind, which carries neither. Coverage is --lib and needs no real
+    # sandbox, so no `kernel-sandbox`. Non-root for the permission-denied
+    # witnesses (root reads and writes through any mode bits) is established
+    # by scripts/ci-drop-root.sh, as in smoke.
+    runs-on: [self-hosted, linux, cpu-4, mem-8g]
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust toolchain
         run: |
-          command -v rustup >/dev/null 2>&1 || \
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install 1.99.1 --profile minimal --component llvm-tools-preview
+          bash ./scripts/ci-drop-root.sh bash -euo pipefail -c '
+            command -v rustup >/dev/null 2>&1 || \
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            export PATH="$HOME/.cargo/bin:$PATH"
+            rustup toolchain install 1.99.1 --profile minimal --component llvm-tools-preview'
       - name: Host Git meets the provenance floor
         # docs/engineering-rules.md, "Silence is not success": a host whose
         # Git is below the observer's floor is refused here, legibly and in
@@ -465,9 +493,12 @@ jobs:
       - name: Install cargo-llvm-cov
         # Pinned per TOOL-S3. See the dylint step in the quality job above
         # for the same command-v-is-existence-only-not-version-aware caveat.
-        run: command -v cargo-llvm-cov >/dev/null 2>&1 || cargo +stable install cargo-llvm-cov --version "=0.9.0" --locked
+        run: |
+          bash ./scripts/ci-drop-root.sh bash -euo pipefail -c '
+            command -v cargo-llvm-cov >/dev/null 2>&1 ||
+              cargo +stable install cargo-llvm-cov --version "=0.9.0" --locked'
       - name: Require library coverage gate
-        run: ./scripts/coverage.sh
+        run: bash ./scripts/ci-drop-root.sh bash ./scripts/coverage.sh
 
   quality:
     name: quality
