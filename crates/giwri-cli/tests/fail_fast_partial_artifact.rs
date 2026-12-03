@@ -10,7 +10,7 @@ fn stopped_member_does_not_publish_partial_slot() {
     let root = TempDir::new().expect("temporary project");
     fs::write(
         root.path().join("giwri.toml"),
-        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fail-fast-partial\"\n[capture]\ninclude = []\n",
+        concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fail-fast-partial\"\n[capture]\ninclude = []\n"),
     )
     .expect("write project configuration");
     // This test explicitly uses `--unsandboxed`, so the marker is an external
@@ -18,9 +18,7 @@ fn stopped_member_does_not_publish_partial_slot() {
     // that the failing member cannot finish before `slow` has written its
     // partial slot.
     let marker = root.path().join("slow-ready");
-    let ritual = r#"
-giwri_schema = "0.6.0"
-[ritual]
+    let ritual = concat!("\n", giwri_grammar::schema_line!(), r#"[ritual]
 name = "fail-fast-partial"
 entries = ["seed"]
 default-runtime = "local"
@@ -48,7 +46,7 @@ outcomes.stopped = "stopped"
 command = ["/bin/sh", "-c", "test ! -e in/report"]
 when = { producer = "suites", outcome = "stopped" }
 input = [{ from = "slow.report", target = "/in/report", access = "read", optional = true }]
-"#
+"#)
     .replace("__MARKER__", marker.to_str().expect("marker path is UTF-8"));
     fs::write(root.path().join("ritual.toml"), ritual).expect("write Ritual");
 

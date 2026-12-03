@@ -140,7 +140,7 @@ fn specimen_graph() -> ValidatedConsumerRitual {
 /// under.
 fn graph_with_repair(repair: &str) -> ValidatedConsumerRitual {
     let document = format!(
-        r#"giwri_schema = "0.6.0"
+        r#"giwri_schema = "{giwri_schema_version}"
 
 [ritual]
 name = "least-authority"
@@ -184,6 +184,7 @@ input = [{{ from = "test.report", target = "/in", access = "read" }}]
         repair = repair,
         test = payload("out/report"),
         publish = payload("published/receipt"),
+        giwri_schema_version = giwri_grammar::SCHEMA_VERSION,
     );
     let ritual = ConsumerRitualDocument::parse(&document)
         .expect("the specimen document parses")

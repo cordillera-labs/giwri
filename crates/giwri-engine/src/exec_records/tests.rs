@@ -339,8 +339,9 @@ fn encoded(bytes: Vec<u8>) -> String {
 
 fn fixture(body: &str) -> ValidatedConsumerRitual {
     let document = format!(
-        "giwri_schema = \"0.6.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
-             [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
+        "giwri_schema = \"{giwri_schema_version}\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+             [ritual.summon.build]\ncommand = [\"make\"]\n{body}",
+        giwri_schema_version = giwri_grammar::SCHEMA_VERSION
     );
     let ritual = ConsumerRitualDocument::parse(&document)
         .expect("the document parses")
@@ -1944,7 +1945,7 @@ fn a_group_whose_records_disagree_is_refused_and_preserves_nothing() {
 #[test]
 fn capture_fates_expose_their_record_identity_domain_and_canonical_body() {
     let config = giwri_grammar::ProjectConfig::parse(
-        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n[capture]\ninclude = []\n",
+        concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n[capture]\ninclude = []\n"),
     )
     .unwrap();
     let source = crate::SourceRootEvidence::new(
@@ -2813,12 +2814,13 @@ fn a_recorded_environment_provenance_this_build_cannot_read_is_refused() {
 fn a_waking_result_carries_the_non_secret_provenance_of_its_secret_delivery() {
     let plan = planned();
     let graph = giwri_ritual::ValidatedConsumerRitual::validate(
-        giwri_grammar::ConsumerRitualDocument::parse(
-            "giwri_schema = \"0.6.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+        giwri_grammar::ConsumerRitualDocument::parse(concat!(
+            giwri_grammar::schema_line!(),
+            "[ritual]\ndefault-runtime = \"agent\"\n\
                  name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n\
                  secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\
-                 [ritual.summon.only]\ncommand = [\"true\"]\n",
-        )
+                 [ritual.summon.only]\ncommand = [\"true\"]\n"
+        ))
         .expect("the fixture parses")
         .ritual,
     )

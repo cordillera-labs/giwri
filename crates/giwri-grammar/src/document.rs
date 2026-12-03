@@ -670,7 +670,7 @@ mod tests {
     fn minimal(extra: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.6.0\"\n",
+                giwri_grammar::schema_line!(),
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
                 "entries = [\"only\"]\n",
@@ -686,7 +686,7 @@ mod tests {
     fn with_root_key(entry: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.6.0\"\n",
+                giwri_grammar::schema_line!(),
                 "{}\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
@@ -1428,7 +1428,7 @@ mod tests {
     }
 
     const CONSUMER: &str = concat!(
-        "giwri_schema = \"0.6.0\"\n",
+        giwri_grammar::schema_line!(),
         "[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
         "[ritual.summon.only]\ncommand = [\"true\"]\n",
     );
@@ -1454,7 +1454,7 @@ mod tests {
             "giwri_schema = ",
             "",
             "giwri_schema = 6",
-            "giwri_schema = \"0.6.0\"",
+            concat!("giwri_schema = \"", giwri_grammar::schema_version!(), "\""),
         ] {
             assert!(ConsumerRitualDocument::parse(text).is_err(), "{text}");
         }
@@ -1586,7 +1586,7 @@ mod tests {
 
     #[test]
     fn the_ritual_domain_is_required_and_the_others_must_be_tables() {
-        let missing = ConsumerRitualDocument::parse("giwri_schema = \"0.6.0\"\n")
+        let missing = ConsumerRitualDocument::parse(giwri_grammar::schema_line!())
             .err()
             .unwrap();
         assert_eq!(missing.location(), "ritual");

@@ -14,9 +14,10 @@ use std::sync::Arc;
 /// The §2.2 review loop, with every script a shell line. `decide` answers
 /// `revise` on the rounds `__REVISE__` matches, and `done` otherwise; each
 /// `fold` adds one to the plan's version.
-const REVIEW: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const REVIEW: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "review-loop"
 entries = ["prepare"]
 default-runtime = "local"
@@ -78,7 +79,8 @@ input = [
   { from = "review.state.plan", target = "/in/plan", access = "read" },
   { from = "decide.assessment", target = "/in/assessment.json", access = "read" },
 ]
-"#;
+"#
+);
 
 pub(super) fn review(rounds: &str, revise: &str, last: &str, verdict: &str) -> String {
     REVIEW
@@ -156,9 +158,10 @@ fn an_exhausted_review_loop_skips_fold_and_reports_the_final_plan() {
 
 /// §2.1's repair, with detail tests and retained evidence: `b` fails as
 /// `__B__` says, and `c` repairs a missing slot or exit 3.
-const REPAIR: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const REPAIR: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "repair"
 entries = ["a"]
 default-runtime = "local"
@@ -190,7 +193,8 @@ input = [
   { evidence-from = "b.j", target = "/in/j.json", access = "read", optional = true },
   { evidence-from = "b.t", target = "/in/t", access = "read", optional = true },
 ]
-"#;
+"#
+);
 
 fn decisions(root: &Path, consumer: &str) -> Vec<AdmissionRecord> {
     let objects = LocalObjectStore::open_existing(root).unwrap().unwrap();
@@ -258,9 +262,10 @@ fn a_repair_reads_the_failure_detail_and_its_retained_evidence() {
 #[test]
 fn value_and_attempt_conditions_admit_on_the_settled_result() {
     let project = project();
-    let text = r#"
-giwri_schema = "0.6.0"
-[ritual]
+    let text = concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
 name = "observed"
 entries = ["a"]
 default-runtime = "local"
@@ -284,7 +289,8 @@ when = { producer = "g", disposition = "execution_failed", attempt = { kind = "e
 [ritual.summon.three]
 command = ["true"]
 when = { producer = "g", disposition = "execution_failed", attempt = { kind = "exited", exit_code = 3 } }
-"#;
+"#
+    );
     let (payload, _) = awaken(project.path(), text).expect("the run executes");
     assert_eq!(attempted(&payload, "yes"), ["resolved"]);
     assert_eq!(attempted(&payload, "no"), Vec::<String>::new());
@@ -302,9 +308,10 @@ when = { producer = "g", disposition = "execution_failed", attempt = { kind = "e
 #[test]
 fn a_state_seeded_by_an_invocation_value_is_given_then_previous() {
     let project = project();
-    let text = r#"
-giwri_schema = "0.6.0"
-[ritual]
+    let text = concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
 name = "seeded"
 entries = ["a"]
 default-runtime = "local"
@@ -334,7 +341,8 @@ outcomes.ok = { exit = 0 }
 command = ["sh", "-c", "grep -q . in/note.json"]
 after = ["a"]
 input = [{ from = "a.state.note", target = "/in/note.json", access = "read" }]
-"#;
+"#
+    );
     let (payload, _) = awaken(project.path(), text).expect("the seeded loop runs");
     assert_eq!(attempted(&payload, "a"), ["resolved"; 2]);
     let mut states: Vec<AdmittedInput> = input_sets(project.path(), "a")
@@ -362,9 +370,10 @@ input = [{ from = "a.state.note", target = "/in/note.json", access = "read" }]
 #[test]
 fn a_cold_resume_refuses_a_lost_value_a_condition_read() {
     let project = project();
-    let text = r#"
-giwri_schema = "0.6.0"
-[ritual]
+    let text = concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
 name = "lost"
 entries = ["a"]
 default-runtime = "local"
@@ -376,7 +385,8 @@ slots.v = { path = "/out/v.json", kind = "json", shape = { type = "object", fiel
 [ritual.summon.yes]
 command = ["true"]
 when = { value = "a.v.ok", eq = true }
-"#;
+"#
+    );
     awaken(project.path(), text).expect("the run executes");
     let digests: Vec<_> = {
         let content = Arc::new(ContentStore::new(

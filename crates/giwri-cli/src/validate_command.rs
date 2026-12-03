@@ -54,7 +54,7 @@ mod tests {
     #[test]
     fn a_ritual_reports_its_normalized_identity_and_no_elaborated_one() {
         let text = concat!(
-            "giwri_schema = \"0.6.0\"\n",
+            giwri_grammar::schema_line!(),
             "[ritual]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.runtime.local]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -66,7 +66,10 @@ mod tests {
         let payload = validate_payload(&load(file.path()).unwrap());
         assert_eq!(
             summary_line(&payload),
-            "valid: schema 0.6.0, 1 summon(s), 0 edge(s), 1 entry(ies)"
+            format!(
+                "valid: schema {}, 1 summon(s), 0 edge(s), 1 entry(ies)",
+                giwri_grammar::SCHEMA_VERSION
+            )
         );
         assert!(payload.digests.normalized_fault_overlay.is_some());
         assert!(payload.digests.normalized_run_metadata.is_some());

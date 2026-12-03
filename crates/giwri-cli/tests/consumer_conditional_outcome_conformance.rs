@@ -12,7 +12,7 @@ fn run_ritual(source: &str) -> Value {
     let root = TempDir::new().expect("temporary project");
     fs::write(
         root.path().join("giwri.toml"),
-        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"conditional-conformance\"\n[capture]\ninclude = []\n",
+        concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"conditional-conformance\"\n[capture]\ninclude = []\n"),
     )
     .expect("project manifest");
     let ritual = root.path().join("ritual.toml");
@@ -62,10 +62,10 @@ fn recorded(result: &Value, summon: &str) -> usize {
 
 #[test]
 fn overlapping_exit_labels_admit_both_independent_consumers_once() {
-    let result = run_ritual(
-        r#"
-giwri_schema = "0.6.0"
-[ritual]
+    let result = run_ritual(concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
 name = "outcome-set"
 entries = ["classify"]
 default-runtime = "local"
@@ -86,8 +86,8 @@ when = { any = [
   { producer = "classify", outcome = "auth" },
   { producer = "classify", outcome = "api" },
 ] }
-"#,
-    );
+"#
+    ));
     for name in ["classify", "api", "auth", "either"] {
         assert_eq!(attempted(&result, name), 1, "{name}: {result}");
     }
@@ -95,10 +95,10 @@ when = { any = [
 
 #[test]
 fn exit_zero_without_matching_labels_is_resolved_with_empty_set() {
-    let result = run_ritual(
-        r#"
-giwri_schema = "0.6.0"
-[ritual]
+    let result = run_ritual(concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
 name = "empty-set"
 entries = ["classify"]
 default-runtime = "local"
@@ -110,8 +110,8 @@ outcomes.auth = { exit = 3 }
 [ritual.summon.unselected]
 command = ["/bin/sh", "-c", "exit 3"]
 when = { producer = "classify", outcome = "auth" }
-"#,
-    );
+"#
+    ));
     assert_eq!(attempted(&result, "classify"), 1, "{result}");
     assert_eq!(
         recorded(&result, "unselected"),
@@ -127,7 +127,7 @@ fn conditional_join(selected: bool) -> String {
     // claim that the authored schema or durable encoding has been frozen.
     format!(
         r#"
-giwri_schema = "0.6.0"
+giwri_schema = "{giwri_schema_version}"
 [ritual]
 name = "guarded-join"
 entries = ["classify"]
@@ -147,7 +147,8 @@ command = ["/bin/sh", "-c", "if [ -e in/report ]; then test \"$(cat in/report)\"
 input = [
   {{ from = "selected.report", target = "/in/report", access = "read", when = {{ producer = "classify", outcome = "pick" }} }},
 ]
-"#
+"#,
+        giwri_schema_version = giwri_grammar::SCHEMA_VERSION
     )
 }
 

@@ -40,7 +40,7 @@ mod tests {
     use super::*;
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.6.0\"\n",
+        giwri_grammar::schema_line!(),
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"r\"\n",
         "entries = [\"only\"]\n",

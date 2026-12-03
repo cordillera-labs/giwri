@@ -2759,10 +2759,11 @@ mod tests {
     /// `script`.
     fn secret_fixture(secrets: &str, script: &str) -> ValidatedConsumerRitual {
         let document = format!(
-            "giwri_schema = \"0.6.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"build\"]\n[ritual.runtime.agent]\n{secrets}\
              [ritual.summon.build]\ncommand = [\"/bin/sh\", \"-c\", \"{script}\"]\n\
-             ambiguous_retry = \"unsafe\"\n"
+             ambiguous_retry = \"unsafe\"\n",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         );
         let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")
@@ -2829,8 +2830,9 @@ mod tests {
 
     fn fixture(body: &str) -> ValidatedConsumerRitual {
         let document = format!(
-            "giwri_schema = \"0.6.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
-             [ritual.summon.build]\n{body}"
+            "giwri_schema = \"{giwri_schema_version}\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+             [ritual.summon.build]\n{body}",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         );
         let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")
@@ -2976,7 +2978,8 @@ mod tests {
         );
 
         let document = concat!(
-            "giwri_schema = \"0.6.0\"\n\n[ritual]\n",
+            giwri_grammar::schema_line!(),
+            "\n[ritual]\n",
             "runtime.hermetic = { source = { oci = \"example.test/base:v1\" } }\n",
             "default-runtime = \"hermetic\"\nname = \"r\"\nentries = [\"only\"]\n\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -3511,7 +3514,8 @@ mod tests {
         assert!(std::env::var_os("CARGO_PKG_NAME").is_some());
 
         let document = concat!(
-            "giwri_schema = \"0.6.0\"\n\n[ritual]\n",
+            giwri_grammar::schema_line!(),
+            "\n[ritual]\n",
             "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
             "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -4252,7 +4256,8 @@ mod tests {
     fn the_specification_is_told_the_selected_runtimes_authored_environment() {
         let engine = engine();
         let document = concat!(
-            "giwri_schema = \"0.6.0\"\n\n[ritual]\n",
+            giwri_grammar::schema_line!(),
+            "\n[ritual]\n",
             "runtime.envful = { capabilities = [], env = { GREETING = \"hi\" } }\n",
             "default-runtime = \"envful\"\nname = \"r\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"/bin/true\"]\n",

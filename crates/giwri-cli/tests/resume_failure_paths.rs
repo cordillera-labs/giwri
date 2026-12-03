@@ -24,7 +24,7 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 const MANIFEST: &str = concat!(
-    "giwri_schema = \"0.6.0\"\n",
+    giwri_grammar::schema_line!(),
     "[project]\n",
     "id = \"01920000-0000-7000-8000-000000000001\"\n",
     "name = \"resume-failure-paths\"\n",
@@ -33,7 +33,8 @@ const MANIFEST: &str = concat!(
 );
 
 const RITUAL: &str = concat!(
-    "giwri_schema = \"0.6.0\"\n\n",
+    giwri_grammar::schema_line!(),
+    "\n",
     "[ritual]\n",
     "name = \"resume-failure-paths\"\n",
     "entries = [\"work\"]\n",

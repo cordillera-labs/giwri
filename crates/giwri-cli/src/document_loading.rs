@@ -154,7 +154,7 @@ mod tests {
     }
 
     const MINIMAL: &str = concat!(
-        "giwri_schema = \"0.6.0\"\n",
+        giwri_grammar::schema_line!(),
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"r\"\n",
         "entries = [\"only\"]\n",
@@ -226,7 +226,7 @@ mod tests {
     /// unsupported schema, not a second surface.
     #[test]
     fn a_producer_routed_document_is_an_unsupported_schema() {
-        let text = MINIMAL.replace("0.6.0", "0.5.1");
+        let text = MINIMAL.replace(giwri_grammar::SCHEMA_VERSION, "0.5.1");
         let error = load(write_fixture(&text).path()).unwrap_err();
         assert_eq!(
             (layer(&error), error.location()),
@@ -256,7 +256,8 @@ mod tests {
     #[test]
     fn an_unrepresentable_domain_surfaces_as_a_normalization_error() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            giwri_grammar::schema_line!(),
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n",
         ));
@@ -268,7 +269,8 @@ mod tests {
     #[test]
     fn an_orphaned_fault_rule_target_surfaces_as_a_located_definition_error() {
         let file = write_fixture(concat!(
-            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            giwri_grammar::schema_line!(),
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
             "[fault_overlay]\n",
             "root_seed = \"b7f2\"\nderivation = \"giwri-fault-prng-v1\"\n",
@@ -287,13 +289,14 @@ mod tests {
 
     #[test]
     fn a_project_configuration_loads_and_rejects_the_same_way_as_a_ritual() {
-        let file = write_fixture(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"anywhere\", \"below\", \"examples\", \"ritual.toml\"]\n",
-        );
+        let file = write_fixture(concat!(
+            giwri_grammar::schema_line!(),
+            "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"anywhere\", \"below\", \"examples\", \"ritual.toml\"]\n"
+        ));
         let config = load_project(file.path()).unwrap();
         assert_eq!(config.project.name, "p");
 
-        let broken = write_fixture("giwri_schema = \"0.6.0\"\n");
+        let broken = write_fixture(giwri_grammar::schema_line!());
         let error = load_project(broken.path()).unwrap_err();
         assert_eq!(layer(&error), "definition");
 

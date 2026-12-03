@@ -118,9 +118,10 @@ fn attempts_of(root: &Path, summon: &str) -> Vec<(u32, Option<giwri_domain::Waki
 
 /// Two independent consumers of one producer, then a join of both. With one
 /// Activation in flight, `first` runs while `second` waits admitted.
-pub(super) const FRONTIER: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+pub(super) const FRONTIER: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "frontier"
 entries = ["seed"]
 default-runtime = "local"
@@ -146,7 +147,8 @@ input = [
   { from = "first.value", target = "/in/one", access = "read" },
   { from = "second.value", target = "/in/two", access = "read" },
 ]
-"#;
+"#
+);
 
 pub(super) fn frontier(marker: &Path, policy: &str) -> String {
     FRONTIER
@@ -234,9 +236,10 @@ fn an_unsafe_ambiguous_waking_holds_the_branch() {
 /// and closing on the inner exhaustion. `__CRASH__` names the one
 /// (outer, inner) visit pair — or the outer visit, for `close` — whose
 /// payload makes the cut.
-pub(super) const NESTED: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+pub(super) const NESTED: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "nested"
 entries = ["outer"]
 default-runtime = "local"
@@ -266,7 +269,8 @@ when = { exhausted = "inner" }
 input = [{ from = "outer.iteration.number", env = "OUTER" }]
 outcomes.again = { exit = 0 }
 outcomes.done = { exit = 1 }
-"#;
+"#
+);
 
 /// Each recorded inner visit, as (its parent outer visit's ordinal, its
 /// own ordinal).
@@ -339,9 +343,10 @@ fn nested_loops_restart_per_parent_visit_from_recorded_history() {
 }
 
 /// Two entries: `a` (which makes the cut) and `b`; `c` follows `a`.
-const ENTRIES: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const ENTRIES: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "entries"
 entries = ["a", "b"]
 default-runtime = "local"
@@ -353,7 +358,8 @@ command = ["true"]
 [ritual.summon.c]
 command = ["true"]
 when = { producer = "a", disposition = "resolved" }
-"#;
+"#
+);
 
 /// With two entries the invocation must select; it may name only declared
 /// entries, each a valid name; an unselected entry, and what waits on it,
@@ -466,7 +472,10 @@ pub(super) fn awaken_choosing(
 /// an unlinked answer runs and records no revision.
 #[test]
 fn history_association_is_resolved_before_capture_and_recorded() {
-    const ONE: &str = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"one\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n";
+    const ONE: &str = concat!(
+        giwri_grammar::schema_line!(),
+        "[ritual]\nname = \"one\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n"
+    );
     let project = project();
     let mut asked = Vec::new();
     let error = awaken_choosing(
@@ -517,9 +526,10 @@ fn history_association_is_resolved_before_capture_and_recorded() {
 /// `b` and `c` wait admitted behind `a`'s cut with every kind of recorded pin but
 /// a producer value: an invocation value, a guard-proven absence and a
 /// loop's budget. The resume delivers each from the recorded pins.
-const PINS: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const PINS: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "pins"
 entries = ["k"]
 default-runtime = "local"
@@ -561,7 +571,8 @@ when = { producer = "k", disposition = "resolved" }
 input = [
   { from = "x.value", target = "/in/x", access = "read", when = { producer = "k", outcome = "pick" } },
 ]
-"#;
+"#
+);
 
 #[test]
 fn a_relaunched_activation_is_delivered_its_recorded_pins() {
@@ -582,9 +593,10 @@ fn a_relaunched_activation_is_delivered_its_recorded_pins() {
 }
 
 /// `release` waits admitted behind `a`'s cut and never crosses.
-pub(super) const HELD_PUBLISH: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+pub(super) const HELD_PUBLISH: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "held"
 entries = ["seed"]
 default-runtime = "local"
@@ -598,7 +610,8 @@ command = ["sh", "-c", ": > '__MARKER__'"]
 input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 [ritual.summon.release]
 publish = { from = "seed.value", destination = "released/value" }
-"#;
+"#
+);
 
 /// An admitted Publish with no recorded outcome may have changed the
 /// project, so it holds the branch for explicit reconciliation: the resume
@@ -627,9 +640,10 @@ fn an_unresolved_publish_holds_the_branch() {
 /// A value gate whose verdict depends on whether it has run before: its
 /// first attempt says `stop` and creates the marker, which cuts the run
 /// before its result is recorded; a relaunch says `go`.
-const VALUE_GATE: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const VALUE_GATE: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "value-gate"
 entries = ["gate"]
 default-runtime = "local"
@@ -646,7 +660,8 @@ when = { producer = "gate", outcome = "go" }
 [ritual.summon.on_stop]
 command = ["true"]
 when = { producer = "gate", outcome = "stop" }
-"#;
+"#
+);
 
 /// An interrupted value gate is relaunched once on `resume` and classified
 /// from its own new verdict, never the interrupted attempt's; resuming the

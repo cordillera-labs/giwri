@@ -638,9 +638,10 @@ fn a_counted_group_overlays_its_result() {
     assert_eq!(branch["stops"], serde_json::json!([]));
 }
 
-pub(super) const UNFINISHED: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+pub(super) const UNFINISHED: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "frontier"
 entries = ["seed"]
 default-runtime = "local"
@@ -658,7 +659,8 @@ input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 [ritual.summon.join]
 command = ["true"]
 input = [{ from = "first.value", target = "/in/one", access = "read" }]
-"#;
+"#
+);
 
 /// An unfinished run: the interrupted Activation is active, or held by an
 /// `unsafe` ambiguity, what waits on it is a waiting claimant, and nothing
@@ -844,9 +846,10 @@ fn the_overlay_refuses_what_is_not_a_recorded_instance() {
     assert_eq!(unknown_code, crate::error_code::code(&report));
 }
 
-const TWO_STOPS: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const TWO_STOPS: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "two-stops"
 entries = ["seed"]
 default-runtime = "local"
@@ -881,7 +884,8 @@ outcomes.stopped = "stopped"
 members = ["a1", "b1"]
 fail-fast = { stop-on = ["fail"] }
 outcomes.stopped = "stopped"
-"#;
+"#
+);
 
 /// Two group occurrences in one scope are listed by group name, and so are
 /// their stops, whatever order they were recorded in.
@@ -1068,9 +1072,10 @@ fn sibling_resumes_are_two_branches_that_share_only_their_ancestry() {
 }
 
 /// A retry loop whose every attempt asks for another, so it exhausts.
-const EXHAUSTING: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const EXHAUSTING: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "exhausting"
 entries = ["attempt"]
 default-runtime = "local"
@@ -1084,7 +1089,8 @@ command = ["sh", "-c", ": > '__MARKER__'; exit 75"]
 max_visits = { from = "invocation.limit" }
 again = { producer = "attempt", outcome = "retry" }
 outcomes.retry = { exit = 75 }
-"#;
+"#
+);
 
 /// Y1 for the loop families: two sibling resumes of a loop interrupted in
 /// its first visit each mint their own visit 2 and record their own

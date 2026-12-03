@@ -37,9 +37,10 @@ fn created(payload: &super::super::AwakenPayload, summon: &str) -> Option<usize>
 /// A Capture whose tree a command reads, two Publishes (of the command's
 /// file and of the Capture's tree), and consumers of the Capture's
 /// disposition and of each Publish's.
-const CROSSINGS: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const CROSSINGS: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "crossings"
 entries = ["observe"]
 default-runtime = "local"
@@ -68,7 +69,8 @@ when = { producer = "release", disposition = "execution_failed" }
 [ritual.summon.review]
 command = ["true"]
 when = { producer = "mirror", disposition = "publish_ambiguous" }
-"#;
+"#
+);
 
 pub(super) fn prepared() -> super::super::tests::Project {
     let project = project();

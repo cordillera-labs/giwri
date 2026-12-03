@@ -163,10 +163,10 @@ mod tests {
 
     #[test]
     fn a_consumer_summon_runs_on_its_selection_or_the_default() {
-        let ritual = giwri_grammar::ConsumerRitualDocument::parse(
-            r#"
-giwri_schema = "0.6.0"
-[ritual]
+        let ritual = giwri_grammar::ConsumerRitualDocument::parse(concat!(
+            "\n",
+            giwri_grammar::schema_line!(),
+            r#"[ritual]
 name = "r"
 entries = ["a"]
 default-runtime = "local"
@@ -178,8 +178,8 @@ command = ["true"]
 command = ["true"]
 runtime = "other"
 when = { producer = "a", disposition = "resolved" }
-"#,
-        )
+"#
+        ))
         .unwrap()
         .ritual;
         let runtime = |name: &str| {
@@ -205,9 +205,10 @@ when = { producer = "a", disposition = "resolved" }
     /// One Summon, one Runtime table, everything else held still.
     fn ritual(runtimes: &str, default: &str, selection: &str) -> String {
         format!(
-            "giwri_schema = \"0.6.0\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
+            "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\n{runtimes}default-runtime = \"{default}\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\n\
-             command = [\"make\"]\n{selection}"
+             command = [\"make\"]\n{selection}",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         )
     }
 

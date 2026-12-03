@@ -1075,7 +1075,8 @@ exclude = [
 
     fn bound(bindings: &str) -> String {
         format!(
-            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = [\"rituals/ci.toml\", \"rituals/review.toml\", \"r.toml\", \"a.toml\", \"b.toml\"]\n\n{bindings}"
+            "giwri_schema = \"{giwri_schema_version}\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n\n[capture]\ninclude = [\"rituals/ci.toml\", \"rituals/review.toml\", \"r.toml\", \"a.toml\", \"b.toml\"]\n\n{bindings}",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         )
     }
 
@@ -1266,7 +1267,7 @@ exclude = [
     #[test]
     fn the_binding_table_must_be_a_table_of_tables() {
         assert!(matches!(
-            ProjectConfig::parse("giwri_schema = \"0.6.0\"\nritual = 3\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = []\n")
+            ProjectConfig::parse(concat!(giwri_grammar::schema_line!(), "ritual = 3\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = []\n"))
                 .unwrap_err()
                 .kind(),
             DefinitionErrorKind::UnexpectedType { .. }
@@ -1469,7 +1470,8 @@ exclude = [
     fn the_engine_reserved_directories_are_not_configurable() {
         for entry in [".giwri/", ".git/", ".giwri", ".git/config"] {
             let text = format!(
-                "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\nexclude = [\"{entry}\"]\n"
+                "giwri_schema = \"{giwri_schema_version}\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\nexclude = [\"{entry}\"]\n",
+                giwri_schema_version = giwri_grammar::SCHEMA_VERSION
             );
             let kind = ProjectConfig::parse(&text).err().unwrap().kind().clone();
             let reserved = if entry.starts_with(".giwri") {
@@ -1493,7 +1495,8 @@ exclude = [
     fn capture_entries_must_be_portable_relative_scopes() {
         fn capture(entry: &str) -> DefinitionErrorKind {
             let text = format!(
-                "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [{entry}]\n"
+                "giwri_schema = \"{giwri_schema_version}\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [{entry}]\n",
+                giwri_schema_version = giwri_grammar::SCHEMA_VERSION
             );
             ProjectConfig::parse(&text).err().unwrap().kind().clone()
         }
@@ -1539,7 +1542,7 @@ exclude = [
             &DefinitionErrorKind::UnsupportedSchemaVersion("0.7.0".to_owned())
         );
 
-        let project = ProjectConfig::parse("giwri_schema = \"0.6.0\"\n")
+        let project = ProjectConfig::parse(giwri_grammar::schema_line!())
             .err()
             .unwrap();
         assert_eq!(project.location(), "project");
@@ -1548,14 +1551,16 @@ exclude = [
         // Both required keys are required, and each is missing at its own
         // location: an empty `[project]` names the identity first, and a table
         // that declares only the identity names the label.
-        let unidentified = ProjectConfig::parse("giwri_schema = \"0.6.0\"\n[project]\n")
-            .err()
-            .unwrap();
+        let unidentified =
+            ProjectConfig::parse(concat!(giwri_grammar::schema_line!(), "[project]\n"))
+                .err()
+                .unwrap();
         assert_eq!(unidentified.location(), "project.id");
         assert_eq!(unidentified.kind(), &DefinitionErrorKind::MissingKey);
 
         let named = ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"{FIXTURE_PROJECT}\"\n"
+            "giwri_schema = \"{giwri_schema_version}\"\n[project]\nid = \"{FIXTURE_PROJECT}\"\n",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         ))
         .err()
         .unwrap();
@@ -1565,7 +1570,7 @@ exclude = [
         // `owner` stands in for the plausible-looking key nothing declares.
         // The sample used to be `id`, which the surface now admits.
         let extra_project = ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"{FIXTURE_PROJECT}\"\nname = \"p\"\nowner = 1\n"
+            "giwri_schema = \"{giwri_schema_version}\"\n[project]\nid = \"{FIXTURE_PROJECT}\"\nname = \"p\"\nowner = 1\n", giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         ))
         .err()
         .unwrap();
@@ -1576,7 +1581,8 @@ exclude = [
         );
 
         let extra_capture = ProjectConfig::parse(concat!(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            giwri_grammar::schema_line!(),
+            "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             "[capture]\nignore = [\"x\"]\n"
         ))
         .err()
@@ -1590,7 +1596,8 @@ exclude = [
         // holds Ritual definitions: an authored Ritual fragment reaches the
         // binding reader, which requires the keys a binding declares.
         let definition_fragment = ProjectConfig::parse(concat!(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            giwri_grammar::schema_line!(),
+            "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             "[capture]\ninclude = []\n[ritual.summon.build]\ncommand = [\"make\"]\n"
         ))
         .err()
@@ -1602,9 +1609,10 @@ exclude = [
             "giwri.toml never contains Ritual definitions"
         );
 
-        let mistyped = ProjectConfig::parse("giwri_schema = \"0.6.0\"\nproject = 1\n")
-            .err()
-            .unwrap();
+        let mistyped =
+            ProjectConfig::parse(concat!(giwri_grammar::schema_line!(), "project = 1\n"))
+                .err()
+                .unwrap();
         assert_eq!(
             mistyped.kind(),
             &DefinitionErrorKind::UnexpectedType {
@@ -1613,9 +1621,10 @@ exclude = [
             }
         );
 
-        let capture_type = ProjectConfig::parse(
-            "giwri_schema = \"0.6.0\"\ncapture = 1\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
-        )
+        let capture_type = ProjectConfig::parse(concat!(
+            giwri_grammar::schema_line!(),
+            "capture = 1\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n"
+        ))
         .err()
         .unwrap();
         assert_eq!(
@@ -1627,7 +1636,7 @@ exclude = [
         );
 
         let include_type = ProjectConfig::parse(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = 1\n",
+            concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = 1\n"),
         )
         .err()
         .unwrap();
@@ -1652,7 +1661,7 @@ exclude = [
             ),
         ] {
             let error = ProjectConfig::parse(&format!(
-                "giwri_schema = \"0.6.0\"\n[project]\nid = {value}\nname = \"p\"\n"
+                "giwri_schema = \"{giwri_schema_version}\"\n[project]\nid = {value}\nname = \"p\"\n", giwri_schema_version = giwri_grammar::SCHEMA_VERSION
             ))
             .expect_err("a project identity is a version 7 UUID");
             assert_eq!(error.location(), "project.id");
@@ -1665,17 +1674,22 @@ exclude = [
 
         // And it must be a string at all, rather than whatever TOML scalar the
         // author reached for.
-        let mistyped =
-            ProjectConfig::parse("giwri_schema = \"0.6.0\"\n[project]\nid = 1\nname = \"p\"\n")
-                .expect_err("an integer is not a project identity");
+        let mistyped = ProjectConfig::parse(concat!(
+            giwri_grammar::schema_line!(),
+            "[project]\nid = 1\nname = \"p\"\n"
+        ))
+        .expect_err("an integer is not a project identity");
         assert_eq!(mistyped.location(), "project.id");
     }
 
     #[test]
     fn the_project_label_must_be_a_string() {
-        let error = ProjectConfig::parse("giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = 1\n")
-            .err()
-            .unwrap();
+        let error = ProjectConfig::parse(concat!(
+            giwri_grammar::schema_line!(),
+            "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = 1\n"
+        ))
+        .err()
+        .unwrap();
         assert_eq!(error.location(), "project.name");
         assert_eq!(
             error.kind(),

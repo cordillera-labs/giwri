@@ -1282,12 +1282,12 @@ mod tests {
         let ritual = project.path().join("r.toml");
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n",
+            concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n"),
         )
         .unwrap();
         std::fs::write(
             &ritual,
-            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n[ritual.summon.build]\ncommand = [\"true\"]\n",
+            concat!(giwri_grammar::schema_line!(), "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n[ritual.summon.build]\ncommand = [\"true\"]\n"),
         )
         .unwrap();
         let wrong_family = giwri_domain::RecordId::generate(giwri_domain::RecordKind::Activation);
@@ -1316,7 +1316,10 @@ mod tests {
         let file = fixture(WORKED_EXAMPLE);
         let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
         assert!(
-            stdout.starts_with("valid: schema 0.6.0, 12 summon(s)"),
+            stdout.starts_with(&format!(
+                "valid: schema {}, 12 summon(s)",
+                giwri_grammar::SCHEMA_VERSION
+            )),
             "{stdout}"
         );
         assert_eq!(stderr, "");
@@ -1355,7 +1358,7 @@ mod tests {
     #[test]
     fn a_consumer_declared_ritual_is_validated_and_run_but_not_explained() {
         let text = concat!(
-            "giwri_schema = \"0.6.0\"\n",
+            giwri_grammar::schema_line!(),
             "[ritual]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
             "[ritual.runtime.local]\n",
             "[ritual.summon.only]\ncommand = [\"true\"]\n",
@@ -1369,7 +1372,7 @@ mod tests {
         std::fs::write(&inside, text).unwrap();
         let (stdout, stderr) = run_args(&["giwri", "validate", path]);
         assert!(
-            stdout.starts_with("valid: schema 0.6.0"),
+            stdout.starts_with(&format!("valid: schema {}", giwri_grammar::SCHEMA_VERSION)),
             "{stdout}{stderr}"
         );
         let (stdout, stderr) = run_args(&[
@@ -1399,7 +1402,7 @@ mod tests {
     #[test]
     fn a_project_flag_is_validated_before_the_command_runs() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let broken_project = fixture("giwri_schema = \"0.6.0\"\n");
+        let broken_project = fixture(giwri_grammar::schema_line!());
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -1414,9 +1417,10 @@ mod tests {
     #[test]
     fn a_valid_project_flag_lets_the_command_run() {
         let ritual = fixture(WORKED_EXAMPLE);
-        let project = fixture(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
-        );
+        let project = fixture(concat!(
+            giwri_grammar::schema_line!(),
+            "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n"
+        ));
         let (stdout, stderr) = run_args(&[
             "giwri",
             "--project",
@@ -1431,7 +1435,8 @@ mod tests {
     /// A `giwri.toml` whose first `exclude` entry is already covered by its
     /// second: valid path-scope algebra that removes nothing further.
     const USELESS_NARROWING: &str = concat!(
-        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+        giwri_grammar::schema_line!(),
+        "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
         "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n",
     );
 
@@ -1457,7 +1462,10 @@ mod tests {
             )
         );
         assert!(
-            stdout.starts_with("valid: schema 0.6.0, 12 summon(s)"),
+            stdout.starts_with(&format!(
+                "valid: schema {}, 12 summon(s)",
+                giwri_grammar::SCHEMA_VERSION
+            )),
             "{stdout}"
         );
         assert_eq!(
@@ -1529,7 +1537,8 @@ mod tests {
     #[test]
     fn a_failure_with_no_warnings_carries_no_warnings_array() {
         let effective = concat!(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            giwri_grammar::schema_line!(),
+            "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (stdout, _, _) = run_failing_with_project(effective, true);
@@ -1540,7 +1549,8 @@ mod tests {
     #[test]
     fn an_effective_capture_narrowing_adds_no_warning_in_either_mode() {
         let effective = concat!(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            giwri_grammar::schema_line!(),
+            "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             "[capture]\ninclude = [\"src/\"]\nexclude = [\"src/generated/\"]\n",
         );
         let (_, stderr, _) = run_with_project(effective, false);
@@ -1932,7 +1942,10 @@ mod tests {
             .collect();
         let (stdout, stderr) = run_os_args(args_os);
         assert!(
-            stdout.starts_with("valid: schema 0.6.0, 12 summon(s)"),
+            stdout.starts_with(&format!(
+                "valid: schema {}, 12 summon(s)",
+                giwri_grammar::SCHEMA_VERSION
+            )),
             "{stdout}"
         );
         assert_eq!(stderr, "");
@@ -1980,11 +1993,12 @@ mod tests {
         let directory = tempfile::TempDir::new().unwrap();
         std::fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
+            concat!(giwri_grammar::schema_line!(), "\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n"),
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.6.0\"\n\n",
+            giwri_grammar::schema_line!(),
+            "\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );
@@ -2022,7 +2036,8 @@ mod tests {
         std::fs::write(
             &ritual,
             concat!(
-                "giwri_schema = \"0.6.0\"\n\n",
+                giwri_grammar::schema_line!(),
+                "\n",
                 "[ritual]\nruntime.local.capabilities = []\n",
                 "default-runtime = \"local\"\nname = \"args\"\nentries = [\"build\"]\n\n",
                 "[ritual.summon.build]\ncommand = [\"true\"]\n\n",
@@ -2384,11 +2399,12 @@ mod tests {
         let project = tempfile::TempDir::new().unwrap();
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
+            concat!(giwri_grammar::schema_line!(), "\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n"),
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.6.0\"\n\n",
+            giwri_grammar::schema_line!(),
+            "\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"false\"]\n",
         );
@@ -3317,7 +3333,7 @@ mod tests {
         std::fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.6.0\"\n",
+                giwri_grammar::schema_line!(),
                 "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"known/\"]\n",
             ),
@@ -3350,7 +3366,7 @@ mod tests {
         std::fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.6.0\"\n",
+                giwri_grammar::schema_line!(),
                 "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"known/\"]\nunmapped = \"refuse\"\n",
             ),
@@ -3387,7 +3403,7 @@ mod tests {
         std::fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.6.0\"\n",
+                giwri_grammar::schema_line!(),
                 "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = []\n",
             ),
@@ -3437,7 +3453,7 @@ mod tests {
         std::fs::write(
             project.path().join("giwri.toml"),
             concat!(
-                "giwri_schema = \"0.6.0\"\n",
+                giwri_grammar::schema_line!(),
                 "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                 "[capture]\ninclude = [\"known/\"]\n",
             ),
@@ -3608,7 +3624,7 @@ mod tests {
             std::fs::write(
                 project.path().join("giwri.toml"),
                 concat!(
-                    "giwri_schema = \"0.6.0\"\n",
+                    giwri_grammar::schema_line!(),
                     "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
                     "[capture]\ninclude = []\n",
                 ),
@@ -3745,11 +3761,12 @@ mod tests {
         let project = tempfile::TempDir::new().unwrap();
         std::fs::write(
             project.path().join("giwri.toml"),
-            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n",
+            concat!(giwri_grammar::schema_line!(), "\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n"),
         )
         .unwrap();
         let ritual = concat!(
-            "giwri_schema = \"0.6.0\"\n\n",
+            giwri_grammar::schema_line!(),
+            "\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",
         );

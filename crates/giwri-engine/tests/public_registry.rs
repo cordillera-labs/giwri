@@ -49,10 +49,11 @@ const PUBLIC_REFERENCE: &str = "docker.io/library/busybox:latest";
 
 fn graph(source: &str) -> ValidatedConsumerRitual {
     let document = ConsumerRitualDocument::parse(&format!(
-        "giwri_schema = \"0.6.0\"\n[ritual]\n\
+        "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\n\
          runtime.base = {{ source = {{ oci = \"{source}\" }} }}\n\
          default-runtime = \"base\"\nname = \"r\"\nentries = [\"only\"]\n\
-         [ritual.summon.only]\ncommand = [\"/bin/true\"]\n"
+         [ritual.summon.only]\ncommand = [\"/bin/true\"]\n",
+        giwri_schema_version = giwri_grammar::SCHEMA_VERSION
     ))
     .expect("the fixture parses")
     .ritual;

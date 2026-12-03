@@ -240,9 +240,12 @@ mod tests {
     use std::cell::Cell;
 
     fn graph() -> ValidatedConsumerRitual {
-        let document = "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\n\
+        let document = concat!(
+            giwri_grammar::schema_line!(),
+            "[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
-             [ritual.summon.only]\ncommand = [\"make\"]\n";
+             [ritual.summon.only]\ncommand = [\"make\"]\n"
+        );
         let ritual = ConsumerRitualDocument::parse(document)
             .expect("the fixture parses")
             .ritual;

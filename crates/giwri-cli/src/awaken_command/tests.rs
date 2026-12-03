@@ -188,7 +188,7 @@ mod parallel_execution;
 fn invocation_arguments_resolve_defaults_and_build_the_v2_configuration() {
     let loaded = crate::document_loading::load_text(
         concat!(
-            "giwri_schema = \"0.6.0\"\n",
+            giwri_grammar::schema_line!(),
             "[ritual]\nruntime.local.capabilities = []\n",
             "default-runtime = \"local\"\nname = \"args\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n\n",
@@ -228,7 +228,7 @@ fn invocation_arguments_resolve_defaults_and_build_the_v2_configuration() {
 fn invocation_arguments_reject_bad_json_duplicates_unknowns_and_missing_values() {
     let loaded = crate::document_loading::load_text(
         concat!(
-            "giwri_schema = \"0.6.0\"\n",
+            giwri_grammar::schema_line!(),
             "[ritual]\nruntime.local.capabilities = []\n",
             "default-runtime = \"local\"\nname = \"args\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n\n",
@@ -263,7 +263,8 @@ fn invocation_arguments_reject_bad_json_duplicates_unknowns_and_missing_values()
 fn invocation_typed_env_and_canonical_json_file_reach_a_real_payload() {
     let project = project();
     let document = concat!(
-        "giwri_schema = \"0.6.0\"\n\n",
+        giwri_grammar::schema_line!(),
+        "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"typed-delivery\"\nentries = [\"build\"]\n\n",
         "[ritual.argument.tier]\nkind = \"json\"\n",
@@ -356,7 +357,8 @@ fn invocation_typed_env_and_canonical_json_file_reach_a_real_payload() {
 fn a_real_payload_resolves_a_shape_checked_json_output_slot() {
     let project = project();
     let document = concat!(
-        "giwri_schema = \"0.6.0\"\n\n",
+        giwri_grammar::schema_line!(),
+        "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"json-output\"\nentries = [\"assess\"]\n\n",
         "[ritual.summon.assess]\n",
@@ -487,7 +489,7 @@ fn trusted_file() -> &'static Path {
 #[test]
 fn resumed_capture_uses_the_admission_grant_not_the_live_manifest_grant() {
     let current = ProjectConfig::parse(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"live\"]\nexclude = [\"old-private\"]\nunmapped = \"refuse\"\n",
+            concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"live\"]\nexclude = [\"old-private\"]\nunmapped = \"refuse\"\n"),
         )
         .unwrap();
     let pinned = capture_config_with_pinned_grant(
@@ -525,7 +527,7 @@ fn resumed_capture_uses_the_admission_grant_not_the_live_manifest_grant() {
 #[test]
 fn resumed_capture_refuses_incomplete_or_unrecognized_admission_grants() {
     let current = ProjectConfig::parse(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"live\"]\n",
+            concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"live\"]\n"),
         )
         .unwrap();
 
@@ -583,7 +585,8 @@ impl DurabilityObserver for StopAtNthTransaction {
 }
 
 pub(super) const LINEAR: &str = concat!(
-    "giwri_schema = \"0.6.0\"\n\n",
+    giwri_grammar::schema_line!(),
+    "\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
     // Unsandboxed sets the payload's working directory to the view
     // root but does not remap `/`, so `/dist` here would be the real
@@ -601,7 +604,8 @@ pub(super) const LINEAR: &str = concat!(
 );
 
 const TWO_ENTRIES: &str = concat!(
-    "giwri_schema = \"0.6.0\"\n\n",
+    giwri_grammar::schema_line!(),
+    "\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
     "[ritual.summon.a]\ncommand = [\"true\"]\n\n",
     "[ritual.summon.b]\ncommand = [\"true\"]\n",
@@ -638,7 +642,7 @@ pub(super) fn project() -> Project {
     let directory = TempDir::new().unwrap();
     fs::write(
             directory.path().join("giwri.toml"),
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
+            concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n"),
         )
         .unwrap();
     Project(directory)
@@ -885,7 +889,8 @@ fn a_linear_ritual_resolves_every_summon_unsandboxed() {
 /// slot finalizing what a payload wrote, and a `stdin` declaration
 /// materializing that value as the next payload's standard input.
 const READS_STANDARD_INPUT: &str = concat!(
-    "giwri_schema = \"0.6.0\"\n\n",
+    giwri_grammar::schema_line!(),
+    "\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
     "name = \"ci\"\nentries = [\"produce\"]\n\n",
     "[ritual.summon.produce]\ncommand = [\"sh\", \"-c\", \"printf 'the declared value'\"]\n",
@@ -919,7 +924,8 @@ fn a_declared_value_reaches_the_next_payloads_standard_input() {
 /// One Runtime declaring a payload-secret requirement, delivered through
 /// the companion path variable rather than a plaintext environment merge.
 const DECLARES_A_SECRET: &str = concat!(
-    "giwri_schema = \"0.6.0\"\n\n",
+    giwri_grammar::schema_line!(),
+    "\n",
     "[ritual]\ndefault-runtime = \"agent\"\nname = \"ci\"\nentries = [\"only\"]\n\n",
     "[ritual.runtime.agent]\ncapabilities = []\n",
     "secrets = [{ ref = \"agent-api\", env = \"AGENT_API_KEY\" }]\n\n",
@@ -1156,7 +1162,7 @@ fn an_invocation_removes_its_workspace_whichever_way_it_ends() {
     // missing envelope.
     fs::write(
             refusing.path().join("giwri.toml"),
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
+            concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n"),
         )
         .unwrap();
     let refused_path = write_ritual(refusing.path(), LINEAR);
@@ -1196,7 +1202,8 @@ fn an_invocation_removes_its_workspace_whichever_way_it_ends() {
 fn a_downstream_summon_may_read_a_file_kind_slot() {
     let project = project();
     let text = concat!(
-        "giwri_schema = \"0.6.0\"\n\n",
+        giwri_grammar::schema_line!(),
+        "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"produce\"]\n\n",
         "[ritual.summon.produce]\ncommand = [\"sh\", \"-c\", \"echo hi > work/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/work/\" }]\n",
@@ -1223,7 +1230,8 @@ fn a_downstream_summon_may_read_a_file_kind_slot() {
 fn inputs_at_one_target_are_refused_before_anything_runs() {
     let project = project();
     let text = concat!(
-        "giwri_schema = \"0.6.0\"\n\n",
+        giwri_grammar::schema_line!(),
+        "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"a\", \"b\"]\n\n",
         "[ritual.summon.a]\ncommand = [\"sh\", \"-c\", \"echo a > out/out.txt\"]\n",
         "binding = [{ kind = \"create\", path = \"/out/\" }]\n",
@@ -1445,7 +1453,8 @@ fn a_broken_document_fails_before_any_execution() {
 fn an_edit_binding_with_no_base_fails_staging_rather_than_execution() {
     let project = project();
     let text = concat!(
-        "giwri_schema = \"0.6.0\"\n\n",
+        giwri_grammar::schema_line!(),
+        "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"broken\"]\n\n",
         "[ritual.summon.broken]\ncommand = [\"true\"]\n",
         "binding = [{ kind = \"edit\", path = \"/foo/\" }]\n",
@@ -1507,7 +1516,8 @@ fn without_unsandboxed_a_run_is_either_isolated_or_refused() {
 fn a_failing_command_is_reported_as_a_terminal_disposition_not_an_error() {
     let project = project();
     let text = concat!(
-        "giwri_schema = \"0.6.0\"\n\n",
+        giwri_grammar::schema_line!(),
+        "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"false\"]\n",
     );
@@ -1563,7 +1573,8 @@ fn project_capture_is_pinned_at_admission_and_bound_by_its_consumers() {
     let project = project();
     fs::write(project.path().join("subject.txt"), "admitted\n").unwrap();
     let text = concat!(
-        "giwri_schema = \"0.6.0\"\n\n",
+        giwri_grammar::schema_line!(),
+        "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\n",
         "command = [\"sh\", \"-c\", \"cat in/subject.txt > out/seen.txt\"]\n",
@@ -1588,7 +1599,8 @@ fn one_capture_admits_the_instance_however_many_consumers_bind_it() {
     let project = project();
     fs::write(project.path().join("subject.txt"), "admitted\n").unwrap();
     let text = concat!(
-        "giwri_schema = \"0.6.0\"\n\n",
+        giwri_grammar::schema_line!(),
+        "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"first\"]\n\n",
         "[ritual.summon.first]\n",
         "command = [\"sh\", \"-c\", \"cat in/subject.txt > out/one.txt\"]\n",
@@ -1694,13 +1706,14 @@ fn an_unparseable_capture_envelope_never_begins_execution() {
 fn an_unmapped_node_under_refuse_stops_the_instance_before_any_activation() {
     let project = project();
     fs::write(
-            project.path().join("giwri.toml"),
-            concat!(
-                "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
-                "[capture]\ninclude = [\"r.toml\"]\nunmapped = \"refuse\"\n"
-            ),
-        )
-        .unwrap();
+        project.path().join("giwri.toml"),
+        concat!(
+            giwri_grammar::schema_line!(),
+            "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "[capture]\ninclude = [\"r.toml\"]\nunmapped = \"refuse\"\n"
+        ),
+    )
+    .unwrap();
     fs::write(project.path().join("unspoken.txt"), "nobody said\n").unwrap();
     let path = write_ritual(project.path(), TWO_ENTRIES);
 
@@ -1766,13 +1779,14 @@ fn an_unmapped_node_under_refuse_stops_the_instance_before_any_activation() {
 fn a_useless_admission_narrowing_warns_without_stopping_the_instance() {
     let project = project();
     fs::write(
-            project.path().join("giwri.toml"),
-            concat!(
-                "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
-                "[capture]\ninclude = [\"src\"]\nexclude = [\"docs/api\", \"docs\"]\n"
-            ),
-        )
-        .unwrap();
+        project.path().join("giwri.toml"),
+        concat!(
+            giwri_grammar::schema_line!(),
+            "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "[capture]\ninclude = [\"src\"]\nexclude = [\"docs/api\", \"docs\"]\n"
+        ),
+    )
+    .unwrap();
     let path = write_ritual(project.path(), TWO_ENTRIES);
     let mut warnings = Vec::new();
     let (_, sound) = run(
@@ -1827,13 +1841,14 @@ fn a_useless_admission_narrowing_warns_without_stopping_the_instance() {
 fn capture_warnings_survive_a_malformed_secret_selection() {
     let project = project();
     fs::write(
-            project.path().join("giwri.toml"),
-            concat!(
-                "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
-                "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n"
-            ),
-        )
-        .unwrap();
+        project.path().join("giwri.toml"),
+        concat!(
+            giwri_grammar::schema_line!(),
+            "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            "[capture]\ninclude = [\"src/\"]\nexclude = [\"docs/api/\", \"docs/\"]\n"
+        ),
+    )
+    .unwrap();
     let mut warnings = Vec::new();
 
     let error = run(
@@ -2013,7 +2028,8 @@ fn the_attempt_and_execution_failure_surface_this_crate_never_calls_directly_sti
 fn an_unreadable_slot_after_a_real_process_is_reported_as_unobserved() {
     let project = project();
     let document = concat!(
-        "giwri_schema = \"0.6.0\"\n\n[ritual]\n",
+        giwri_grammar::schema_line!(),
+        "\n[ritual]\n",
         "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"r\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\n",
@@ -2096,7 +2112,8 @@ fn an_unreadable_slot_after_a_real_process_is_reported_as_unobserved() {
 fn an_unreadable_harvest_candidate_after_a_real_process_is_reported_as_unobserved() {
     let project = project();
     let document = concat!(
-        "giwri_schema = \"0.6.0\"\n\n[ritual]\n",
+        giwri_grammar::schema_line!(),
+        "\n[ritual]\n",
         "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"r\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\n",
@@ -2175,7 +2192,8 @@ fn an_unreadable_harvest_candidate_after_a_real_process_is_reported_as_unobserve
 fn a_terminal_group_that_cannot_be_recorded_is_reported_as_unobserved() {
     let project = project();
     let document = concat!(
-        "giwri_schema = \"0.6.0\"\n\n[ritual]\n",
+        giwri_grammar::schema_line!(),
+        "\n[ritual]\n",
         "runtime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"r\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\n",

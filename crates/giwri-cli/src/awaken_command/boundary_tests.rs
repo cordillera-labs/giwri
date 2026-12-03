@@ -115,7 +115,8 @@ use tempfile::TempDir;
 
 /// A Capture Summon that observes a subtree and hands it to a command.
 const CAPTURES: &str = concat!(
-    "giwri_schema = \"0.6.0\"\n\n",
+    giwri_grammar::schema_line!(),
+    "\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
     "name = \"ci\"\nentries = [\"observe\"]\n\n",
     "[ritual.summon.observe]\n",
@@ -132,7 +133,8 @@ const CAPTURES: &str = concat!(
 /// The same shape with a `file` slot, which an engine-side Capture of a
 /// subtree cannot truthfully produce.
 const CAPTURES_A_FILE: &str = concat!(
-    "giwri_schema = \"0.6.0\"\n\n",
+    giwri_grammar::schema_line!(),
+    "\n",
     "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
     "name = \"ci\"\nentries = [\"observe\"]\n\n",
     "[ritual.summon.observe]\n",
@@ -145,7 +147,8 @@ const CAPTURES_A_FILE: &str = concat!(
 fn publishes(destination: &str) -> String {
     format!(
         concat!(
-            "giwri_schema = \"0.6.0\"\n\n",
+            giwri_grammar::schema_line!(),
+            "\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",
@@ -444,7 +447,7 @@ fn a_widening_capture_selection_is_refused_before_anything_is_observed() {
     let project = project();
     fs::write(
             project.path().join(PROJECT_MANIFEST),
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"allowed/\"]\n",
+            concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"allowed/\"]\n"),
         )
         .expect("the fixture configuration is written");
     fs::create_dir(project.path().join("allowed")).expect("the fixture directory");
@@ -664,7 +667,8 @@ fn a_publish_stopped_mid_creation_is_ambiguous_and_keeps_its_progress() {
 fn a_publish_that_never_reached_its_destination_is_a_plain_failure() {
     let project = project();
     let ritual = concat!(
-        "giwri_schema = \"0.6.0\"\n\n",
+        giwri_grammar::schema_line!(),
+        "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\n",
@@ -717,14 +721,15 @@ fn a_publish_whose_project_root_stopped_naming_it_is_refused_before_it_crosses()
     fs::create_dir(&root).unwrap();
     fs::write(
             root.join(PROJECT_MANIFEST),
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n",
+            concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent\", \"absent.toml\", \"allowed\", \"attempts\", \"elsewhere\", \"incoming\", \"live\", \"moved\", \"note.txt\", \"out\", \"r.toml\", \"real\", \"released\", \"subject.txt\", \"view\", \"work\"]\n"),
         )
         .unwrap();
 
     let moved = enclosing.path().join("moved");
     let ritual = format!(
         concat!(
-            "giwri_schema = \"0.6.0\"\n\n",
+            giwri_grammar::schema_line!(),
+            "\n",
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
             "name = \"ci\"\nentries = [\"build\"]\n\n",
             "[ritual.summon.build]\n",

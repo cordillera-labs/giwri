@@ -392,7 +392,7 @@ mod tests {
     /// A Ritual whose one argument bounds a loop.
     fn bounded_graph() -> giwri_ritual::ValidatedConsumerRitual {
         let document = giwri_grammar::ConsumerRitualDocument::parse(concat!(
-            "giwri_schema = \"0.6.0\"\n",
+            giwri_grammar::schema_line!(),
             "[ritual]\nname = \"bounded-resume-tests\"\n",
             "entries = [\"iterate\"]\ndefault-runtime = \"local\"\n",
             "[ritual.runtime.local]\n",

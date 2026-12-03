@@ -16,7 +16,7 @@ fn unclaimed_zero_exit_resolves_with_an_empty_outcome_set() {
     let project = TempDir::new().expect("temporary project");
     fs::write(
         project.path().join("giwri.toml"),
-        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"unclaimed-exit\"\n[capture]\ninclude = [\"ritual.toml\"]\n",
+        concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"unclaimed-exit\"\n[capture]\ninclude = [\"ritual.toml\"]\n"),
     )
     .expect("write project configuration");
     let ritual = project.path().join("ritual.toml");

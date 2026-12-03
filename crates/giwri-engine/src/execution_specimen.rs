@@ -139,8 +139,9 @@ impl Project {
 
 pub(crate) fn ritual(body: &str) -> ValidatedConsumerRitual {
     let document = format!(
-        "giwri_schema = \"0.6.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
-         [ritual.summon.build]\n{body}"
+        "giwri_schema = \"{giwri_schema_version}\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+         [ritual.summon.build]\n{body}",
+        giwri_schema_version = giwri_grammar::SCHEMA_VERSION
     );
     let parsed = ConsumerRitualDocument::parse(&document)
         .expect("the document parses")

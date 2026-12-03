@@ -222,7 +222,10 @@ mod tests {
             DocumentIdentity::compute("giwri_schema = "),
             Err(IdentityError::Definition(_))
         ));
-        let dated = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\ncommand = [\"true\"]\n[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n";
+        let dated = concat!(
+            giwri_grammar::schema_line!(),
+            "[ritual]\nname = \"r\"\nentries = [\"only\"]\n[ritual.summon.only]\ncommand = [\"true\"]\n[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n"
+        );
         assert!(matches!(
             DocumentIdentity::compute(dated),
             Err(IdentityError::Normalization(_))
@@ -244,7 +247,7 @@ mod tests {
 
     /// The canonical authoring style of the surface documentation.
     const KEYED_STYLE: &str = concat!(
-        "giwri_schema = \"0.6.0\"\n",
+        giwri_grammar::schema_line!(),
         "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
         "name = \"styled\"\n",
@@ -266,7 +269,7 @@ mod tests {
     /// order, array-of-tables instead of inline tables, and different
     /// whitespace throughout.
     const EXPANDED_STYLE: &str = concat!(
-        "giwri_schema = \"0.6.0\"\n",
+        giwri_grammar::schema_line!(),
         "\n",
         "# The bones remember the graph, not the formatting.\n",
         "\n",

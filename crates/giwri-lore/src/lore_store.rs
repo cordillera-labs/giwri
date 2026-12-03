@@ -1806,7 +1806,10 @@ mod tests {
             .track(&authority(), &name("ci"), "ci.toml", Probe::BASE)
             .unwrap();
         let root = registration.root_revision;
-        assert_eq!(root.normalization_schema().to_string(), "0.6.0");
+        assert_eq!(
+            root.normalization_schema().to_string(),
+            giwri_grammar::SCHEMA_VERSION
+        );
         assert_eq!(
             root.normalized().ritual(),
             identity(Probe::BASE).normalized_definition()

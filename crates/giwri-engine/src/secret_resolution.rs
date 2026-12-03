@@ -1105,9 +1105,10 @@ mod tests {
 
     fn document(secrets: &str) -> ConsumerRitualDocument {
         let text = format!(
-            "giwri_schema = \"0.6.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n{secrets}\
-             [ritual.summon.only]\ncommand = [\"true\"]\n"
+             [ritual.summon.only]\ncommand = [\"true\"]\n",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         );
         ConsumerRitualDocument::parse(&text).expect("the fixture must parse")
     }
@@ -1262,7 +1263,7 @@ mod tests {
         // And the parse boundary is why: two requirements cannot name one
         // destination in the first place.
         let text = format!(
-            "giwri_schema = \"0.6.0\"\n[ritual]\ndefault-runtime = \"agent\"\n\
+            "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\ndefault-runtime = \"agent\"\n\
              name = \"r\"\nentries = [\"only\"]\n[ritual.runtime.agent]\n{}\
              [ritual.summon.only]\ncommand = [\"true\"]\n",
             concat!(
@@ -1270,7 +1271,8 @@ mod tests {
                 "  { ref = \"agent-api\", env = \"KEY\" },\n",
                 "  { ref = \"github\", env = \"KEY\" },\n",
                 "]\n"
-            )
+            ),
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         );
         // Asserted specifically, not merely `is_err`: the fixture declared a
         // stale schema version for years and passed on *that* refusal rather

@@ -5,9 +5,10 @@ use assert_cmd::Command;
 use std::fs;
 use tempfile::TempDir;
 
-const FAN_OUT: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const FAN_OUT: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "consumer-fanout"
 entries = ["producer"]
 default-runtime = "local"
@@ -25,13 +26,14 @@ input = [{ from = "producer.value", target = "/in/value", access = "read" }]
 [ritual.summon.third]
 command = ["/bin/sh", "-c", "test \"$(cat in/value)\" = artifact"]
 input = [{ from = "producer.value", target = "/in/value", access = "read" }]
-"#;
+"#
+);
 
 fn project(source: &str) -> TempDir {
     let root = TempDir::new().expect("temporary project");
     fs::write(
         root.path().join("giwri.toml"),
-        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fanout\"\n[capture]\ninclude = [\"input.txt\"]\n",
+        concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fanout\"\n[capture]\ninclude = [\"input.txt\"]\n"),
     )
     .expect("write project configuration");
     fs::write(root.path().join("input.txt"), "fixture").expect("write captured file");
@@ -83,9 +85,10 @@ fn three_consumers_run_without_producer_routing() {
 
 #[test]
 fn claimed_nonzero_exit_supplies_its_declared_slot() {
-    let source = r#"
-giwri_schema = "0.6.0"
-[ritual]
+    let source = concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
 name = "claimed-exit"
 entries = ["gate"]
 default-runtime = "local"
@@ -100,7 +103,8 @@ outcomes.fail = { exit = 1 }
 command = ["/bin/sh", "-c", "test \"$(cat in/report)\" = 'failure report'"]
 when = { producer = "gate", outcome = "fail" }
 input = [{ from = "gate.report", target = "/in/report", access = "read" }]
-"#;
+"#
+    );
     let envelope = awaken(&project(source));
     let visits = envelope["payload"]["visits"]
         .as_array()
@@ -117,9 +121,10 @@ input = [{ from = "gate.report", target = "/in/report", access = "read" }]
 
 #[test]
 fn quorum_counts_a_failed_member_and_admits_one_outcome() {
-    let source = r#"
-giwri_schema = "0.6.0"
-[ritual]
+    let source = concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
 name = "quorum"
 entries = ["seed"]
 default-runtime = "local"
@@ -153,7 +158,8 @@ when = { producer = "reviewers", outcome = "approve" }
 [ritual.summon.revise]
 command = ["/bin/sh", "-c", "exit 0"]
 when = { producer = "reviewers", outcome = "changes" }
-"#;
+"#
+    );
     let envelope = awaken(&project(source));
     let visits = envelope["payload"]["visits"]
         .as_array()
@@ -174,9 +180,10 @@ when = { producer = "reviewers", outcome = "changes" }
 
 #[test]
 fn stateless_retry_advances_the_visit_until_done() {
-    let source = r#"
-giwri_schema = "0.6.0"
-[ritual]
+    let source = concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
 name = "stateless-retry"
 entries = ["attempt"]
 default-runtime = "local"
@@ -195,7 +202,8 @@ outcomes.retry = { exit = 75 }
 [ritual.summon.done]
 command = ["/bin/sh", "-c", "exit 0"]
 when = { producer = "attempt", outcome = "ok" }
-"#;
+"#
+    );
     let envelope = awaken(&project(source));
     let visits = envelope["payload"]["visits"]
         .as_array()
@@ -222,9 +230,10 @@ when = { producer = "attempt", outcome = "ok" }
 
 #[test]
 fn fail_fast_cancels_queued_members_without_starting_them() {
-    let source = r#"
-giwri_schema = "0.6.0"
-[ritual]
+    let source = concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
 name = "queued-cancellation"
 entries = ["seed"]
 default-runtime = "local"
@@ -256,7 +265,8 @@ outcomes.stopped = "stopped"
 [ritual.summon.report]
 command = ["/bin/sh", "-c", "exit 0"]
 when = { producer = "suites", outcome = "stopped" }
-"#;
+"#
+    );
     let envelope = awaken_with_capacity(&project(source), "1");
     let visits = envelope["payload"]["visits"]
         .as_array()

@@ -284,9 +284,10 @@ fn why_summon_names_the_producer_a_claimant_waits_on() {
 
 /// `seed` feeds `first` and `second`; `first` is `__POLICY__`, and the run
 /// is cut while it runs (`explain_tests`' interrupted frontier).
-const HELD: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const HELD: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "held"
 entries = ["seed"]
 default-runtime = "local"
@@ -304,7 +305,8 @@ input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 [ritual.summon.join]
 command = ["true"]
 input = [{ from = "first.value", target = "/in/one", access = "read" }]
-"#;
+"#
+);
 
 /// An `unsafe` ambiguous Waking holds its Activation.
 #[test]
@@ -369,9 +371,10 @@ fn why_summon_agrees_with_reports_claimants() {
 #[test]
 fn why_summon_names_why_a_summon_was_never_reachable() {
     let project = project();
-    let text = r#"
-giwri_schema = "0.6.0"
-[ritual]
+    let text = concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
 name = "unentered"
 entries = ["k"]
 default-runtime = "local"
@@ -401,7 +404,8 @@ max_visits = { from = "invocation.limit" }
 again = { producer = "k", outcome = "more" }
 outcomes.more = { exit = 10 }
 outcomes.enough = { exit = 0 }
-"#;
+"#
+    );
     awaken(project.path(), text).expect("the run executes");
     let (entered, _) = why_summon(project.path(), "k");
     assert_eq!(only_branch(&entered)["scopes"][0]["scope"], "k#1");
@@ -631,9 +635,10 @@ fn looped_capture(root: &Path) -> String {
 
 /// `condition_tests`' seeded loop: `a`'s state starts from an invocation
 /// value, then carries its own note.
-const SEEDED: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const SEEDED: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "seeded"
 entries = ["a"]
 default-runtime = "local"
@@ -663,7 +668,8 @@ outcomes.ok = { exit = 0 }
 command = ["sh", "-c", "grep -q . in/note.json"]
 after = ["a"]
 input = [{ from = "a.state.note", target = "/in/note.json", access = "read" }]
-"#;
+"#
+);
 
 /// A fact two consumers pinned is one node of the trace, and a loop's
 /// state traces through `previous` across visits to its `initial` seed.
@@ -1040,7 +1046,10 @@ fn why_fact_refuses_a_fact_outside_the_selected_branches() {
 }
 
 /// A second, unrelated run.
-const ONE_STEP: &str = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"other\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n";
+const ONE_STEP: &str = concat!(
+    giwri_grammar::schema_line!(),
+    "[ritual]\nname = \"other\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n"
+);
 
 // ── 1.4 why exhaustion / group-result / group-stop ──────────────────────
 
@@ -1108,9 +1117,10 @@ fn why_exhaustion_names_the_budget_and_who_claimed_it() {
 /// Every count form, `vacuous` included, with whether it held (spelled by
 /// the static document's `form` keywords); the
 /// members' final records; and the result's claimant.
-const COUNTED: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const COUNTED: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "counted"
 entries = ["one", "two"]
 default-runtime = "local"
@@ -1133,7 +1143,8 @@ outcomes.none = "vacuous"
 [ritual.summon.ship]
 command = ["true"]
 when = { producer = "reviewers", outcome = "quorum" }
-"#;
+"#
+);
 
 #[test]
 fn why_group_result_names_each_count_form_and_its_claimant() {
@@ -1601,9 +1612,10 @@ fn a_trace_reads_through_a_group_result_to_its_members() {
 
 /// A Capture, a Publish, a stdin and an `evidence-from` input: what each
 /// boundary crossing and each authored source pins.
-const CROSSED: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const CROSSED: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "crossed"
 entries = ["observe"]
 default-runtime = "local"
@@ -1628,7 +1640,8 @@ slots.log = { path = "/out/log", kind = "file" }
 command = ["sh", "-c", "test -f in/log"]
 when = { producer = "fails", disposition = "execution_failed" }
 input = [{ evidence-from = "fails.log", target = "/in/log", access = "read" }]
-"#;
+"#
+);
 
 /// A trace names each boundary crossing it passes through, and the
 /// authored source of a Publish's slot, a stdin and an `evidence-from`.

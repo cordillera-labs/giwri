@@ -418,7 +418,7 @@ fn recurrence_ceiling_closes_the_requested_back_edge_without_a_next_waking() {
     let root = project.path();
     fs::write(
         root.join("giwri.toml"),
-        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000002\"\nname = \"recurrence-exhaustion\"\n[capture]\ninclude = []\n",
+        concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000002\"\nname = \"recurrence-exhaustion\"\n[capture]\ninclude = []\n"),
     )
     .expect("the project configuration is written");
     fs::write(
@@ -485,9 +485,10 @@ fn recurrence_ceiling_closes_the_requested_back_edge_without_a_next_waking() {
 
 #[test]
 fn actual_cli_reports_a_fractional_mixed_terminal_outcome() {
-    const RITUAL: &str = r#"
-giwri_schema = "0.6.0"
-
+    const RITUAL: &str = concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"
 [ritual]
 name = "fractional-terminal-outcome"
 entries = ["fork"]
@@ -505,13 +506,14 @@ after = ["fork"]
 [ritual.summon.failed]
 command = ["false"]
 after = ["fork"]
-"#;
+"#
+    );
 
     let project = TempDir::new().expect("a temporary project");
     let root = project.path();
     fs::write(
         root.join("giwri.toml"),
-        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fractional-terminal-outcome\"\n[capture]\ninclude = []\n",
+        concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fractional-terminal-outcome\"\n[capture]\ninclude = []\n"),
     )
     .expect("the project configuration is written");
     fs::write(root.join("ritual.toml"), RITUAL).expect("the Ritual is written");

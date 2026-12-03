@@ -1314,7 +1314,7 @@ mod tests {
             capture
         };
         ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n{capture}"
+            "giwri_schema = \"{giwri_schema_version}\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n{capture}", giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         ))
         .expect("the fixture configuration parses")
     }
@@ -1349,7 +1349,7 @@ mod tests {
     /// The manifest is reserved; each bound document requires grant coverage.
     fn bound_config(capture: &str) -> ProjectConfig {
         ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n{capture}[ritual.ci]\npath = \"rituals/ci.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n[ritual.root]\npath = \"ritual.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000001\"\n"
+            "giwri_schema = \"{giwri_schema_version}\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n{capture}[ritual.ci]\npath = \"rituals/ci.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n[ritual.root]\npath = \"ritual.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000001\"\n", giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         ))
         .expect("the fixture configuration parses")
     }
@@ -1417,7 +1417,7 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let root = bound_project();
         let config = ProjectConfig::parse(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\", \"rituals/\"]\n[ritual.dir]\npath = \"rituals\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n",
+            concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\", \"rituals/\"]\n[ritual.dir]\npath = \"rituals\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n"),
         )
         .expect("the explicit directory grant authorizes this binding");
 
@@ -1647,7 +1647,7 @@ mod tests {
         )
         .expect("the Capture completes");
         let added = ProjectConfig::parse(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\", \"rituals/notes/scratch\"]\n[ritual.ci]\npath = \"rituals/ci.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n[ritual.root]\npath = \"ritual.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000001\"\n[ritual.new]\npath = \"rituals/notes/scratch\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000002\"\n",
+            concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\", \"rituals/ci.toml\", \"ritual.toml\", \"rituals/notes/scratch\"]\n[ritual.ci]\npath = \"rituals/ci.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000000\"\n[ritual.root]\npath = \"ritual.toml\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000001\"\n[ritual.new]\npath = \"rituals/notes/scratch\"\ngrimoire = \"grimoire:01890000-0000-7000-8000-000000000002\"\n"),
         )
         .expect("the widened manifest parses");
         assert_eq!(
@@ -2802,7 +2802,10 @@ mod tests {
         let held = project();
         fs::write(
             held.path().join("giwri.toml"),
-            b"giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            concat!(
+                giwri_grammar::schema_line!(),
+                "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n"
+            ),
         )
         .expect("the fixture envelope");
         let anchored = ProjectAnchor::open(held.path()).expect("the root opens");
