@@ -1,7 +1,7 @@
 # Plan: Pre-1.0 schema-version policy and a single source for the version in tests
 
 **Date:** 2026-12-03
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Docs say that before 1.0 `giwri_schema` changes only for breaking changes. Rust test fixtures spell the version through one macro; a script converts them now and rules-check keeps them converted. The parser stays exact-match. Identity, verify, lore and recorded history are unchanged.
 **Does not implement:** A compatibility window, gating, a bump tool, or a real version bump.
 
@@ -63,11 +63,11 @@ Bare assertions are converted to `SCHEMA_VERSION` by hand: `"valid: schema 0.6.0
 - [x] 2.5 Make the doc edits of §1, and add both recipes to `docs/engineering-rules.md`.
 
 ### 3. Validation
-- [ ] 3.1 Run `scripts/rules-check.sh`, `bash scripts/rules-check.test.sh`, `python3 -I scripts/schema-literals.test.py`, `bash scripts/pre-commit.test.sh` and `scripts/duplication.sh`.
-- [ ] 3.2 Run `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --all-features -- -D warnings -W clippy::pedantic`.
-- [ ] 3.3 Run `cargo test --workspace --all-features`. Values are byte-identical, so the suite must stay green.
-- [ ] 3.4 Run `scripts/coverage.sh`: 100% lines and functions, and the documented region floor.
-- [ ] 3.5 Run `cargo clean` if this is a disposable worktree, then set Status to Complete.
+- [x] 3.1 Run `scripts/rules-check.sh`, `bash scripts/rules-check.test.sh`, `python3 -I scripts/schema-literals.test.py`, `bash scripts/pre-commit.test.sh` and `scripts/duplication.sh`.
+- [x] 3.2 Run `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --all-features -- -D warnings -W clippy::pedantic`.
+- [x] 3.3 Run `cargo test --workspace --all-features`. Values are byte-identical, so the suite must stay green.
+- [x] 3.4 Run `scripts/coverage.sh`: 100% lines and functions, and the documented region floor.
+- [x] 3.5 Run `cargo clean` if this is a disposable worktree, then set Status to Complete.
 
 ## Non-goals
 - No change to acceptance, the parser, identity, verify, lore or recorded history.
