@@ -435,6 +435,18 @@ This does **not** exempt any path, file, or crate wholesale. `crates/**/*.rs` re
 
 Both rules read a file's **production region** — every line above its first *top-level* `#[cfg(test)]` — because GIWRI's unit tests live in the same file as what they exercise and a fixture is authored prose, not a second definition. A file with no test module is production throughout, except one that is nothing but a test module (`tests.rs`, or anything under a `tests/` directory).
 
+## The authored schema version is written once
+
+`schema_version!()` in `crates/giwri-grammar/src/vocabulary/documents.rs` is the one place the authored `giwri_schema` version is written; `SCHEMA_VERSION` is its value and `schema_line!()` the whole `giwri_schema = "<version>"` line. Rust fixtures that need a valid document spell the line through those macros, so a version change does not touch them. `scripts/rules-check.sh` runs `scripts/schema-literals.py check`, which refuses a tracked `*.rs` string literal that spells the current version on a `giwri_schema` line, outside `scripts/schema-literals.keep`. The keep list names the literals whose version is the point: byte-for-byte copies of the schema doc's examples and layout goldens, each with its reason. `scripts/schema-literals.py convert` rewrites offending literals to the macros; every rewrite is checked to preserve the literal's value, and a second run changes nothing. Literals declaring another version are refusal tests and are left alone. TOML and JSON fixtures, shipped examples and the docs stay literal.
+
+**A future breaking bump** (pre-1.0, a minor) is done in three steps, not by tooling:
+
+1. Change `schema_version!()`, and add the new row to `SCHEMA_TABLE` and to the table in `docs/authored-surface-schema.md`.
+2. `git grep -l '0\.6\.0' -- examples docs crates | xargs sed -i 's/0\.6\.0/0.7.0/g'` with the real versions, then review the diff and revert what is history: the schema-table rows and their notes, and tests whose subject is a particular version.
+3. Hand-fix or re-bless the goldens (the graph goldens are hand-checked; `GIWRI_BLESS_GOLDENS=1` re-blesses the feature-loop overlay), edit the version in `spikes/admission-model/src/record.rs` and rerun `scripts/record-admission-expectations.sh`, then run the full gate.
+
+**A branch that predates the conversion** rebases as usual (`git rebase origin/main`, keeping its own semantic edits and never resolving with `checkout --theirs`), then runs `python3 -I scripts/schema-literals.py convert`, `… check`, and `cargo fmt --all`.
+
 ## Checks need evidence that they bite
 
 A gate that has only ever been observed green has weak evidence behind it. When practical, every repository-specific check should have a representative valid fixture and a representative forbidden fixture. The invalid case should verify the expected diagnosis, not only a nonzero exit code.

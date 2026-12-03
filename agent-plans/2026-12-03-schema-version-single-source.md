@@ -60,7 +60,7 @@ Bare assertions are converted to `SCHEMA_VERSION` by hand: `"valid: schema 0.6.0
 - [x] 2.2 Write the script and the keep list until 1.1 is green. Wire the witness into CI and pre-commit.
 - [x] 2.3 Run `convert`, hand-convert the refused cases and the bare assertions, and run `cargo fmt --all`. Commit this alone. Done: `convert` rewrote 282 literals in 77 files and refused one byte string (`capture.rs:2805`, hand-converted); 11 bare assertions were converted by hand, including `normalization_schema` checks in `revision_tests.rs`, `why_workflow_history.rs` and `lore_store.rs`; workspace tests green.
 - [x] 2.4 Run `check`, then wire it into `rules-check.sh` with a `rules-check.test.sh` case, in its own commit. This must come after the conversion because `check` judges the working tree.
-- [ ] 2.5 Make the doc edits of §1, and add both recipes to `docs/engineering-rules.md`.
+- [x] 2.5 Make the doc edits of §1, and add both recipes to `docs/engineering-rules.md`.
 
 ### 3. Validation
 - [ ] 3.1 Run `scripts/rules-check.sh`, `bash scripts/rules-check.test.sh`, `python3 -I scripts/schema-literals.test.py`, `bash scripts/pre-commit.test.sh` and `scripts/duplication.sh`.

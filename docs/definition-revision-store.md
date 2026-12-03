@@ -299,7 +299,7 @@ only that this history cannot locally verify where it came from.
   would otherwise go on answering every later divergence comparison with a lie.
   This build carries only the `0.6.0` normalizer, so a revision whose recorded
   normalization schema is any other version cannot be re-derived and is
-  reported as a problem with the code `unsupported_schema_version`, naming
+  reported as a problem with the code `unsupported_normalization_schema`, naming
   the revision and its recorded schema. Verification fails closed: such a
   revision is never skipped or counted as sound (owner decision 2026-11-27).
   An explicit, recorded migration of an older revision to a newer schema, as
