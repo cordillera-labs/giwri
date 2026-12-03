@@ -259,7 +259,15 @@ caches beneath an anchored project are rooted at that anchor's
 table, and the OCI provider therefore states the kernel's current name for the
 root it walked to (no-follow beneath the engine-composed remainder), confirmed to
 still resolve to that directory. The specification refuses any host path beneath
-`/proc/self` or `/proc/thread-self` before anything is launched. The helper
+`/proc/self` or `/proc/thread-self` before anything is launched. The same
+defect reached the Nix provider, whose `nix build --out-link` named a held
+root beneath the anchor's descriptor alias; it now exports that directory the
+same way, and the refusal is no longer the specification's alone: every start
+through `giwri_threshold::process` refuses such a name among a command's
+arguments and environment values (`giwri_threshold::process_relative`), except
+the two payload starts, whose vectors are authored and where `/proc/self` means
+the payload's own process. The program path and working directory are not
+examined, because both are resolved before `exec` in the starting process. The helper
 resolving that name again is the same point-in-time binding every other source
 path it is given has. A provider whose userspace *is* a root filesystem states one projection
 at `/`; because the sandbox root is the engine-owned tmpfs the pivot is performed

@@ -1746,3 +1746,95 @@ fn held_roots(roots: &std::path::Path) -> Vec<std::path::PathBuf> {
     targets.sort();
     targets
 }
+
+/// A Nix installation that is a real program rather than an in-process
+/// script: it runs as a separately executed child, as `nix` does, and does
+/// what `nix build --out-link` does with the name it is handed — writes the
+/// link there itself.
+///
+/// [`ScriptedNix`] cannot measure this. It writes the out-link *in this
+/// process*, where a `/proc/self/fd/<n>` name resolves through this process's
+/// own descriptor table and so always works; the real tool resolves the same
+/// name against its own table, where it names nothing.
+fn separately_executed_nix(store: &Path, output: &Path) -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt as _;
+    let installation = tempfile::tempdir().expect("an installation directory");
+    let bin = installation.path().join("bin");
+    std::fs::create_dir(&bin).expect("a tool directory");
+    let output = output.display();
+    let script = format!(
+        "#!/bin/sh\n\
+         case \"$1\" in\n\
+         build) [ \"$2\" = --out-link ] || exit 2; ln -s '{output}' \"$3\" || exit 1; \
+         echo '{output}' ;;\n\
+         --query) echo \"$3\" ;;\n\
+         config) echo '{FIXTURE_SYSTEM}' ;;\n\
+         --version) echo '{FIXTURE_VERSION}' ;;\n\
+         *) exit 2 ;;\n\
+         esac\n"
+    );
+    for tool in ["nix", "nix-store"] {
+        let path = bin.join(tool);
+        std::fs::write(&path, &script).expect("a tool");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("an executable tool");
+    }
+    assert!(store.is_dir(), "the store the tool realizes into exists");
+    installation
+}
+
+/// The out-link a realization asks for is written by `nix`, a separately
+/// executed program, so it must be named the way that program can resolve.
+///
+/// An anchored project's caches are rooted at the anchor's `/proc/self/fd/<n>`
+/// name, and the held roots beneath it inherited that prefix: the real `nix
+/// build` was handed `--out-link /proc/self/fd/3/.giwri/runtime/…`, resolved
+/// it against its own descriptor table, and every Nix-sourced Waking in a held
+/// project failed as `nix_installable_unrealized`. The provider is rooted here
+/// exactly as `Executor` roots it, and the tool is a real child process.
+#[test]
+fn a_realization_beneath_a_held_project_names_an_out_link_nix_can_write() {
+    let project = tempfile::tempdir().expect("a project");
+    let anchored = crate::ProjectAnchor::open(project.path()).expect("the project opens");
+    let store = tempfile::tempdir().expect("a store");
+    let output = store.path().join("aaa-env");
+    std::fs::create_dir_all(output.join("bin")).expect("a realized environment");
+    let configuration = tempfile::tempdir().expect("a configuration directory");
+    let installation = separately_executed_nix(store.path(), &output);
+
+    let cache = crate::MaterializationCache::under_anchored(&anchored);
+    let provider = NixRuntimeProvider::composing(
+        Box::new(HostNix::searching(NixSearch::new(
+            Some(installation.path().join("bin/nix")),
+            Vec::new(),
+        ))),
+        store.path().to_path_buf(),
+        crate::runtime_cache_reclamation::provider_cache_beneath(cache.engine_root())
+            .join(crate::hermetic_provider::HELD_ROOTS),
+        configuration.path().to_path_buf(),
+    );
+    let (content, records) = stores();
+    let graph = graph();
+
+    let obtained = resolve_runtime(
+        &content,
+        &records,
+        &provider,
+        &request(&graph),
+        ClockQuality::Synchronized,
+    )
+    .expect("the installable realizes beneath a held project");
+
+    assert_eq!(
+        obtained.realization().identity(),
+        &RealizationIdentity::Strong(
+            crate::runtime_realization::ProviderText::new(&output.display().to_string())
+                .expect("a store path is statable")
+        )
+    );
+    assert_eq!(
+        held_roots(&project.path().join(".giwri/runtime/nix-held-roots")),
+        vec![output],
+        "the tool wrote the garbage-collection root inside the held project"
+    );
+}

@@ -15,6 +15,20 @@
 //! a group cannot be named without a child that leads one, and it cannot be
 //! named at all once that child has been collected.
 //!
+//! # And no name that only this process can read
+//!
+//! A held descriptor's `/proc/self/fd/<n>` is how GIWRI names an anchored
+//! directory, and a started program resolves that text against its *own*
+//! descriptor table. Every start here therefore refuses an argument or
+//! environment value beneath `/proc/self` or `/proc/thread-self` before
+//! anything is started ([`crate::process_relative`]), so a provider that
+//! composes such a name into a command fails with that diagnosis instead of a
+//! tool's own confused refusal. The working directory and the program path are
+//! not examined: both are resolved before the image is replaced, in this
+//! process's descriptor table. The exceptions are named —
+//! [`start_payload`] and [`start_payload_leading_group`] — and are for a
+//! payload's *authored* vector, where `/proc/self` means what its author wrote.
+//!
 //! # No raw child crosses out of here
 //!
 //! Both starts hand back a handle of this module's own — [`GroupMember`] from
@@ -52,6 +66,7 @@
 //! #95 had to fix by hand in `giwri-sandbox`. A consuming collection makes both
 //! forms the same mistake, and the second one is now a use of a moved value.
 
+use crate::process_relative::refuse_process_relative;
 use nix::errno::Errno;
 use nix::sys::signal::{Signal, kill};
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
@@ -185,8 +200,29 @@ fn past_transient_busy<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Res
 /// # Errors
 ///
 /// Whatever the start itself refused with, unchanged — including the `ETXTBSY`
-/// this waits out, once it has stopped being transient.
+/// this waits out, once it has stopped being transient — and, before anything
+/// is started, the refusal of an argument or environment value the started
+/// program would resolve against its own `/proc/self`
+/// ([`refuse_process_relative`]).
 pub fn start(command: &mut Command) -> io::Result<GroupMember> {
+    refuse_process_relative(command)?;
+    start_payload(command)
+}
+
+/// [`start`], for a *payload*: a command whose argument vector and
+/// environment were authored rather than composed by GIWRI.
+///
+/// Every other start refuses a `/proc/self` name among what it hands over,
+/// because a name GIWRI composed from a held descriptor means nothing to the
+/// program that reads it. An authored one is the opposite case: a Waking that
+/// runs `cat /proc/self/status` means its own process, and that is what it
+/// gets. So the refusal is skipped here, and only here — naming the verb is
+/// the statement that what crosses is the author's, not the engine's.
+///
+/// # Errors
+///
+/// Whatever the start itself refused with, as [`start`].
+pub fn start_payload(command: &mut Command) -> io::Result<GroupMember> {
     past_transient_busy(|| command.spawn()).map(|child| GroupMember { child })
 }
 
@@ -324,8 +360,20 @@ fn ended(child: &Child) -> bool {
 ///
 /// # Errors
 ///
-/// As [`start`].
-pub fn start_leading_group(mut command: Command) -> io::Result<GroupLeader> {
+/// As [`start`], including its refusal of a `/proc/self` name.
+pub fn start_leading_group(command: Command) -> io::Result<GroupLeader> {
+    refuse_process_relative(&command)?;
+    start_payload_leading_group(command)
+}
+
+/// [`start_leading_group`], for a payload whose argument vector and
+/// environment were authored: the one leading start that does not refuse a
+/// `/proc/self` name, for the reason [`start_payload`] gives.
+///
+/// # Errors
+///
+/// As [`start_payload`].
+pub fn start_payload_leading_group(mut command: Command) -> io::Result<GroupLeader> {
     // Requested on the command rather than arranged after the fact: setting the
     // group between the fork and the exec is the only placement with no window
     // in which the child is running and not yet where it belongs.
@@ -370,8 +418,10 @@ pub fn start_leading_group(mut command: Command) -> io::Result<GroupLeader> {
 ///
 /// # Errors
 ///
-/// As [`start`], and whatever reading the child's streams refused with.
+/// As [`start`] — including its refusal of a `/proc/self` name — and whatever
+/// reading the child's streams refused with.
 pub fn collect_output(command: &mut Command) -> io::Result<Output> {
+    refuse_process_relative(command)?;
     past_transient_busy(|| command.output())
 }
 
@@ -683,7 +733,10 @@ impl ProcessGroup<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BUSY_GRACE, GroupLeader, GroupMember, collect_output, start, start_leading_group};
+    use super::{
+        BUSY_GRACE, GroupLeader, GroupMember, collect_output, start, start_leading_group,
+        start_payload, start_payload_leading_group,
+    };
     use nix::errno::Errno;
     use nix::sys::signal::{Signal, kill};
     use nix::sys::wait::{Id, WaitPidFlag, waitid};
@@ -821,6 +874,65 @@ mod tests {
             "and the wait-out is not entered: {waited:?}"
         );
         assert!(waited < BUSY_GRACE, "not waited out: {waited:?}");
+    }
+
+    /// A command that, run, would tell whether `/proc/self/fd/<n>` — a
+    /// descriptor this process holds open — means anything to the child.
+    fn resolving_this_process_s_descriptor(held: &File) -> (Command, String) {
+        use std::os::fd::AsRawFd as _;
+        let name = format!("/proc/self/fd/{}", held.as_raw_fd());
+        let mut command = quiet(Path::new("/bin/sh"));
+        command.args(["-c", "test -e \"$1\"", "sh", &name]);
+        (command, name)
+    }
+
+    /// Every start GIWRI composes refuses a name the started program would
+    /// resolve against its own descriptor table, before anything is started —
+    /// in an argument or in an environment value — and says which one.
+    #[test]
+    fn every_composed_start_refuses_a_name_only_this_process_can_resolve() {
+        let held = File::open("/").unwrap();
+        let (mut argued, name) = resolving_this_process_s_descriptor(&held);
+        let (leading, _) = resolving_this_process_s_descriptor(&held);
+        let mut environed = quiet(Path::new("/bin/true"));
+        environed.env("HELD", format!("{name}/held"));
+
+        for refusal in [
+            start(&mut argued).map(drop),
+            start_leading_group(leading).map(drop),
+            collect_output(&mut environed).map(drop),
+        ] {
+            let refusal = refusal.expect_err("refused before anything was started");
+            assert_eq!(refusal.kind(), ErrorKind::InvalidInput);
+            assert!(refusal.to_string().contains(&name), "{refusal}");
+        }
+    }
+
+    /// A payload's vector is authored, and `/proc/self` there means the
+    /// payload's own process: the payload starts take it as written. The child
+    /// shows why the composed starts cannot — the descriptor this process
+    /// holds is nothing to it.
+    #[test]
+    fn a_payload_start_hands_an_authored_name_through_as_written() {
+        let held = File::open("/").unwrap();
+        let (mut member, _) = resolving_this_process_s_descriptor(&held);
+        let (leader, _) = resolving_this_process_s_descriptor(&held);
+
+        assert!(
+            !start_payload(&mut member)
+                .unwrap()
+                .reap()
+                .unwrap()
+                .success(),
+            "the child resolves the name against its own descriptor table, where it is nothing"
+        );
+        assert!(
+            !start_payload_leading_group(leader)
+                .unwrap()
+                .reap()
+                .unwrap()
+                .success()
+        );
     }
 
     /// A long-lived child this test ends itself, so leadership can be observed
