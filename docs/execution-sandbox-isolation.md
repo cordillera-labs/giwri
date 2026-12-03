@@ -278,7 +278,14 @@ resolves its arguments and would attach whatever the link names. A provider whos
 userspace is not root-filesystem-shaped states its own targets and they are bound
 where it said. A package-store provider states one projection per member of the
 closure it realized, each at the member's own absolute path, because that is
-where every binary in that closure was built to look for its neighbours; the
+where every binary in that closure was built to look for its neighbours. A
+member is carried as the kind of object it is, by the same rule as a top-level
+entry: a directory or a regular file is bound read-only, and a link — real
+closures hold them, such as a wrapper's `-man` output pointing at the wrapped
+package's — is reproduced as a link, never bound. The store paths a link names
+are references Nix puts in the closure, so its target is projected beside it;
+GIWRI does not check that, and a link whose target is absent would dangle
+inside the private root rather than reach the host. The
 store directory itself is never a target, since binding it would carry every
 unrelated package on the executor into every Waking. The intermediate
 directories such members resolve through — `/nix/store` for a closure of

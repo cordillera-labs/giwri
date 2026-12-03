@@ -140,8 +140,9 @@
 //!
 //! # What this slice deliberately does not do
 //!
-//! N2 realizes and records; it does not project. Binding each closure member
-//! read-only at its native absolute path is N3's, it happens where every other
+//! N2 realizes and records; it does not project. Projecting each closure
+//! member at its native absolute path — a directory or file bound read-only, a
+//! link reproduced as itself — is N3's, it happens where every other
 //! realization's userspace is stated — `hermetic_provider`'s
 //! `RuntimeRealization::userspace` — and settled decision 2 fixes its shape
 //! (per member, never a whole-store bind). So [`RealizedEnvironment::closure`]
@@ -942,11 +943,25 @@ fn held_store(store: &Path) -> Result<Directory, Unrealized> {
 /// on the store, which answers about the entry rather than about whatever it
 /// points at, and about *this* store rather than whatever the pathname would
 /// resolve to now. A link is refused, and so is anything that is not a
-/// directory: a store member and an executable environment's `bin` are both
-/// directories or they are not what the provider said they were.
+/// directory: the realized output and its executable environment's `bin` are
+/// both directories or they are not what the provider said they were. The
+/// rest of the closure is asked the wider question [`projectable_member`]
+/// asks, because a closure member may honestly be a file or a link.
 fn real_directory(held: &Directory, name: &OsStr) -> bool {
     held.observe(name)
         .is_ok_and(|state| state == NodeState::Directory)
+}
+
+/// Whether `name` in `held` is a closure member a projection can carry: a
+/// directory or a regular file, bound read-only, or a link, reproduced as
+/// itself. Asked no-follow through the held store, as [`real_directory`] is.
+fn projectable_member(held: &Directory, name: &OsStr) -> bool {
+    held.observe(name).is_ok_and(|state| {
+        matches!(
+            state,
+            NodeState::Directory | NodeState::File | NodeState::Symlink
+        )
+    })
 }
 
 /// Refuses a realized output this provider cannot accept.
@@ -1017,17 +1032,23 @@ fn closure(store: &Path, output: &Path, said: &str) -> Result<Vec<PathBuf>, Unre
         ));
     }
     // Every member, and not only the output: N3 projects the closure member by
-    // member, so a link anywhere in it is a projection source pointing out of
-    // the store just as surely as the output would have been.
+    // member, so each must be something a projection can carry as itself. A
+    // real closure holds all three kinds — measured on a nixpkgs toolchain,
+    // `*-wrapper-*-man` outputs are links to sibling members and `*-strip.sh`
+    // is a regular file — and a projection binds a directory or a file and
+    // *reproduces* a link rather than following it, so a link member arrives
+    // in the private root as the link it is and resolves there, never on this
+    // host. What no projection carries is a special file or a name with
+    // nothing at it.
     let held = held_store(store)?;
     if let Some(unreal) = stated.iter().find(|member| {
-        !store_member_name(store, member).is_some_and(|name| real_directory(&held, name))
+        !store_member_name(store, member).is_some_and(|name| projectable_member(&held, name))
     }) {
         return Err(Unrealized::new(
             STORE_PATH_UNREAL,
             format!(
                 "the stated closure names {}, which spells a member of {} but is not a \
-                 directory there",
+                 directory, a regular file, or a link there",
                 unreal.display(),
                 store.display()
             ),
@@ -1326,12 +1347,16 @@ included-something = yes
         assert_eq!(refusal.code(), STORE_PATH_UNREAL);
     }
 
-    /// A path that spells a store member and is a link is refused, for the
-    /// output itself and for any member of its stated closure.
+    /// A realized output that is a link is refused, and so is one whose `bin`
+    /// is a link; a closure *member* that is a link is not.
     ///
-    /// The lexical check agrees with both — they spell store members exactly —
-    /// which is the whole point: what a projection binds and what a `PATH`
-    /// lookup reads is the object, and the object is somewhere else.
+    /// The lexical check agrees with all three — they spell store members
+    /// exactly. The output is what this engine reads `bin` out of on the host
+    /// and what a `PATH` is composed from, so the object it is matters, and the
+    /// object is somewhere else. A closure member is only ever projected, and a
+    /// projection reproduces a link rather than following it: it reaches the
+    /// private root pointing where it pointed, and resolves there, where
+    /// nothing from outside the projected closure exists to resolve to.
     #[test]
     fn a_store_path_that_is_a_link_is_refused() {
         let scripted = ScriptedNix::start();
@@ -1367,12 +1392,76 @@ included-something = yes
             UNUSABLE_OUTPUT
         );
 
-        // And a closure member, which N3 projects one by one. The closure
-        // check asks about the members themselves, so the linked `bin` above is
-        // beside the point here: what is refused is the linked member.
+        // And a closure member, which N3 projects one by one — as a link,
+        // reproduced verbatim inside the private root, so the host directory it
+        // names here is not what it reaches there.
         let stated = format!("{}\n{}\n", aimed.display(), real.display());
-        let refusal = closure(store, &real, &stated).expect_err("a linked member is not a member");
-        assert_eq!(refusal.code(), STORE_PATH_UNREAL);
+        assert_eq!(
+            closure(store, &real, &stated).expect("a linked member is projected as a link"),
+            vec![aimed, real]
+        );
+    }
+
+    /// A real closure's members are not all directories, and each kind it
+    /// holds is accepted as itself.
+    ///
+    /// Measured on a real nixpkgs toolchain closure (2026-12-02): of 131
+    /// members, `*-wrapper-*-man` outputs were symbolic links to sibling
+    /// members, and `*-strip.sh` was a regular file. Every one is a direct
+    /// child of the store, which is what makes it a member; what kind of
+    /// object it is decides only how it is projected — bound, or reproduced as
+    /// the link it is. What is still refused is what no projection can carry:
+    /// a special file, a name with nothing at it, and text that is not a
+    /// direct child of the store at all.
+    #[test]
+    fn a_closure_of_directories_files_and_links_is_accepted_as_it_stands() {
+        let scripted = ScriptedNix::start();
+        let store = scripted.store();
+        let output = store.join("aaa-toolchain");
+        std::fs::create_dir_all(output.join(EXECUTABLE_DIRECTORY)).expect("the output");
+        let manual = store.join("bbb-rustc-man");
+        std::fs::create_dir_all(&manual).expect("a directory member");
+        let wrapper = store.join("ccc-rustc-wrapper-man");
+        std::os::unix::fs::symlink(&manual, &wrapper).expect("a link member");
+        let script = store.join("ddd-strip.sh");
+        std::fs::write(&script, "#!/bin/sh\n").expect("a file member");
+
+        let members = [manual, wrapper, script, output.clone()];
+        let stated = format!(
+            "{}\n{}\n{}\n{}\n",
+            members[0].display(),
+            members[1].display(),
+            members[2].display(),
+            members[3].display()
+        );
+        assert_eq!(
+            closure(store, &output, &stated).expect("a real closure's shape"),
+            members.to_vec()
+        );
+
+        let socket = store.join("eee-socket");
+        let _listening = std::os::unix::net::UnixListener::bind(&socket).expect("a special file");
+        let absent = store.join("fff-absent");
+        let nested = output.join(EXECUTABLE_DIRECTORY);
+        for unreal in [&socket, &absent] {
+            let refusal = closure(
+                store,
+                &output,
+                &format!("{}\n{}\n", unreal.display(), output.display()),
+            )
+            .expect_err("nothing a projection can carry");
+            assert_eq!(refusal.code(), STORE_PATH_UNREAL);
+        }
+        assert_eq!(
+            closure(
+                store,
+                &output,
+                &format!("{}\n{}\n", nested.display(), output.display())
+            )
+            .expect_err("inside a member, not one")
+            .code(),
+            CLOSURE_UNSTATED
+        );
     }
 
     /// A realization whose stated runtime closure is only the output itself
