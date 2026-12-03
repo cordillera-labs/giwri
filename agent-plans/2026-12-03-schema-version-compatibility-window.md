@@ -78,27 +78,44 @@ Rust accounts for 317 occurrences in 86 files, and every one falls in a row abov
   - Each becomes `X::parse(&entry)` or `relocated(..)`.
   - Several types keep their whole parse inside `from_authored` today: `ConsumerRitual` (`ritual.rs:1337`), `DetailTest` (`detail_test.rs:36`), `AttemptTest` (`attempt_test.rs:93`), `ConsumerStdin` (`input_declaration.rs:276`) and `ValueComparison`. Each is split into `parse(&ValueReader)` plus a thin `from_authored` over `fragment`.
 - **Acceptance and gating come from one table per closed table.** Today a closed table's accepted keys are whatever its parser claims through `TableReader::optional`/`required` before `finish()` (`reader.rs:241-288`). `KEYS` is a list that sits beside the parser, so nothing ties the two together. This plan ties them together:
-  - The vocabulary gains `ClosedTable { name, keys: KEYS, added: &[(&str, SchemaVersion)] }`, one constant per closed table, next to its `KEYS`.
+  - The vocabulary gains `ClosedTable { name, keys: KEYS, added: &[(&str, SchemaVersion)], embeds: &[&ClosedTable] }`: one constant per closed table, next to its `KEYS`.
+    - Tables that have no `KEYS` today get one. An example is the cohort criterion `{ disposition = … }` table (`cohort_outcome.rs:210`).
+    - `embeds` names the helper tables whose parsers read keys on the same reader. Today those are the value-comparison keys `eq/in/lt/le/gt/ge`, read by `ValueComparison::parse_from` on the `admission_predicate` reader (`admission_predicate.rs:141`) and on the `gate_outcome` reader (`gate_outcome.rs:78`), and the consumer-control keys read by `ConsumerControl::parse_from` on the summon reader (`ritual.rs:1108`).
+    - A table accepts its own `keys` plus every embedded table's `keys`. A key's `since` is looked up on the table that **owns** it. A comparison operator added in a patch is therefore gated once, on `value_comparison::TABLE`, and every host inherits that gate.
+    - The executor finds every `parse_from(&mut reader, …)`-style helper by searching for functions taking `&mut TableReader`, and records the list here.
   - A closed table is opened with `value.closed_table(&vocab::runtime::TABLE)`. Keyed maps that are open by design (`slots`, `env`, construct namespaces, `[metadata]`) use `open_table()`. `table()` is removed, so the compiler names every site.
   - A closed `TableReader`'s `finish()` refuses any present key that is not in `keys`, whether or not a parser claimed it. A parser that reads a key missing from `KEYS` therefore never sees it accepted, and the author's own test of the new key fails until the key is listed.
-  - `optional`/`required` gate automatically: when the key is in `added`, `require_surface(since)` runs. There is no separate `optional_since` to forget to call, and no dead code. The gate runs in every production `optional` call, and T12 covers its refusal path with a test `ClosedTable`.
-  - Keying by table is real, because the reader knows its table. There is deliberately **no gated `required`**: a patch that adds a *required* key refuses documents that were valid before. That is breaking, so it is a minor bump. A key in `added` read through `required` is a test failure (T12).
+  - `optional` gates automatically, and `required` inherits the gate because it calls `optional` (`reader.rs:251`). `optional`'s signature does not change; it still returns `Option`.
+    - When a present key is in an `added` list and the declared version is older than its `since`, the reader **records** the located `RequiresSchemaVersion`.
+    - `finish()` returns the first recorded refusal before it checks for unknown keys.
+    - That gives one refusal arm in `finish()`, covered by T12, rather than a new `?` at each of the ~90 production `optional` calls, which could not run while every `added` is empty.
+    - A document using a gated key can still be refused by an earlier error from the same table's parser, which is acceptable: it is refused either way, and deterministically.
+  - Keying by table is real, because the reader knows its table. A patch may never add a *required* key: that refuses documents that were valid before, so it is breaking and therefore a minor bump. This is policy, stated in the schema doc. No runtime check enforces it, because such a check would be an arm that cannot run.
 - **Closed vocabularies get one table each.**
-  - Every closed string vocabulary goes through `Keyword`. `Keyword` replaces `from_keyword`'s hand-written `match` with `const TABLE: &'static [(&'static str, Self, SchemaVersion)]`, holding spelling, value and introducing patch. `from_keyword` and the gate in `ValueReader::keyword()` are generic over `TABLE`. Acceptance and `since` are therefore one statement, and the refusal path is covered once (T11).
+  - Every closed string vocabulary read from a document goes through `Keyword`. `Keyword` replaces `from_keyword`'s hand-written `match` with `const TABLE: &'static [(&'static str, Self, SchemaVersion)]`, holding spelling, value and introducing patch. `from_keyword` and the gate in `ValueReader::keyword()` are generic over `TABLE`. Acceptance and `since` are therefore one statement, and the refusal path is covered once (T11).
+  - **Existing refusal kinds and messages do not change.** `Keyword` gains `fn unknown(value: &str) -> DefinitionErrorKind`, whose default is today's `UnknownValue { value, expected: EXPECTED }`. The routed vocabularies override it to keep their current kinds, such as `InvalidAdmissionPredicate`, `InvalidAttemptTest`, `InvalidDetailTest` and the cohort `invalid(..)`. Their pinned messages therefore stay byte-identical: `admission_conformance/consumer_refusals.rs:55,71` and `admission_conformance/cohort_outcome.rs:156` pass unchanged.
+  - **Ungated lookups cannot leak into document reads.** `from_keyword` and the public `of_keyword` wrappers stay ungated, because records are read back through them. In `giwri-grammar` production code, the lexer rule (1.14) forbids calling `of_keyword(`, `from_keyword(` or `from_key(` outside a `Keyword` implementation and the reader. Today's direct calls become `keyword()` reads: `SlotKind::of_keyword` at `ritual.rs:825` and `recurrence_annotation.rs:54`, and `ReportKind::of_keyword` at `report_acknowledgement.rs:111`.
+  - **Closed vocabularies used as table keys.** The `[ritual.acknowledge]` keys are report kinds read through `entries()`. They are read through a new `ValueReader::keyword_key::<K>()`, which gates the key spelling exactly as `keyword()` gates a value.
+  - **Reservation checks follow the declared version.** `Disposition::from_key` at `cohort_outcome.rs:231` and `:254` reserves label and outcome names. These checks use `Keyword::lookup_at(spelling, declared)`, which ignores rows newer than the declared version. A disposition added in a later patch therefore never invalidates a `0.6.0` document's existing label, so its recorded revisions keep verifying.
   - `EXPECTED` stays a `&'static str` literal, because stable Rust cannot render it from `TABLE` in a `const`. A test pins it against `TABLE`.
   - The vocabularies that bypass `Keyword` today are routed through it, using in-crate adapter newtypes for types owned by `giwri-domain`:
     - `Disposition::from_key` (`admission_predicate.rs:103`, `cohort_outcome.rs:218`);
     - the attempt `category` match (`attempt_test.rs:112`);
     - `UnavailableReason::from_keyword` (`attempt_test.rs:117`);
     - the `SetupStage`, `SetupStep`, `PreLaunchReason` and `SecretUnavailable` spellings;
-    - `DetailCode` and `AttemptKind` (`detail_test.rs:39`, `attempt_test.rs:96`).
+    - `DetailCode` and `AttemptKind` (`detail_test.rs:39`, `attempt_test.rs:96`);
+    - the `vacuous`/`stopped` match on `value.value().as_str()` (`cohort_outcome.rs:115`).
 
-    The executor completes this enumeration by searching the grammar crate's production code for `string()?` results compared against literals and for `from_key`/`from_keyword` calls. Every hit becomes a `Keyword` or is recorded in this item as open by design. After that there are no per-site `require_surface` calls, and so no untestable error arms.
+    Each adapter's `TABLE` is pinned by a round-trip test against the domain's own spelling functions, so the two spelling lists cannot drift apart.
+
+    The executor completes this enumeration by searching the grammar crate's production code for `string()?` and `as_str()` results matched against literals, and for `from_key`, `from_keyword` and `of_keyword` calls. Every hit becomes a `Keyword` or is recorded in this item as open by design. After that there are no per-site `require_surface` calls, and so no untestable error arms.
 - **Forgetting to gate is caught by a floor snapshot.** A vocabulary test compares the surface with a checked-in floor as of the minor's `.0`. The floor covers:
   - every `ClosedTable`'s `keys`, minus its `added`;
-  - every `Keyword::TABLE`'s spellings whose `since` is the floor.
+  - every `Keyword::TABLE`'s spellings whose `since` is ≤ the floor.
 
-  Any accepted key or spelling outside the floor must carry a newer `since`; otherwise the test fails with an instruction to gate it. Completeness comes from **registries**: `ALL_CLOSED_TABLES` and `ALL_KEYWORDS` (the test-only `Mood` excluded). A drift guard reads the grammar crate's source tree at test time, with `std::fs::read_dir` over `CARGO_MANIFEST_DIR/src` rather than a fixed `include_str!` list, so a new file is not missed. It counts `ClosedTable {` constructions and `impl Keyword for` items against the registries. The snapshot is regenerated only at a minor bump, under its own variable `GIWRI_BLESS_SURFACE_FLOOR=1`. Using the goldens' shared `GIWRI_BLESS_GOLDENS` would let a routine golden re-bless silently absorb an ungated key.
+  The floor is the `.0` of the build's minor, `SchemaWindow::build().floor()`.
+
+  Any accepted key or spelling outside the floor must carry a newer `since`; otherwise the test fails with an instruction to gate it. Completeness comes from **registries**: `ALL_CLOSED_TABLES` and `ALL_KEYWORDS` (the test-only `Mood` excluded). A drift guard reads the grammar crate's source tree at test time, with `std::fs::read_dir` over `CARGO_MANIFEST_DIR/src` rather than a fixed `include_str!` list, so a new file is not missed. It counts `ClosedTable {` constructions and `impl Keyword for` items against the registries. Three exclusions are spelled out in the guard: the struct's own definition and `impl` block, the test-only `ClosedTable` of T12, and the test-only `Mood`. The snapshot is regenerated only at a minor bump, under its own variable `GIWRI_BLESS_SURFACE_FLOOR=1`. Using the goldens' shared `GIWRI_BLESS_GOLDENS` would let a routine golden re-bless silently absorb an ungated key.
 - **The limit, stated plainly.** Keys and closed vocabularies are gated **mechanically**: acceptance and `since` come from the same table, and the floor snapshot catches an ungated addition. Value grammar that is neither, such as a new duration unit, a new value-source prefix, or a new json-shape `type`, is gated **by policy**. Such an addition must call `require_surface` at its read site and carry a refusal test at the preceding patch, and that test covers the new error arm.
 - `0.6.0` has no gated elements. Every `added` is empty, and every `Keyword::TABLE` row carries the floor.
 
@@ -164,20 +181,20 @@ As §2.4. `DocumentIdentity` gains a `normalization_schema: SchemaVersion` field
 
 ### 4.4 CLI reporting
 
-As §2.5. `validate_payload` and `static_topology` take the declared version from the loaded document. `static_topology` takes the document's `DocumentIdentity`, which after item 4.1 carries `normalization_schema()`, instead of reading the constant. `graph_command.rs:297` passes `loaded.identity`, and `why_execution_command/overlay.rs:60` passes the `identity` it already holds from `pinned_definition`. Only `awaken_command/consumer/explain.rs:329` lacks one: `PinnedRun` (`awaken_command/consumer.rs:2460`) gains the pinned text's identity, or at least its version. Status: `RitualStatus::Tracked` already carries the Scion `RitualRevision`. The payload builder compares `scion.normalization_schema()` with the working identity's version and sets `schema_change`. The clap help in `cli.rs` says "a 0.6 Ritual".
+As §2.5. `validate_payload` and `static_topology` take the declared version from the loaded document. `static_topology` takes the document's `DocumentIdentity`, which after item 4.1 carries `normalization_schema()`, instead of reading the constant. `graph_command.rs:297` passes `loaded.identity`, and `why_execution_command/overlay.rs:60` passes the `identity` it already holds from `pinned_definition`. Only `awaken_command/consumer/explain.rs:329` lacks one: `PinnedRun` (`awaken_command/consumer.rs:2460`) gains the pinned text's identity, or at least its version. Status: `RitualStatus::Tracked` already carries the Scion `RitualRevision`. `RitualStatus::Tracked` gains the working version (a `giwri-lore` change). The payload builder compares it with `scion.normalization_schema()` and sets `schema_change`. The clap help in `cli.rs` says "a 0.6 Ritual".
 
 ### 4.5 Guard against new literals (`scripts/rules-check.sh`)
 
-`rules-check.sh` runs `python3 -I scripts/schema-literals.py check`. The check fails when any tracked `*.rs` file outside the keep list contains a string literal with a `giwri_schema = "<current SCHEMA_VERSION>"` document line. The script reads the current version from `vocabulary/documents.rs`. Document literals declaring **other** versions are refusal or gating tests, such as `execute.rs:3587` (`0.3.1`), `project.rs:1534` (`0.7.0`) and `document.rs:1494` (`0.0.2`). They are version subjects and are neither flagged nor converted. After a patch bump, the previous patch's literals stay valid under the window and are not flagged either. The same `check` run enforces the fragment-reader rule of §2.3. It prints each offending location and the command that fixes it. Bare version strings, such as `"valid: schema 0.6.0"`, are not document fixtures and are not flagged. The probe owns them.
+`rules-check.sh` runs `python3 -I "${script_dir}/schema-literals.py" check --root "${repo_root}"`, the way its other helpers are invoked (`rules-check.sh:97`). The check fails when any tracked `*.rs` file outside the keep list contains a string literal with a `giwri_schema = "<current SCHEMA_VERSION>"` document line. The script reads the current version from `vocabulary/documents.rs`. Document literals declaring **other** versions are refusal or gating tests, such as `execute.rs:3587` (`0.3.1`), `project.rs:1534` (`0.7.0`) and `document.rs:1494` (`0.0.2`). They are version subjects and are neither flagged nor converted. After a patch bump, the previous patch's literals stay valid under the window and are not flagged either. The same `check` run enforces the fragment-reader rule of §2.3. It prints each offending location and the command that fixes it. Bare version strings, such as `"valid: schema 0.6.0"`, are not document fixtures and are not flagged. The probe owns them.
 
 ### 4.6 The conversion script: `scripts/schema-literals.py`
 
 This is one script, with `scripts/schema-literals.test.py` as its witness. The witness runs wherever the check it witnesses runs:
   - in CI, in the "Repository rules" step of `.github/workflows/ci.yml` immediately before `rules-check.sh`, per that file's own rule that a check's witness runs in CI (`ci.yml:217-219`);
-  - in `scripts/pre-commit.sh`:
-    - in `all_witnesses`, the single list behind `--witness`, so `scripts/check.sh` runs it through `pre-commit.sh --all` and needs no line of its own;
-    - in the `witnesses_for` mapping, for changes to `scripts/schema-literals.*`, `scripts/rules-check.sh` or `pre-commit.sh` itself (the self-obliging case);
-    - in the runner, which invokes witnesses with `bash` (`pre-commit.sh:70` and `:104`) and dispatches `*.py` witnesses through `python3 -I`.
+  - in the pre-commit witness machinery:
+    - in `all_witnesses` in `scripts/lib/pre-commit-witnesses.sh`, the single list behind `--witness`, so `scripts/check.sh` runs it through `pre-commit.sh --all` and needs no line of its own;
+    - in `witnesses_for` in the same file, for changes to `scripts/schema-literals.*` and `scripts/rules-check.sh`. Its hard-coded self-obliging list (lib lines 37–38) gets its own edit, and the lib file maps to the new witness too;
+    - in `scripts/pre-commit.sh`'s runner, which invokes witnesses with `bash` (`pre-commit.sh:70` and `:104`) and dispatches `*.py` witnesses through `python3 -I`.
 
     `scripts/pre-commit.test.sh:115-126` pins the exact mapping output and is updated to match.
 
@@ -246,7 +263,7 @@ Shared build directory for sequential work on this host: `export CARGO_TARGET_DI
 ### Phase 1 — Tests first (red)
 
 Grammar: window and rows (`crates/giwri-grammar/src/document.rs` tests unless noted)
-- [ ] 1.1 T1 *(characterization, stays green)*: a document declaring `SCHEMA_VERSION` parses in both files. A document declaring `0.6.1` (newer patch), `0.5.1`, `0.7.0` or `1.6.0` is refused `UnsupportedSchemaVersion`, located at `giwri_schema`, in both `ConsumerRitualDocument::parse` and `ProjectConfig::parse`.
+- [ ] 1.1 T1 *(characterization, stays green)*: a document declaring `SCHEMA_VERSION` parses in both files. A document declaring the build's version with its patch plus one (derived from `SCHEMA_VERSION`, so the test survives the probe and real bumps), `0.5.1`, `0.7.0` or `1.6.0` is refused `UnsupportedSchemaVersion`, located at `giwri_schema`, in both `ConsumerRitualDocument::parse` and `ProjectConfig::parse`.
 - [ ] 1.2 T2: `SchemaWindow` with synthetic build `0.6.2`: `admits` holds for `0.6.0`, `0.6.1` and `0.6.2`, and fails for `0.6.3`, `0.5.9`, `0.7.0`, `1.6.0` and `0.16.2`. With build `0.6.0` it admits only `0.6.0`.
 - [ ] 1.3 T3: with a synthetic table holding distinct rows for `0.6.0` and `0.6.1` and a build at `0.6.1`, `read_schema_version_in` returns `row(0.6.0)` for a `0.6.0` document, **not** the build's row. This is the identity-preservation unit.
 - [ ] 1.4 T4: a synthetic window that admits `0.6.1` but has no row for it refuses with `UnsupportedSchemaVersion`. It is the same refusal, not a panic.
@@ -255,7 +272,7 @@ Grammar: window and rows (`crates/giwri-grammar/src/document.rs` tests unless no
 - [ ] 1.7 T7: `SchemaWindow::build()` renders `SCHEMA_VERSION`, and `SCHEMA_VERSION` parses. `schema_line!()` equals `format!("{SCHEMA_KEY} = \"{SCHEMA_VERSION}\"\n")`. A **compile witness** in a downstream crate's test (`giwri-ritual`) proves that `concat!(giwri_grammar::schema_line!(), "…")` and `format!("{giwri_schema_version}", giwri_schema_version = giwri_grammar::SCHEMA_VERSION)` both compile there.
 
 Grammar: gating (`reader.rs`, `vocabulary/tests.rs`)
-- [ ] 1.8 T9: a reader built with a declared version hands the same version to every child it creates: `table()`, `array()` elements, `entries()`, `optional()` and `required()`.
+- [ ] 1.8 T9: a reader built with a declared version hands the same version to every child it creates: `closed_table()`, `open_table()`, `relocated()`, `array()` elements, `entries()`, `optional()` and `required()`.
 - [ ] 1.9 T10: `require_surface(since)` returns `Ok` when declared ≥ `since`, and otherwise returns `RequiresSchemaVersion { required: since, declared }`, located at the reader's own location.
 - [ ] 1.10 T11: `from_keyword` is generic over `Keyword::TABLE`, and `EXPECTED` is pinned against `TABLE` for every registered keyword. The test keyword `Mood` gains a `TABLE` row whose `since` is newer than the floor. Declared at the floor, it is refused, located at the value. Declared at its `since`, it is accepted. A keyword with the default `since` is accepted at the floor.
 - [ ] 1.11 T12 (reader tests, with a test-only `ClosedTable` that has one `added` key):
@@ -272,7 +289,10 @@ Grammar: gating (`reader.rs`, `vocabulary/tests.rs`)
   - `ValueReader::fragment(` is allowed only inside `fn from_authored`, and `SchemaWindow::build()` only at the sites listed in §6.
   - Root handling: with no grammar crate under `--root`, the check passes; with a grammar crate whose `documents.rs` is unreadable, it fails.
 
-  `scripts/rules-check.test.sh` gains one case: `rules-check.sh` fails when `schema-literals.py check` fails.
+  - Direct `of_keyword(`/`from_keyword(`/`from_key(` calls in grammar production code are violations.
+  - A `#[cfg(test)] mod x;` declared in **any** parent file, not only `lib.rs`, makes `x` test code. The case that requires this is `report_acknowledgement/tests.rs`, declared from `report_acknowledgement.rs`.
+
+  The matching `rules-check.test.sh` case is added in 6.5, when the check is wired in.
 
 Identity, verify and reporting
 - [ ] 1.15 T16 (`crates/giwri-ritual/src/document_identity.rs`): `DocumentIdentity::normalization_schema()` returns the declared `SchemaVersion`. The existing test that pins `NORMALIZATION_SCHEMA` is replaced by this one.
@@ -320,7 +340,7 @@ Conversion script
 - [ ] 4.3 `validate_payload` and `static_topology` take the declared version. Update the `cli.rs` help text to "0.6".
 
 ### Phase 5 — Status `schema_change` (green for 1.20)
-- [ ] 5.1 Add `schema_change` to the status payload and the summary suffix, derived from the Scion record and the working identity.
+- [ ] 5.1 `RitualStatus::Tracked` (`crates/giwri-lore/src/divergence.rs:151`) gains the working document's declared version, because `status_payload` (`ritual_command.rs:259`) receives only the `RitualStatus`. Add `schema_change` to the status payload and the summary suffix, derived from the Scion record's version and that working version.
 
 ### Phase 6 — Fixture conversion (green for 1.21)
 - [ ] 6.1 Write `scripts/schema-literals.py` (`scan`, `convert`, `check`, `probe`) until `schema-literals.test.py` passes. Wire the **witness** into `ci.yml` and `pre-commit.sh` now (`all_witnesses`, the mapping, `.py` dispatch, `pre-commit.test.sh`). Do **not** wire `check` into `rules-check.sh` yet: `pre-commit.sh:107` runs `rules-check.sh` on every commit, so wiring it before the conversion would block the intervening commits.
@@ -363,7 +383,7 @@ Conversion script
 
 - **A `0.6.0` revision stops verifying, or changes identity, on a later `0.6.x` build.** Guarded by T3, by T5's invariants, by the unchanged identity goldens (`document_identity.rs`, `consumer_normalization/tests.rs::KITCHEN`, graph goldens, `feature-loop-overlay.json`), and by probe property (a).
 - **A document declares an older patch than the surface it uses.** Guarded by the gate (T10–T12), by `finish()` refusing keys outside `KEYS`, by one-table keyword acceptance, and by the floor snapshot (T14).
-- **Gating that silently stops at a fragment boundary.** Guarded by T9, by reader constructors that require a version, and by the lexer rule (1.14). That rule allows the build's version (`SchemaWindow::build()`) in `giwri-grammar` production code only inside `ValueReader::fragment`, the `giwri_schema` bootstrap, and the window module itself, and allows `ValueReader::fragment(` only inside `fn from_authored`. Before the first gated key exists, no end-to-end test can show propagation; §7 step 4 is that test. Before the first gated key exists, no end-to-end test can show propagation; §7 step 4 is that test.
+- **Gating that silently stops at a fragment boundary.** Guarded by T9, by reader constructors that require a version, and by the lexer rule (1.14). That rule allows the build's version (`SchemaWindow::build()`) in `giwri-grammar` production code only inside `ValueReader::fragment`, the `giwri_schema` bootstrap, and the window module itself, and allows `ValueReader::fragment(` only inside `fn from_authored`. Before the first gated key exists, no end-to-end test can show propagation; §7 step 4 is that test.
 - **A build reports its own version as a document's version.** Guarded by T23 and by probe property (a).
 - **A recorded `normalization_schema` that disagrees with its text passes verify.** Guarded by T21's pure-comparison test now, and end to end by §7 step 4.
 - **A routine golden re-bless absorbs an ungated key.** Guarded by the floor snapshot's separate bless variable.
@@ -378,7 +398,7 @@ Conversion script
 `plans/sandbox-home-etc-installable` accepts the optional Runtime field `name_service` under `0.6.0` as an owner-approved exception, explicitly "pending a separate schema-compatibility plan". **Recommendation: move it to `0.6.1` with its gate, as soon as both branches are on `main` and before any build that accepts it is released or used to record dogfood history.** The steps are:
 1. Add the row `("0.6.1", ritual 0.4.1, fault_overlay 0.0.1, project 0.3.0)`.
 2. Set `schema_version!` to `0.6.1`.
-3. Add `("name_service", 0.6.1)` to the runtime `ClosedTable`'s `added`. Its reads gate automatically. If the sandbox branch landed first, `name_service` is in the floor snapshot; take it out and re-bless it with `GIWRI_BLESS_SURFACE_FLOOR=1`. Its `NameService` keyword rows (`generated`, `realization`) carry `since = 0.6.1` too, because T14 requires every non-floor spelling to report a newer `since`. The vocabulary is new with the key, and gating both is consistent.
+3. Add `("name_service", 0.6.1)` to the runtime `ClosedTable`'s `added`. Its reads gate automatically. If the sandbox branch landed first, `name_service` and its spellings are in the floor snapshot. Removing an element that was never released from the floor is the one floor edit allowed outside a minor bump. It is made by hand in the snapshot file and reviewed, not by re-blessing. Its `NameService` keyword rows (`generated`, `realization`) carry `since = 0.6.1` too, because T14 requires every non-floor spelling to report a newer `since`. The vocabulary is new with the key, and gating both is consistent.
 4. Add the document-level refusal test: a `0.6.0` document with `name_service` is refused at `ritual.runtime.<name>.name_service`, and the same document at `0.6.1` is accepted. This is the first end-to-end proof that the declared version propagates through the threaded readers. Also add the end-to-end verify test for a record claiming `0.6.1` over `0.6.0` text with copied digests: it must be refused at `:normalized` (§2.4(6)).
 5. Add a `0.6.1` row note to the schema doc, remove the exception paragraph, and rerun `probe` as the bump's own check.
 
