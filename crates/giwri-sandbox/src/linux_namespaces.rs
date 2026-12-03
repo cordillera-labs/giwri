@@ -196,14 +196,28 @@ pub(crate) mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
     /// A file with the packaged helper's trust shape — a regular, non-symlink
-    /// file owned by root and writable by neither group nor other — that every
-    /// Linux host has by construction. procfs creates this entry root:root
-    /// 0444 and it can never be a symlink, so it stands in for a helper the
-    /// host will confine without this suite needing to create a root-owned
-    /// file. A distribution binary such as `/bin/true` does not: its ownership
-    /// and symlink-ness follow the host's filesystem layout, which made these
-    /// tests pass locally and fail on hosts laid out differently.
-    const TRUSTED_FILE: &str = "/proc/version";
+    /// file owned by uid 0 and writable by neither group nor other — as this
+    /// process's user namespace sees it, so it stands in for a helper the host
+    /// will confine without this suite needing to create a root-owned file.
+    ///
+    /// procfs creates `/proc/version` root:root 0444, never a symlink, which is
+    /// that shape on an ordinary host. Inside a rootless container (the mercury
+    /// CI runner) host root is unmapped, so procfs entries read as the overflow
+    /// uid 65534; there the container's own `/etc/passwd`, which its root owns,
+    /// is the stand-in. A distribution binary such as `/bin/true` is neither: its
+    /// ownership and symlink-ness follow the host's filesystem layout, which made
+    /// these tests pass locally and fail on hosts laid out differently.
+    fn trusted_file() -> &'static Path {
+        ["/proc/version", "/etc/passwd"]
+            .into_iter()
+            .map(Path::new)
+            .find(|path| {
+                InstalledHelper::new(*path, crate::installation::HelperOrigin::Packaged)
+                    .trust()
+                    .is_trusted()
+            })
+            .expect("this host has a root-owned, unwritable /proc/version or /etc/passwd")
+    }
 
     /// A stand-in stage-1 helper: an ordinary program at an ordinary path,
     /// reached exactly the way an installed one is. Nothing about the engine
@@ -358,18 +372,14 @@ pub(crate) mod tests {
     fn a_confined_sandbox_accepts_a_root_owned_untouchable_file() {
         // Root-owned, non-symlink, not group- or other-writable: the trust
         // shape the packaged helper ships with, reached without this suite
-        // having to create a root-owned file of its own. The kernel's own
-        // `/proc/version` is that shape on every Linux host by construction —
-        // procfs creates it root:root 0444 and it can never be a symlink —
-        // whereas a distribution binary's ownership and symlink-ness vary with
-        // the host's filesystem layout, which made this a host-dependent test.
+        // having to create a root-owned file of its own (see `trusted_file`).
         let installed =
-            InstalledHelper::new(TRUSTED_FILE, crate::installation::HelperOrigin::Packaged);
+            InstalledHelper::new(trusted_file(), crate::installation::HelperOrigin::Packaged);
         // `expect` renders the refusal itself, so a host that disagrees says
         // why without this test carrying a closure that only a failure runs.
         let sandbox = LinuxNamespaceSandbox::confined(&installed)
             .expect("a root-owned, unwritable file is one the host can confine");
-        assert_eq!(sandbox.helper(), Path::new(TRUSTED_FILE));
+        assert_eq!(sandbox.helper(), trusted_file());
     }
 
     #[test]
