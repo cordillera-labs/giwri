@@ -39,7 +39,7 @@
 | `scripts/desktop-screenshot.sh` (writes a demo document) | 1 | 1 | stays literal |
 | `Cargo.lock`, `apps/giwri-desktop/src-tauri/Cargo.lock`, `pnpm-lock.yaml` (unrelated packages) | 5 | 3 | not ours |
 
-Rust accounts for 317 occurrences in 86 files, and every one falls in a row above. The remaining 399 are TOML, JSON, Markdown, lock files and one shell script. Of the 86 Rust files, 61 are in `giwri-cli`.
+Rust accounts for 317 occurrences in 86 files, and every one falls in a row above. The remaining 399 are TOML, JSON, Markdown, lock files and one shell script. Of the 86 Rust files, 43 are in `giwri-cli`.
 
 **Why the window alone does not solve the fixture problem.** Under the window, a literal-`0.6.0` fixture stays valid for every `0.6.x` build. Patch bumps therefore stop touching fixtures with or without conversion. The edit storm returns at the next **minor** bump (`0.7.0`), and that is what the conversion removes. Afterwards a minor bump edits only version-subject tests, goldens, the 11 TOML fixtures, the examples, one spike line plus a regeneration, and the docs. That is roughly 40 files, not 139, and every remaining edit is one a reviewer has to look at anyway, because each of them pins an identity or documents a surface.
 
@@ -69,13 +69,30 @@ Rust accounts for 317 occurrences in 86 files, and every one falls in a row abov
 
 - Every element a patch adds — a key of a closed table, a keyword spelling of a closed vocabulary, or any other value-grammar addition — records the patch that introduced it. A document whose declared version is older than that patch and that uses the element is refused with a new located error, `DefinitionErrorKind::RequiresSchemaVersion { required, declared }` (CLI code `requires_schema_version`), at the key or value. The message reads, for example: "`name_service` requires giwri_schema 0.6.1 or later; this document declares 0.6.0".
 - The declared version therefore stays truthful about the surface a document uses. A `0.6.0`-declared document accepted by a `0.6.P` build is a document every `0.6.0` build also accepts. That is also what makes §2.4 hold.
-- **Mechanism (structural, not by convention).** Every `ValueReader` and `TableReader` carries the document's declared version, and child readers inherit it. A reader cannot be built without one, so the declared version reaches every read site. The single gate is `ValueReader::require_surface(since) -> Result<()>`, and everything else calls it:
-  - **Keys:** `TableReader::optional_since(key, since)` / `required_since`, where `since` comes from a typed vocabulary constant (`vocabulary::Added { key, since }`) listed in one `vocabulary::ADDITIONS` registry.
+- **Mechanism (structural, not by convention).** Every `ValueReader` and `TableReader` carries the document's declared version, and child readers inherit it. A reader cannot be built without one, so the declared version reaches every read site. There is one bootstrap exception, and it is stated in the code: the `giwri_schema` entry itself is read by a reader constructed at the build's version, because the declared version is not yet known. That reader only ever calls `string()`. The single gate is `ValueReader::require_surface(since) -> Result<()>`, and everything else calls it:
+  - **Keys:** `TableReader::optional_since(added)`, where `added` is a typed vocabulary constant `vocabulary::Added { table, key, since }` listed in one `vocabulary::ADDITIONS` registry. It is keyed by **(table, key)**, so gating `name` in one table never exempts `name` in another. There is deliberately **no `required_since`**: a patch that adds a *required* key refuses documents that were valid before, which makes it a breaking change and therefore a minor bump.
   - **Keyword values:** `Keyword` gains `fn since(&self) -> SchemaVersion`. Its default is the floor of the build's minor, so it is always admitted. `ValueReader::keyword()` calls the gate on every keyword read, which makes the gate part of every production parse rather than dead code.
   - **Other value grammar:** call `require_surface` directly at the read site.
-- **Fragment entry points.** Each grammar type keeps its public `from_authored(value, location)`, used by cross-crate conformance tests to parse fragments that have no document. It parses at the **build's** version. Inside `giwri-grammar` production code, the existing internal re-wrapping calls (`X::from_authored(entry.value(), entry.location())` in `document.rs:574`, `consumer_control.rs:52/56/65`, `admission_predicate.rs:109/112`, `input_declaration.rs:233`) become `X::parse(&entry)`, so the declared version propagates. A new `rules-check.sh` rule forbids `::from_authored(` calls in the grammar crate's production region; definitions and tests are exempt.
-- **Forgetting to gate is caught.** A vocabulary test holds the surface to a **floor snapshot**: the closed-table key sets (`CLOSED_TABLES`) and the `Keyword` spellings as of the minor's `.0`. Any key or keyword spelling that is not in the floor must appear in `ADDITIONS` (keys) or report a `since` newer than the floor (keywords). Otherwise the test fails with an instruction to gate it. The snapshot is a checked-in text file, regenerated only at a minor bump under `GIWRI_BLESS_GOLDENS=1`, following the existing convention (`crates/giwri-cli/tests/feature_loop_overlay.rs:192`). Value-grammar additions that are neither keys nor `Keyword`s are not covered by the snapshot. The policy text says such an addition must call `require_surface` and must have a refusal test at the preceding patch.
-- `0.6.0` has no gated elements. `ADDITIONS` starts empty, and `optional_since` has no production caller until the first gated key. It carries `#[cfg_attr(not(test), expect(dead_code, reason = "first caller is the first patch-added key; see §7"))]`, which the `name_service` follow-up removes. Its behaviour is fully tested now (T12).
+- **Fragment entry points.** Each grammar type keeps its public `from_authored(value, location)`, used by cross-crate conformance tests to parse fragments that have no document. It parses at the **build's** version, through the single constructor `ValueReader::fragment(location, value)`. Every other construction inherits a version from an existing reader: `ValueReader::new(location, value, version)` takes it explicitly, and `reader.relocated(location, value)` is the re-wrap helper that keeps the parent's version.
+  - **Internal re-wraps get rewritten.** Inside `giwri-grammar` production code, the existing re-wraps become calls that carry the parent's version:
+    - `X::from_authored(entry.value(), entry.location())` at `document.rs:574`, `consumer_control.rs:52/56/65`, `admission_predicate.rs:109/112` and `input_declaration.rs:233` become `X::parse(&entry)`;
+    - `ValueReader::new(value.location(), value.value())` at `cohort_outcome.rs:206/215` becomes `value.relocated(..)`.
+  - **Enforcement is lexer-based, not `rules-check.sh`'s line-region awk.** `rules-check.sh` treats a file as production only up to its first top-level `#[cfg(test)]`. That misses `input_declaration.rs:233`, which sits after the `#[cfg(test)]` at line 97, and it would flag the test-only `admission_conformance/` modules, which are test-only only through `lib.rs:27-28`. So the rule is implemented in `scripts/schema-literals.py check` using its Rust lexer, which `rules-check.sh` runs. In `crates/giwri-grammar/src/` the rule:
+    - allows `ValueReader::fragment(` only inside a function named `from_authored`;
+    - forbids any call `::from_authored(` outside test code.
+
+    Test code means items under `#[cfg(test)]` or `#[test]`, files named `tests.rs`, `*_tests.rs` or `*_test.rs` under a `#[cfg(test)]` declaration, and modules that `lib.rs` declares under `#[cfg(test)]`, read from `lib.rs` itself rather than listed by hand.
+- **Forgetting to gate is caught for keys and keyword spellings, and only by policy elsewhere.** A vocabulary test holds the surface to a **floor snapshot** as of the minor's `.0`:
+  - **(i) every `pub const KEYS` in `vocabulary/`.** This is not just `CLOSED_TABLES`, which today leaves out the seven `KEYS` sets of `admission_predicate`, `cohort_outcome`, `consumer_control`, `consumer_group`, `fail_fast`, `gate_outcome` and `acknowledge` (`vocabulary/ritual_document.rs:363-454`). The snapshot test enumerates them in an `ALL_KEY_SETS` list and guards that list against drift by counting `pub const KEYS` occurrences in the module sources through `include_str!`.
+  - **(ii) every `Keyword` implementation's spellings.** `Keyword` gains `const SPELLINGS: &'static [&'static str]`; `EXPECTED` is rendered from it, so the two cannot disagree. The implementations are listed in `ALL_KEYWORDS`, and that list is guarded the same way, by counting `impl Keyword for`.
+  - **(iii) the closed value vocabularies that do not go through `Keyword` today.** These are `Disposition::from_key` (`admission_predicate.rs:103`, `cohort_outcome.rs:218`), the attempt `category` match (`attempt_test.rs:112`), and the domain `DetailCode`/`AttemptKind` spellings. Each is listed explicitly with its spelling set and gated with `require_surface` at its read site.
+
+  A key not in the floor must appear in `ADDITIONS`, and a spelling not in the floor must report a newer `since`. Otherwise the test fails with an instruction to gate it.
+
+  The snapshot is a checked-in text file regenerated only at a minor bump, under its **own** variable `GIWRI_BLESS_SURFACE_FLOOR=1`. Using the goldens' shared `GIWRI_BLESS_GOLDENS` would let a routine golden re-bless silently absorb an ungated key into the floor.
+
+  The guard is not complete, and the plan says so rather than claiming it is. Value-grammar additions outside (i)–(iii), such as a new duration unit, a new value-source prefix, or a new json-shape `type`, are covered by policy only: such an addition must call `require_surface` at its read site and carry a refusal test at the preceding patch. So the §2.3 guarantee that a `0.6.0` document accepted by `0.6.P` is accepted by every `0.6.0` build holds **mechanically** for keys and enumerated vocabularies, and **by review** for the rest.
+- `0.6.0` has no gated elements. `ADDITIONS` starts empty, and `optional_since` (the only gate method without a production caller) has none until the first gated key. It carries `#[cfg_attr(not(test), expect(dead_code, reason = "first caller is the first patch-added key; see §7"))]`, which the `name_service` follow-up removes. Its behaviour is fully tested now (T12).
 
 ### 2.4 Identity: the document's own version, never the build's
 
@@ -100,7 +117,7 @@ Every derived identity claim is a function of the document's bytes, not of the b
 6. **Verify.** `check_derived_identity`:
    - (i) refuses a recorded schema that is not admitted, located at `:normalization_schema` with `unsupported_normalization_schema`. This covers older minors, newer patches and nonsense alike, and the message names the window.
    - (ii) recomputes the identity from the preserved text.
-   - (iii) compares the **whole derived claim** — the three normalized digests **and** `normalization_schema` — against the recomputation in one comparison. A record claiming `0.6.1` over text declaring `0.6.0` is therefore refused like any forged digest. At `P = 0` the schema half of that comparison cannot differ for parseable text, so it is one branch, covered by the existing mislabelled-digest test, and needs no unreachable arm.
+   - (iii) compares the **whole derived claim** — the three normalized digests **and** `normalization_schema` — against the recomputation in one comparison. A record claiming `0.6.1` over text declaring `0.6.0` is therefore refused like any forged digest. The comparison is a pure function over a `DerivedClaims { normalized, normalization_schema }` value, and it is tested directly with two claims that differ **only** in schema (`0.6.0` versus `0.6.1`, both constructed values). That makes the schema half testable now. At `P = 0` it cannot be reached end to end, because step (i) refuses any other recorded schema first. The end-to-end test, a record claiming `0.6.1` over `0.6.0` text with copied digests refused at `:normalized`, belongs to the first real patch (§7, step 4).
 
    A revision recorded by a `0.6.P` build verifies on every `0.6.Q` build with `Q ≥ its declared patch`. On an older build it fails closed. Nothing is skipped (owner decision 2026-11-27 stands).
 7. **Resume and history association** re-parse pinned definition text through the same `DocumentIdentity::compute`, so they inherit the window. A branch started on a `0.6.0` build resumes on a `0.6.1` build, and a `0.6.1`-declared pin cannot resume on a `0.6.0` build (`unsupported_schema_version`).
@@ -121,8 +138,8 @@ Every derived identity claim is a function of the document's bytes, not of the b
 
 ### 4.1 Grammar: window and rows (`crates/giwri-grammar/src/document.rs`, `vocabulary/documents.rs`)
 
-- `#[macro_export] macro_rules! schema_version { () => { "0.6.0" } }` and `schema_line!()`, which expands to `concat!("giwri_schema = \"", schema_version!(), "\"\n")`. Both are defined in `vocabulary/documents.rs`, next to `SCHEMA_KEY`. `pub const SCHEMA_VERSION: &str = schema_version!();`. A vocabulary test pins `schema_line!() == format!("{SCHEMA_KEY} = \"{SCHEMA_VERSION}\"\n")`, so the macro's spelling of the key cannot drift from the vocabulary.
-- `SchemaWindow { build: SchemaVersion }` with a `BUILD` constant, pinned to `SCHEMA_VERSION` by test. It has `admits(v)` and `schemas_for(v) -> Option<DomainSchemas>` (admitted **and** has a row), plus `Display` (`0.6.0`, or `0.6.0 through 0.6.P`). The parser-internal `read_schema_version_in(entry, &window)` is what unit tests drive with synthetic windows and tables. `read_schema_version(entry)` uses `SchemaWindow::BUILD`.
+- `#[macro_export] macro_rules! schema_version { () => { "0.6.0" } }` and `schema_line!()`, which expands to `concat!("giwri_schema = \"", $crate::schema_version!(), "\"\n")`. The `$crate::` path is required for the macro to resolve in downstream crates. Both are defined in `vocabulary/documents.rs`, next to `SCHEMA_KEY`. `pub const SCHEMA_VERSION: &str = schema_version!();`. A vocabulary test pins `schema_line!() == format!("{SCHEMA_KEY} = \"{SCHEMA_VERSION}\"\n")`, so the macro's spelling of the key cannot drift from the vocabulary.
+- `SchemaWindow { build: SchemaVersion }` with a `BUILD` constant, pinned to `SCHEMA_VERSION` by test. It has `admits(v)` and `schemas_for(v) -> Option<DomainSchemas>` (admitted **and** has a row), plus `Display` (`0.6.0`, or `0.6.0 through 0.6.P`). `SchemaWindow` holds both the build version and the table it reads (`&'static [(&str, DomainSchemas)]`), so the parser-internal `read_schema_version_in(entry, &window)` is what unit tests drive with synthetic builds **and** synthetic tables. `read_schema_version(entry)` uses `SchemaWindow::BUILD`.
 - `DefinitionErrorKind::UnsupportedSchemaVersion` keeps its code and gains the window in its message. It also gains `RequiresSchemaVersion { required: SchemaVersion, declared: SchemaVersion }`, and `crates/giwri-cli/src/error_code.rs` maps it to `requires_schema_version`.
 - Table invariants, as tests:
   - (a) the newest row is `SCHEMA_VERSION` (the existing test);
@@ -139,28 +156,33 @@ As §2.4. `DocumentIdentity` gains a `normalization_schema: SchemaVersion` field
 
 ### 4.4 CLI reporting
 
-As §2.5. `validate_payload` and `static_topology` take the declared version from the loaded document. `static_topology` gains the parameter, and its callers pass `document.schema_version`. Status: `RitualStatus::Tracked` already carries the Scion `RitualRevision`. The payload builder compares `scion.normalization_schema()` with the working identity's version and sets `schema_change`. The clap help in `cli.rs` says "a 0.6 Ritual".
+As §2.5. `validate_payload` and `static_topology` take the declared version from the loaded document. `static_topology` gains the parameter. Its callers that hold a parsed document pass `document.schema_version`. The overlay paths (`why_execution_command/overlay.rs:60`, `awaken_command/consumer/explain.rs:329`) hold only the pinned run, and `PinnedRun` (`awaken_command/consumer.rs:2460`) carries no version, so they pass the pinned text's `identity.normalization_schema()` (available after item 4.1). `PinnedRun` gains that field if it does not already expose the identity. Status: `RitualStatus::Tracked` already carries the Scion `RitualRevision`. The payload builder compares `scion.normalization_schema()` with the working identity's version and sets `schema_change`. The clap help in `cli.rs` says "a 0.6 Ritual".
 
 ### 4.5 Guard against new literals (`scripts/rules-check.sh`)
 
-`rules-check.sh` runs `python3 -I scripts/schema-literals.py check`. The check fails when any tracked `*.rs` file outside the keep list contains a string literal with a `giwri_schema = "<major>.<minor>.<patch>"` document line, in any version. It prints each offending location and the command that fixes it. Bare version strings, such as `"valid: schema 0.6.0"`, are not document fixtures and are not flagged. The probe owns them.
+`rules-check.sh` runs `python3 -I scripts/schema-literals.py check`. The check fails when any tracked `*.rs` file outside the keep list contains a string literal with a `giwri_schema = "<current SCHEMA_VERSION>"` document line. The script reads the current version from `vocabulary/documents.rs`. Document literals declaring **other** versions are refusal or gating tests, such as `execute.rs:3587` (`0.3.1`), `project.rs:1534` (`0.7.0`) and `document.rs:1494` (`0.0.2`). They are version subjects and are neither flagged nor converted. After a patch bump, the previous patch's literals stay valid under the window and are not flagged either. The same `check` run enforces the fragment-reader rule of §2.3. It prints each offending location and the command that fixes it. Bare version strings, such as `"valid: schema 0.6.0"`, are not document fixtures and are not flagged. The probe owns them.
 
 ### 4.6 The conversion script: `scripts/schema-literals.py`
 
-This is one script, with `scripts/schema-literals.test.py` as its witness, run by `scripts/check.sh` beside `ci-smoke-graph.test.py`. It uses only the Python standard library and runs under `python3 -I`. It starts from the measurement lexer used for §1 (a Rust lexer that knows comments, char literals versus lifetimes, plain, raw, byte and raw-byte strings, brackets, and which macro and argument index encloses each literal). The modes are:
+This is one script, with `scripts/schema-literals.test.py` as its witness. The witness runs wherever the check it witnesses runs:
+  - in CI, in the "Repository rules" step of `.github/workflows/ci.yml` immediately before `rules-check.sh`, per that file's own rule that a check's witness runs in CI (`ci.yml:217-219`);
+  - in `scripts/pre-commit.sh`'s `witnesses_for` mapping, for changes to `scripts/schema-literals.*` or `scripts/rules-check.sh`. The runner invokes witnesses with `bash`, so it dispatches `*.py` witnesses through `python3 -I`;
+  - in `scripts/check.sh`, beside `ci-smoke-graph.test.py`. It uses only the Python standard library and runs under `python3 -I`. It starts from the measurement lexer used for §1 (a Rust lexer that knows comments, char literals versus lifetimes, plain, raw, byte and raw-byte strings, brackets, and which macro and argument index encloses each literal). The modes are:
 
 - **`scan [paths…]`** prints every hit with its classification: the context categories of §1, whether it is in the keep list, and the action `convert` would take. It never writes.
-- **`convert [paths…]`** (default: the whole tree) rewrites every unkept literal containing a `giwri_schema = "X.Y.Z"` line, by context:
+- **`convert [paths…]`** (default: the whole tree) rewrites every unkept literal containing a `giwri_schema = "<current SCHEMA_VERSION>"` line, by context. The rules apply **in this order**, and the first that matches wins. In particular, a plain literal that is a format string takes the named-argument rule even when it starts with the schema line. A `concat!`-built format string cannot use implicit captures like `{body}` (`ritual/tests.rs:18`), so the `concat!` rule would not compile there:
 
   | Context | Rewrite |
   | --- | --- |
-  | Literal begins with exactly `giwri_schema = "V"\n` (plain or raw) | `concat!(<P>::schema_line!(), <rest as the same literal kind>)`. A raw literal keeps its hash count. A leading `\n` before the line becomes a leading `"\n"` argument. |
-  | Literal already inside `concat!` | Splice the pieces into that `concat!`'s argument list rather than nesting another one. |
-  | Version elsewhere in the literal | Split around it: `concat!(<before>, <P>::schema_version!(), <after>)`. |
-  | Literal is the format string of a format-family macro (`format!` arg 0, `write!`/`writeln!` arg 1, `assert!` arg 1, `assert_eq!`/`assert_ne!` arg 2, `panic!` arg 0) | Replace the version with `{giwri_schema_version}` and append `giwri_schema_version = <P>::SCHEMA_VERSION` as the macro's last argument. A named argument shifts no positional `{}` and avoids adding imports. |
-  | `concat!` that is a format string | Splice `schema_line!` or `schema_version!` into the `concat!`. The text has no braces, so the format string is unaffected. |
+  | Context (in precedence order) | Rewrite |
+  | --- | --- |
+  | 1. Literal is the format string of a format-family macro (`format!` arg 0, `write!`/`writeln!` arg 1, `assert!` arg 1, `assert_eq!`/`assert_ne!` arg 2, `panic!` arg 0) | Replace the version with `{giwri_schema_version}` and append `giwri_schema_version = <P>::SCHEMA_VERSION` as the macro's last argument. A named argument shifts no positional `{}` and avoids adding imports. |
+  | 2. A `concat!` that is a format string | Splice `schema_line!` or `schema_version!` into the `concat!`. The text has no braces, so the format string is unaffected. |
+  | 3. Literal already inside a plain `concat!` | Splice the pieces into that `concat!`'s argument list rather than nesting another one. |
+  | 4. Literal begins with exactly `giwri_schema = "V"\n` (plain or raw) | `concat!(<P>::schema_line!(), <rest as the same literal kind>)`. A raw literal keeps its hash count. A leading `\n` before the line becomes a leading `"\n"` argument. |
+  | 5. Version elsewhere in the literal | Split around it: `concat!(<before>, <P>::schema_version!(), <after>)`. |
 
-  `<P>` is `crate` inside `crates/giwri-grammar/src/` and `giwri_grammar` everywhere else. The script checks that every touched crate depends on `giwri-grammar`, including as a dev-dependency.
+  `<P>` is `giwri_grammar` everywhere, including inside the grammar crate, which declares `extern crate self as giwri_grammar;` (`lib.rs:25`). The script checks that every touched crate depends on `giwri-grammar`, including as a dev-dependency.
 
   The script **refuses, and lists for a hand edit,** these cases:
   - a byte string;
@@ -168,7 +190,7 @@ This is one script, with `scripts/schema-literals.test.py` as its witness, run b
   - a literal in a position that needs a literal token (an `include_str!` argument, a `match` pattern, an attribute);
   - any other context it cannot classify.
 
-  **Value preservation is checked, not assumed.** For every rewrite, the script unescapes the old literal and evaluates the new expression, with the macros substituted at the current version and format templates compared with the named argument substituted. It aborts without writing if the two differ. **Idempotent:** a converted file has no remaining hit, and a second run changes nothing. The script never formats code. Run `cargo fmt --all` afterwards.
+  **Value preservation is checked, not assumed.** For every rewrite, the script unescapes the old literal according to Rust's rules, including `\`-newline line continuations, which skip the following whitespace. Plain fixtures use them at `graph_command/tests.rs:922,990`, `bootstrap_runtime.rs:243`, `runtime_fixture.rs:40` and `crates/giwri-engine/tests/fail_fast_sandboxed_stop.rs:89`. It then evaluates the new expression and evaluates the new expression, with the macros substituted at the current version and format templates compared with the named argument substituted. It aborts without writing if the two differ. **Idempotent:** a converted file has no remaining hit, and a second run changes nothing. The script never formats code. Run `cargo fmt --all` afterwards.
 - **`check`** runs the guard of §4.5 and exits 1 on any unconverted, unkept document literal.
 - **`probe`** runs the perturbation of §4.7.
 
@@ -176,6 +198,7 @@ This is one script, with `scripts/schema-literals.test.py` as its witness, run b
 - `crates/giwri-grammar/src/vocabulary/documents.rs` (the definition);
 - the schema-table and version tests in `crates/giwri-grammar/src/document.rs` (by function);
 - `crates/giwri-grammar/src/worked_example.rs`, which is byte-for-byte the doc's worked example and the source of the layout goldens;
+- `crates/giwri-grammar/src/project.rs::EXAMPLE` (`project.rs:564`), the doc's `giwri.toml` example, kept for the same reason;
 - `crates/giwri-ritual/src/consumer_normalization/tests.rs::KITCHEN`;
 - the digest-pinning tests in `crates/giwri-ritual/src/document_identity.rs` (by function);
 - `crates/giwri-lore/src/lore_error.rs` and the version-message tests in `crates/giwri-lore/src/lore_store.rs` (by function);
@@ -183,7 +206,7 @@ This is one script, with `scripts/schema-literals.test.py` as its witness, run b
 
 **Rerunning after a rebase (for `plans/sandbox-home-etc-installable` and any other branch):**
 1. `git rebase origin/main`. Conflicts arise only where the branch edited a line that holds or touches a converted literal. Resolve each one by keeping the branch's semantic edit; either spelling of the schema line is fine.
-2. `python3 -I scripts/schema-literals.py convert` converts whatever the branch added. That branch adds 6 such literals today.
+2. `python3 -I scripts/schema-literals.py convert` converts whatever the branch added. That branch adds one Rust document literal today (`crates/giwri-cli/src/graph_command/tests.rs`).
 3. `python3 -I scripts/schema-literals.py check` must pass. `scripts/rules-check.sh` runs it anyway.
 4. `cargo fmt --all`, then build and test as usual.
 
@@ -223,23 +246,30 @@ Grammar: gating (`reader.rs`, `vocabulary/tests.rs`)
 - [ ] 1.8 T9: a reader built with a declared version hands the same version to every child it creates: `table()`, `array()` elements, `entries()`, `optional()` and `required()`.
 - [ ] 1.9 T10: `require_surface(since)` returns `Ok` when declared ≥ `since`, and otherwise returns `RequiresSchemaVersion { required: since, declared }`, located at the reader's own location.
 - [ ] 1.10 T11: the test keyword `Mood` gains a spelling whose `since` is newer than the floor. Declared at the floor, it is refused, located at the value. Declared at its `since`, it is accepted. A keyword with the default `since` is accepted at the floor.
-- [ ] 1.11 T12: `optional_since` on an absent key returns `Ok(None)`. On a present key with declared ≥ `since` it returns `Ok(Some(_))`. On a present key with declared < `since` it returns the located `RequiresSchemaVersion` at that key.
-- [ ] 1.12 T14: the floor snapshot: every `CLOSED_TABLES` key set and every `Keyword` spelling equals the checked-in floor of `0.6`, except entries in `ADDITIONS` or spellings with a newer `since`. The snapshot file does not exist yet, so the test fails red.
-- [ ] 1.13 T15 (`crates/giwri-cli/src/error_code.rs`): `RequiresSchemaVersion` maps to `requires_schema_version`.
-- [ ] 1.14 Extend `scripts/rules-check.test.sh` with the new rule: a production-region `X::from_authored(` call inside `crates/giwri-grammar/src/` is a violation, while a definition and a test-region call are not. Also add a rules-check case for an unconverted, unkept document literal.
+- [ ] 1.11 T12: `optional_since` on an absent key returns `Ok(None)`. Two `Added` constants with the same key in different tables gate independently. On a present key with declared ≥ `since` it returns `Ok(Some(_))`. On a present key with declared < `since` it returns the located `RequiresSchemaVersion` at that key.
+- [ ] 1.12 T14: the floor snapshot of §2.3 (i)–(iii). Every enumerated key set and spelling set equals the checked-in floor of `0.6`, except `ADDITIONS` entries and spellings whose `since` is newer. The drift guards count `pub const KEYS` and `impl Keyword for` against `ALL_KEY_SETS` and `ALL_KEYWORDS`. The snapshot file does not exist yet, so the test fails red. Also test that `EXPECTED` renders from `SPELLINGS`.
+- [ ] 1.13 T15: `RequiresSchemaVersion`'s `Display` names the element's location, the required version and the declared version (`crates/giwri-grammar/src/error.rs`, beside the existing message tests). It maps to `requires_schema_version` (`crates/giwri-cli/src/error_code.rs`).
+- [ ] 1.14 The fragment-reader rule's cases go in `scripts/schema-literals.test.py` (item 1.21), because the rule lives in that script.
+  - A `::from_authored(` call is a violation in production code, including production code *after* a mid-file `#[cfg(test)]` module (the `input_declaration.rs:233` shape).
+  - It is allowed in a `#[cfg(test)]` item, in a `tests.rs` file, and in a module that `lib.rs` declares under `#[cfg(test)]` (the `admission_conformance/` shape).
+  - `ValueReader::fragment(` is allowed only inside `fn from_authored`.
+
+  `scripts/rules-check.test.sh` gains one case: `rules-check.sh` fails when `schema-literals.py check` fails.
 
 Identity, verify and reporting
 - [ ] 1.15 T16 (`crates/giwri-ritual/src/document_identity.rs`): `DocumentIdentity::normalization_schema()` returns the declared `SchemaVersion`. The existing test that pins `NORMALIZATION_SCHEMA` is replaced by this one.
 - [ ] 1.16 T17 (`crates/giwri-ritual/src/document_normalization.rs`): the Ritual and overlay records take `ritual_schema` and `fault_overlay_schema` from `document.schemas`. Overriding `schemas` with another row changes those members and nothing else in the record. Extend the existing "the bump's whole point" test if it does not already state this.
 - [ ] 1.17 T20 (`crates/giwri-lore/src/lore_store.rs`): a recorded schema of `0.6.1` (a newer patch than the build) fails with `unsupported_normalization_schema` at `:normalization_schema`. Keep the existing `0.5.1` and `9.9.9` cases. Their message now names the window.
-- [ ] 1.18 T21: the mislabelled-claim test asserts that the derived claim compared is `(normalized, normalization_schema)`. A record whose digests match but whose schema differs from the text's declaration is refused at the same location as a digest forgery. At `P = 0` this case is constructible only with an inadmissible schema, so the test documents that and asserts the shared refusal path.
+- [ ] 1.18 T21: a unit test of the pure claim comparison. Two `DerivedClaims` with equal digests and schemas `0.6.0` and `0.6.1` do **not** match, and identical claims do. Then `check_derived_identity` is shown to route through that comparison: the existing mislabelled-digest test still fails at `:normalized`. The end-to-end schema-only forgery test is §7 step 4.
 - [ ] 1.19 T23 (`crates/giwri-cli/src/validate_command.rs`, `graph_command/tests.rs`): `validate_payload(..).schema` and `static_topology(..).giwri_schema` equal the loaded document's `schema_version`. The test asserts this through the document, not through the constant.
 - [ ] 1.20 T24 (`crates/giwri-cli/src/ritual_command.rs`): `ritual status --json` carries `schema_change: { scion: "0.5.1", working: "0.6.0" }`, and the summary carries the `schema 0.5.1 -> 0.6.0` suffix, when the Scion revision records `0.5.1`. Build the revision the way the lore test builds its foreign record. `schema_change` is absent when the two agree (the existing `revision_tests.rs:243`).
 
 Conversion script
 - [ ] 1.21 Write `scripts/schema-literals.test.py` before the script. It covers:
   - lexer cases: comments containing quotes, `'"'` char literals versus lifetimes, `r##"…"#…"##`, escaped quotes, `b"…"`;
-  - each rewrite form of §4.6: leading plain, leading raw with and without a leading newline, already inside `concat!`, mid-literal split, `format!` named-argument append (with and without a trailing comma, with nested parentheses in the arguments), `write!` argument index, `concat!` as a format string;
+  - each rewrite form of §4.6 **and its precedence**: leading plain, leading raw with and without a leading newline, already inside `concat!`, mid-literal split, `format!` named-argument append (with and without a trailing comma, with nested parentheses in the arguments), `write!` argument index, `concat!` as a format string, and a `format!` string that both starts with the schema line and uses an implicit capture (`{body}`), which must take rule 1;
+  - a plain literal with a `\`-newline continuation, value-checked correctly;
+  - literals declaring a version other than the current one, which are left alone by both `convert` and `check`;
   - each refusal of §4.6: byte string, explicit `{0}`, `include_str!` argument, unknown context;
   - value preservation, by feeding a deliberately wrong rewrite into the checker and seeing it rejected;
   - idempotence;
@@ -255,10 +285,10 @@ Conversion script
 
 ### Phase 3 — Surface threading and the gate (green for 1.8–1.14)
 - [ ] 3.1 Give `ValueReader` and `TableReader` the declared version. Fix every construction site the compiler names. Root readers claim `SCHEMA_KEY` after constructing with the declared version.
-- [ ] 3.2 Replace the internal `from_authored(entry.value(), entry.location())` re-wraps with `parse(&entry)`. Keep the public `from_authored` wrappers at `SchemaWindow::BUILD`. Add the rules-check rule.
-- [ ] 3.3 Add `require_surface`, `Keyword::since` (default: the minor's floor), the gate call in `keyword()`, `optional_since`/`required_since` (with the `cfg_attr(not(test), expect(dead_code))` of §2.3), `vocabulary::Added`, and an empty `vocabulary::ADDITIONS`.
+- [ ] 3.2 Add `ValueReader::fragment` and `relocated`. Replace the internal re-wraps of §2.3 with `parse(&entry)` and `relocated`. Keep the public `from_authored` wrappers on `fragment`. The lexer rule lands with the script in Phase 6.
+- [ ] 3.3 Add `require_surface`, `Keyword::since` (default: the minor's floor), the gate call in `keyword()`, `optional_since` (with the `cfg_attr(not(test), expect(dead_code))` of §2.3; there is no `required_since`), `vocabulary::Added { table, key, since }`, an empty `vocabulary::ADDITIONS`, `Keyword::SPELLINGS` with `EXPECTED` rendered from it, and `require_surface` calls at the (iii) vocabulary read sites.
 - [ ] 3.4 Add `DefinitionErrorKind::RequiresSchemaVersion`, its message, and its CLI code.
-- [ ] 3.5 Generate the floor snapshot under `GIWRI_BLESS_GOLDENS=1`, read it by hand, and commit it.
+- [ ] 3.5 Generate the floor snapshot under `GIWRI_BLESS_SURFACE_FLOOR=1`, read it by hand, and commit it.
 
 ### Phase 4 — Identity, verify, reporting (green for 1.15–1.19)
 - [ ] 4.1 `DocumentIdentity` stores the declared version. Delete `NORMALIZATION_SCHEMA` and fix its readers.
@@ -269,11 +299,11 @@ Conversion script
 - [ ] 5.1 Add `schema_change` to the status payload and the summary suffix, derived from the Scion record and the working identity.
 
 ### Phase 6 — Fixture conversion (green for 1.21)
-- [ ] 6.1 Write `scripts/schema-literals.py` (`scan`, `convert`, `check`, `probe`) until `schema-literals.test.py` passes. Add the test to `scripts/check.sh`, and add `check` to `scripts/rules-check.sh`.
+- [ ] 6.1 Write `scripts/schema-literals.py` (`scan`, `convert`, `check`, `probe`) until `schema-literals.test.py` passes. Wire the **witness** into `ci.yml`, `pre-commit.sh` (with `.py` dispatch) and `check.sh` now. Do **not** wire `check` into `rules-check.sh` yet: `pre-commit.sh:107` runs `rules-check.sh` on every commit, so wiring it before the conversion would block the intervening commits.
 - [ ] 6.2 Write `scripts/schema-literals.keep` with the initial entries of §4.6, each with its reason.
 - [ ] 6.3 Run `scan` and record the counts in this item. Expect about 288 document literals to convert in about 80 files, and the byte-string case to be listed for a hand edit.
 - [ ] 6.4 Run `convert`, hand-convert whatever it refused, and run `cargo fmt --all`. Commit the conversion as **one commit containing nothing else**, so a rebasing branch can see it whole.
-- [ ] 6.5 Run `check` (it must pass), and run the workspace tests at the real version (everything green, since the values are byte-identical).
+- [ ] 6.5 Run `check` (it must pass), then wire it into `scripts/rules-check.sh` in its own commit, together with the `rules-check.test.sh` case from 1.14. Run the workspace tests at the real version: everything is green, since the values are byte-identical.
 - [ ] 6.6 Run `probe`. Verify property (a) of §4.7 holds with no exception.
 - [ ] 6.7 Classify every probe failure of type (b) here, each with its resolution (keep-list entry or assertion against `SCHEMA_VERSION`). Apply the resolutions and rerun `probe` until the only failures are the expected version-subject table tests, listed here by name.
 - [ ] 6.8 Confirm the probe restored both files (`git status` clean apart from intended edits), and rerun `check`.
@@ -287,7 +317,10 @@ Conversion script
   - line 962: an exposed field needs a version change **and its gate**;
   - §"Explicitly rejected" "There are no versioned parsers": there is still one parser, and earlier patches of the minor are subsets of its grammar, not separate parsers. Equality is replaced by the window, and everything across minors stays refused.
 - [ ] 7.2 `docs/definition-revision-store.md`, "Across a schema change" and the verify bullet: the window replaces "exactly one schema". Replace "always at level 3 in the `ritual` domain" with the precise statement of §2.4(5). `schema_change` now exists. The verify code is `unsupported_normalization_schema` (subject to §9.1). Add the derived-claim comparison of the schema.
-- [ ] 7.3 `docs/workflow-definition-lineage.md` lines 133–137: "this build carries exactly one normalizer" becomes "this build normalizes every admitted patch of its minor". Fix the code name, and state that a revision records its document's declared version.
+- [ ] 7.3 `docs/workflow-definition-lineage.md` lines 133–137:
+  - "this build carries exactly one normalizer" becomes "this build normalizes every admitted patch of its minor";
+  - fix the code name, and state that a revision records its document's declared version;
+  - correct line 134, "identities from two schemas never collide and never match". Two `giwri_schema` versions whose rows map the same Ritual-domain version produce matching normalized Ritual identities, as rows `0.4.0`/`0.5.0` already did. Say this precisely: identities are scoped by the **per-domain** version, which is what §2.4(5) relies on.
 - [ ] 7.4 `DEFERRED.md` "Cross-schema Ritual lineage and explicit schema migration": replace the `NORMALIZATION_SCHEMA` (`0.6.0`) sentence with the window. Migration across minors stays deferred, unchanged.
 - [ ] 7.5 `docs/engineering-rules.md`, or the `scripts/` section the repository already uses for script documentation: name `scripts/schema-literals.py`, its modes, the keep list, the rebase recipe of §4.6, and "never hard-code a document's `giwri_schema` in a Rust fixture; use `schema_line!()`".
 - [ ] 7.6 Record the `name_service` follow-up (§7) in `DEFERRED.md`, pointing at this plan. It is owed: the exception note says a later plan "may" move the field.
@@ -306,9 +339,11 @@ Conversion script
 
 - **A `0.6.0` revision stops verifying, or changes identity, on a later `0.6.x` build.** Guarded by T3, by T5's invariants, by the unchanged identity goldens (`document_identity.rs`, `consumer_normalization/tests.rs::KITCHEN`, graph goldens, `feature-loop-overlay.json`), and by probe property (a).
 - **A document declares an older patch than the surface it uses.** Guarded by the gate (T10–T12) and by the floor snapshot (T14).
-- **Gating that silently stops at a fragment boundary.** Guarded by T9, by the rules-check ban on internal `from_authored` re-wraps, and by reader constructors that require a version.
+- **Gating that silently stops at a fragment boundary.** Guarded by T9, by the lexer-based fragment-reader rule (1.14), and by reader constructors that require a version. Before the first gated key exists, no end-to-end test can show propagation; §7 step 4 is that test.
 - **A build reports its own version as a document's version.** Guarded by T23 and by probe property (a).
-- **A recorded `normalization_schema` that disagrees with its text passes verify.** Guarded by T21's single derived-claim comparison.
+- **A recorded `normalization_schema` that disagrees with its text passes verify.** Guarded by T21's pure-comparison test now, and end to end by §7 step 4.
+- **A routine golden re-bless absorbs an ungated key.** Guarded by the floor snapshot's separate bless variable.
+- **A witness that does not run where its check runs.** Guarded by wiring `schema-literals.test.py` into CI and pre-commit (6.1).
 - **Conversion changes a fixture's bytes.** Guarded by the script's value-preservation check and by a green test run at the real version (6.5) before any probe.
 - **A fixture whose expected values depend on the version is silently converted.** Guarded by the probe (6.6–6.7).
 - **New hard-coded document literals creep back, for example from the sandbox branch.** Guarded by the rules-check `check` mode.
@@ -319,8 +354,8 @@ Conversion script
 `plans/sandbox-home-etc-installable` accepts the optional Runtime field `name_service` under `0.6.0` as an owner-approved exception, explicitly "pending a separate schema-compatibility plan". **Recommendation: move it to `0.6.1` with its gate, as soon as both branches are on `main` and before any build that accepts it is released or used to record dogfood history.** The steps are:
 1. Add the row `("0.6.1", ritual 0.4.1, fault_overlay 0.0.1, project 0.3.0)`.
 2. Set `schema_version!` to `0.6.1`.
-3. Declare `NAME_SERVICE` as an `Added { since: 0.6.1 }` in `ADDITIONS`, read it with `optional_since`, and drop the `expect(dead_code)`.
-4. Add the document-level refusal test: a `0.6.0` document with `name_service` is refused at `ritual.runtime.<name>.name_service`, and the same document at `0.6.1` is accepted.
+3. Declare `NAME_SERVICE` as an `Added { table: runtime, key: "name_service", since: 0.6.1 }` in `ADDITIONS`, read it with `optional_since`, and drop the `expect(dead_code)`. If the sandbox branch landed first, `name_service` is in the floor snapshot; take it out and re-bless it with `GIWRI_BLESS_SURFACE_FLOOR=1`. Its keyword spellings (`generated`, `realization`) are new with the key, so they need no separate gate.
+4. Add the document-level refusal test: a `0.6.0` document with `name_service` is refused at `ritual.runtime.<name>.name_service`, and the same document at `0.6.1` is accepted. This is the first end-to-end proof that the declared version propagates through the threaded readers. Also add the end-to-end verify test for a record claiming `0.6.1` over `0.6.0` text with copied digests: it must be refused at `:normalized` (§2.4(6)).
 5. Add a `0.6.1` row note to the schema doc, remove the exception paragraph, and rerun `probe` as the bump's own check.
 
 Fixtures need no edits beyond those that use `name_service`, which must declare `0.6.1`. Converted fixtures do so automatically.
@@ -344,4 +379,4 @@ The reasons are as follows. The window makes truthfulness cheap, and it is exact
 
 1. **Verify error code.** The docs say an unsupported recorded schema is reported with `unsupported_schema_version`, "the same stable code the parser gives". The code uses `unsupported_normalization_schema`, and tests pin it. This plan corrects the docs to match the code (§3). The alternative is to change the code to the documented one.
 2. **`name_service`.** Move it to `0.6.1` now, as recommended, or grandfather it at `0.6.0` (§7).
-3. **Which branch lands first.** If the sandbox branch lands first, this plan's executor reruns `convert` after rebasing and the sandbox branch carries no conversion burden. If this plan lands first, the sandbox branch follows the recipe in §4.6. Both orders work. Landing the sandbox branch first means the 6 new literals never exist on `main` unconverted.
+3. **Which branch lands first.** If the sandbox branch lands first, this plan's executor reruns `convert` after rebasing and the sandbox branch carries no conversion burden. If this plan lands first, the sandbox branch follows the recipe in §4.6. Both orders work. Landing the sandbox branch first means its one new literal never exists on `main` unconverted, but then `name_service` enters the floor snapshot (T14) and §7 must take it back out.
