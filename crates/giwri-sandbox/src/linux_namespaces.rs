@@ -148,12 +148,11 @@ impl Sandbox for LinuxNamespaceSandbox {
         // anything is spawned — makes every producer of a specification,
         // including the availability probe, reach the helper the same way.
         spec.prepare_root()?;
-        let supervised = Supervised::start_telling(
-            self.command(),
-            spec.timeout() + BACKSTOP_GRACE,
-            Some(&request),
-        )
-        .map_err(|error| SandboxError::unstartable(&self.helper.display().to_string(), &error))?;
+        let supervised =
+            Supervised::start_telling(self.command(), spec.timeout() + BACKSTOP_GRACE, &request)
+                .map_err(|error| {
+                    SandboxError::unstartable(&self.helper.display().to_string(), &error)
+                })?;
         Ok(SandboxHandle::of_helper(supervised, spec.timeout()))
     }
 

@@ -20,7 +20,9 @@
 use crate::capture::{COMPLETION_GRACE, EngineWriteEnd, POLL_INTERVAL};
 use crate::spec::StreamCapture;
 use giwri_grammar::StreamName;
-use giwri_threshold::process::{GroupLeader, ProcessGroup, start_leading_group};
+use giwri_threshold::process::{
+    GroupLeader, ProcessGroup, start_leading_group, start_payload_leading_group,
+};
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use std::io::{self, Read as _, Write as _};
 use std::process::{ChildStdin, Command};
@@ -154,12 +156,25 @@ impl Supervised {
     /// drained after the child ends rather than while it runs, so the caller
     /// must only pipe something bounded — the helper's single report line is,
     /// and a payload's own output never travels this way.
+    ///
+    /// This is the start for an unsandboxed *payload*, whose argument vector
+    /// and environment are authored, so it starts through
+    /// [`start_payload_leading_group`]: a `/proc/self` name a Waking wrote
+    /// means the payload's own process, which is what its author meant. The
+    /// helper, whose request is composed by the engine, is started through
+    /// [`Self::start_telling`] or [`Self::start_controlled`], which refuse one.
     pub(crate) fn start(command: Command, limit: Duration) -> io::Result<Self> {
-        Self::start_telling(command, limit, None)
+        Ok(Self {
+            payload: start_payload_leading_group(command)?,
+            limit,
+            stopping: None,
+        })
     }
 
-    /// Starts `command` as [`Self::start`] does, first writing `input` to its
-    /// standard input and closing it.
+    /// Starts the engine-composed helper `command` as the leader of its own
+    /// process group, bounded by `limit`, first writing `input` to its standard
+    /// input and closing it. Unlike [`Self::start`], an argument or environment
+    /// value beneath `/proc/self` is refused before anything is started.
     ///
     /// The write happens before the wait rather than during it, and it runs
     /// under the same wall-clock ceiling the wait would have imposed. A helper
@@ -172,7 +187,7 @@ impl Supervised {
     pub(crate) fn start_telling(
         command: Command,
         limit: Duration,
-        input: Option<&str>,
+        input: &str,
     ) -> io::Result<Self> {
         // A group of its own, so the timeout kill can address the payload's
         // descendants without ever being able to address the engine's. Asked
@@ -187,16 +202,13 @@ impl Supervised {
             limit,
             stopping: None,
         };
-        if let Some(input) = input {
-            // Taken rather than borrowed, so the descriptor is dropped — and
-            // the helper's read reaches end of file — the moment it is written.
-            let mut pipe = supervised
-                .payload
-                .take_stdin()
-                .ok_or_else(|| io::Error::other("the child was given no standard input to read"))?;
-            supervised = supervised.tell(&mut pipe, input.as_bytes())?;
-        }
-        Ok(supervised)
+        // Taken rather than borrowed, so the descriptor is dropped — and the
+        // helper's read reaches end of file — the moment it is written.
+        let mut pipe = supervised
+            .payload
+            .take_stdin()
+            .ok_or_else(|| io::Error::other("the child was given no standard input to read"))?;
+        supervised.tell(&mut pipe, input.as_bytes())
     }
 
     /// Starts `command`, sends a bounded initial request, and returns its still
@@ -802,7 +814,7 @@ mod tests {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let error = Supervised::start_telling(command, Duration::from_millis(200), Some("x"))
+        let error = Supervised::start_telling(command, Duration::from_millis(200), "x")
             .expect_err("there is nothing to write to");
         assert!(error.to_string().contains("no standard input"));
     }
@@ -848,7 +860,7 @@ mod tests {
         let request = "x".repeat(1 << 20);
 
         let started = Instant::now();
-        let error = Supervised::start_telling(command, Duration::from_millis(300), Some(&request))
+        let error = Supervised::start_telling(command, Duration::from_millis(300), &request)
             .expect_err("a child that never reads its request cannot be waited on forever");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(
@@ -884,7 +896,7 @@ mod tests {
         // Large enough that the write cannot fit the pipe buffer, so it is the
         // reader's absence rather than a buffer that decides.
         let request = "x".repeat(1 << 20);
-        let supervised = Supervised::start_telling(command, Duration::from_secs(5), Some(&request))
+        let supervised = Supervised::start_telling(command, Duration::from_secs(5), &request)
             .expect("the child started");
         assert_eq!(
             supervised.wait_draining(None).unwrap(),
@@ -955,7 +967,7 @@ mod tests {
             .stderr(Stdio::null());
 
         let supervised =
-            Supervised::start_telling(command, Duration::from_secs(2), Some("legacy request"))
+            Supervised::start_telling(command, Duration::from_secs(2), "legacy request")
                 .expect("legacy helper launch remains supported");
         assert_eq!(
             supervised.wait_draining(None).unwrap(),

@@ -823,10 +823,16 @@ impl ProjectAnchor {
     /// Nor is it a name to hand to another *program*. Every path derived from
     /// it — the materialization cache's, the runtime cache's — inherits the
     /// `/proc/self` prefix, and a separately executed program resolves that
-    /// against its own descriptor table. The sandbox helper is the standing
-    /// case: a runtime root it is told to project must be named by
-    /// [`giwri_threshold::anchored_walk::Directory::exported_path`] instead,
-    /// and `SandboxSpec::validate` refuses a `/proc/self` name outright.
+    /// against its own descriptor table. It happened twice: the sandbox helper
+    /// was handed an OCI runtime root to project, and `nix build` was handed
+    /// an `--out-link` beneath the held roots. A name another program will
+    /// read is [`giwri_threshold::anchored_walk::Directory::exported_path`]'s
+    /// instead. `SandboxSpec::validate` refuses a `/proc/self` host path, and
+    /// every start through `giwri_threshold::process` refuses one among a
+    /// command's arguments and environment values
+    /// ([`giwri_threshold::process_relative`]). A working directory is the
+    /// exception, and is relied on: `chdir` happens before `exec`, in this
+    /// process's descriptor table.
     #[must_use]
     pub fn descriptor_path(&self) -> PathBuf {
         self.held.descriptor_path()

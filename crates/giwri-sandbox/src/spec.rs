@@ -1329,10 +1329,7 @@ fn absolute_utf8<'path>(path: &'path Path, subject: &str) -> Result<&'path str, 
     if !path.is_absolute() {
         return Err(refused(format!("{subject} is relative: {spelled}")));
     }
-    if ["/proc/self", "/proc/thread-self"]
-        .iter()
-        .any(|own| path.starts_with(own))
-    {
+    if giwri_threshold::process_relative::is_process_relative(path.as_os_str()) {
         return Err(refused(format!(
             "{subject} names this process's own descriptor table, which the separately \
              executed sandbox helper would resolve against its own: {spelled}"

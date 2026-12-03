@@ -667,17 +667,30 @@ fn last_stated(text: &str, setting: &str) -> Option<String> {
 /// held-root storage, and the `--out-link` that follows then wrote a
 /// garbage-collection root into a directory somebody else chose. See
 /// [`EnginePrivateLocation`].
+///
+/// And the name handed back is the one `nix` can resolve. `nix build` is a
+/// separately executed program that writes the out-link itself, and beneath
+/// an anchored project `roots` is spelled through the anchor's
+/// `/proc/self/fd/<n>`, which that program resolves against its own descriptor
+/// table — every Nix-sourced Waking in a held project failed exactly so. The
+/// directory the anchored creation arrived at is therefore named by the
+/// kernel's current name for it, confirmed to still resolve to it
+/// ([`giwri_threshold::anchored_walk::AnchoredDirectory::exported_path`]), the
+/// same export the OCI provider makes for the sandbox helper.
 fn held(roots: &EnginePrivateLocation, held_as: &str) -> Result<PathBuf, Unrealized> {
-    roots.create().map_err(|error| {
-        Unrealized::new(
-            UNROOTED,
-            format!(
-                "{} is not a place this engine can hold a garbage-collection root: {error}",
-                roots.path().display()
-            ),
-        )
-    })?;
-    Ok(roots.path().join(held_as))
+    roots
+        .create()
+        .and_then(|created| created.exported_path())
+        .map(|exported| exported.join(held_as))
+        .map_err(|error| {
+            Unrealized::new(
+                UNROOTED,
+                format!(
+                    "{} is not a place this engine can hold a garbage-collection root: {error}",
+                    roots.path().display()
+                ),
+            )
+        })
 }
 
 /// The realization invocation: every option GIWRI's own, the authored

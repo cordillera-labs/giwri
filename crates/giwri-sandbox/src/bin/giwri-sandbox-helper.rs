@@ -1048,7 +1048,10 @@ mod linux {
         // Leadership is declined. The payload stays in the group stage two is
         // in, which is the group the engine's ceiling addresses; a group of its
         // own would put it beyond the only thing that can end it.
-        let payload = giwri_threshold::process::start(&mut launching);
+        //
+        // And it is the payload start, because this vector is authored: a
+        // `/proc/self` name in it means the payload's own process.
+        let payload = giwri_threshold::process::start_payload(&mut launching);
         let payload = match payload {
             Ok(payload) => Pid::from_raw(i32::try_from(payload.pid()).unwrap_or(i32::MAX)),
             Err(error) => {

@@ -1205,6 +1205,35 @@ mod tests {
         assert_eq!(NixTool::NixStore.file_name(), "nix-store");
     }
 
+    /// *(guard)* A name only this process can resolve never reaches the tool.
+    ///
+    /// The out-link of a held project's realization was once composed beneath
+    /// the anchor's `/proc/self/fd/<n>`, and `nix` resolved it against its own
+    /// descriptor table. Whatever composes the next such name, the transport
+    /// starts the tool through `giwri_threshold::process`, which refuses it
+    /// before anything runs and names it — unavailability, never an answer the
+    /// tool made up about a path it could not see.
+    #[test]
+    fn a_name_only_this_process_can_resolve_never_reaches_the_tool() {
+        let root = temporary();
+        let marker = root.path().join("ran");
+        let nix = installation(root.path(), &format!("touch '{}'", marker.display()));
+        let refused = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .locate()
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(
+                NixTool::Nix,
+                &["build", "--out-link", "/proc/self/fd/3/.giwri/runtime/held"],
+            ))
+            .expect_err("refused before the tool starts");
+        assert!(
+            refused
+                .detail()
+                .contains("would be handed /proc/self/fd/3/.giwri/runtime/held")
+        );
+        assert!(!marker.exists(), "the tool never ran");
+    }
+
     /// The transport hands the tool an environment this process chose, not the
     /// one it happens to be running under: `NIX_CONFIG` alone would replace
     /// the substituters, the sandbox setting, and the experimental features

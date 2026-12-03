@@ -37,6 +37,9 @@
 //! [`process`] carries the child, the group and the question of whether one has
 //! ended. Neither knows what a tree means or what a Waking is; both know how to
 //! reach through without losing hold of what they reached for.
+//! [`process_relative`] is where the two meet: a descriptor's name is good only
+//! inside the process holding it, and every start in [`process`] refuses to
+//! hand one to another program.
 //!
 //! # Where it sits
 //!
@@ -51,3 +54,4 @@
 pub mod anchored_walk;
 #[cfg(target_os = "linux")]
 pub mod process;
+pub mod process_relative;
