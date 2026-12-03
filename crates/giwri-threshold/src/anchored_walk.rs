@@ -86,7 +86,7 @@
 use nix::dir::Dir;
 use nix::fcntl::{AT_FDCWD, Flock, FlockArg, OFlag, RenameFlags, openat, readlinkat, renameat2};
 use nix::sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat, mkdirat};
-use nix::unistd::{Gid, UnlinkatFlags, fchownat, symlinkat, unlinkat};
+use nix::unistd::{Gid, UnlinkatFlags, Whence, fchownat, lseek, symlinkat, unlinkat};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
@@ -1166,8 +1166,10 @@ impl Directory {
     ///
     /// The listing is taken through this directory's own descriptor, so it
     /// describes the directory the walk is holding rather than whatever the
-    /// path that led here means now. Order is the filesystem's and is never
-    /// relied on: a caller that needs determinism sorts.
+    /// path that led here means now — and describes it as it stands when the
+    /// listing is taken, not when the descriptor was opened, however long the
+    /// anchor has been held. Order is the filesystem's and is never relied on:
+    /// a caller that needs determinism sorts.
     ///
     /// # Errors
     ///
@@ -1178,7 +1180,18 @@ impl Directory {
         // than by reopening `.` through it. Reopening would resolve a name —
         // needing search permission the directory may not grant — and would
         // reintroduce exactly the re-resolution this module exists to remove.
-        let mut dir = Dir::from_fd(self.held.try_clone()?)?;
+        //
+        // The duplicate shares the held description's position, so the listing
+        // seeks it to the start before reading rather than trusting wherever
+        // an earlier reader left it. That seek is also what makes the listing
+        // current on btrfs: since Linux 6.5 it bounds a directory read by the
+        // last index recorded when the description was *opened*, and refreshes
+        // that bound only on a seek to the start. Without it, an anchor opened
+        // before entries were made beside it lists none of them — which is
+        // exactly the order a project root is opened, read, and then walked in.
+        let duplicate = self.held.try_clone()?;
+        lseek(&duplicate, 0, Whence::SeekSet)?;
+        let mut dir = Dir::from_fd(duplicate)?;
         let mut names = Vec::new();
         for entry in dir.iter() {
             let entry = entry?;
@@ -2306,6 +2319,63 @@ mod tests {
             second, first,
             "and so does the second, through the same held descriptor"
         );
+    }
+
+    /// An anchor is held across work — a project root is opened, its manifest
+    /// read, and only then walked — so a listing has to describe the directory
+    /// as it stands when the listing is taken, not as it stood when the anchor
+    /// was opened.
+    ///
+    /// btrfs (since Linux 6.5) records a directory's last index when it is
+    /// *opened* and answers a read of that open file description with nothing
+    /// newer, refreshing the bound only on a seek to the start. A duplicate
+    /// shares the description, so listing through one without first seeking
+    /// it to the start omits every entry made after the anchor opened: a
+    /// Capture on btrfs saw a project's manifest and none of the directories
+    /// created beside it. ext4 and tmpfs answer with the current entries
+    /// either way, so on them this test is a regression witness only; on
+    /// btrfs it is the failure itself.
+    #[test]
+    fn an_entry_made_after_the_anchor_opened_is_listed() {
+        let root = TempDir::new().expect("a temporary root");
+        fs::write(root.path().join("giwri.toml"), b"").expect("the fixture file");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        fs::create_dir(root.path().join("src")).expect("a directory made after opening");
+        fs::write(root.path().join("later"), b"").expect("a file made after opening");
+
+        let mut names = anchor.entry_names().expect("listed");
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [OsString::from("giwri.toml"), "later".into(), "src".into()]
+        );
+    }
+
+    /// The local, filesystem-neutral form of the same defect: the held
+    /// description's position is shared with every duplicate, so a listing
+    /// that reads from wherever that position was left — here, its end, which
+    /// is where an abandoned read leaves it — answers with nothing at all.
+    /// A listing starts from the start of the directory, always.
+    #[test]
+    fn a_listing_starts_from_the_start_wherever_the_held_position_was_left() {
+        let root = TempDir::new().expect("a temporary root");
+        for name in ["a", "b"] {
+            fs::write(root.path().join(name), b"").expect("the fixture file");
+        }
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        let mut exhausted = nix::dir::Dir::from_fd(anchor.held.try_clone().expect("a duplicate"))
+            .expect("a directory stream over the shared description");
+        let mut reader = exhausted.iter();
+        assert_eq!(reader.by_ref().count(), 4, "`.`, `..`, `a` and `b`");
+        // Skipping the iterator's drop skips the `rewinddir` it would issue,
+        // so the shared position stays at the end, as an abandoned read
+        // leaves it.
+        std::mem::forget(reader);
+        drop(exhausted);
+
+        let mut names = anchor.entry_names().expect("listed");
+        names.sort_unstable();
+        assert_eq!(names, [OsString::from("a"), "b".into()]);
     }
 
     #[test]
