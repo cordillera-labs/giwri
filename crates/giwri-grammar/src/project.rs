@@ -1608,7 +1608,12 @@ exclude = [
             &DefinitionErrorKind::MissingKey,
             "giwri.toml never contains Ritual definitions"
         );
+    }
 
+    /// Each configuration table is type-checked where it is declared: a scalar
+    /// where a table or array belongs is a located type refusal.
+    #[test]
+    fn the_configuration_tables_are_type_checked() {
         let mistyped =
             ProjectConfig::parse(concat!(giwri_grammar::schema_line!(), "project = 1\n"))
                 .err()
