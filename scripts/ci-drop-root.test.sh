@@ -26,6 +26,22 @@ wrapper="${script_dir}/ci-drop-root.sh"
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "${tmp_dir}"' EXIT
 
+# These witnesses drive the root paths by shadowing `id`, and the scripts
+# under test also consult $EUID, which no stub can change. Run as real root,
+# every non-root case would take the root path and fail confusingly, so refuse
+# up front. CI runs this harness through scripts/ci-drop-root.sh, which leaves
+# a non-root runner's job as it is and drops a root runner's to the build user.
+if [[ "${EUID}" -eq 0 ]]; then
+    echo "ci-drop-root test: run this as a non-root user (CI wraps it in scripts/ci-drop-root.sh)" >&2
+    exit 1
+fi
+
+# CI runs this harness through ci-drop-root.sh itself, so the build user's
+# environment carries the wrapper's re-run marker; every wrapper started here
+# would otherwise take the re-run branch. Each case starts the wrapper afresh,
+# and the one that wants the re-run branch sets the marker itself.
+unset GIWRI_CI_DROPPED_ROOT
+
 failures=0
 
 fail() {
@@ -102,6 +118,21 @@ cat > "${shadow_bin}/chown" <<'STUB'
 #!/usr/bin/env bash
 printf 'chown %s\n' "$*" >> "${GIWRI_TEST_LOG}"
 STUB
+
+# `git config --system` answers from, and appends to, a file the test controls,
+# so the root path's safe.directory entry is observable without touching the
+# host's /etc/gitconfig.
+cat > "${shadow_bin}/git" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+    'config --system --get-all safe.directory')
+        cat "${GIWRI_TEST_GITCONFIG}" 2>/dev/null ;;
+    'config --system --add safe.directory '*)
+        printf 'git %s\n' "$*" >> "${GIWRI_TEST_LOG}"
+        printf '%s\n' "${!#}" >> "${GIWRI_TEST_GITCONFIG}" ;;
+    *) printf 'unexpected git %s\n' "$*" >&2; exit 64 ;;
+esac
+STUB
 chmod +x "${shadow_bin}"/*
 
 # A workspace the wrapper is willing to hand over: it insists on a checkout.
@@ -124,7 +155,7 @@ run_wrapper() {
     : > "${log}"
     set +e
     out="$(cd "${workspace}" && env PATH="${shadow_bin}:${PATH}" \
-        GIWRI_TEST_LOG="${log}" GIWRI_TEST_PASSWD="${passwd}" \
+        GIWRI_TEST_LOG="${log}" GIWRI_TEST_PASSWD="${passwd}" GIWRI_TEST_GITCONFIG="${gitconfig}" \
         GIWRI_TEST_HOME_ROOT="${tmp_dir}/home" GITHUB_WORKSPACE="${workspace}" \
         "${assignments[@]}" bash "${wrapper}" "$@" 2>"${tmp_dir}/stderr")"
     status=$?
@@ -132,7 +163,10 @@ run_wrapper() {
     err="$(cat "${tmp_dir}/stderr")"
 }
 
+gitconfig="${tmp_dir}/gitconfig"
+
 reset_passwd() {
+    : > "${gitconfig}"
     printf 'root:x:0:0::/root:/bin/bash\n' > "${passwd}"
     printf 'giwri-ci:x:1500:1600::%s/giwri-ci:/bin/bash\n' "${tmp_dir}/home" >> "${passwd}"
 }
@@ -217,6 +251,26 @@ $(cat "${log}")"
 fi
 if grep -q '^useradd' "${log}"; then
     fail "root drop created a build user that already existed"
+fi
+# The checkout now belongs to the build user, and on a persistent runner it
+# stays that way into the next job, whose steps that are not wrapped run git
+# as root and would refuse the repository as "dubious ownership". Root marks
+# this one checkout safe, once, in its system git config.
+if [[ "$(grep -c "^git config --system --add safe.directory ${workspace}\$" "${log}")" != 1 ]]; then
+    fail "root drop did not mark the handed-over checkout safe for root's git; calls:
+$(cat "${log}")"
+fi
+
+# A checkout already marked safe is not marked again: the entry does not pile
+# up across jobs on a long-lived runner.
+run_wrapper GIWRI_TEST_UID=0 HOME=/root -- true
+if grep -q '^git config' "${log}"; then
+    fail "an already-safe checkout was marked again; calls:
+$(cat "${log}")"
+fi
+if [[ "$(grep -cxF "${workspace}" "${gitconfig}")" != 1 ]]; then
+    fail "the safe.directory entry is not present exactly once:
+$(cat "${gitconfig}")"
 fi
 
 # The status of a successful command is propagated too, not just failures.
@@ -320,7 +374,7 @@ fi
 if [[ "${GIWRI_TEST_DOCKER:-0}" == 1 ]]; then
     image="${GIWRI_TEST_DOCKER_IMAGE:-ubuntu:24.04}"
     set +e
-    docker_out="$(docker run --rm -v "${wrapper}:/opt/ci-drop-root.sh:ro" "${image}" bash -c '
+    docker_out="$(docker run --rm -v "${wrapper}:/opt/ci-drop-root.sh:ro" -v "${script_dir}/ci-trust-checkout.sh:/opt/ci-trust-checkout.sh:ro" "${image}" bash -c '
         set -u
         mkdir -p /w/.git /w/sealed && cd /w && chmod 000 /w/sealed
         check="test \"\$(id -u)\" -ne 0 && ! ls /w/sealed >/dev/null 2>&1 && touch /w/written"

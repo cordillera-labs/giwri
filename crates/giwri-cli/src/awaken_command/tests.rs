@@ -458,14 +458,31 @@ fn missing_json_input_cannot_be_projected_into_a_file() {
 }
 
 /// A file with the packaged helper's trust shape — a regular, non-symlink
-/// file owned by root and writable by neither group nor other — that every
-/// Linux host has by construction. procfs creates this entry root:root
-/// 0444 and it can never be a symlink, so it stands in for a helper the
-/// host will confine without this suite needing to create a root-owned
-/// file. A distribution binary such as `/bin/true` does not: its ownership
-/// and symlink-ness follow the host's filesystem layout, which made these
-/// tests pass locally and fail on hosts laid out differently.
-const TRUSTED_FILE: &str = "/proc/version";
+/// file owned by uid 0 and writable by neither group nor other — as this
+/// process's user namespace sees it, so it stands in for a helper the host
+/// will confine without this suite needing to create a root-owned file.
+///
+/// procfs creates `/proc/version` root:root 0444, never a symlink, which is
+/// that shape on an ordinary host. Inside a rootless container (the mercury
+/// CI runner) host root is unmapped, so procfs entries read as the overflow
+/// uid 65534; there a file from the container's own image, which its root
+/// owns, is the stand-in. Which image files are regular rather than symlinks
+/// varies with the distribution, so the first candidate the trust check
+/// accepts is taken rather than any one path being assumed; a fixed binary
+/// path made these tests pass locally and fail on hosts laid out differently.
+/// (Host identity files such as the passwd database are not candidates:
+/// `network_conformance` forbids naming them in the sandbox crate.)
+fn trusted_file() -> &'static Path {
+    ["/proc/version", "/usr/bin/env", "/etc/shells"]
+        .into_iter()
+        .map(Path::new)
+        .find(|path| {
+            InstalledHelper::new(*path, giwri_sandbox::HelperOrigin::Packaged)
+                .trust()
+                .is_trusted()
+        })
+        .expect("this host has a root-owned, unwritable /proc/version, /usr/bin/env or /etc/shells")
+}
 
 #[test]
 fn resumed_capture_uses_the_admission_grant_not_the_live_manifest_grant() {
@@ -2266,7 +2283,7 @@ fn select_real_sandbox_chooses_by_availability_alone() {
 fn a_helper_the_host_confines_is_selected_without_a_trust_warning() {
     let scratch = TempDir::new().unwrap();
     let mut warnings = Vec::new();
-    let installed = InstalledHelper::new(TRUSTED_FILE, giwri_sandbox::HelperOrigin::Packaged);
+    let installed = InstalledHelper::new(trusted_file(), giwri_sandbox::HelperOrigin::Packaged);
     let refused = select_resolved_sandbox(Ok(installed), scratch.path(), &mut warnings)
         .expect_err("a trusted file that is not a helper answers no report");
     assert_eq!(

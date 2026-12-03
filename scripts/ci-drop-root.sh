@@ -107,12 +107,18 @@ fi
 # Hand the checkout over. actions/checkout wrote it as root; the user must be
 # able to write target/ and anything the tests create beside the sources.
 # Only a checkout is ever given away, never whatever directory this happens to
-# be started in. A later job's checkout runs as root again and reclaims it.
+# be started in.
 workspace="${GITHUB_WORKSPACE:-${PWD}}"
 if [[ "${workspace}" == / || ! -e "${workspace}/.git" ]]; then
     refuse "${workspace} is not a checkout, so it will not be handed to '${user}'"
 fi
 chown -R "${uid}:${gid}" "${workspace}"
+
+# The checkout stays the build user's after this job. Root's git in this
+# job's later steps, and in the next job on a persistent runner, would refuse it
+# as "dubious ownership"; ci-trust-checkout.sh says why it is trusted rather
+# than handed back.
+GITHUB_WORKSPACE="${workspace}" bash "$(dirname "${self}")/ci-trust-checkout.sh"
 
 as_user=(setpriv "--reuid=${uid}" "--regid=${gid}" --init-groups --
     env "HOME=${home}" "USER=${user}" "LOGNAME=${user}"
