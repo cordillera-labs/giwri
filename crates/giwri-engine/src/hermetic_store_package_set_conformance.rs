@@ -473,6 +473,26 @@ fn a_prefetch_tool_that_will_not_run_refuses_as_unavailable() {
     assert!(nix.evaluated().is_empty());
 }
 
+/// A package set whose realization cannot be rooted is refused before a pin
+/// is asked for, exactly as an installable is: nothing is fetched for a
+/// realization this engine could not keep.
+#[test]
+fn a_package_set_that_cannot_be_rooted_asks_for_nothing() {
+    let nix = Arc::new(ScriptedNix::start());
+    nix.prefetching(PIN);
+    let runtime = runtime_storage(&nix).path();
+    std::fs::create_dir_all(&runtime).expect("a writable project");
+    std::fs::write(runtime.join(HELD_ROOTS), "not a directory").expect("a blocking file");
+    let (content, registry) = stores();
+    let refusal =
+        resolve(&nix, &content, &registry, &package_set_graph(&PACKAGES)).expect_err("refused");
+    assert_eq!(
+        refusal.code(),
+        &name(crate::hermetic_store_resolution::UNROOTED)
+    );
+    assert_eq!(nix.invoked(), 0, "not even the prefetch");
+}
+
 /// A Nix refusal names the exact input it was handed, exactly as a success
 /// does, and states itself in bounded pieces an operator can rerun: GIWRI's
 /// own options with `--no-link`, and the project-relative file.
@@ -628,7 +648,19 @@ fn local_content_reclamation_keeps_both_inputs() {
         .expect("named");
     assert_ne!(succeeded, refused);
 
+    // An object nothing names, so the plan is seen to release something.
+    let orphan = content
+        .preserve(giwri_domain::DigestDomain::FileContent, b"named by nothing")
+        .expect("an available store")
+        .digest();
+
     let plan = crate::plan_local_cas_reclamation(&content, &registry).expect("a plan");
+    assert!(
+        plan.candidates()
+            .iter()
+            .any(|candidate| candidate.digest() == orphan),
+        "an unnamed object is released"
+    );
     for kept in [succeeded, refused] {
         assert!(
             plan.candidates()
