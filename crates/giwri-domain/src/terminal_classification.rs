@@ -73,11 +73,12 @@ pub enum DetailCode {
     GroupStop,
     OutcomeUnmatched,
     UnclaimedExit,
+    ScratchLimitExceeded,
 }
 
 impl DetailCode {
     /// All registered codes in stable vocabulary order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::NonzeroExit,
         Self::Signalled,
         Self::Timeout,
@@ -93,6 +94,7 @@ impl DetailCode {
         Self::GroupStop,
         Self::OutcomeUnmatched,
         Self::UnclaimedExit,
+        Self::ScratchLimitExceeded,
     ];
 
     #[must_use]
@@ -113,6 +115,7 @@ impl DetailCode {
             Self::GroupStop => "group_stop",
             Self::OutcomeUnmatched => "outcome_unmatched",
             Self::UnclaimedExit => "unclaimed_exit",
+            Self::ScratchLimitExceeded => "scratch_limit_exceeded",
         }
     }
 
@@ -131,7 +134,8 @@ impl DetailCode {
             | Self::SecretUnresolved
             | Self::StdioCaptureLimitExceeded
             | Self::CaptureUnenforceable
-            | Self::UnclaimedExit => Disposition::ExecutionFailed,
+            | Self::UnclaimedExit
+            | Self::ScratchLimitExceeded => Disposition::ExecutionFailed,
             Self::SlotMissing
             | Self::SlotKindMismatch
             | Self::SlotAdapterFailed
@@ -155,6 +159,7 @@ impl DetailCode {
             | Self::SecretUnresolved
             | Self::StdioCaptureLimitExceeded
             | Self::CaptureUnenforceable
+            | Self::ScratchLimitExceeded
             | Self::AmbiguousRetryUnsafe
             | Self::RetryLimitExhausted
             | Self::OutcomeUnmatched => EvidenceShape::Absent,

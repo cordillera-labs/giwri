@@ -493,8 +493,8 @@ fn a_waking_body_carries_the_facts_that_identify_the_physical_attempt() {
         format!(r#""continuation":"{}""#, plan.continuation()),
         concat!(
             r#""envelope":{"ceilings":{"core_file_bytes":0,"core_file_status":"enforced","#,
-            r#""scratch_bytes":1073741824,"scratch_entries":65536,"#,
-            r#""scratch_status":"enforced","wall_clock_ms":900000},"network":"denied","#,
+            r#""scratch_bytes":1073741824,"scratch_entries":65536,"scratch_poll_ms":500,"#,
+            r#""scratch_status":"monitored","wall_clock_ms":900000},"network":"denied","#,
             r#""scope":[{"kind":"create","path":"/dist"}],"#,
             r#""stderr":{"mode":"uncaptured"},"stdout":{"mode":"uncaptured"}}"#
         )
@@ -1579,8 +1579,8 @@ fn the_envelope_states_the_view_and_never_where_it_lives() {
         rendered,
         concat!(
             r#"{"ceilings":{"core_file_bytes":0,"core_file_status":"enforced","#,
-            r#""scratch_bytes":1073741824,"scratch_entries":65536,"#,
-            r#""scratch_status":"enforced","wall_clock_ms":5000},"#,
+            r#""scratch_bytes":1073741824,"scratch_entries":65536,"scratch_poll_ms":500,"#,
+            r#""scratch_status":"monitored","wall_clock_ms":5000},"#,
             r#""network":"granted","scope":"#,
             r#"[{"kind":"create","path":"/dist"},{"kind":"scratch","path":"/scratch"}],"#,
             r#""stderr":{"mode":"uncaptured"},"stdout":{"mode":"uncaptured"}}"#

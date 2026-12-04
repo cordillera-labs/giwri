@@ -140,7 +140,9 @@ fn attempt(
     );
     match executor.execute(&plan, runtime).unwrap() {
         ActivationOutcome::Attempted(attempt) => *attempt,
-        other => panic!("a fresh plan is attempted rather than substituted: {other:?}"),
+        other @ ActivationOutcome::Substituted { .. } => {
+            panic!("a fresh plan is attempted rather than substituted: {other:?}")
+        }
     }
 }
 
@@ -150,12 +152,14 @@ fn project(scratch: &Path) -> std::path::PathBuf {
     project
 }
 
-/// What the engine's scratch root holds now.
+/// The per-Waking directories the engine's scratch root holds now — every
+/// entry but the lock file that orders their creation against a sweep.
 fn scratch_entries(scratch: &Path) -> Vec<String> {
     std::fs::read_dir(project(scratch).join(".giwri").join("scratch"))
         .map(|entries| {
             entries
                 .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| name != ".lock")
                 .collect()
         })
         .unwrap_or_default()
@@ -184,7 +188,9 @@ fn a_payload_writing_past_the_scratch_bound_is_stopped_by_the_watchdog() {
     let classification = attempt.result().classification();
     assert_eq!(classification.disposition(), Disposition::ExecutionFailed);
     assert_eq!(
-        classification.detail().map(|detail| detail.code()),
+        classification
+            .detail()
+            .map(giwri_engine::DispositionDetail::code),
         Some(DetailCode::ScratchLimitExceeded),
         "{:?}",
         attempt.result().outcome()

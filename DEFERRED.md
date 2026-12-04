@@ -10,6 +10,12 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending | Completed | Cancelled
 -->
 
+## The scratch watchdog's walk cost and overshoot on btrfs (2026-12-03)
+- **Deferred from:** `agent-plans/2026-12-03-disk-backed-waking-scratch.md` item 3.1 (its btrfs half).
+- **What remains:** Measure, on a btrfs state directory, what 3.1 measured on ext4 and `docs/waking-resource-ceiling-semantics.md` §8 records: the cost of one watchdog walk at the default entry bound (65,536 entries), and the overshoot past the 1 GiB byte bound of a fast sandboxed writer at the 500 ms `SCRATCH_POLL_INTERVAL`. Record both beside the ext4 figures. btrfs reports `st_blocks` for compressed and reflinked extents differently from ext4, so the byte half is the one worth reading closely.
+- **Why deferred:** The development host's state directories are ext4 only, and there is no root on it to create or mount a btrfs filesystem.
+- **Status:** Pending
+
 ## Fail-fast group execution in the 0.6 runtime (2026-11-25)
 - **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 6.4; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (the two 2026-11-25 entries).
 - **What remains:**

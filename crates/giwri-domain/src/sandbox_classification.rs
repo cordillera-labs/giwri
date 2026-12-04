@@ -88,19 +88,11 @@ pub enum SetupStep {
     /// The second `MS_BIND | MS_REMOUNT | MS_RDONLY` pass, without which a
     /// read-only scope is silently writable.
     ReadOnlyRemount,
-    /// The engine-provided scratch surface: staged once, its `tmp/` and
-    /// `home/` bound at `/tmp` and the home facility, and the staging mount
-    /// detached.
-    ScratchTmpfs,
-    /// Establishing the recorded `size=`/`nr_inodes=` bound on that tmpfs, and
-    /// verifying that the kernel actually took it.
-    ///
-    /// Its own step rather than part of [`Self::ScratchTmpfs`] because the two
-    /// failures have different remedies and name different host facilities: a
-    /// mount that will not attach is `mount_denied`, and a mount that attaches
-    /// while ignoring the bound is a host that cannot carry a recorded
-    /// resource ceiling.
-    ScratchBound,
+    /// The engine-provided scratch surface: the engine's per-Waking directory
+    /// bound at a staging point, its `tmp/` and `home/` bound at `/tmp` and the
+    /// home facility, and the staging mount detached. It bounds nothing — the
+    /// bound is the engine's watchdog's — so it has no step for a bound.
+    ScratchSurface,
     /// The minimal `/dev` and its device nodes.
     DeviceNodes,
     /// GIWRI's own `/etc`: the directory and the files it writes there.
@@ -143,7 +135,7 @@ impl SetupStep {
     /// authority that boundary gives up. Landlock follows it because the
     /// ruleset grants no write access under `/proc`, so the nested identity
     /// maps can only be written while no ruleset is enforced yet.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 30] = [
         Self::ProtocolDecode,
         Self::DeathSignal,
         Self::Unshare,
@@ -154,8 +146,7 @@ impl SetupStep {
         Self::PrivateRoot,
         Self::RootTmpfs,
         Self::RuntimeProjection,
-        Self::ScratchTmpfs,
-        Self::ScratchBound,
+        Self::ScratchSurface,
         Self::BindSource,
         Self::BindTarget,
         Self::Bind,
@@ -195,8 +186,7 @@ impl SetupStep {
             Self::BindTarget => "bind-target",
             Self::Bind => "bind",
             Self::ReadOnlyRemount => "read-only-remount",
-            Self::ScratchTmpfs => "scratch-tmpfs",
-            Self::ScratchBound => "scratch-bound",
+            Self::ScratchSurface => "scratch-surface",
             Self::DeviceNodes => "device-nodes",
             Self::EtcFacility => "etc-facility",
             Self::SecretFacility => "secret-facility",
@@ -265,9 +255,6 @@ pub enum UnavailableReason {
     UsernsDenied,
     /// The namespace exists but its mount topology could not be built.
     MountDenied,
-    /// The scratch tmpfs mounted, but the recorded byte/entry bound could not
-    /// be established on it.
-    ScratchBoundUnavailable,
     /// Landlock is absent or would not enforce the ruleset.
     LandlockUnavailable,
     /// The probe failed somewhere that names no single host facility.
@@ -276,14 +263,13 @@ pub enum UnavailableReason {
 
 impl UnavailableReason {
     /// Every reason, in the order they are documented.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 8] = [
         Self::HelperMissing,
         Self::HelperUnconfined,
         Self::HelperProtocolMismatch,
         Self::HelperDiedInSetup,
         Self::UsernsDenied,
         Self::MountDenied,
-        Self::ScratchBoundUnavailable,
         Self::LandlockUnavailable,
         Self::ProbeFailed,
     ];
@@ -297,7 +283,6 @@ impl UnavailableReason {
             Self::HelperDiedInSetup => "helper-died-in-setup",
             Self::UsernsDenied => "userns-denied",
             Self::MountDenied => "mount-denied",
-            Self::ScratchBoundUnavailable => "scratch-bound-unavailable",
             Self::LandlockUnavailable => "landlock-unavailable",
             Self::ProbeFailed => "probe-failed",
         }
@@ -334,14 +319,13 @@ impl UnavailableReason {
             | SetupStep::BindTarget
             | SetupStep::Bind
             | SetupStep::ReadOnlyRemount
-            | SetupStep::ScratchTmpfs
+            | SetupStep::ScratchSurface
             | SetupStep::DeviceNodes
             | SetupStep::EtcFacility
             | SetupStep::SecretFacility
             | SetupStep::MountProc
             | SetupStep::PivotRoot
             | SetupStep::DetachOldRoot => Self::MountDenied,
-            SetupStep::ScratchBound => Self::ScratchBoundUnavailable,
             SetupStep::Landlock => Self::LandlockUnavailable,
             SetupStep::ProtocolDecode => Self::HelperProtocolMismatch,
             _ => Self::ProbeFailed,
@@ -399,13 +383,6 @@ impl UnavailableReason {
                  EPERM in particular, points outward: an outer container is most likely blocking \
                  mount, umount2 or pivot_root through its seccomp profile, or masking /proc \
                  submounts"
-            }
-            Self::ScratchBoundUnavailable => {
-                "the payload's /tmp mounted but would not take the size= and nr_inodes= bound \
-                 the Waking's envelope records, or took it and reported something else back. A \
-                 bounded scratch surface is a recorded resource ceiling rather than hardening, \
-                 so an unbounded one is refusal rather than degradation: a filesystem defaulting \
-                 to half of host memory is not a bound any record could call enforced"
             }
             Self::LandlockUnavailable => {
                 "Landlock is absent or would not enforce; it requires Linux 5.13 or later with \

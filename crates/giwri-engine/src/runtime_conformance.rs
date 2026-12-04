@@ -304,6 +304,16 @@ impl Sandbox for Recording {
             ))
         }
     }
+
+    /// Every sandboxed launch is a stoppable one, because the scratch
+    /// watchdog stops through it; recorded exactly as a plain launch is.
+    fn launch_stoppable(
+        &self,
+        spec: &SandboxSpec,
+        _: &giwri_sandbox::StopRequest,
+    ) -> Result<SandboxHandle, SandboxError> {
+        self.launch(spec)
+    }
 }
 
 /// One specimen project: a real object layout and a real registry file, so

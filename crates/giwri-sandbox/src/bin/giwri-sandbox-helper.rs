@@ -58,7 +58,7 @@ mod linux {
         ETC_FACILITY, HOME_FACILITY, HelperControl, HelperReport, InputRouting, NetworkAuthority,
         OutputRouting, PIVOT_PARKING, ProjectedEntry, ResourceCeiling, SANDBOX_PAYLOAD_GID,
         SANDBOX_PAYLOAD_UID, SCRATCH_STAGING, STOP_REQUEST_GRACE, SandboxSpec, ScopeGrant,
-        ScratchBound, SecretDelivery, SetupStage, SetupStep, Writability, decode_any_request,
+        SecretDelivery, SetupStage, SetupStep, Writability, decode_any_request,
         encode_control_frame, encode_payload_started, encode_report, encode_request,
         encode_stop_control_request, projected_entries, read_control_frame,
     };
@@ -490,7 +490,7 @@ mod linux {
         // The scratch surface before the scopes: a scope may be declared
         // beneath the home, and its mount point is made inside the home's own
         // directory. No scope may sit beneath `/tmp`, so nothing here hides one.
-        mount_scratch(root, spec.scratch())?;
+        mount_scratch(root, spec)?;
 
         // Two passes, and the order is load-bearing. A nested read-only scope such
         // as `/app/out` inside `/app` must have its mount point created through the
@@ -700,54 +700,61 @@ mod linux {
     }
 
     /// Builds the engine-provided scratch surface — the payload's `/tmp` and
-    /// its home — under the one byte and entry bound the Waking's envelope
-    /// records.
+    /// its home — from the per-Waking directory the engine created and named.
     ///
     /// The surface is staged once and exposed twice: its `tmp/` is bound at
     /// `/tmp` and its `home/` at the home facility, and the staging mount is
     /// then detached, leaving the two binds as the only ways to reach it. So
-    /// one bound covers both, and the root tmpfs stays something the payload
-    /// cannot write. Only [`stage_scratch`] knows what backs the surface; a
-    /// different backing changes that function and nothing after it.
-    fn mount_scratch(root: &Path, bound: ScratchBound) -> Staged<()> {
+    /// the engine's one bound covers both, and the root tmpfs stays something
+    /// the payload cannot write. Only [`stage_scratch`] knows what backs the
+    /// surface; everything after it is the same whatever that is.
+    fn mount_scratch(root: &Path, spec: &SandboxSpec) -> Staged<()> {
         let staging = root.join(SCRATCH_STAGING);
-        stage_scratch(&staging, bound)?;
+        stage_scratch(&staging, spec)?;
         for (within, mode, exposed) in [
             ("tmp", 0o1777, Path::new("/tmp")),
             ("home", 0o755, Path::new(HOME_FACILITY)),
         ] {
             let source = staging.join(within);
-            at(SetupStep::ScratchTmpfs, fs::create_dir(&source))?;
+            at(SetupStep::ScratchSurface, fs::create_dir(&source))?;
             at(
-                SetupStep::ScratchTmpfs,
+                SetupStep::ScratchSurface,
                 fs::set_permissions(&source, fs::Permissions::from_mode(mode)),
             )?;
             let target = root.join(exposed.to_string_lossy().trim_start_matches('/'));
-            at(SetupStep::ScratchTmpfs, fs::create_dir_all(&target))?;
+            at(SetupStep::ScratchSurface, fs::create_dir_all(&target))?;
             at(
-                SetupStep::ScratchTmpfs,
+                SetupStep::ScratchSurface,
                 mount::<Path, Path, str, str>(Some(&source), &target, None, MsFlags::MS_BIND, None),
             )?;
         }
         at(
-            SetupStep::ScratchTmpfs,
+            SetupStep::ScratchSurface,
             umount2(&staging, MntFlags::MNT_DETACH),
         )?;
-        at(SetupStep::ScratchTmpfs, fs::remove_dir(&staging))
+        at(SetupStep::ScratchSurface, fs::remove_dir(&staging))
     }
 
-    /// Stages the scratch surface at `staging`: today a tmpfs mounted under the
-    /// recorded bound, refused if the kernel did not take it.
-    fn stage_scratch(staging: &Path, bound: ScratchBound) -> Staged<()> {
-        at(SetupStep::ScratchTmpfs, fs::create_dir_all(staging))?;
-        mount_bounded_tmpfs(
-            staging,
-            "0755",
-            bound.bytes(),
-            bound.entries(),
-            "scratch",
-            SetupStep::ScratchTmpfs,
-            SetupStep::ScratchBound,
+    /// Stages the scratch surface at `staging`: a bind of the host directory
+    /// the engine created for this Waking beneath its own state directory.
+    ///
+    /// Disk rather than memory, so that many Wakings running at once do not
+    /// each pin their scratch in host RAM, and on the state directory's own
+    /// filesystem. The helper establishes no bound here: the engine watches the
+    /// directory and stops the payload over it
+    /// (`docs/waking-resource-ceiling-semantics.md` §8). Not recursive: the
+    /// directory is the engine's own and nothing is mounted beneath it.
+    fn stage_scratch(staging: &Path, spec: &SandboxSpec) -> Staged<()> {
+        let Some(directory) = spec.scratch_directory() else {
+            return Err(StepFailure {
+                step: SetupStep::ScratchSurface,
+                detail: "the request named no scratch directory".to_owned(),
+            });
+        };
+        at(SetupStep::ScratchSurface, fs::create_dir_all(staging))?;
+        at(
+            SetupStep::ScratchSurface,
+            mount::<Path, Path, str, str>(Some(directory), staging, None, MsFlags::MS_BIND, None),
         )
     }
 
@@ -778,19 +785,16 @@ mod linux {
     /// Mounts one bounded tmpfs at `target` and refuses if the kernel did not
     /// take the bound.
     ///
-    /// Both tmpfs mounts this helper makes are bounded, and both are bounded
-    /// for the same reason, so both go through here. The mount is the
-    /// mechanism: a tmpfs `size=`/`nr_inodes=` bound holds across every process
-    /// the payload starts and needs no `setrlimit` slot, and a payload that
-    /// reaches it is refused with `ENOSPC` and no signal (measured,
-    /// `docs/execution-sandbox-isolation.md`). The verification afterwards is
-    /// not belt-and-braces: a kernel that accepted the mount while ignoring the
-    /// options would leave the filesystem defaulting to half of host memory
-    /// under a record saying the bound was enforced, which is the one thing
-    /// `docs/waking-resource-ceiling-semantics.md` §9 forbids. That is as true
-    /// of the fixed root bound as of the recorded scratch one — the root's own
-    /// rationale names the same unbounded default — so neither is mounted
-    /// without being read back.
+    /// The root tmpfs is the one RAM-backed surface this helper mounts with a
+    /// bound — the scratch surface is the engine's disk directory, and the
+    /// secret facility holds a few owner-only files — so it is the one caller.
+    /// The mount is the mechanism: a tmpfs `size=`/`nr_inodes=` bound holds
+    /// across every process the payload starts and needs no `setrlimit` slot.
+    /// The verification afterwards is not belt-and-braces: a kernel that
+    /// accepted the mount while ignoring the options would leave the filesystem
+    /// defaulting to half of host memory, which the root's own rationale names
+    /// as the thing its bound exists to prevent, so it is never mounted without
+    /// being read back.
     ///
     /// `mounting` and `verifying` are the steps a failure of each half is
     /// attributed to; they are the same step for a mount whose vocabulary has

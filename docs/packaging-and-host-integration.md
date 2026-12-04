@@ -413,6 +413,18 @@ crosses as nothing. A version-6 helper handed that line refuses it at
 mount is a tmpfs, its two exposures are binds, and its detach is an `umount`,
 all already permitted.
 
+The disk-backed scratch surface then moved it to version 9 (2026-12-03). The
+request no longer carries `scratch-bytes` and `scratch-entries`: it carries one
+`scratch` line naming the per-Waking directory the engine created beneath its
+state directory, and the helper binds that directory at its staging point
+instead of mounting a bounded tmpfs. The bound moved to the engine's watchdog,
+so the `scratch-bound` setup step is retired. A version-8 helper handed a
+version-9 request would mount a bounded tmpfs where the engine is watching a
+directory, which is the disagreement a version number states; the header says so
+at the first line. The profile again needs no change: the staging mount is now a
+bind of an ordinary path, which `mount` already permits, and the directory is
+beneath the engine's own state directory, which the file rule already admits.
+
 The consequence for anyone with the package installed is therefore concrete: a
 `.deb`-installed helper built before either change speaks an older version than
 the engine, so the packaged helper at `/usr/lib/giwri/giwri-sandbox-helper`

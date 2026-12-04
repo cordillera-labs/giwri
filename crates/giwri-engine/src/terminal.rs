@@ -372,6 +372,21 @@ impl DispositionDetail {
         }
     }
 
+    /// The engine's watchdog stopped the payload because its scratch directory
+    /// went past the bound, or could no longer be measured against it.
+    ///
+    /// The watchdog sends the stop itself, so it is the one mechanism that
+    /// knows why the payload ended — the standard every resource code here
+    /// meets — and the signal or exit the payload ended with is the engine's
+    /// doing rather than the command's.
+    #[must_use]
+    pub const fn scratch_limit_exceeded() -> Self {
+        Self {
+            code: DetailCode::ScratchLimitExceeded,
+            evidence: TerminalEvidence::Absent,
+        }
+    }
+
     /// The transport a capture is enforced through could not be established,
     /// so nothing was spawned.
     #[must_use]
@@ -1362,7 +1377,9 @@ mod tests {
     fn a_typed_resource_limit_code_exists_only_where_the_backend_can_establish_the_cause() {
         let resource_caused: Vec<DetailCode> = DetailCode::ALL
             .into_iter()
-            .filter(|code| code.keyword().contains("capture") || code.keyword().ends_with("limit_exceeded"))
+            .filter(|code| {
+                code.keyword().contains("capture") || code.keyword().ends_with("limit_exceeded")
+            })
             .collect();
         assert_eq!(
             resource_caused,
@@ -1432,6 +1449,7 @@ mod tests {
             DispositionDetail::capture_unenforceable(),
             DispositionDetail::outcome_unmatched(),
             DispositionDetail::unclaimed_exit(0),
+            DispositionDetail::scratch_limit_exceeded(),
         ];
 
         let generic_codes: Vec<_> = DetailCode::ALL

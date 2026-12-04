@@ -40,6 +40,56 @@
 - `execution-sandbox-isolation.md` resource table and facilities: `/tmp` and the home are disk-backed per-Waking directories, and the root tmpfs is still the only RAM-backed construction surface.
 - `persistence-schema-freeze-requirements.md`: register `scratch_limit_exceeded` and the `monitored` status.
 
+## 1.5 Decisions resolved during execution (2026-12-03)
+
+**Watchdog location: the engine.** Measured first, as 1.2 asked. One no-follow
+`usage_within` walk of 65,536 entries on this host's ext4 state directory took
+0.58–0.86 s, median ≈ 0.63–0.66 s, whether the tree was 256 directories of 255
+files or one flat directory, in release and debug builds alike; `find -printf
+'%b'` over the same tree took 0.61–0.71 s, so the figure is the host's `fstatat`
+cost (≈ 10 µs an entry), not the walk's. A 100-entry scratch took ≈ 1 ms. A
+helper-side thread would pay exactly that walk too, from inside the namespace,
+and would need a new report kind on the helper protocol to say why it stopped
+the payload; the engine side keeps the helper out of the polling loop, already
+holds the stop request every group stop uses, and is the mechanism that then
+records the cause. Nothing in the measurement argued for the helper, so the
+watchdog is an engine thread scoped to the payload's wait
+(`Executor::run`, `scratch_watchdog::watch`). Every sandboxed launch is now a
+stoppable one (the gate's stop request when one gates the attempt, a private one
+otherwise).
+
+**`scratch_poll_ms` vs `WAKING_RECORD_SCHEMA`: optional member, no bump.**
+`docs/persistence-schema-freeze-requirements.md` does not require a bump here.
+Schema 4's bump was required because the decoder would otherwise have had to
+*invent* a declared reuse policy for an older body. This member is the opposite
+case: it is present exactly when `scratch_status` is `monitored`, and no body
+written before this change can say `monitored`, so an older body's absence of the
+member is precisely what it means. The decoder reads it as optional and refuses
+only disagreement (an interval beside a status that watched nothing, or
+`monitored` without one). `monitored` itself is an additive keyword decoded like
+the other two. `CANONICAL_RECORD_SCHEMA` is untouched; `REUSE_KEY_LAYOUT` moved
+to 5, as 1.3 planned.
+
+**Poll interval: 500 ms.** End to end through the real sandbox, a busybox `dd`
+writing ≈ 400 MiB/s into `/tmp` was always stopped with
+`scratch_limit_exceeded`. Largest file seen past the 1 GiB bound: 15–76 MiB at
+250 ms (3 runs), 28–136 MiB at 500 ms (6 runs), 13–269 MiB at 1 s (3 runs).
+500 ms keeps a fast writer's overshoot near a tenth of the bound while costing,
+for a scratch sitting near the entry bound, about half of one core in walks
+rather than about three quarters at 250 ms.
+
+**Scope notes a reviewer should see.** The helper protocol moved to version 9
+(the request names the directory and no longer carries the tmpfs bound), and the
+sandbox's `SetupStep::ScratchBound`/`UnavailableReason::ScratchBoundUnavailable`
+were retired and `ScratchTmpfs` renamed `ScratchSurface` (`scratch-surface`),
+because nothing produces a mount bound any more. `ScratchBound` moved from
+`giwri-sandbox` to `giwri-engine`: the sandbox names a directory and bounds
+nothing. A scratch tree the watchdog cannot measure (a directory the payload
+closed to its own owner) is stopped as `scratch_limit_exceeded` rather than left
+unwatched. Removal uses `std::fs::remove_dir_all`, as the attempt-root discard
+already does for payload-written trees, so a payload that leaves an unremovable
+directory there yields a recorded `failed` cleanup, as a writable scope does.
+
 ## 2. Implementation checklist
 
 ### Step 1: tests first (red)
@@ -53,13 +103,14 @@
 
 ### Step 2: implement (green)
 
-- [ ] 2.1 Per-Waking directory creation beneath the state directory, removal on every terminal path, and the startup sweep.
-- [ ] 2.2 The helper stages the scratch surface by binding the host directory rather than mounting a tmpfs (protocol: the request names the directory; bump the protocol version or rely on the closed field vocabulary, as the 2.2 `runtime` field did).
-- [ ] 2.3 The watchdog and the stop path, and the `scratch_limit_exceeded` detail code.
-- [ ] 2.4 `EnforcementStatus::Monitored`, the poll-interval member, and the reuse-key layout bump.
-- [ ] 2.5 Docs (1.4).
+- [x] 2.1 Per-Waking directory creation beneath the state directory, removal on every terminal path, and the startup sweep.
+- [x] 2.2 The helper stages the scratch surface by binding the host directory rather than mounting a tmpfs (protocol: the request names the directory; bump the protocol version or rely on the closed field vocabulary, as the 2.2 `runtime` field did).
+- [x] 2.3 The watchdog and the stop path, and the `scratch_limit_exceeded` detail code.
+- [x] 2.4 `EnforcementStatus::Monitored`, the poll-interval member, and the reuse-key layout bump.
+- [x] 2.5 Docs (1.4).
 
 ### Step 3: validation
 
-- [ ] 3.1 Measure on btrfs and on ext4: the walk cost at the default entry bound, and the overshoot observed with a fast writer at the chosen poll interval. Record both in `waking-resource-ceiling-semantics.md`.
+- [x] 3.1 Measure on ext4: the walk cost at the default entry bound, and the overshoot observed with a fast writer at the chosen poll interval. Record both in `waking-resource-ceiling-semantics.md`. (Recorded in §8 and in "Decisions resolved during execution" above.)
+- [ ] 3.1b The same two measurements on btrfs. _(deferred)_ — no btrfs state directory and no root on the host; `DEFERRED.md`, "The scratch watchdog's walk cost and overshoot on btrfs".
 - [ ] 3.2 `GIWRI_REQUIRE_SANDBOX=1 scripts/check.sh`: architecture checks, fmt, pedantic Clippy with warnings denied, the workspace tests, and the coverage gate, all passing. Run `cargo clean` after.

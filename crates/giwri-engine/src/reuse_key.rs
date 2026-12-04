@@ -84,7 +84,13 @@ use std::fmt;
 /// across a contract the source never ran under. The envelope's
 /// `name_service` member, present for every kernel-sandboxed Waking, arrived
 /// with it.
-pub const REUSE_KEY_LAYOUT: i32 = 4;
+///
+/// Layout 5 marks the scratch surface moving from a tmpfs to a per-Waking
+/// directory on disk. The envelope already differs — the footprint's status is
+/// `monitored` and states its poll interval — but the process-visible
+/// filesystem behind `/tmp` and the home changed shape too (`statfs` answers
+/// differently), which is the same reasoning layout 4 bumped on.
+pub const REUSE_KEY_LAYOUT: i32 = 5;
 
 /// One resolved input, as the payload could observe it.
 ///
@@ -465,7 +471,7 @@ mod tests {
             r#""environment":{"RUST_LOG":"warn"}"#,
             concat!(
                 r#""envelope":{"ceilings":{"core_file_bytes":0,"core_file_status":"enforced","#,
-                r#""scratch_bytes":1073741824,"scratch_entries":65536,"scratch_poll_ms":250,"#,
+                r#""scratch_bytes":1073741824,"scratch_entries":65536,"scratch_poll_ms":500,"#,
                 r#""scratch_status":"monitored","stdout_bytes":4096,"wall_clock_ms":900000},"#,
                 r#""network":"denied","scope":[{"kind":"create","path":"/dist"}],"#,
                 r#""stderr":{"mode":"uncaptured"},"stdout":{"mode":"captured"}}"#
@@ -493,7 +499,7 @@ mod tests {
         assert!(!rendered.contains("gate_selectors"));
         assert_eq!(
             body().key().to_string(),
-            "reuse-key:b3:94ad8d04a293d22d8e95c41c541caa4dc1c378f165941caa19ed1d0049d3c3cd"
+            "reuse-key:b3:e8a7e847f22dca9d73f83106b94bf9e0f74b12e91b46585e17bd413bdd3e7c79"
         );
         assert_eq!(body().key().digest().domain(), DigestDomain::ReuseKey);
         assert_eq!(body(), body().clone());
@@ -645,7 +651,7 @@ mod tests {
         );
         assert_eq!(
             classified.key().to_string(),
-            "reuse-key:b3:e56077cefd2a4f7b24c013d4c915ee3a8cc5c9fe1002c6c136ed35dd440aaf2d"
+            "reuse-key:b3:aadc4b8b439de79cbb87837098defc6c805974b74d98447d4579e611f1b7c389"
         );
     }
 

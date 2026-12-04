@@ -2567,9 +2567,9 @@ fn any_sandbox_delegates_kind_and_launch_to_the_selected_implementation() {
                 std::time::Duration::from_secs(1),
             )
             // Stated so the refusal under test is the missing helper
-            // rather than the specification: an unbounded scratch surface
-            // is refused before the helper is looked for.
-            .scratch_bounded_by(giwri_sandbox::ScratchBound::new(1024 * 1024, 64)),
+            // rather than the specification: a scratch surface naming no
+            // directory is refused before the helper is looked for.
+            .scratch_in(scratch.path().join("scratch")),
         )
         .is_err(),
         "no helper is installed at this path"
@@ -2587,7 +2587,7 @@ fn any_sandbox_delegates_a_stoppable_launch_to_the_selected_implementation() {
         vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit 4".to_owned()],
         std::time::Duration::from_secs(5),
     )
-    .scratch_bounded_by(giwri_sandbox::ScratchBound::new(1024 * 1024, 64));
+    .scratch_in(scratch.path().join("scratch"));
     let stop = giwri_sandbox::StopRequest::new();
     let real = AnySandbox::Real(LinuxNamespaceSandbox::unconfined_at("/nonexistent/helper"));
     assert!(real.launch_stoppable(&spec, &stop).is_err());

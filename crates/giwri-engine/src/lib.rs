@@ -465,7 +465,7 @@ pub use record_encoding::RecordDecodeError;
 pub use resource_ceilings::{
     CORE_FILE_BYTES, CeilingMechanism, DEFAULT_CAPTURE_LIMIT, DEFAULT_CEILING,
     DEFAULT_SCRATCH_BYTES, DEFAULT_SCRATCH_ENTRIES, EffectiveResourceCeilings, EnforcementStatus,
-    ResourceDimension,
+    ResourceDimension, SCRATCH_POLL_INTERVAL, ScratchBound,
 };
 
 pub use reuse_decision::{

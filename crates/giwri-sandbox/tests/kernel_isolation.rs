@@ -35,7 +35,7 @@ use giwri_sandbox::{
     Availability, CaptureEndpoint, CaptureMode, CaptureRouting, CapturedBytes, DeliveredSecret,
     InputRouting, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting, PACKAGED_HELPER_PATH,
     ResourceCeiling, RuntimeProjection, Sandbox, SandboxError, SandboxHandle, SandboxKind,
-    SandboxSpec, ScopeGrant, ScratchBound, SecretDelivery, SetupStage, SetupStep, TerminalOutcome,
+    SandboxSpec, ScopeGrant, SecretDelivery, SetupStage, SetupStep, TerminalOutcome,
     UnavailableReason, Writability, probe,
 };
 use std::collections::BTreeMap;
@@ -43,11 +43,6 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-
-/// The scratch bound every specimen here runs under, generous enough that no
-/// ordinary case reaches it and small enough that the case which means to
-/// reach it does so quickly.
-const TEST_SCRATCH: ScratchBound = ScratchBound::new(8 * 1024 * 1024, 128);
 
 // The store-shaped realization M2.3 §8 is measured over, shared with
 // `tests/network_conformance.rs` because it is a physical construction that
@@ -189,15 +184,23 @@ impl Fixture {
         // from every criterion below until the first native run found it.
         std::fs::create_dir_all(directory.path().join("in")).unwrap();
         std::fs::create_dir_all(directory.path().join("out")).unwrap();
-        // The engine creates the per-Waking scratch directory before the
-        // launch; the helper only binds it.
-        std::fs::create_dir_all(directory.path().join("scratch")).unwrap();
         std::fs::write(directory.path().join("in").join("input.txt"), b"declared\n").unwrap();
         Self { directory }
     }
 
     fn at(&self, name: &str) -> PathBuf {
         self.directory.path().join(name)
+    }
+
+    /// A fresh per-Waking scratch directory, as the engine creates one for
+    /// every Waking: the helper refuses a scratch surface that already holds
+    /// a previous Waking's `tmp/` and `home/`.
+    fn scratch(&self) -> PathBuf {
+        tempfile::Builder::new()
+            .prefix("scratch-")
+            .tempdir_in(self.directory.path())
+            .unwrap()
+            .keep()
     }
 
     /// A specification that runs `script` under `/bin/sh`, with the host's
@@ -231,7 +234,7 @@ impl Fixture {
             vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
             Duration::from_secs(30),
         )
-        .scratch_in(self.at("scratch"))
+        .scratch_in(self.scratch())
         .granting(scopes)
         .routing(
             OutputRouting::File(self.at("stdout")),
@@ -319,7 +322,6 @@ fn criterion_2_availability_is_established_by_launching_a_real_sandbox() {
                     unavailability.reason(),
                     UnavailableReason::UsernsDenied
                         | UnavailableReason::MountDenied
-                        | UnavailableReason::ScratchBoundUnavailable
                         | UnavailableReason::LandlockUnavailable
                 ),
                 "a refusing host must name the facility at fault, not merely fail: {unavailability}"
@@ -793,9 +795,8 @@ fn criterion_4_the_engine_provided_scratch_surface_is_the_named_directory() {
     };
     let fixture = Fixture::new();
     let spec = fixture.running(
-        "echo tmp > /tmp/written && echo home > \"$HOME/written\" && \
-         mkdir -p /tmp/deep/er && echo nested > /tmp/deep/er/file && \
-         echo \"home=$HOME\"",
+        "echo tmp > /tmp/written && echo home > /home/giwri/written && \
+         mkdir -p /tmp/deep/er && echo nested > /tmp/deep/er/file",
     );
     let outcome = run(&sandbox, &spec);
     assert_eq!(
@@ -804,7 +805,7 @@ fn criterion_4_the_engine_provided_scratch_surface_is_the_named_directory() {
         "stderr: {}",
         fixture.complained()
     );
-    let scratch = fixture.at("scratch");
+    let scratch = spec.scratch_directory().expect("named").to_path_buf();
     assert_eq!(
         std::fs::read_to_string(scratch.join("tmp/written")).unwrap(),
         "tmp\n",
@@ -979,8 +980,12 @@ fn assert_home_and_account(said: &str, fixture: &Fixture) {
     assert!(
         walk(fixture.directory.path())
             .iter()
-            .all(|path| path.file_name() != Some(std::ffi::OsStr::new("written"))),
-        "what the payload wrote into its home reached no host directory"
+            .filter(|path| path.file_name() == Some(std::ffi::OsStr::new("written")))
+            .all(|path| path
+                .strip_prefix(fixture.directory.path())
+                .is_ok_and(|within| within.to_string_lossy().starts_with("scratch-"))),
+        "what the payload wrote into its home reached no host directory but the Waking's own \
+         scratch directory, which the engine removes with the Waking"
     );
 }
 
@@ -1307,7 +1312,7 @@ fn criterion_8_a_ceiling_is_reported_as_a_timeout_rather_than_a_signal() {
         ],
         limit,
     )
-    .scratch_bounded_by(TEST_SCRATCH)
+    .scratch_in(fixture.scratch())
     .granting(fixture.running("true").scopes().to_vec())
     .routing(
         OutputRouting::File(fixture.at("stdout")),
@@ -1374,7 +1379,7 @@ fn criterion_9_setup_spawn_and_payload_failures_stay_distinct() {
         vec!["/bin/there-is-no-such-program".to_owned()],
         Duration::from_secs(30),
     )
-    .scratch_bounded_by(TEST_SCRATCH)
+    .scratch_in(fixture.scratch())
     .granting(fixture.running("true").scopes().to_vec());
     let error = sandbox
         .launch(&absent_image)
@@ -1406,12 +1411,13 @@ fn criterion_10_a_sandboxed_launch_costs_a_bounded_amount_more_than_a_direct_one
         return;
     };
     let fixture = Fixture::new();
-    let spec = fixture
-        .running("exit 0")
-        .bounded_by(BTreeMap::from([(ResourceCeiling::OpenFiles, 256)]));
-
     let mut samples = Vec::new();
     for _ in 0..7 {
+        // One specification per launch, because each Waking gets its own
+        // scratch directory; building it is not the launch being measured.
+        let spec = fixture
+            .running("exit 0")
+            .bounded_by(BTreeMap::from([(ResourceCeiling::OpenFiles, 256)]));
         let started = Instant::now();
         assert_eq!(run(&sandbox, &spec), TerminalOutcome::Exited { code: 0 });
         samples.push(started.elapsed());
@@ -1523,7 +1529,7 @@ fn realized(fixture: &Fixture, realization: &Realization, script: &str) -> Sandb
         vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
         Duration::from_secs(30),
     )
-    .scratch_bounded_by(TEST_SCRATCH)
+    .scratch_in(fixture.scratch())
     .projecting(vec![RuntimeProjection::new(
         realization.root().to_path_buf(),
         PathBuf::from("/"),
@@ -1741,7 +1747,7 @@ fn a_realization_that_cannot_be_projected_fails_setup_rather_than_running_withou
         vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit 0".to_owned()],
         Duration::from_secs(30),
     )
-    .scratch_bounded_by(TEST_SCRATCH)
+    .scratch_in(fixture.scratch())
     .projecting(vec![RuntimeProjection::new(
         fixture.at("no-such-realization"),
         PathBuf::from("/"),
@@ -1839,7 +1845,7 @@ fn realized_from_store(
         realization.command(script),
         Duration::from_secs(30),
     )
-    .scratch_bounded_by(TEST_SCRATCH)
+    .scratch_in(fixture.scratch())
     .projecting(realization.projections())
     .granting(vec![
         ScopeGrant::new(

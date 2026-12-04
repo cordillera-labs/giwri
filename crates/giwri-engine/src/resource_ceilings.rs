@@ -40,7 +40,7 @@
 use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use giwri_domain::CanonicalJson;
 use giwri_grammar::{AuthoredDuration, ByteLimit};
-use giwri_sandbox::{ResourceCeiling, SandboxKind, ScratchBound};
+use giwri_sandbox::{ResourceCeiling, SandboxKind};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -67,11 +67,11 @@ pub const DEFAULT_CAPTURE_LIMIT: u64 = 64 * 1024 * 1024;
 /// The byte footprint the engine-provided writable scratch surface is bounded
 /// at, which no V1 Summon may author.
 ///
-/// One gibibyte is generous for the surface it governs — a payload's `/tmp`,
-/// which holds intermediate work rather than results, and whose results leave
-/// through a declared writable scope instead. It is also a *tightening*: an
-/// unbounded tmpfs defaults to half of host memory, and tmpfs pages are host
-/// memory that no `RLIMIT_AS` charges to the payload (§8).
+/// One gibibyte is generous for the surface it governs — a payload's `/tmp`
+/// and home, which hold intermediate work rather than results, and whose
+/// results leave through a declared writable scope instead. The surface is a
+/// per-Waking directory on disk, so the bound is what keeps one runaway
+/// Waking from filling the state directory's filesystem (§8).
 pub const DEFAULT_SCRATCH_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// The number of filesystem entries the engine-provided writable scratch
@@ -80,8 +80,53 @@ pub const DEFAULT_SCRATCH_BYTES: u64 = 1024 * 1024 * 1024;
 /// Bytes alone are not the footprint: R0 measured `RLIMIT_FSIZE` permitting 512
 /// individually legal files, and a payload can exhaust a filesystem's inodes
 /// while writing almost nothing. Both halves are therefore recorded, and both
-/// are mounted.
+/// are watched. The entry half also bounds what one watchdog poll costs, since
+/// the poll walks every entry.
 pub const DEFAULT_SCRATCH_ENTRIES: u64 = 65_536;
+
+/// How often the engine's watchdog measures a sandboxed Waking's scratch
+/// directory.
+///
+/// An engine constant, recorded on every Waking it governs as
+/// `scratch_poll_ms`, because it is the overshoot window: a payload can write
+/// past the bound for up to one interval, plus one walk, plus the stop's own
+/// delivery, before it is stopped. The measured walk cost and overshoot that
+/// chose it are in `docs/waking-resource-ceiling-semantics.md` §8.
+pub const SCRATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// The bound on the engine-provided writable scratch surface: bytes and
+/// entries, both halves needed and neither a substitute for the other.
+///
+/// R0 measured `RLIMIT_FSIZE` permitting 512 individually legal files, and a
+/// payload can exhaust a filesystem's inodes while writing almost nothing.
+/// The engine's watchdog holds both halves across every process the payload
+/// starts; it needs no `setrlimit` slot and no mount option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScratchBound {
+    bytes: u64,
+    entries: u64,
+}
+
+impl ScratchBound {
+    /// The bound admitting `bytes` of allocated content across `entries`
+    /// names.
+    #[must_use]
+    pub const fn new(bytes: u64, entries: u64) -> Self {
+        Self { bytes, entries }
+    }
+
+    /// The byte half.
+    #[must_use]
+    pub const fn bytes(self) -> u64 {
+        self.bytes
+    }
+
+    /// The entry half.
+    #[must_use]
+    pub const fn entries(self) -> u64 {
+        self.entries
+    }
+}
 
 /// The core-file ceiling every Waking runs under.
 ///
@@ -95,11 +140,11 @@ pub const CORE_FILE_BYTES: u64 = 0;
 
 /// Whether a backend actually established an engine-policy dimension.
 ///
-/// Two values and no third. There is deliberately no "partial" or "best
-/// effort": `docs/waking-resource-ceiling-semantics.md` §9 forbids claiming a
-/// ceiling held when it did not, and the answer to a backend that cannot
-/// establish one is either a refusal — for every authored ceiling — or this
-/// recorded fact, for the two dimensions no author can set.
+/// Three values, each a statement of exactly what held, and no "partial" or
+/// "best effort": `docs/waking-resource-ceiling-semantics.md` §9 forbids
+/// claiming a ceiling held when it did not, and the answer to a backend that
+/// cannot establish one is either a refusal — for every authored ceiling — or
+/// one of these recorded facts, for the dimensions no author can set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EnforcementStatus {
     /// The backend established the dimension and the payload ran under it.
@@ -108,11 +153,16 @@ pub enum EnforcementStatus {
     /// Only the explicitly selected unsandboxed backend records this, and only
     /// for an engine-policy dimension.
     NotEstablished,
+    /// The engine watched the dimension and would have stopped the payload
+    /// over it, but a write between two polls can pass the bound before the
+    /// stop. The record states the poll interval beside it, so the overshoot
+    /// window a historical Waking ran under is a recorded fact too.
+    Monitored,
 }
 
 impl EnforcementStatus {
     /// Every status, in the order they are documented.
-    pub const ALL: [Self; 2] = [Self::Enforced, Self::NotEstablished];
+    pub const ALL: [Self; 3] = [Self::Enforced, Self::NotEstablished, Self::Monitored];
 
     /// The stable spelling this status is recorded as.
     #[must_use]
@@ -120,6 +170,7 @@ impl EnforcementStatus {
         match self {
             Self::Enforced => "enforced",
             Self::NotEstablished => "not_established",
+            Self::Monitored => "monitored",
         }
     }
 
@@ -131,16 +182,26 @@ impl EnforcementStatus {
             .find(|status| status.keyword() == value)
     }
 
-    /// What `sandbox` can establish for an engine-policy dimension.
+    /// What `sandbox` can establish for the core-file ceiling.
     ///
-    /// The one place the backend decides a status, so a second backend cannot
-    /// arrive with a third opinion. Both engine-policy dimensions take the same
-    /// answer from the same kind: the namespace helper mounts a bounded scratch
-    /// and applies `RLIMIT_CORE`, and the development path does neither.
+    /// The one place the backend decides that status, so a second backend
+    /// cannot arrive with a third opinion: the namespace helper applies
+    /// `RLIMIT_CORE`, and the development path does not.
     #[must_use]
     pub const fn of_backend(sandbox: SandboxKind) -> Self {
         match sandbox {
             SandboxKind::LinuxNamespaces => Self::Enforced,
+            SandboxKind::Unsandboxed => Self::NotEstablished,
+        }
+    }
+
+    /// What `sandbox` establishes for the scratch footprint: the engine
+    /// watches a kernel-sandboxed Waking's disk-backed scratch directory, and
+    /// the development path has no scratch surface to watch.
+    #[must_use]
+    pub const fn of_scratch_backend(sandbox: SandboxKind) -> Self {
+        match sandbox {
+            SandboxKind::LinuxNamespaces => Self::Monitored,
             SandboxKind::Unsandboxed => Self::NotEstablished,
         }
     }
@@ -160,8 +221,8 @@ pub enum CeilingMechanism {
     BoundedReader,
     /// One `setrlimit` slot applied by the sandbox helper.
     Rlimit(ResourceCeiling),
-    /// The `size=`/`nr_inodes=` bound on the helper's scratch tmpfs mount.
-    ScratchMount,
+    /// The engine's watchdog over the Waking's disk-backed scratch directory.
+    ScratchWatchdog,
 }
 
 /// One dimension of the closed V1 resource vocabulary.
@@ -213,7 +274,7 @@ impl ResourceDimension {
             Self::WallClock => CeilingMechanism::WakingSupervisor,
             Self::StdoutBytes | Self::StderrBytes => CeilingMechanism::BoundedReader,
             Self::CoreFileBytes => CeilingMechanism::Rlimit(ResourceCeiling::CoreFileBytes),
-            Self::ScratchBytes | Self::ScratchEntries => CeilingMechanism::ScratchMount,
+            Self::ScratchBytes | Self::ScratchEntries => CeilingMechanism::ScratchWatchdog,
         }
     }
 
@@ -238,6 +299,7 @@ pub struct EffectiveResourceCeilings {
     core_file: EnforcementStatus,
     scratch: ScratchBound,
     scratch_status: EnforcementStatus,
+    scratch_poll: Option<Duration>,
 }
 
 impl EffectiveResourceCeilings {
@@ -277,16 +339,34 @@ impl EffectiveResourceCeilings {
         stderr_bytes: Option<u64>,
         sandbox: SandboxKind,
     ) -> Self {
-        let status = EnforcementStatus::of_backend(sandbox);
+        let scratch_status = EnforcementStatus::of_scratch_backend(sandbox);
         Self {
             wall_clock,
             stdout_bytes,
             stderr_bytes,
             core_file_bytes: CORE_FILE_BYTES,
-            core_file: status,
+            core_file: EnforcementStatus::of_backend(sandbox),
             scratch: ScratchBound::new(DEFAULT_SCRATCH_BYTES, DEFAULT_SCRATCH_ENTRIES),
-            scratch_status: status,
+            scratch_status,
+            scratch_poll: match scratch_status {
+                EnforcementStatus::Monitored => Some(SCRATCH_POLL_INTERVAL),
+                EnforcementStatus::Enforced | EnforcementStatus::NotEstablished => None,
+            },
         }
+    }
+
+    /// The same ceilings, with the scratch footprint recorded as `status`
+    /// polled at `poll` — the shape a body of an earlier scratch backing
+    /// decodes to, built directly so a test can compare the two.
+    #[cfg(test)]
+    pub(crate) const fn with_scratch_status(
+        mut self,
+        status: EnforcementStatus,
+        poll: Option<Duration>,
+    ) -> Self {
+        self.scratch_status = status;
+        self.scratch_poll = poll;
+        self
     }
 
     /// The ceilings of a kernel-confined Waking bounded by `wall_clock` whose
@@ -342,6 +422,13 @@ impl EffectiveResourceCeilings {
     #[must_use]
     pub const fn scratch_status(&self) -> EnforcementStatus {
         self.scratch_status
+    }
+
+    /// The interval the engine's watchdog polled the scratch footprint at,
+    /// present exactly when the footprint was [`EnforcementStatus::Monitored`].
+    #[must_use]
+    pub const fn scratch_poll(&self) -> Option<Duration> {
+        self.scratch_poll
     }
 
     /// The value of `dimension`, absent exactly when the dimension is
@@ -428,6 +515,15 @@ impl EffectiveResourceCeilings {
                 CanonicalJson::saturating_integer(i128::from(millisecond_count(self.wall_clock))),
             ),
         ];
+        // Present exactly when the footprint was monitored: the overshoot
+        // window belongs to a watchdog, and a status that watched nothing has
+        // none to state.
+        if let Some(poll) = self.scratch_poll {
+            members.push(member(
+                "scratch_poll_ms",
+                CanonicalJson::saturating_integer(i128::from(millisecond_count(poll))),
+            ));
+        }
         // Absent rather than zero: a stream no slot claimed has no capture
         // ceiling, and stating one would claim a bound on a capture that never
         // happened.
@@ -446,8 +542,25 @@ impl EffectiveResourceCeilings {
     }
 
     /// Reads the ceilings a record states.
+    ///
+    /// `scratch_poll_ms` is read as optional rather than gated on a layout
+    /// version: every body written before the watchdog states `enforced` or
+    /// `not_established` and no interval, which is exactly what it means, so
+    /// it decodes unchanged. What is refused is disagreement — an interval
+    /// beside a status that watched nothing, or a `monitored` status without
+    /// the interval that makes its overshoot window a recorded fact.
     pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         reader.object("ceilings", |ceilings| {
+            let scratch_status =
+                ceilings.named("scratch_status", EnforcementStatus::from_keyword)?;
+            let scratch_poll =
+                optional_count(ceilings, "scratch_poll_ms")?.map(Duration::from_millis);
+            if scratch_poll.is_some() != (scratch_status == EnforcementStatus::Monitored) {
+                return Err(BodyReader::wrong_shape(
+                    "scratch_poll_ms",
+                    "a poll interval stated exactly when the scratch footprint is monitored",
+                ));
+            }
             Ok(Self {
                 wall_clock: Duration::from_millis(
                     ceilings.count(ResourceDimension::WallClock.keyword())?,
@@ -460,8 +573,8 @@ impl EffectiveResourceCeilings {
                     ceilings.count(ResourceDimension::ScratchBytes.keyword())?,
                     ceilings.count(ResourceDimension::ScratchEntries.keyword())?,
                 ),
-                scratch_status: ceilings
-                    .named("scratch_status", EnforcementStatus::from_keyword)?,
+                scratch_status,
+                scratch_poll,
             })
         })
     }
@@ -549,7 +662,7 @@ mod tests {
         let resolved = EffectiveResourceCeilings::sandboxed(DEFAULT_CEILING);
         assert_eq!(resolved.scratch().bytes(), DEFAULT_SCRATCH_BYTES);
         assert_eq!(resolved.scratch().entries(), DEFAULT_SCRATCH_ENTRIES);
-        assert!(!resolved.scratch().is_unbounded());
+        assert!(resolved.scratch().bytes() > 0 && resolved.scratch().entries() > 0);
         // Both halves are real bounds rather than stated zeros, which is what
         // an inactive dimension would look like.
         assert_eq!(
@@ -778,7 +891,10 @@ mod tests {
                 ),
                 "",
             )
-            .replace(r#""scratch_status":"monitored""#, r#""scratch_status":"enforced""#);
+            .replace(
+                r#""scratch_status":"monitored""#,
+                r#""scratch_status":"enforced""#,
+            );
         let parsed_era = parsed(tmpfs_era.as_bytes()).expect("the body parses");
         let era = BodyReader::item("envelope", &parsed_era, EffectiveResourceCeilings::decode)
             .expect("an enforced body without an interval decodes");
@@ -795,12 +911,18 @@ mod tests {
                 ),
                 "",
             ),
-            text.replace(r#""scratch_status":"monitored""#, r#""scratch_status":"enforced""#),
+            text.replace(
+                r#""scratch_status":"monitored""#,
+                r#""scratch_status":"enforced""#,
+            ),
         ] {
             let parsed = parsed(broken.as_bytes()).expect("the body still parses");
             let refused = BodyReader::item("envelope", &parsed, EffectiveResourceCeilings::decode)
                 .expect_err("a poll interval disagreeing with the status is refused");
-            assert!(format!("{refused}").contains("scratch_poll_ms"), "{refused}");
+            assert!(
+                format!("{refused}").contains("scratch_poll_ms"),
+                "{refused}"
+            );
         }
     }
 

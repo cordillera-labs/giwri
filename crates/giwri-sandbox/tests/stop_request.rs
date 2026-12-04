@@ -10,7 +10,7 @@
 use giwri_grammar::ViewPath;
 use giwri_sandbox::{
     Availability, LinuxNamespaceSandbox, OutputRouting, STOP_REQUEST_GRACE, Sandbox, SandboxSpec,
-    ScopeGrant, ScratchBound, StopRequest, TerminalOutcome, Writability, probe,
+    ScopeGrant, StopRequest, TerminalOutcome, Writability, probe,
 };
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -44,6 +44,7 @@ fn sandbox() -> Option<LinuxNamespaceSandbox> {
 
 fn running(directory: &Path, script: &str) -> SandboxSpec {
     std::fs::create_dir_all(directory.join("out")).unwrap();
+    std::fs::create_dir_all(directory.join("scratch")).unwrap();
     let mut scopes = vec![ScopeGrant::new(
         ViewPath::new("/out").unwrap(),
         directory.join("out"),
@@ -63,7 +64,7 @@ fn running(directory: &Path, script: &str) -> SandboxSpec {
         vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
         Duration::from_secs(60),
     )
-    .scratch_bounded_by(ScratchBound::new(8 * 1024 * 1024, 128))
+    .scratch_in(directory.join("scratch"))
     .granting(scopes)
     .routing(OutputRouting::Discard, OutputRouting::Discard)
 }

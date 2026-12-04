@@ -90,7 +90,7 @@ use crate::boundary::TerminalOutcome;
 use crate::failure::{SandboxError, SetupStage, SetupStep, Unavailability, UnavailableReason};
 use crate::spec::{
     DeliveredSecret, InputRouting, NetworkAuthority, OutputRouting, ResourceCeiling,
-    RuntimeProjection, SandboxSpec, ScopeGrant, ScratchBound, SecretDelivery, Writability,
+    RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, Writability,
 };
 use giwri_grammar::{NameService, ViewPath};
 use std::collections::BTreeMap;
@@ -109,8 +109,14 @@ use zeroize::Zeroizing;
 /// revision 8 gives every payload the home facility and GIWRI's generated
 /// `/etc`, and carries whether the Runtime chose the realization's own name
 /// service instead. (Revision 7 is the stop-control framing's own number,
-/// which wraps a request of this one.)
-pub const PROTOCOL_VERSION: u32 = 8;
+/// which wraps a request of this one.) Revision 9 backs the scratch surface
+/// with a host directory the request names, bound in place of a tmpfs, and
+/// drops the tmpfs's `scratch-bytes`/`scratch-entries` bound, which the
+/// engine's watchdog now holds. A helper of revision 8 would mount a bounded
+/// tmpfs where the engine is watching a directory, so the two must not meet:
+/// the version says so at the first line rather than leaving it to the
+/// closed field vocabulary.
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// The build both ends must agree on.
 pub const BUILD_FINGERPRINT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
@@ -541,11 +547,10 @@ pub fn encode_request(
     for (ceiling, value) in spec.ceilings() {
         lines.push(format!("rlimit {} {value}", ceiling.keyword()));
     }
-    // Their own fields rather than a smuggled `rlimit`: this is a mount bound,
-    // not a process ceiling, and spelling it as one would put a name in the
-    // `setrlimit` vocabulary that no `setrlimit` slot answers to.
-    lines.push(format!("scratch-bytes {}", spec.scratch().bytes()));
-    lines.push(format!("scratch-entries {}", spec.scratch().entries()));
+    // `validate_scratch` above refused a specification naming no directory.
+    if let Some(directory) = spec.scratch_directory() {
+        lines.push(format!("scratch {}", escape(&directory.to_string_lossy())));
+    }
     for (name, value) in spec.environment() {
         lines.push(format!("env {} {}", escape(name), escape(value)));
     }
@@ -807,8 +812,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     let mut network = None;
     let mut timeout = None;
     let mut ceilings = BTreeMap::new();
-    let mut scratch_bytes = None;
-    let mut scratch_entries = None;
+    let mut scratch = None;
     let mut environment = BTreeMap::new();
     let mut facility = None;
     let mut name_service = NameService::Generated;
@@ -864,12 +868,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
                     .ok_or_else(|| field(line, "no such resource ceiling"))?;
                 ceilings.insert(ceiling, number(line, value, "ceiling")?);
             }
-            ["scratch-bytes", value] => {
-                scratch_bytes = Some(number(line, value, "byte count")?);
-            }
-            ["scratch-entries", value] => {
-                scratch_entries = Some(number(line, value, "entry count")?);
-            }
+            ["scratch", value] => scratch = Some(absolute_path(line, value)?),
             ["env", name, value] => {
                 environment.insert(
                     unescape(name).map_err(|detail| field(line, detail))?,
@@ -923,14 +922,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     .granting(scopes)
     .reaching(network.ok_or(ProtocolError::Missing { field: "network" })?)
     .bounded_by(ceilings)
-    .scratch_bounded_by(ScratchBound::new(
-        scratch_bytes.ok_or(ProtocolError::Missing {
-            field: "scratch-bytes",
-        })?,
-        scratch_entries.ok_or(ProtocolError::Missing {
-            field: "scratch-entries",
-        })?,
-    ))
+    .scratch_in(scratch.ok_or(ProtocolError::Missing { field: "scratch" })?)
     .told(environment)
     .resolving_names_through(name_service)
     .delivering(secret_delivery(facility, secret_files, secret_environment))
@@ -1198,9 +1190,9 @@ mod tests {
         let v6 = encode_request(&spec, SetupStage::RootConstruction).unwrap();
         assert!(v6.starts_with(&format!("{REQUEST_HEADER} {PROTOCOL_VERSION} ")));
         assert_eq!(
-            PROTOCOL_VERSION, 8,
-            "the home and /etc facilities change what the payload gets; 7 is the stop-control \
-             framing's own revision"
+            PROTOCOL_VERSION, 9,
+            "a disk-backed scratch surface changes what the helper builds; 7 is the \
+             stop-control framing's own revision"
         );
     }
 
