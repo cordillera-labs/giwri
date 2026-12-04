@@ -899,28 +899,31 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn bootstrap_graph() -> ValidatedConsumerRitual {
-        graph(
-            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\n\
-             default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
-             [ritual.summon.only]\ncommand = [\"make\"]\n",
-        )
-    }
-
-    pub(crate) fn sourced_graph(source: &str) -> ValidatedConsumerRitual {
-        graph(&format!(
-            "giwri_schema = \"0.6.0\"\n[ritual]\n\
-             runtime.local = {{ source = {{ oci = \"{source}\" }} }}\n\
+        graph(concat!(
+            giwri_grammar::schema_line!(),
+            "[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n"
         ))
     }
 
+    pub(crate) fn sourced_graph(source: &str) -> ValidatedConsumerRitual {
+        graph(&format!(
+            "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\n\
+             runtime.local = {{ source = {{ oci = \"{source}\" }} }}\n\
+             default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
+             [ritual.summon.only]\ncommand = [\"make\"]\n",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
+        ))
+    }
+
     pub(crate) fn nix_sourced_graph(installable: &str) -> ValidatedConsumerRitual {
         graph(&format!(
-            "giwri_schema = \"0.6.0\"\n[ritual]\n\
+            "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\n\
              runtime.local = {{ source = {{ nix = \"{installable}\" }} }}\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
-             [ritual.summon.only]\ncommand = [\"make\"]\n"
+             [ritual.summon.only]\ncommand = [\"make\"]\n",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         ))
     }
 

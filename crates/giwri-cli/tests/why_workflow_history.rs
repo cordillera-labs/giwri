@@ -5,7 +5,8 @@ use std::fs;
 use tempfile::TempDir;
 
 const RITUAL: &str = concat!(
-    "giwri_schema = \"0.6.0\"\n\n",
+    giwri_grammar::schema_line!(),
+    "\n",
     "[ritual]\n",
     "name = \"history-query\"\n",
     "entries = [\"work\"]\n",
@@ -109,7 +110,8 @@ fn actual_binary_answers_all_three_workflow_history_questions_without_a_working_
     assert_eq!(revision_report["payload"]["ritual_revision"], revision);
     assert_eq!(revision_report["payload"]["placement"], "tethered");
     assert_eq!(
-        revision_report["payload"]["normalization_schema"], "0.6.0",
+        revision_report["payload"]["normalization_schema"],
+        giwri_grammar::SCHEMA_VERSION,
         "the revision names the schema its identities were taken under"
     );
 

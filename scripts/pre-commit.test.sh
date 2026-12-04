@@ -115,11 +115,15 @@ expect_witnesses 'the rules checker pulls its own witness only' \
     'rules-check.test.sh' scripts/rules-check.sh
 expect_witnesses 'the alias checker pulls its own witness only' \
     'alias-check.test.sh' scripts/alias-check.py
+expect_witnesses 'the schema-literals script pulls its own witness and the rules witness' \
+    'rules-check.test.sh schema-literals.test.py' scripts/schema-literals.py
+expect_witnesses 'the schema-literals keep list pulls the same witnesses' \
+    'rules-check.test.sh schema-literals.test.py' scripts/schema-literals.keep
 expect_witnesses 'the hook body pulls every witness, including its own' \
-    'alias-check.test.sh desktop-check.test.sh duplication.test.sh node-supply-chain.test.sh pre-commit.test.sh rules-check.test.sh' \
+    'alias-check.test.sh desktop-check.test.sh duplication.test.sh node-supply-chain.test.sh pre-commit.test.sh rules-check.test.sh schema-literals.test.py' \
     scripts/pre-commit.sh
 expect_witnesses 'the selection library pulls every witness, including its own' \
-    'alias-check.test.sh desktop-check.test.sh duplication.test.sh node-supply-chain.test.sh pre-commit.test.sh rules-check.test.sh' \
+    'alias-check.test.sh desktop-check.test.sh duplication.test.sh node-supply-chain.test.sh pre-commit.test.sh rules-check.test.sh schema-literals.test.py' \
     scripts/lib/pre-commit-witnesses.sh
 expect_witnesses 'several changed paths union their witnesses without repeating' \
     'duplication.test.sh rules-check.test.sh' \

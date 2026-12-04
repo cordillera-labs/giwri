@@ -86,13 +86,16 @@ fn a_running_sandboxed_member_whose_stop_wins_is_cancelled_and_publishes_nothing
         println!("SKIPPED: this host has no static busybox to run inside the sandbox");
         return;
     };
-    let document = "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\n\
+    let document = concat!(
+        giwri_grammar::schema_line!(),
+        "[ritual]\nruntime.local.capabilities = []\n\
         default-runtime = \"local\"\nname = \"r\"\nentries = [\"slow\"]\n\
         [ritual.summon.slow]\n\
         command = [\"/bin/busybox\", \"sh\", \"-c\", \"printf partial > /dist/report.txt; \
         ( while : ; do /bin/busybox sleep 0.02 ; done ) & \
         while : ; do /bin/busybox sleep 0.05 ; done\"]\n\
-        slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n";
+        slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n"
+    );
     let ritual =
         ValidatedConsumerRitual::validate(ConsumerRitualDocument::parse(document).unwrap().ritual)
             .unwrap();

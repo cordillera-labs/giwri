@@ -273,8 +273,9 @@ mod tests {
     /// derived by the one place that derives it rather than chosen here.
     fn fixture(body: &str) -> ValidatedConsumerRitual {
         let document = format!(
-            "giwri_schema = \"0.6.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
-             [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
+            "giwri_schema = \"{giwri_schema_version}\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net.capabilities = [\"network\"]\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+             [ritual.summon.build]\ncommand = [\"make\"]\n{body}",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         );
         let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")

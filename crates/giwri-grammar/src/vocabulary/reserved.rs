@@ -148,7 +148,7 @@ mod tests {
 
     fn config(bindings: &[(&str, &str)]) -> ProjectConfig {
         let mut config = ProjectConfig::parse(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\"]\n",
+            concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\"]\n"),
         )
         .expect("the fixture manifest parses");
         config.rituals = bindings

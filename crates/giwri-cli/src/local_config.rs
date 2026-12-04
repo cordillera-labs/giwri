@@ -287,7 +287,7 @@ mod tests {
 
     fn project(capture: &str) -> giwri_grammar::ProjectConfig {
         giwri_grammar::ProjectConfig::parse(&format!(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\"]\n{capture}"
+            "giwri_schema = \"{giwri_schema_version}\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"src/\"]\n{capture}", giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         ))
         .expect("the fixture configuration parses")
     }

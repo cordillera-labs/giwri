@@ -106,9 +106,10 @@ pub(super) fn message(error: &GiwriError) -> String {
 
 /// Every value class: a file and a tree slot, a JSON slot read as a file,
 /// a claimed nonzero exit, and an unclaimed failure.
-const VALUES: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const VALUES: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "values"
 entries = ["seed"]
 default-runtime = "local"
@@ -133,7 +134,8 @@ when = { producer = "read", outcome = "noted" }
 [ritual.summon.broken]
 command = ["false"]
 input = [{ from = "seed.value", target = "/in/value", access = "read" }]
-"#;
+"#
+);
 
 #[test]
 fn values_reach_consumers_and_a_settled_run_resumes_as_no_work() {
@@ -152,9 +154,10 @@ fn values_reach_consumers_and_a_settled_run_resumes_as_no_work() {
     assert_eq!(leaves(&resumed), (1, 1, 0));
 }
 
-const RETRY: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const RETRY: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "retry"
 entries = ["attempt"]
 default-runtime = "local"
@@ -177,7 +180,8 @@ outcomes.retry = { exit = 75 }
 [ritual.summon.done]
 command = ["true"]
 when = { any = [{ producer = "attempt", outcome = "ok" }, { exhausted = "attempt" }] }
-"#;
+"#
+);
 
 #[test]
 fn a_loop_runs_its_budget_records_exhaustion_and_resumes_settled() {
@@ -191,9 +195,10 @@ fn a_loop_runs_its_budget_records_exhaustion_and_resumes_settled() {
     assert_eq!(leaves(&resumed), (1, 0, 0));
 }
 
-const GUARDED: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const GUARDED: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "guarded"
 entries = ["classify"]
 default-runtime = "local"
@@ -213,7 +218,8 @@ when = { any = [{ producer = "classify", outcome = "pick" }, { producer = "class
 input = [
   { from = "selected.report", target = "/in/report", access = "read", when = { producer = "classify", outcome = "pick" } },
 ]
-"#;
+"#
+);
 
 #[test]
 fn a_guarded_input_is_the_current_value_or_a_proven_absence() {
@@ -235,9 +241,10 @@ fn a_guarded_input_is_the_current_value_or_a_proven_absence() {
     }
 }
 
-const QUORUM: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const QUORUM: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "quorum"
 entries = ["seed"]
 default-runtime = "local"
@@ -271,7 +278,8 @@ when = { producer = "reviewers", outcome = "approve" }
 [ritual.summon.revise]
 command = ["true"]
 when = { producer = "reviewers", outcome = "changes" }
-"#;
+"#
+);
 
 #[test]
 fn a_cohort_result_admits_its_consumer_and_survives_a_cold_resume() {
@@ -312,9 +320,10 @@ fn a_cohort_settles_every_outcome_that_holds_and_resumes_the_set() {
     assert_eq!(leaves(&resumed), leaves(&payload));
 }
 
-const UNLABELLED: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const UNLABELLED: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "unlabelled"
 entries = ["seed"]
 default-runtime = "local"
@@ -337,7 +346,8 @@ when = { producer = "suites", outcome = "failed" }
 [ritual.summon.report]
 command = ["true"]
 after = ["suites"]
-"#;
+"#
+);
 
 #[test]
 fn a_cohort_with_no_outcome_holding_resolves_and_excludes_its_consumers() {
@@ -351,7 +361,10 @@ fn a_cohort_with_no_outcome_holding_resolves_and_excludes_its_consumers() {
 
 #[test]
 fn unsupported_surfaces_are_refused_before_anything_runs() {
-    let base = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"refused\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n";
+    let base = concat!(
+        giwri_grammar::schema_line!(),
+        "[ritual]\nname = \"refused\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n"
+    );
     for (extra, expected) in [
         (
             "[ritual.summon.a]\ncommand = [\"true\"]\nreuse = \"exact\"\noutcomes.pass = { exit = 0 }\noutcomes.fail = { exit = 1 }\n\
@@ -387,9 +400,10 @@ fn unsupported_surfaces_are_refused_before_anything_runs() {
     }
 }
 
-const FAIL_FAST: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const FAIL_FAST: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "fail-fast"
 entries = ["seed"]
 default-runtime = "local"
@@ -419,7 +433,8 @@ outcomes.stopped = "stopped"
 [ritual.summon.report]
 command = ["true"]
 when = { producer = "suites", outcome = "stopped" }
-"#;
+"#
+);
 
 #[test]
 fn a_fail_fast_stop_cancels_queued_members_and_resumes_settled() {
@@ -491,9 +506,10 @@ fn recorded_facts_outside_the_pinned_plan_or_lineage_are_refused() {
     );
 }
 
-const NESTED: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const NESTED: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "nested"
 entries = ["outer"]
 default-runtime = "local"
@@ -520,7 +536,8 @@ when = { exhausted = "inner" }
 input = [{ from = "outer.iteration.max_visits", env = "LIMIT" }]
 outcomes.again = { exit = 0 }
 outcomes.done = { exit = 1 }
-"#;
+"#
+);
 
 #[test]
 fn nested_loops_restart_per_parent_visit_and_resume_settled() {
@@ -577,7 +594,7 @@ fn stoppable_ritual(root: &Path) -> (String, std::path::PathBuf) {
     let stopped = root.join("slow-stopped");
     let ritual = format!(
         r#"
-giwri_schema = "0.6.0"
+giwri_schema = "{giwri_schema_version}"
 [ritual]
 name = "fail-fast-crash"
 entries = ["seed"]
@@ -605,6 +622,7 @@ outcomes.stopped = "stopped"
 "#,
         ready = ready.display(),
         stopped = stopped.display(),
+        giwri_schema_version = giwri_grammar::SCHEMA_VERSION,
     );
     (ritual, stopped)
 }
@@ -840,13 +858,17 @@ fn an_unmapped_node_under_refuse_stops_a_0_6_instance_before_any_activation() {
     std::fs::write(
         project.path().join("giwri.toml"),
         concat!(
-            "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+            giwri_grammar::schema_line!(),
+            "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
             "[capture]\ninclude = [\"r.toml\"]\nunmapped = \"refuse\"\n"
         ),
     )
     .unwrap();
     std::fs::write(project.path().join("unspoken.txt"), "nobody said\n").unwrap();
-    let text = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"refused\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n";
+    let text = concat!(
+        giwri_grammar::schema_line!(),
+        "[ritual]\nname = \"refused\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n"
+    );
     let refused = awaken(project.path(), text).unwrap_err();
     assert_eq!(
         crate::error_code::code(&refused),
@@ -943,7 +965,10 @@ fn admit_forged_root(
 #[test]
 fn resume_refuses_a_consumer_instance_its_pinned_text_does_not_reproduce() {
     let project = project();
-    let text = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"forged\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n";
+    let text = concat!(
+        giwri_grammar::schema_line!(),
+        "[ritual]\nname = \"forged\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n"
+    );
     assert!(awaken(project.path(), text).unwrap().1);
     let forged = admit_forged_consumer_root(project.path());
     let error = super::super::resume::run_resume_anchored_impl_with_observation(
@@ -976,7 +1001,10 @@ fn recorded<T>(root: &Path, kind: RecordKind, decode: impl Fn(&[u8]) -> T) -> Ve
         .collect()
 }
 
-const ONE_STEP: &str = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"pinned\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n";
+const ONE_STEP: &str = concat!(
+    giwri_grammar::schema_line!(),
+    "[ritual]\nname = \"pinned\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n"
+);
 
 /// The recorded `GraphInstance` with one pin replaced.
 fn repinned(
@@ -1199,9 +1227,10 @@ pub(super) fn observe_projection(facts: &giwri_engine::consumer_admission::Admis
     PROJECTIONS.with(|all| all.borrow_mut().push(projected));
 }
 
-const READS: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const READS: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "reads"
 entries = ["classify"]
 default-runtime = "local"
@@ -1233,7 +1262,8 @@ input = [
   { from = "selected.report", target = "/in/report", access = "read", when = { producer = "classify", outcome = "pick" } },
 ]
 stdin = { from = "c.g" }
-"#;
+"#
+);
 
 /// A resumed run reads each recorded admission as the live run admitted it:
 /// every fact anchored and reading what it did, guards and stdin included.

@@ -119,9 +119,10 @@ fn misses(claimant: &Value) -> Vec<&str> {
         .collect()
 }
 
-pub(super) const DECISIONS: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+pub(super) const DECISIONS: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "decisions"
 entries = ["seed", "spare"]
 default-runtime = "local"
@@ -176,7 +177,8 @@ input = [
   { from = "lonely.x", target = "/in/a", access = "read" },
   { from = "broken.out", target = "/in/b", access = "read" },
 ]
-"#;
+"#
+);
 
 /// Every claimant not admitted says why, with the scheduler's first miss:
 /// a gate's answer, a failed producer's disposition, an unpinnable input,
@@ -441,9 +443,10 @@ fn a_loop_is_explained_by_visit_path_exhaustion_and_budget() {
 #[test]
 fn observed_conditions_name_what_they_read() {
     let project = project();
-    let text = r#"
-giwri_schema = "0.6.0"
-[ritual]
+    let text = concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
 name = "observed"
 entries = ["a"]
 default-runtime = "local"
@@ -464,7 +467,8 @@ when = { producer = "g", disposition = "execution_failed", attempt = { kind = "e
 [ritual.summon.three]
 command = ["true"]
 when = { producer = "g", disposition = "execution_failed" }
-"#;
+"#
+    );
     awaken(project.path(), text).expect("the run executes");
     let (yes, _) = why(project.path(), activations(project.path(), "yes")[0]);
     assert!(
@@ -491,9 +495,10 @@ when = { producer = "g", disposition = "execution_failed" }
     );
 }
 
-pub(super) const QUORUM: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+pub(super) const QUORUM: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "quorum"
 entries = ["one", "two"]
 default-runtime = "local"
@@ -507,7 +512,8 @@ outcomes.approve = { exit = 0 }
 [ritual.group.reviewers]
 members = ["one", "two"]
 outcomes.approve = { at-least = 2, of = "approve" }
-"#;
+"#
+);
 
 /// A member of a group with no fail-fast stop has no claims: only its
 /// occurrence's result names it, and the unclaimed result is the leaf.
@@ -535,9 +541,10 @@ fn a_counted_group_member_names_its_result_and_no_claim() {
     assert!(leaf["fact"].as_str().unwrap().starts_with("group_result:"));
 }
 
-pub(super) const RETRY: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+pub(super) const RETRY: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "retry"
 entries = ["attempt"]
 default-runtime = "local"
@@ -553,7 +560,8 @@ again = { producer = "attempt", outcome = "retry" }
 input = [{ from = "attempt.iteration.max_visits", env = "LIMIT" }]
 outcomes.ok = { exit = 0 }
 outcomes.retry = { exit = 75 }
-"#;
+"#
+);
 
 /// An unhandled exhaustion is an `exhausted` leaf, counted within failure;
 /// each visit names its kind, and a visit budget read is pinned as such.
@@ -646,9 +654,10 @@ fn why_graph_instance_names_each_activations_visit_path() {
     );
 }
 
-const GUARDED: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const GUARDED: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "guarded"
 entries = ["classify"]
 default-runtime = "local"
@@ -667,7 +676,8 @@ command = ["true"]
 input = [
   { from = "selected.report", target = "/in/report", access = "read", when = { producer = "classify", outcome = "pick" } },
 ]
-"#;
+"#
+);
 
 /// A guarded position names its classifier proof, selected or not.
 #[test]
@@ -689,9 +699,10 @@ fn a_guarded_input_is_explained_by_its_proof() {
     }
 }
 
-pub(super) const FAIL_FAST: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+pub(super) const FAIL_FAST: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "fail-fast"
 entries = ["seed"]
 default-runtime = "local"
@@ -721,7 +732,8 @@ when = { producer = "suites", outcome = "stopped" }
 [ritual.summon.ship]
 command = ["true"]
 when = { producer = "suites", outcome = "ok" }
-"#;
+"#
+);
 
 /// A stopped group: each member names its occurrence's result, stop and
 /// its own claims; a cancelled member is never a leaf; the consumer of the
@@ -798,9 +810,10 @@ fn a_stopped_group_is_explained_by_its_result_stop_and_claims() {
 /// ambiguity it is held; and after a resume the same report closes.
 #[test]
 fn an_interrupted_run_reports_active_waiting_and_held_claimants() {
-    let frontier = r#"
-giwri_schema = "0.6.0"
-[ritual]
+    let frontier = concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
 name = "frontier"
 entries = ["seed"]
 default-runtime = "local"
@@ -826,7 +839,8 @@ input = [
   { from = "first.value", target = "/in/one", access = "read" },
   { from = "second.value", target = "/in/two", access = "read" },
 ]
-"#;
+"#
+    );
     for (policy, held) in [("", "active"), ("ambiguous_retry = \"unsafe\"", "held")] {
         let project = project();
         let marker = project.path().join("first-ran");
@@ -897,9 +911,10 @@ pub(super) const QUIESCENCE_ENTRIES: [&str; 2] = ["seed", "note"];
 
 /// `seed` feeds `first`, `other` and `second`, which `join` reads; `note`, which
 /// nothing reads, fails. The run is cut while `second` runs.
-pub(super) const QUIESCENCE: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+pub(super) const QUIESCENCE: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "quiescence"
 entries = ["seed", "note"]
 default-runtime = "local"
@@ -932,7 +947,8 @@ input = [
   { from = "other.value", target = "/in/other", access = "read" },
   { from = "second.value", target = "/in/two", access = "read" },
 ]
-"#;
+"#
+);
 
 /// Before quiescence, a settled fact a waiting claimant may still claim is
 /// unclaimed so far, not a leaf; a fact nothing in the plan can claim is

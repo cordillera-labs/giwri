@@ -781,4 +781,29 @@ git -C "${repo}" rm -q --cached crates/demo/src/attribution.rs
 rm -f "${repo}/crates/demo/src/attribution.rs"
 git -C "${repo}" add -A .
 
+# A Rust fixture that spells the current authored schema version, once the
+# version macro exists, is refused by schema-literals.py through this script;
+# the same fixture spelled through the macro passes.
+schema_source="${repo}/crates/giwri-grammar/src/vocabulary/documents.rs"
+mkdir -p "$(dirname "${schema_source}")"
+printf 'macro_rules! schema_version {\n    () => {\n        "0.6.0"\n    };\n}\n' > "${schema_source}"
+printf 'const DOC: &str = "giwri_schema = \\"0.6.0\\"\\n[ritual]\\n";\n' \
+    > "${repo}/crates/demo/src/fixture.rs"
+git -C "${repo}" add -A .
+if output="$(GIWRI_REPO_ROOT="${repo}" bash "${check_script}" 2>&1)"; then
+    echo 'rules-check test failed: a hard-coded giwri_schema fixture was accepted' >&2
+    exit 1
+fi
+if [[ "${output}" != *"crates/demo/src/fixture.rs:1: hard-coded giwri_schema 0.6.0"* ]]; then
+    echo 'rules-check test failed: the schema-literal diagnostic did not name the line' >&2
+    exit 1
+fi
+printf 'const DOC: &str = concat!(giwri_grammar::schema_line!(), "[ritual]\\n");\n' \
+    > "${repo}/crates/demo/src/fixture.rs"
+git -C "${repo}" add -A .
+GIWRI_REPO_ROOT="${repo}" bash "${check_script}" >/dev/null
+git -C "${repo}" rm -q --cached crates/demo/src/fixture.rs "${schema_source#"${repo}/"}"
+rm -f "${repo}/crates/demo/src/fixture.rs" "${schema_source}"
+git -C "${repo}" add -A .
+
 printf 'GIWRI rules-check challenge tests passed.\n'

@@ -67,9 +67,10 @@ impl Drop for Hooked {
 
 /// Two identical exact Summons classified by their exit; `second` runs once
 /// `first` fails, and a consumer of each reads its report and disposition.
-const REUSED: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const REUSED: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "reused"
 entries = ["first"]
 default-runtime = "local"
@@ -103,7 +104,8 @@ input = [
   { from = "second.report", target = "/in/report", access = "read" },
   { from = "second.disposition", target = "/in/d.json", access = "read" },
 ]
-"#;
+"#
+);
 
 /// Every recorded body of one family, decoded.
 fn recorded<T>(root: &Path, kind: RecordKind, decode: impl Fn(&[u8]) -> T) -> Vec<T> {

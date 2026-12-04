@@ -364,9 +364,10 @@ mod tests {
             .clone()
     }
 
-    const RETRY: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+    const RETRY: &str = concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
 name = "retry"
 entries = ["attempt"]
 default-runtime = "local"
@@ -385,7 +386,8 @@ outcomes.retry = { exit = 75 }
 [ritual.summon.done]
 command = ["true"]
 when = { any = [{ producer = "attempt", outcome = "ok" }, { exhausted = "attempt" }] }
-"#;
+"#
+    );
 
     #[test]
     fn a_loop_and_its_exit_are_read_off_the_validated_model() {
@@ -432,10 +434,10 @@ when = { any = [{ producer = "attempt", outcome = "ok" }, { exhausted = "attempt
 
     #[test]
     fn sources_guards_and_groups_survive_the_reading() {
-        let plan = plan(
-            r#"
-giwri_schema = "0.6.0"
-[ritual]
+        let plan = plan(concat!(
+            "\n",
+            giwri_grammar::schema_line!(),
+            r#"[ritual]
 name = "shapes"
 entries = ["seed"]
 default-runtime = "local"
@@ -473,8 +475,8 @@ input = [
   { from = "seed.disposition", target = "/in/seed.json", access = "read" },
   { from = "invocation.limit", env = "LIMIT" },
 ]
-"#,
-        );
+"#
+        ));
         let seed = plan.node_named(&Name::new("seed").unwrap()).unwrap();
         let group = plan.node_named(&Name::new("both").unwrap()).unwrap();
         let after = &plan.nodes()[plan.node_named(&Name::new("after").unwrap()).unwrap()];

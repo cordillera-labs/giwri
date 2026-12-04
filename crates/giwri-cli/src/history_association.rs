@@ -337,20 +337,23 @@ mod tests {
     use tempfile::TempDir;
 
     const SOURCE: &str = concat!(
-        "giwri_schema = \"0.6.0\"\n\n",
+        giwri_grammar::schema_line!(),
+        "\n",
         "[ritual]\nruntime.local.capabilities = []\n",
         "default-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"true\"]\n",
     );
     const BYTE_DIFFERENT_SOURCE: &str = concat!(
         "# same normalized Ritual\n",
-        "giwri_schema = \"0.6.0\"\n\n",
+        giwri_grammar::schema_line!(),
+        "\n",
         "[ritual]\nruntime.local.capabilities = []\n",
         "default-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"true\"]\n",
     );
     const OTHER_SOURCE: &str = concat!(
-        "giwri_schema = \"0.6.0\"\n\n",
+        giwri_grammar::schema_line!(),
+        "\n",
         "[ritual]\nruntime.local.capabilities = []\n",
         "default-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
         "[ritual.summon.build]\ncommand = [\"false\"]\n",
@@ -445,7 +448,8 @@ mod tests {
         bloodline: Option<RecordId>,
     ) {
         let mut text = format!(
-            "giwri_schema = \"0.6.0\"\n\n[project]\nid = \"{project_id}\"\nname = \"fixture\"\n[capture]\ninclude = [\"r.toml\"]\n"
+            "giwri_schema = \"{giwri_schema_version}\"\n\n[project]\nid = \"{project_id}\"\nname = \"fixture\"\n[capture]\ninclude = [\"r.toml\"]\n",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         );
         if let Some(grimoire) = grimoire {
             use std::fmt::Write as _;

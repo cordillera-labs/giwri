@@ -67,7 +67,8 @@ case "${1:-}" in
         # The isolation assertion in scripts/pre-commit.test.sh needs the one
         # harness that runs nested git and nothing more, and anything wider
         # would charge scripts/check.sh a second pass of this script's own body.
-        exec bash "./scripts/${requested}"
+        run_witness "${requested}"
+        exit 0
         ;;
     *)
         printf "pre-commit.sh: unrecognized argument '%s'\n" "$1" >&2
@@ -101,7 +102,7 @@ fi
 
 for witness in "${witnesses[@]}"; do
     [[ -n "${witness}" ]] || continue
-    bash "./scripts/${witness}"
+    run_witness "${witness}"
 done
 
 bash ./scripts/rules-check.sh

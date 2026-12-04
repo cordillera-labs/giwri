@@ -165,7 +165,7 @@ fn unclaimed(ends: &str) -> (BTreeSet<String>, String, String) {
 fn the_repair_ritual_is_described_as_authored() {
     let document = document(REPAIR);
     assert_eq!(document["topology_schema"], 1);
-    assert_eq!(document["giwri_schema"], "0.6.0");
+    assert_eq!(document["giwri_schema"], giwri_grammar::SCHEMA_VERSION);
     assert_eq!(document["ritual"], "repair-example");
     assert_eq!(
         nodes(&document),
@@ -672,7 +672,7 @@ fn every_reference_in_a_document_resolves() {
 
 #[test]
 fn an_earlier_schema_is_unsupported() {
-    let source = ONE.replace("0.6.0", "0.5.1");
+    let source = ONE.replace(giwri_grammar::SCHEMA_VERSION, "0.5.1");
     let source = source.as_str();
     let output = graph(source, &["--json"]);
     assert_eq!(output.code, ExitCode::from(1));
@@ -745,7 +745,10 @@ fn the_fixtures_match_their_hand_checked_goldens() {
 
 #[test]
 fn a_value_comparison_is_carried_and_shown() {
-    let source = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"x\"]\nbinding = [{ kind = \"create\", path = \"/out/\" }]\nslots.v = { path = \"/out/v.json\", kind = \"json\", shape = { type = \"object\", fields = { n = { type = \"integer\", min = 0, max = 9 } } } }\n[ritual.summon.b]\ncommand = [\"x\"]\nwhen = { value = \"a.v.n\", gt = 3 }\n";
+    let source = concat!(
+        giwri_grammar::schema_line!(),
+        "[ritual]\nname = \"r\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"x\"]\nbinding = [{ kind = \"create\", path = \"/out/\" }]\nslots.v = { path = \"/out/v.json\", kind = \"json\", shape = { type = \"object\", fields = { n = { type = \"integer\", min = 0, max = 9 } } } }\n[ritual.summon.b]\ncommand = [\"x\"]\nwhen = { value = \"a.v.n\", gt = 3 }\n"
+    );
     let document = document(source);
     let edge = entry(&document, "edges", "kind", "when");
     assert_eq!(edge["condition"]["test"], "value");
@@ -919,8 +922,11 @@ fn check_reports_each_shipped_example_by_code() {
 /// One report is counted in the singular.
 #[test]
 fn check_counts_a_single_report_in_the_singular() {
-    let one = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"one\"\nentries = [\"only\"]\n\
-        default-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.only]\ncommand = [\"true\"]\n";
+    let one = concat!(
+        giwri_grammar::schema_line!(),
+        "[ritual]\nname = \"one\"\nentries = [\"only\"]\n\
+        default-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.only]\ncommand = [\"true\"]\n"
+    );
     let output = run("check", one, &[]);
     assert!(output.success());
     assert_eq!(
@@ -947,7 +953,7 @@ fn check_fails_on_a_refusal_and_an_earlier_schema() {
     assert_eq!(output.stdout, b"");
     assert_eq!(output.stderr, run("validate", &refused, &[]).stderr);
 
-    let earlier = ONE.replace("0.6.0", "0.5.1");
+    let earlier = ONE.replace(giwri_grammar::SCHEMA_VERSION, "0.5.1");
     let output = run("check", &earlier, &["--json"]);
     assert_eq!(output.code, ExitCode::from(1));
     let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -987,8 +993,11 @@ fn file_names_a_document_even_when_it_looks_like_a_record() {
     assert_eq!(stdout, b"");
 }
 
-const ONE: &str = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"one\"\nentries = [\"only\"]\n\
-    default-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.only]\ncommand = [\"true\"]\n";
+const ONE: &str = concat!(
+    giwri_grammar::schema_line!(),
+    "[ritual]\nname = \"one\"\nentries = [\"only\"]\n\
+    default-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.only]\ncommand = [\"true\"]\n"
+);
 const ONE_ACKNOWLEDGED: &str =
     "[ritual.acknowledge.only]\nunhandled_failure = [\"execution_failed\"]\n";
 const ONE_REPORT: &str = "  unhandled_failure at ritual.summon.only: results of 'only' ending \

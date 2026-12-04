@@ -1276,7 +1276,7 @@ fn a_store_shaped_realization_leaves_the_workflows_writable_state_and_harvest_un
 /// authority they carry, which is the whole of what is being measured.
 fn separated_graph() -> ValidatedConsumerRitual {
     crate::hermetic_provider::tests::graph(&format!(
-        "giwri_schema = \"0.6.0\"\n\
+        "giwri_schema = \"{giwri_schema_version}\"\n\
          [ritual]\nname = \"nix-authority\"\ndefault-runtime = \"offline\"\n\
          entries = [\"agent\", \"offline\"]\n\
          [ritual.runtime.agent]\n\
@@ -1287,7 +1287,8 @@ fn separated_graph() -> ValidatedConsumerRitual {
          source = {{ nix = \"{INSTALLABLE}\" }}\ncapabilities = []\n\
          env = {{ SPECIMEN_RUNTIME = \"offline\" }}\n\
          [ritual.summon.agent]\nruntime = \"agent\"\ncommand = [\"tool\"]\n\
-         [ritual.summon.offline]\nruntime = \"offline\"\ncommand = [\"tool\"]\n"
+         [ritual.summon.offline]\nruntime = \"offline\"\ncommand = [\"tool\"]\n",
+        giwri_schema_version = giwri_grammar::SCHEMA_VERSION
     ))
 }
 

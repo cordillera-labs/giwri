@@ -54,7 +54,7 @@ fn awaken_runs_independent_entries_concurrently_under_the_worker_cap() {
     };
     let ritual_text = format!(
         concat!(
-            "giwri_schema = \"0.6.0\"\n",
+            giwri_grammar::schema_line!(),
             "[ritual]\nname = \"parallel-entries\"\nentries = [\"alpha\", \"beta\"]\n",
             "default-runtime = \"local\"\n\n",
             "[ritual.runtime.local]\ncapabilities = []\n\n",
@@ -108,7 +108,7 @@ fn public_awaken_library_entry_point_uses_the_recorded_default_worker_cap() {
     let ritual = write_ritual(
         project.path(),
         concat!(
-            "giwri_schema = \"0.6.0\"\n",
+            giwri_grammar::schema_line!(),
             "[ritual]\nname = \"library-awaken\"\nentries = [\"build\"]\n",
             "default-runtime = \"local\"\n[ritual.runtime.local]\ncapabilities = []\n\n",
             "[ritual.summon.build]\ncommand = [\"true\"]\n",

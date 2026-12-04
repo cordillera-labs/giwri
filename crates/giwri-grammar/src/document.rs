@@ -218,8 +218,8 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
     ),
     // Runtime-authored non-secret `env` moves the Ritual surface: it is a
     // backward-compatible addition to the named Runtime definition (R4), so
-    // the authored constant advances by patch rather than by minor, per the
-    // pre-1.0 rule stated on `SCHEMA_VERSION`. The overlay and project
+    // the authored constant advanced by patch rather than by minor, per the
+    // pre-1.0 rule then in force (since replaced; see `SCHEMA_VERSION`). The overlay and project
     // surfaces are untouched, so both versions deliberately stay where they
     // were — every normalized-Ritual identity that declares `env` changes
     // across this row, and no ritual that omits it does, because an omitted
@@ -359,8 +359,8 @@ const SCHEMA_TABLE: &[(&str, DomainSchemas)] = &[
     // `stdin`, a `stream` slot adapter with its own `limit`, and
     // `diagnostic_capture` at both Summon and Ritual level. Every one of them
     // is an addition — nothing already authorable changes meaning or spelling —
-    // so the authored constant advances by patch, per the pre-1.0 rule stated
-    // on `SCHEMA_VERSION`. The overlay and project surfaces are untouched.
+    // so the authored constant advanced by patch, per the pre-1.0 rule then in
+    // force (since replaced; see `SCHEMA_VERSION`). The overlay and project surfaces are untouched.
     (
         "0.3.1",
         DomainSchemas {
@@ -670,7 +670,7 @@ mod tests {
     fn minimal(extra: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.6.0\"\n",
+                giwri_grammar::schema_line!(),
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
                 "entries = [\"only\"]\n",
@@ -686,7 +686,7 @@ mod tests {
     fn with_root_key(entry: &str) -> String {
         format!(
             concat!(
-                "giwri_schema = \"0.6.0\"\n",
+                giwri_grammar::schema_line!(),
                 "{}\n",
                 "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
                 "name = \"minimal\"\n",
@@ -1428,7 +1428,7 @@ mod tests {
     }
 
     const CONSUMER: &str = concat!(
-        "giwri_schema = \"0.6.0\"\n",
+        giwri_grammar::schema_line!(),
         "[ritual]\nname = \"r\"\nentries = [\"only\"]\n",
         "[ritual.summon.only]\ncommand = [\"true\"]\n",
     );
@@ -1454,7 +1454,7 @@ mod tests {
             "giwri_schema = ",
             "",
             "giwri_schema = 6",
-            "giwri_schema = \"0.6.0\"",
+            concat!("giwri_schema = \"", giwri_grammar::schema_version!(), "\""),
         ] {
             assert!(ConsumerRitualDocument::parse(text).is_err(), "{text}");
         }
@@ -1586,7 +1586,7 @@ mod tests {
 
     #[test]
     fn the_ritual_domain_is_required_and_the_others_must_be_tables() {
-        let missing = ConsumerRitualDocument::parse("giwri_schema = \"0.6.0\"\n")
+        let missing = ConsumerRitualDocument::parse(giwri_grammar::schema_line!())
             .err()
             .unwrap();
         assert_eq!(missing.location(), "ritual");

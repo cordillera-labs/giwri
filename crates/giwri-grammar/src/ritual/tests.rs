@@ -15,14 +15,18 @@ fn name(value: &str) -> Name {
 /// Runtime of its own, for the tests whose subject *is* the Runtime
 /// declaration.
 fn bare_ritual(body: &str) -> std::result::Result<ConsumerRitual, DefinitionError> {
-    let text = format!("giwri_schema = \"0.6.0\"\n[ritual]\n{body}\n");
+    let text = format!(
+        "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\n{body}\n",
+        giwri_schema_version = giwri_grammar::SCHEMA_VERSION
+    );
     ConsumerRitualDocument::parse(&text).map(|document| document.ritual)
 }
 
 /// Wraps an authored `[ritual]` body in the smallest valid document.
 fn ritual(body: &str) -> std::result::Result<ConsumerRitual, DefinitionError> {
     let text = format!(
-        "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n"
+        "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n",
+        giwri_schema_version = giwri_grammar::SCHEMA_VERSION
     );
     ConsumerRitualDocument::parse(&text).map(|document| document.ritual)
 }
@@ -1715,7 +1719,7 @@ fn the_ritual_domain_rejects_unknown_and_mistyped_keys() {
         }
     );
     assert_eq!(
-        ConsumerRitualDocument::parse("giwri_schema = \"0.6.0\"\nritual = 1\n")
+        ConsumerRitualDocument::parse(concat!(giwri_grammar::schema_line!(), "ritual = 1\n"))
             .err()
             .unwrap()
             .kind(),

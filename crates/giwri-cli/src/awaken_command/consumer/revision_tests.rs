@@ -18,7 +18,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
 
-const ONE: &str = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"one\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n";
+const ONE: &str = concat!(
+    giwri_grammar::schema_line!(),
+    "[ritual]\nname = \"one\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.a]\ncommand = [\"true\"]\n"
+);
 
 /// `giwri --json --project <root> ritual <args>`, in process.
 fn ritual(root: &Path, args: &[&str]) -> (ExitCode, Value) {
@@ -42,7 +45,10 @@ fn track(root: &Path, text: &str) -> RecordId {
     let (code, tracked) = ritual(root, &["track", path.to_str().unwrap(), "--name", "r"]);
     assert_eq!(code, ExitCode::SUCCESS, "{tracked:#}");
     let payload = &tracked["payload"];
-    assert_eq!(payload["identity"]["normalization_schema"], "0.6.0");
+    assert_eq!(
+        payload["identity"]["normalization_schema"],
+        giwri_grammar::SCHEMA_VERSION
+    );
     let manifest = root.join(giwri_grammar::vocabulary::documents::PROJECT_MANIFEST);
     let declared = std::fs::read_to_string(&manifest).unwrap();
     let stanza = payload["binding"]["toml"].as_str().unwrap();

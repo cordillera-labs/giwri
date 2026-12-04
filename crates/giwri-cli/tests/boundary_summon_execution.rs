@@ -31,7 +31,8 @@ use tempfile::TempDir;
 /// The executable worked example. Each Summon is annotated with the boundary
 /// law it stands for.
 const EXAMPLE: &str = concat!(
-    "giwri_schema = \"0.6.0\"\n\n",
+    giwri_grammar::schema_line!(),
+    "\n",
     "[ritual]\n",
     "name = \"boundary-summons\"\n",
     "entries = [\"build-report\"]\n",
@@ -77,7 +78,7 @@ fn project() -> TempDir {
     let root = TempDir::new().expect("a temporary project");
     fs::write(
         root.path().join("giwri.toml"),
-        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"boundary-summons\"\n[capture]\ninclude = [\"src\"]\n",
+        concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"boundary-summons\"\n[capture]\ninclude = [\"src\"]\n"),
     )
     .expect("the configuration is written");
     fs::create_dir(root.path().join("src")).expect("the fixture directory");
@@ -272,7 +273,8 @@ fn the_boundary_example_runs_admission_capture_reobserve_vigil_and_publish() {
 )]
 fn the_real_binary_runs_bounded_fanout_join_state_and_terminal_accounting() {
     const RECURRENCE: &str = concat!(
-        "giwri_schema = \"0.6.0\"\n\n",
+        giwri_grammar::schema_line!(),
+        "\n",
         "[ritual]\nname = \"bounded-stop\"\nentries = [\"iterate\"]\n",
         "default-runtime = \"local\"\nruntime.local.capabilities = []\n\n",
         "[ritual.argument.rounds]\nkind = \"json\"\n",

@@ -210,7 +210,7 @@ fn graph_instance_pins_captured_file_and_tree_values_but_not_identity_digests() 
 fn capture_record_directly_roots_its_tree() {
     let (_root, content) = local_store();
     let config = giwri_grammar::ProjectConfig::parse(concat!(
-        "giwri_schema = \"0.6.0\"\n",
+        giwri_grammar::schema_line!(),
         "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"fixture\"\n",
         "[capture]\ninclude = []\n"
     ))

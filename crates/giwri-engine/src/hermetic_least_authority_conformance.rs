@@ -132,7 +132,7 @@ impl SecretSource for Vault {
 /// contract.
 fn graph(source: &str) -> ValidatedConsumerRitual {
     let document = format!(
-        r#"giwri_schema = "0.6.0"
+        r#"giwri_schema = "{giwri_schema_version}"
 
 [ritual]
 name = "oci-least-authority"
@@ -175,7 +175,8 @@ command = ["/bin/sh", "-c", "exit 0"]
 binding = [{{ kind = "create", path = "/published" }}]
 slots.receipt = {{ path = "/published/receipt", kind = "file" }}
 input = [{{ from = "test.report", target = "/in", access = "read" }}]
-"#
+"#,
+        giwri_schema_version = giwri_grammar::SCHEMA_VERSION
     );
     let ritual = ConsumerRitualDocument::parse(&document)
         .expect("the specimen document parses")

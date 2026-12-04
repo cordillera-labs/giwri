@@ -16,9 +16,10 @@ use std::path::Path;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-const LEAD_IN: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const LEAD_IN: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "lead-in"
 entries = ["fetch"]
 default-runtime = "local"
@@ -67,7 +68,8 @@ outcomes.done = { exit = 0 }
 command = ["sh", "-c", "test \"$(cat in/plan)\" = rawnsxx"]
 when = { producer = "review", outcome = "done" }
 input = [{ from = "review.plan", target = "/in/plan", access = "read" }]
-"#;
+"#
+);
 
 fn giwri(root: &Path, args: &[&str]) -> (Option<i32>, Value) {
     let output = Command::cargo_bin("giwri")
@@ -87,7 +89,7 @@ fn project(side: &str, crash: &str) -> TempDir {
     let root = project.path();
     fs::write(
         root.join("giwri.toml"),
-        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"lead-in\"\n[capture]\ninclude = []\n",
+        concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"lead-in\"\n[capture]\ninclude = []\n"),
     )
     .unwrap();
     fs::write(

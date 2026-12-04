@@ -686,8 +686,9 @@ mod tests {
 
     fn fixture(body: &str) -> ConsumerRitual {
         let document = format!(
-            "giwri_schema = \"0.6.0\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net = {{ capabilities = [\"network\"], env = {{ GIWRI_AGENT = \"one\" }} }}\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
-             [ritual.summon.build]\ncommand = [\"make\"]\n{body}"
+            "giwri_schema = \"{giwri_schema_version}\"\n\n[ritual]\nruntime.local.capabilities = []\nruntime.net = {{ capabilities = [\"network\"], env = {{ GIWRI_AGENT = \"one\" }} }}\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\n\
+             [ritual.summon.build]\ncommand = [\"make\"]\n{body}",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         );
         let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")
@@ -954,12 +955,13 @@ mod tests {
         // The plan is built from the Summon rather than from a graph, so the
         // declaration is read straight off one that names a producer this
         // fixture's single Summon has no reason to declare.
-        let summon = ConsumerRitualDocument::parse(
-            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = []\n\
+        let summon = ConsumerRitualDocument::parse(concat!(
+            giwri_grammar::schema_line!(),
+            "[ritual]\nruntime.local.capabilities = []\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"build\"]\n\
              [ritual.summon.build]\ncommand = [\"make\"]\n\
-             diagnostic_capture = \"discard\"\nstdin = { from = \"produce.value\" }\n",
-        )
+             diagnostic_capture = \"discard\"\nstdin = { from = \"produce.value\" }\n"
+        ))
         .expect("the document parses")
         .ritual
         .summons[&Name::new("build").unwrap()]

@@ -21,8 +21,17 @@
 # so a mode that ran it would re-enter this script. The mapping may still oblige
 # it, and the hook's argument parsing bounds that at one nested call.
 all_witnesses() {
-    printf '%s\n' alias-check.test.sh rules-check.test.sh duplication.test.sh \
-        node-supply-chain.test.sh desktop-check.test.sh
+    printf '%s\n' alias-check.test.sh schema-literals.test.py rules-check.test.sh \
+        duplication.test.sh node-supply-chain.test.sh desktop-check.test.sh
+}
+
+# Runs one witness harness by name, from the repository root, with the
+# interpreter its extension names.
+run_witness() {
+    case "$1" in
+        *.py) python3 -I "./scripts/$1" ;;
+        *) bash "./scripts/$1" ;;
+    esac
 }
 
 # Prints, one per line and without repeats, the witness scripts obliged by the
@@ -34,14 +43,20 @@ witnesses_for() {
     for path in "$@"; do
         case "${path}" in
             scripts/pre-commit.sh | scripts/pre-commit.test.sh | scripts/lib/pre-commit-witnesses.sh)
-                obliged+=(alias-check.test.sh rules-check.test.sh duplication.test.sh
-                    node-supply-chain.test.sh desktop-check.test.sh pre-commit.test.sh)
+                obliged+=(alias-check.test.sh schema-literals.test.py rules-check.test.sh
+                    duplication.test.sh node-supply-chain.test.sh desktop-check.test.sh
+                    pre-commit.test.sh)
                 ;;
             scripts/alias-check.py | scripts/alias-check.test.sh)
                 obliged+=(alias-check.test.sh)
                 ;;
             scripts/rules-check.sh | scripts/rules-check.test.sh)
                 obliged+=(rules-check.test.sh)
+                ;;
+            # rules-check.sh runs schema-literals.py check, so the script and
+            # its keep list are subjects of the rules witness as well as their own.
+            scripts/schema-literals.py | scripts/schema-literals.keep | scripts/schema-literals.test.py)
+                obliged+=(schema-literals.test.py rules-check.test.sh)
                 ;;
             # duplication.test.sh asserts the shape of the gate script itself —
             # that the hook is its first stage — and desktop-check.test.sh

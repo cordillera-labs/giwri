@@ -173,9 +173,10 @@ fn run_until(
     }
 }
 
-const FAN_OUT: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const FAN_OUT: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "fanout"
 entries = ["producer"]
 default-runtime = "local"
@@ -190,7 +191,8 @@ input = [{ from = "producer.value", target = "/in/value", access = "read" }]
 [ritual.summon.second]
 command = ["true"]
 input = [{ from = "producer.value", target = "/in/value", access = "read" }]
-"#;
+"#
+);
 
 #[test]
 fn consumers_pull_one_producer_without_routing() {
@@ -223,9 +225,10 @@ fn a_producer_without_the_slot_blocks_a_required_reader() {
     assert_eq!(failed_run.leaves(), (0, 1, 0));
 }
 
-const CLAIMED: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const CLAIMED: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "claimed"
 entries = ["gate"]
 default-runtime = "local"
@@ -240,7 +243,8 @@ outcomes.fail = { exit = 1 }
 command = ["true"]
 when = { producer = "gate", outcome = "fail" }
 input = [{ from = "gate.report", target = "/in/report", access = "read" }]
-"#;
+"#
+);
 
 #[test]
 fn an_outcome_admits_only_its_consumer() {
@@ -258,9 +262,10 @@ fn an_outcome_admits_only_its_consumer() {
     assert_eq!(pass.leaves(), (1, 0, 0));
 }
 
-const QUORUM: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const QUORUM: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "quorum"
 entries = ["seed"]
 default-runtime = "local"
@@ -294,7 +299,8 @@ when = { producer = "reviewers", outcome = "approve" }
 [ritual.summon.revise]
 command = ["true"]
 when = { producer = "reviewers", outcome = "changes" }
-"#;
+"#
+);
 
 #[test]
 fn a_quorum_counts_a_failed_member_and_selects_one_outcome() {
@@ -317,9 +323,10 @@ fn a_quorum_counts_a_failed_member_and_selects_one_outcome() {
     assert_eq!(run.leaves(), (1, 0, 0));
 }
 
-const FAIL_FAST: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const FAIL_FAST: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "fail-fast"
 entries = ["seed"]
 default-runtime = "local"
@@ -352,7 +359,8 @@ input = [{ from = "b.note", target = "/in/note", access = "read", optional = tru
 [ritual.summon.ship]
 command = ["true"]
 when = { producer = "suites", outcome = "ok" }
-"#;
+"#
+);
 
 #[test]
 fn a_fail_fast_stop_settles_the_group_stopped_once() {
@@ -377,9 +385,10 @@ fn a_fail_fast_stop_settles_the_group_stopped_once() {
     assert_eq!(passing.count("ship"), 1);
 }
 
-const RETRY: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const RETRY: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "retry"
 entries = ["attempt"]
 default-runtime = "local"
@@ -401,7 +410,8 @@ outcomes.retry = { exit = 75 }
 [ritual.summon.done]
 command = ["true"]
 when = { any = [{ producer = "attempt", outcome = "ok" }, { exhausted = "attempt" }] }
-"#;
+"#
+);
 
 #[test]
 fn a_stateless_retry_advances_the_visit_until_it_succeeds() {
@@ -450,9 +460,10 @@ fn a_held_again_on_the_final_visit_records_one_exhaustion() {
     assert_eq!(run.leaves(), (1, 0, 0));
 }
 
-const REVENANCE: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const REVENANCE: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "conditional-revenance"
 entries = ["classify"]
 default-runtime = "local"
@@ -492,7 +503,8 @@ outcomes.done = { exit = 1 }
 [ritual.summon.done]
 command = ["true"]
 when = { producer = "join", outcome = "done" }
-"#;
+"#
+);
 
 #[test]
 fn a_guarded_join_reads_only_the_current_selected_branch_across_visits() {
@@ -557,9 +569,10 @@ fn a_failed_classifier_admits_no_guarded_reader() {
     assert_eq!(run.leaves(), (0, 1, 0));
 }
 
-const GUARDED: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const GUARDED: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "guarded"
 entries = ["classify"]
 default-runtime = "local"
@@ -578,7 +591,8 @@ command = ["true"]
 input = [
   { from = "selected.report", target = "/in/report", access = "read", when = { producer = "classify", outcome = "pick" } },
 ]
-"#;
+"#
+);
 
 #[test]
 fn an_unselected_guard_is_a_proven_absence_and_a_selected_one_is_required() {
@@ -653,9 +667,10 @@ fn a_selected_branch_that_fails_never_falls_back_to_an_earlier_visit() {
 /// The classifier and the selected producer of a guarded input are the ones
 /// of the reader's whole parent-qualified visit path: in `outer#2/inner#1`
 /// neither `outer#1/inner#1`'s classification nor its report is read.
-const NESTED_GUARD: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const NESTED_GUARD: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "nested-guard"
 entries = ["outer"]
 default-runtime = "local"
@@ -692,7 +707,8 @@ command = ["true"]
 when = { any = [{ producer = "join", outcome = "ok" }, { exhausted = "classify" }] }
 outcomes.again = { exit = 0 }
 outcomes.done = { exit = 1 }
-"#;
+"#
+);
 
 #[test]
 fn a_nested_guard_is_qualified_by_the_whole_parent_visit_path() {
@@ -763,9 +779,10 @@ fn a_nested_guard_is_qualified_by_the_whole_parent_visit_path() {
 /// Plan §2.5 with a test gate before the review (exit-selected, since
 /// value selectors do not run yet): `code` reads its own previous work and
 /// the most recent review, through the walk of §5.4.
-const CODING_AGENT: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const CODING_AGENT: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "coding-agent"
 entries = ["attempt"]
 default-runtime = "local"
@@ -806,7 +823,8 @@ outcomes.changes = { exit = 10 }
 command = ["true"]
 when = { producer = "review", outcome = "done" }
 input = [{ from = "code.work", target = "/in/work", access = "read" }]
-"#;
+"#
+);
 
 /// §5.4's table, rows "`code` reads `review.notes`", "…when attempt n−1
 /// never reviewed" (U1) and "`code` reads its own `code.work`": attempt 1
@@ -1117,11 +1135,15 @@ fn a_pending_fact_is_an_active_claimant_and_no_leaf() {
     assert!(!frontier.finished());
 }
 
-const HEADER: &str = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"r\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n";
+const HEADER: &str = concat!(
+    giwri_grammar::schema_line!(),
+    "[ritual]\nname = \"r\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n"
+);
 
-const DISPOSITIONS: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const DISPOSITIONS: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "dispositions"
 entries = ["a", "k"]
 default-runtime = "local"
@@ -1142,7 +1164,8 @@ input = [{ from = "a.disposition", target = "/in/a.json", access = "read" }]
 command = ["true"]
 when = { producer = "k", disposition = "resolved" }
 input = [{ from = "a.disposition", target = "/in/a.json", access = "read", when = { producer = "k", outcome = "x" } }]
-"#;
+"#
+);
 
 #[test]
 fn disposition_conditions_and_reads_take_any_settled_result() {
@@ -1170,9 +1193,10 @@ fn disposition_conditions_and_reads_take_any_settled_result() {
         .all(|decision| !matches!(decision, ConsumerDecision::Admit(admission) if admission.node == node_of(&plan, "reads"))));
 }
 
-const AMBIGUOUS: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const AMBIGUOUS: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "ambiguous"
 entries = ["p"]
 default-runtime = "local"
@@ -1199,7 +1223,8 @@ when = { producer = "x", disposition = "resolved" }
 again = { producer = "attempt", outcome = "retry" }
 input = [{ from = "p.value", target = "/in/value", access = "read" }]
 outcomes.retry = { exit = 75 }
-"#;
+"#
+);
 
 #[test]
 fn two_unordered_producer_facts_on_a_walk_are_an_ambiguity_fault() {
@@ -1360,9 +1385,10 @@ fn a_cohort_whose_settled_results_satisfy_two_outcomes_records_both() {
     );
 }
 
-const CHAIN: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const CHAIN: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "chain"
 entries = ["a"]
 default-runtime = "local"
@@ -1378,7 +1404,8 @@ input = [{ from = "a.out", target = "/in/out", access = "read" }]
 command = ["true"]
 when = { all = [{ producer = "a", disposition = "resolved" }, { producer = "b", disposition = "resolved" }] }
 input = [{ from = "a.out", target = "/in/out", access = "read", optional = true }]
-"#;
+"#
+);
 
 fn admitted_nodes(
     plan: &ConsumerExecutionPlan,
@@ -1430,9 +1457,10 @@ fn an_earlier_atom_is_read_behind_the_frontier_it_precedes() {
     );
 }
 
-const PENDING_READ: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const PENDING_READ: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "pending-read"
 entries = ["a"]
 default-runtime = "local"
@@ -1448,7 +1476,8 @@ input = [{ from = "a.out", target = "/in/out", access = "read" }]
 command = ["true"]
 when = { producer = "b", disposition = "resolved" }
 input = [{ from = "a.out", target = "/in/out", access = "read", optional = true }]
-"#;
+"#
+);
 
 #[test]
 fn an_unsettled_fact_behind_the_anchors_is_an_absent_optional_read() {
@@ -1479,9 +1508,10 @@ fn expansions_are_refused_when_the_scheduler_is_built() {
     assert!(refused(&text).contains("expansions"), "{text}");
 }
 
-const UNRELATED_GUARD: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const UNRELATED_GUARD: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "unrelated-guard"
 entries = ["a"]
 default-runtime = "local"
@@ -1499,7 +1529,8 @@ outcomes.no = { exit = 1 }
 command = ["true"]
 when = { producer = "a", disposition = "resolved" }
 input = [{ from = "a.out", target = "/in/out", access = "read", when = { producer = "k", outcome = "pick" } }]
-"#;
+"#
+);
 
 #[test]
 fn a_reader_waits_for_a_guard_classifier_its_own_condition_does_not_name() {
@@ -1639,9 +1670,10 @@ fn a_state_whose_selected_slot_is_missing_leaves_the_visit_unadmitted() {
     assert_eq!(self::run(REVIEW_LOOP, &[3], oracle).count("review"), 0);
 }
 
-const EVIDENCE: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const EVIDENCE: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "evidence"
 entries = ["a"]
 default-runtime = "local"
@@ -1654,7 +1686,8 @@ slots.report = { path = "/out/report", kind = "file" }
 command = ["true"]
 when = { producer = "a", disposition = "execution_failed" }
 input = [{ evidence-from = "a.report", target = "/in/report", access = "read", optional = true }]
-"#;
+"#
+);
 
 #[test]
 fn evidence_is_the_retained_candidate_or_an_explicit_absence() {

@@ -1286,9 +1286,10 @@ mod tests {
     /// definition R1 resolved rather than a name.
     fn graph(capabilities: &str) -> ValidatedConsumerRitual {
         let text = format!(
-            "giwri_schema = \"0.6.0\"\n[ritual]\nruntime.local.capabilities = [{capabilities}]\n\
+            "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\nruntime.local.capabilities = [{capabilities}]\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
-             [ritual.summon.only]\ncommand = [\"make\"]\n"
+             [ritual.summon.only]\ncommand = [\"make\"]\n",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         );
         let document = ConsumerRitualDocument::parse(&text).expect("the fixture must parse");
         ValidatedConsumerRitual::validate(document.ritual).expect("the fixture must validate")

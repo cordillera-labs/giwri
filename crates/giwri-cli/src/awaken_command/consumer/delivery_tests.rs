@@ -42,7 +42,10 @@ pub(super) fn input_set(root: &Path, consumer: &str) -> ResolvedInputSet {
     sets.remove(0)
 }
 
-const HEADER: &str = "giwri_schema = \"0.6.0\"\n[ritual]\nname = \"delivery\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n";
+const HEADER: &str = concat!(
+    giwri_grammar::schema_line!(),
+    "[ritual]\nname = \"delivery\"\nentries = [\"a\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n"
+);
 
 #[test]
 fn invocation_and_project_values_reach_a_consumer_pinned_as_given() {
@@ -211,9 +214,10 @@ stdin = {{ from = "a.f" }}
     resume(project.path()).expect("the run is settled");
 }
 
-const TWO_LOOPS: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const TWO_LOOPS: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "two-loops"
 entries = ["outer"]
 default-runtime = "local"
@@ -246,7 +250,8 @@ outcomes.done = { exit = 1 }
 [ritual.argument.log]
 kind = "json"
 shape = { type = "string", max_bytes = 4096 }
-"#;
+"#
+);
 
 #[test]
 fn visit_values_of_two_loops_reach_one_summon() {

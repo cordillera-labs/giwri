@@ -193,6 +193,7 @@ jobs:
         run: |
           bash ./scripts/alias-check.test.sh
           bash ./scripts/rules-check.test.sh
+          python3 -I ./scripts/schema-literals.test.py
           bash ./scripts/rules-check.sh
           bash ./scripts/ci-classify.test.sh
           # Validate smoke selection and the CI fail-closed dependency graph

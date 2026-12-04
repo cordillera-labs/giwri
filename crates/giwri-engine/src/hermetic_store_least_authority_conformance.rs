@@ -193,7 +193,7 @@ impl SecretSource for Vault {
 /// realized from one installable, differing only in the authority they carry.
 fn separated_graph() -> ValidatedConsumerRitual {
     ritual(&format!(
-        "giwri_schema = \"0.6.0\"\n\
+        "giwri_schema = \"{giwri_schema_version}\"\n\
          [ritual]\nname = \"nix-least-authority\"\ndefault-runtime = \"offline-test\"\n\
          entries = [\"agent\", \"offline-test\", \"publish\"]\n\
          [ritual.runtime.agent]\n\
@@ -209,7 +209,8 @@ fn separated_graph() -> ValidatedConsumerRitual {
          secrets = [{{ ref = \"publish-token\", file = \"publish-token\" }}]\n\
          [ritual.summon.agent]\nruntime = \"agent\"\ncommand = [\"tool\"]\n\
          [ritual.summon.offline-test]\nruntime = \"offline-test\"\ncommand = [\"tool\"]\n\
-         [ritual.summon.publish]\nruntime = \"publish\"\ncommand = [\"tool\"]\n"
+         [ritual.summon.publish]\nruntime = \"publish\"\ncommand = [\"tool\"]\n",
+        giwri_schema_version = giwri_grammar::SCHEMA_VERSION
     ))
 }
 

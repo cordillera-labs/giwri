@@ -92,7 +92,7 @@ fn awaken(text: &str) -> (TempDir, bool, Value) {
     let root = project.path();
     fs::write(
         root.join("giwri.toml"),
-        "giwri_schema = \"0.6.0\"\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"value-outcomes\"\n[capture]\ninclude = []\n",
+        concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"value-outcomes\"\n[capture]\ninclude = []\n"),
     )
     .expect("the project configuration is written");
     fs::write(root.join("ritual.toml"), text).expect("the Ritual is written");

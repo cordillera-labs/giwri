@@ -271,11 +271,12 @@ fn nix_workload(
 /// the one difference the comparison is about.
 fn authored(source: &str) -> ValidatedConsumerRitual {
     crate::hermetic_provider::tests::graph(&format!(
-        "giwri_schema = \"0.6.0\"\n[ritual]\n\
+        "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\n\
          runtime.local = {{ source = {source}, capabilities = [], \
          env = {{ {AUTHORED} = \"equivalent\" }} }}\n\
          default-runtime = \"local\"\nname = \"neutrality\"\nentries = [\"{SUMMON}\"]\n\
-         [ritual.summon.{SUMMON}]\ncommand = [\"tool\", \"--run\"]\n"
+         [ritual.summon.{SUMMON}]\ncommand = [\"tool\", \"--run\"]\n",
+        giwri_schema_version = giwri_grammar::SCHEMA_VERSION
     ))
 }
 

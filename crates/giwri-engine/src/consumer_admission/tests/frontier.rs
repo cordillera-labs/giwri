@@ -30,9 +30,10 @@ fn claimant<'f>(run: &Run, frontier: &'f DerivedFrontier, node: &str) -> &'f Cla
         .unwrap_or_else(|| panic!("no claimant of node {node}: {:?}", frontier.claimants))
 }
 
-const JOIN: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const JOIN: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "join"
 entries = ["seed"]
 default-runtime = "local"
@@ -57,7 +58,8 @@ input = [
   { from = "left.value", target = "/in/left", access = "read" },
   { from = "right.value", target = "/in/right", access = "read" },
 ]
-"#;
+"#
+);
 
 #[test]
 fn a_stranded_join_sibling_is_blocked_and_its_failed_sibling_annotated() {
@@ -133,9 +135,10 @@ fn a_co_requirement_missing_its_slot_strands_the_sibling_but_not_itself() {
     );
 }
 
-const GATED_LEAD_IN: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const GATED_LEAD_IN: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "lead-in"
 entries = ["fetch"]
 default-runtime = "local"
@@ -153,7 +156,8 @@ outcomes.stop = { exit = 1 }
 command = ["true"]
 when = { producer = "gate", outcome = "go" }
 input = [{ from = "fetch.data", target = "/in/data", access = "read" }]
-"#;
+"#
+);
 
 #[test]
 fn a_lead_in_stranded_by_a_decision_is_a_success_not_blocked() {
@@ -259,9 +263,10 @@ fn a_loop_exhaustion_is_an_exhausted_leaf_and_its_next_visit_closed_by_budget() 
     assert_eq!(unhandled.leaves(), (0, 1, 0));
 }
 
-const UNHANDLED_RETRY: &str = r#"
-giwri_schema = "0.6.0"
-[ritual]
+const UNHANDLED_RETRY: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
 name = "retry"
 entries = ["attempt"]
 default-runtime = "local"
@@ -276,7 +281,8 @@ max_visits = { from = "invocation.limit" }
 again = { producer = "attempt", outcome = "retry" }
 outcomes.ok = { exit = 0 }
 outcomes.retry = { exit = 75 }
-"#;
+"#
+);
 
 #[test]
 fn a_loop_that_stops_early_closes_its_next_visit_on_the_gate() {
