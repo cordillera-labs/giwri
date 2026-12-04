@@ -5695,6 +5695,7 @@ mod tests {
     /// the content store first — the engine's cache of it may be long gone —
     /// so the command shown is one that runs, and it carries no held root.
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn a_rerunnable_nix_refusal_answers_with_its_rerun_and_restores_its_input() {
         let (root, ritual) = project(NIX_SOURCED);
         let loaded = crate::document_loading::load(&ritual).unwrap();
