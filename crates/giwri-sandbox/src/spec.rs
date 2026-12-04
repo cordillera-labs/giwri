@@ -755,7 +755,9 @@ pub struct StreamCapture {
 
 impl StreamCapture {
     /// The capture a reader observed. Crate-private because the only truthful
-    /// producer of one is the reader that did the reading.
+    /// producer of one is the reader that did the reading, and every reader is
+    /// Linux-only.
+    #[cfg(target_os = "linux")]
     pub(crate) const fn observed(
         mode: CaptureMode,
         head: CapturedBytes,
