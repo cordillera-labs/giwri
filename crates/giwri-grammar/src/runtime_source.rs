@@ -478,13 +478,13 @@ impl NixInstallable {
 /// Unlike [`NixInstallableError`], these *are* rules about Nix text, because
 /// here GIWRI writes the Nix: every refused spelling is one that would either
 /// reach code position in the rendered expression or name something no
-/// nixpkgs commit can be pinned by.
+/// nixpkgs revision can be pinned by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NixPackageSetError {
-    /// `nixpkgs` is not a full 40-character lowercase hexadecimal commit. A
+    /// `nixpkgs` is not a full 40-character lowercase hexadecimal revision. A
     /// branch, a tag, or a short revision is a name whose meaning moves, and
     /// a package set is pinned by what it names.
-    RevisionNotACommit,
+    RevisionNotExact,
     /// The set names no package at all.
     Empty,
     /// The set names more packages than [`MAXIMUM_PACKAGES`].
@@ -501,9 +501,9 @@ pub enum NixPackageSetError {
 impl fmt::Display for NixPackageSetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::RevisionNotACommit => f.write_str(
+            Self::RevisionNotExact => f.write_str(
                 "a Nix package set's 'nixpkgs' must be a full 40-character lowercase hexadecimal \
-                 commit; a branch, tag, or short revision names something that moves",
+                 revision; a branch, tag, or short revision names something that moves",
             ),
             Self::Empty => f.write_str("a Nix package set must name at least one package"),
             Self::TooManyPackages => write!(
@@ -536,17 +536,17 @@ pub const MAXIMUM_PACKAGES: usize = 256;
 /// The longest one package entry may be (owner decision O4).
 pub const MAXIMUM_PACKAGE_PATH: usize = 128;
 
-/// The nixpkgs commit a package set is evaluated against: exactly 40 lowercase
+/// The nixpkgs revision a package set is evaluated against: exactly 40 lowercase
 /// hexadecimal digits.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NixpkgsRevision(String);
 
 impl NixpkgsRevision {
-    /// Parses `text` as one full commit.
+    /// Parses `text` as one full revision.
     ///
     /// # Errors
     ///
-    /// Returns [`NixPackageSetError::RevisionNotACommit`] for anything else.
+    /// Returns [`NixPackageSetError::RevisionNotExact`] for anything else.
     pub fn parse(text: &str) -> Result<Self, NixPackageSetError> {
         if text.len() == 40
             && text
@@ -555,11 +555,11 @@ impl NixpkgsRevision {
         {
             Ok(Self(text.to_owned()))
         } else {
-            Err(NixPackageSetError::RevisionNotACommit)
+            Err(NixPackageSetError::RevisionNotExact)
         }
     }
 
-    /// The commit, as authored.
+    /// The revision, as authored.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -614,7 +614,7 @@ fn is_attribute_component(component: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'\'' | b'-'))
 }
 
-/// A pinned nixpkgs commit and the packages to take from it.
+/// A pinned nixpkgs revision and the packages to take from it.
 ///
 /// The packages are a set: authored order is not identity, and nothing that
 /// renders or records one can observe the order it was written in.
@@ -645,7 +645,7 @@ impl NixPackageSet {
         Ok(Self { nixpkgs, packages })
     }
 
-    /// The pinned nixpkgs commit.
+    /// The pinned nixpkgs revision.
     #[must_use]
     pub const fn nixpkgs(&self) -> &NixpkgsRevision {
         &self.nixpkgs
@@ -665,7 +665,7 @@ impl NixPackageSet {
 pub enum NixRuntimeSource {
     /// `source.nix = "<installable>"`.
     Installable(NixInstallable),
-    /// `source.nix = { nixpkgs = "<commit>", packages = [ … ] }`.
+    /// `source.nix = { nixpkgs = "<revision>", packages = [ … ] }`.
     PackageSet(NixPackageSet),
 }
 
@@ -999,29 +999,29 @@ mod tests {
         );
     }
 
-    const COMMIT: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
+    const REVISION: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
 
     fn path(text: &str) -> NixAttributePath {
         NixAttributePath::parse(text).expect("the fixture parses")
     }
 
-    /// A commit is exactly 40 lowercase hex digits. A branch, a short SHA, and
+    /// A revision is exactly 40 lowercase hex digits. A branch, a short SHA, and
     /// uppercase hex each name something a package set cannot be pinned by.
     #[test]
-    fn a_nixpkgs_revision_is_a_full_lowercase_commit() {
-        let revision = NixpkgsRevision::parse(COMMIT).expect("a full commit");
-        assert_eq!(revision.as_str(), COMMIT);
+    fn a_nixpkgs_revision_is_a_full_lowercase_revision() {
+        let revision = NixpkgsRevision::parse(REVISION).expect("a full revision");
+        assert_eq!(revision.as_str(), REVISION);
         for refused in [
             "nixos-unstable",
             "478c831",
-            &COMMIT.to_uppercase(),
-            &format!("{COMMIT}0"),
+            &REVISION.to_uppercase(),
+            &format!("{REVISION}0"),
             "478c8314389ef60a6286b825d8ab363ab62f73bg",
             "",
         ] {
             assert_eq!(
                 NixpkgsRevision::parse(refused),
-                Err(NixPackageSetError::RevisionNotACommit),
+                Err(NixPackageSetError::RevisionNotExact),
                 "{refused}"
             );
         }
@@ -1076,7 +1076,7 @@ mod tests {
     /// The set is bounded on both sides, and its order is its own.
     #[test]
     fn a_package_set_is_a_bounded_sorted_set() {
-        let revision = NixpkgsRevision::parse(COMMIT).expect("a full commit");
+        let revision = NixpkgsRevision::parse(REVISION).expect("a full revision");
         assert_eq!(
             NixPackageSet::new(revision.clone(), BTreeSet::new()),
             Err(NixPackageSetError::Empty)
@@ -1112,7 +1112,7 @@ mod tests {
     #[test]
     fn every_package_set_error_has_a_stable_message() {
         for error in [
-            NixPackageSetError::RevisionNotACommit,
+            NixPackageSetError::RevisionNotExact,
             NixPackageSetError::Empty,
             NixPackageSetError::TooManyPackages,
             NixPackageSetError::OverlongPackage,

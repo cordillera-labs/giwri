@@ -570,12 +570,12 @@ fn parse_runtime_source(value: &ValueReader<'_>) -> Result<RuntimeSource> {
     }
 }
 
-/// Parses `source.nix` written as a table: a pinned nixpkgs commit and the
+/// Parses `source.nix` written as a table: a pinned nixpkgs revision and the
 /// packages GIWRI renders an expression for.
 ///
 /// The surface is closed — `allow_unfree`, an overlay, a mirror, any key not
 /// named here is refused as unknown — and every refusal is located at the
-/// authored value it is about: the commit, the list, or the one entry.
+/// authored value it is about: the revision, the list, or the one entry.
 fn parse_nix_package_set(value: &ValueReader<'_>) -> Result<NixPackageSet> {
     let invalid = |reader: &ValueReader<'_>, error: NixPackageSetError| {
         reader.error(DefinitionErrorKind::InvalidNixPackageSet(error))

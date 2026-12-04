@@ -651,7 +651,7 @@ mod tests {
             ),
             (
                 DefinitionErrorKind::InvalidNixPackageSet(
-                    giwri_grammar::NixPackageSetError::RevisionNotACommit,
+                    giwri_grammar::NixPackageSetError::RevisionNotExact,
                 ),
                 "invalid_nix_package_set",
             ),

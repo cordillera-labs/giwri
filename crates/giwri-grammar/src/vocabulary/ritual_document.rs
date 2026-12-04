@@ -102,7 +102,7 @@ pub mod runtime_source {
 
 /// A Runtime's `source.nix`, when it is a table: a package set GIWRI renders.
 pub mod nix_package_set {
-    /// The pinned nixpkgs commit.
+    /// The pinned nixpkgs revision.
     pub const NIXPKGS: &str = "nixpkgs";
     /// The packages taken from it.
     pub const PACKAGES: &str = "packages";

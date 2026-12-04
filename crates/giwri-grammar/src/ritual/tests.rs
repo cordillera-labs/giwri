@@ -932,14 +932,14 @@ fn package_set(nixpkgs: &str, packages: &str, extra: &str) -> Result<ConsumerRit
     ))
 }
 
-const NIXPKGS_COMMIT: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
+const NIXPKGS_REVISION: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
 
-/// The table form of `source.nix` names a pinned commit and a package set,
+/// The table form of `source.nix` names a pinned revision and a package set,
 /// and the set it parses to does not remember the order it was authored in.
 #[test]
 fn a_nix_source_table_declares_a_package_set() {
     let parsed = package_set(
-        NIXPKGS_COMMIT,
+        NIXPKGS_REVISION,
         "[\"coreutils\", \"python3Packages.numpy\", \"bashInteractive\"]",
         "",
     )
@@ -949,7 +949,7 @@ fn a_nix_source_table_declares_a_package_set() {
     else {
         panic!("the table form is the package-set arm");
     };
-    assert_eq!(set.nixpkgs().as_str(), NIXPKGS_COMMIT);
+    assert_eq!(set.nixpkgs().as_str(), NIXPKGS_REVISION);
     assert_eq!(
         set.packages()
             .iter()
@@ -959,7 +959,7 @@ fn a_nix_source_table_declares_a_package_set() {
     );
 
     let reordered = package_set(
-        NIXPKGS_COMMIT,
+        NIXPKGS_REVISION,
         "[\"python3Packages.numpy\", \"bashInteractive\", \"coreutils\"]",
         "",
     )
@@ -980,21 +980,25 @@ fn a_nix_package_set_refuses_what_it_cannot_render_at_the_authored_value() {
         package_set(nixpkgs, packages, extra).expect_err("the fixture is refused")
     };
 
-    for revision in ["nixos-unstable", "478c831", &NIXPKGS_COMMIT.to_uppercase()] {
+    for revision in [
+        "nixos-unstable",
+        "478c831",
+        &NIXPKGS_REVISION.to_uppercase(),
+    ] {
         let error = refused(revision, "[\"coreutils\"]", "");
         assert_eq!(error.location(), format!("{base}.nixpkgs"));
         assert_eq!(
             error.kind(),
-            &DefinitionErrorKind::InvalidNixPackageSet(NixPackageSetError::RevisionNotACommit)
+            &DefinitionErrorKind::InvalidNixPackageSet(NixPackageSetError::RevisionNotExact)
         );
     }
 
-    let empty = refused(NIXPKGS_COMMIT, "[]", "");
+    let empty = refused(NIXPKGS_REVISION, "[]", "");
     assert_eq!(empty.location(), format!("{base}.packages"));
     assert_eq!(empty.kind(), &DefinitionErrorKind::EmptyList);
 
     let duplicate = refused(
-        NIXPKGS_COMMIT,
+        NIXPKGS_REVISION,
         "[\"coreutils\", \"git\", \"coreutils\"]",
         "",
     );
@@ -1007,7 +1011,7 @@ fn a_nix_package_set_refuses_what_it_cannot_render_at_the_authored_value() {
     );
 
     for component in ["a\\\"b", "a$b", "a\\\\b", "a b", "1password", "a..b"] {
-        let error = refused(NIXPKGS_COMMIT, &format!("[\"git\", \"{component}\"]"), "");
+        let error = refused(NIXPKGS_REVISION, &format!("[\"git\", \"{component}\"]"), "");
         assert_eq!(
             error.location(),
             format!("{base}.packages[1]"),
@@ -1020,7 +1024,7 @@ fn a_nix_package_set_refuses_what_it_cannot_render_at_the_authored_value() {
         );
     }
 
-    let overlong = refused(NIXPKGS_COMMIT, &format!("[\"{}\"]", "a".repeat(129)), "");
+    let overlong = refused(NIXPKGS_REVISION, &format!("[\"{}\"]", "a".repeat(129)), "");
     assert_eq!(overlong.location(), format!("{base}.packages[0]"));
     assert_eq!(
         overlong.kind(),
@@ -1031,7 +1035,7 @@ fn a_nix_package_set_refuses_what_it_cannot_render_at_the_authored_value() {
         .map(|index| format!("\"p{index}\""))
         .collect::<Vec<_>>()
         .join(", ");
-    let too_many = refused(NIXPKGS_COMMIT, &format!("[{many}]"), "");
+    let too_many = refused(NIXPKGS_REVISION, &format!("[{many}]"), "");
     assert_eq!(too_many.location(), format!("{base}.packages"));
     assert_eq!(
         too_many.kind(),
@@ -1041,10 +1045,14 @@ fn a_nix_package_set_refuses_what_it_cannot_render_at_the_authored_value() {
         .map(|index| format!("\"p{index}\""))
         .collect::<Vec<_>>()
         .join(", ");
-    assert!(package_set(NIXPKGS_COMMIT, &format!("[{at_bound}]"), "").is_ok());
+    assert!(package_set(NIXPKGS_REVISION, &format!("[{at_bound}]"), "").is_ok());
 
     for unknown in ["allow_unfree", "overlays", "mirror"] {
-        let error = refused(NIXPKGS_COMMIT, "[\"git\"]", &format!(", {unknown} = true"));
+        let error = refused(
+            NIXPKGS_REVISION,
+            "[\"git\"]",
+            &format!(", {unknown} = true"),
+        );
         assert_eq!(error.location(), format!("{base}.{unknown}"));
         assert_eq!(
             error.kind(),
@@ -1052,7 +1060,7 @@ fn a_nix_package_set_refuses_what_it_cannot_render_at_the_authored_value() {
         );
     }
 
-    let not_a_string = refused(NIXPKGS_COMMIT, "[1]", "");
+    let not_a_string = refused(NIXPKGS_REVISION, "[1]", "");
     assert_eq!(not_a_string.location(), format!("{base}.packages[0]"));
 }
 

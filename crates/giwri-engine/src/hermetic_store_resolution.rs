@@ -234,14 +234,14 @@ pub(crate) const UNROOTED: &str = "nix_realization_unrooted";
 /// refused, or printed something other than one `sha256` GIWRI can render.
 pub(crate) const UNFETCHABLE: &str = "nix_source_unfetchable";
 
-/// A pin some earlier result recorded for this nixpkgs commit is not a
+/// A pin some earlier result recorded for this nixpkgs revision is not a
 /// `sha256` GIWRI can render. Merged-in history is untrusted input that is
 /// about to become code, so it is held to the same check a fresh pin is.
 pub(crate) const PIN_MALFORMED: &str = "nix_source_pin_malformed";
 
 /// Earlier results recorded two or more different pins for one nixpkgs
-/// commit. GIWRI does not choose between them — not by recency, not by
-/// count — and refuses until the definition names another commit.
+/// revision. GIWRI does not choose between them — not by recency, not by
+/// count — and refuses until the definition names another revision.
 pub(crate) const PIN_DIVERGENT: &str = "nix_source_pin_divergent";
 
 /// The history a package set's pin is read from, or the store its rendered

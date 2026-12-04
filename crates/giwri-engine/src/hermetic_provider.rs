@@ -763,7 +763,9 @@ impl<'h> NixRuntimeProvider<'h> {
             .map_err(|error| {
                 Unrealized::new(
                     UNRECORDABLE,
-                    format!("the recorded pins for this nixpkgs commit could not be read: {error}"),
+                    format!(
+                        "the recorded pins for this nixpkgs revision could not be read: {error}"
+                    ),
                 )
             })?;
         let pin_fact = canonical("nixpkgs-sha256");
@@ -777,7 +779,7 @@ impl<'h> NixRuntimeProvider<'h> {
                     Unrealized::new(
                         PIN_MALFORMED,
                         format!(
-                            "result {} recorded no nixpkgs pin GIWRI can render for this commit; \
+                            "result {} recorded no nixpkgs pin GIWRI can render for this revision; \
                              merged-in history is checked exactly as a fresh pin is",
                             result.result()
                         ),
@@ -790,8 +792,8 @@ impl<'h> NixRuntimeProvider<'h> {
         if pins.len() > 1 {
             let mut pieces: Vec<(String, String)> = vec![(
                 "detail".to_owned(),
-                "earlier results recorded different nixpkgs pins for this commit, and GIWRI does \
-                 not choose between them; change 'nixpkgs' to another commit to resolve"
+                "earlier results recorded different nixpkgs pins for this revision, and GIWRI does \
+                 not choose between them; change 'nixpkgs' to another revision to resolve"
                     .to_owned(),
             )];
             // One fact per pin, each naming the first result that recorded it
@@ -1289,8 +1291,8 @@ pub(crate) mod tests {
         ))
     }
 
-    /// The commit every package-set specimen pins: the one Step 0 measured.
-    pub(crate) const NIXPKGS_COMMIT: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
+    /// The revision every package-set specimen pins: the one Step 0 measured.
+    pub(crate) const NIXPKGS_REVISION: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
 
     pub(crate) fn package_set_graph(packages: &[&str]) -> ValidatedConsumerRitual {
         let listed = packages
@@ -1300,7 +1302,7 @@ pub(crate) mod tests {
             .join(", ");
         graph(&format!(
             "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\n\
-             runtime.local = {{ source = {{ nix = {{ nixpkgs = \"{NIXPKGS_COMMIT}\", \
+             runtime.local = {{ source = {{ nix = {{ nixpkgs = \"{NIXPKGS_REVISION}\", \
              packages = [{listed}] }} }} }}\n\
              default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
              [ritual.summon.only]\ncommand = [\"make\"]\n",

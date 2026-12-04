@@ -11,7 +11,7 @@
 //! `crates/giwri-engine/tests/real_nix_package_set.rs` on a host that has one.
 
 use crate::engine_private_location::EnginePrivateLocation;
-use crate::hermetic_provider::tests::{NIXPKGS_COMMIT, package_set_graph};
+use crate::hermetic_provider::tests::{NIXPKGS_REVISION, package_set_graph};
 use crate::hermetic_provider::{HELD_ROOTS, NIX_INPUTS, NixRuntimeProvider};
 use crate::hermetic_store_expression::{NixpkgsPin, render};
 use crate::hermetic_store_fixture::ScriptedNix;
@@ -42,7 +42,7 @@ use giwri_store::{
 use std::path::Path;
 use std::sync::Arc;
 
-/// The pin Step 0 measured `nix-prefetch-url` printing for [`NIXPKGS_COMMIT`].
+/// The pin Step 0 measured `nix-prefetch-url` printing for [`NIXPKGS_REVISION`].
 const PIN: &str = "0bbh1j40p71hp1z3n9857zy0hdf5m4q2xnlml139xc7kks5xrjp6";
 
 /// A second, different pin, as an independently pinned history would carry.
@@ -116,7 +116,7 @@ fn stated(facts: &crate::runtime_realization::ProviderFacts, fact: &str) -> Opti
 fn rendered(packages: &[&str], pin: &str) -> String {
     render(
         &NixPackageSet::new(
-            NixpkgsRevision::parse(NIXPKGS_COMMIT).expect("a commit"),
+            NixpkgsRevision::parse(NIXPKGS_REVISION).expect("a revision"),
             packages
                 .iter()
                 .map(|package| NixAttributePath::parse(package).expect("a path"))
@@ -127,7 +127,7 @@ fn rendered(packages: &[&str], pin: &str) -> String {
     )
 }
 
-/// The first resolution of a commit asks for its pin — after the durable
+/// The first resolution of a revision asks for its pin — after the durable
 /// authority, of the located installation, with the frozen argv — and records
 /// that it fetched it. The build that follows evaluates a file GIWRI wrote,
 /// named by `--file`, and the result names those exact bytes.
@@ -147,7 +147,7 @@ fn a_first_resolution_prefetches_after_authority_and_records_fetched() {
         asked[0],
         format!(
             "nix-prefetch-url --unpack --name source --type sha256 \
-             https://github.com/NixOS/nixpkgs/archive/{NIXPKGS_COMMIT}.tar.gz"
+             https://github.com/NixOS/nixpkgs/archive/{NIXPKGS_REVISION}.tar.gz"
         ),
         "the pin is asked for first, and only once the operation is authorized"
     );
@@ -176,7 +176,7 @@ fn a_first_resolution_prefetches_after_authority_and_records_fetched() {
     let provenance = facts.provenance();
     assert_eq!(
         stated(provenance, "nixpkgs-rev").as_deref(),
-        Some(NIXPKGS_COMMIT)
+        Some(NIXPKGS_REVISION)
     );
     assert_eq!(stated(provenance, "nixpkgs-sha256").as_deref(), Some(PIN));
     assert_eq!(
@@ -214,7 +214,7 @@ fn a_first_resolution_prefetches_after_authority_and_records_fetched() {
 }
 
 /// A pin any authorized, successful result of this provider recorded for the
-/// commit — under another definition entirely — is reused without asking, and
+/// revision — under another definition entirely — is reused without asking, and
 /// the result says so. Reproducing from the merged history renders identical
 /// bytes and yields the same output path.
 #[test]
@@ -303,7 +303,7 @@ fn pins_from_failed_unauthorized_or_foreign_results_are_ignored() {
         "oci",
         true,
         &[
-            ("nixpkgs-rev", NIXPKGS_COMMIT),
+            ("nixpkgs-rev", NIXPKGS_REVISION),
             ("nixpkgs-sha256", "garbage"),
         ],
     );
@@ -313,7 +313,7 @@ fn pins_from_failed_unauthorized_or_foreign_results_are_ignored() {
         "nix",
         false,
         &[
-            ("nixpkgs-rev", NIXPKGS_COMMIT),
+            ("nixpkgs-rev", NIXPKGS_REVISION),
             ("nixpkgs-sha256", OTHER_PIN),
         ],
     );
@@ -347,8 +347,11 @@ fn pins_from_failed_unauthorized_or_foreign_results_are_ignored() {
 fn a_malformed_recorded_pin_refuses_before_nix_is_asked_anything() {
     let hostile = "\"; builtins.getEnv \"HOME";
     for malformed in [
-        vec![("nixpkgs-rev", NIXPKGS_COMMIT), ("nixpkgs-sha256", hostile)],
-        vec![("nixpkgs-rev", NIXPKGS_COMMIT)],
+        vec![
+            ("nixpkgs-rev", NIXPKGS_REVISION),
+            ("nixpkgs-sha256", hostile),
+        ],
+        vec![("nixpkgs-rev", NIXPKGS_REVISION)],
     ] {
         let nix = Arc::new(ScriptedNix::start());
         nix.prefetching(PIN);
@@ -371,7 +374,7 @@ fn a_malformed_recorded_pin_refuses_before_nix_is_asked_anything() {
     }
 }
 
-/// Two histories that pinned one commit independently and disagree are
+/// Two histories that pinned one revision independently and disagree are
 /// refused, naming every pin and the result that recorded it — never resolved
 /// by recency — and no build runs.
 #[test]
@@ -384,7 +387,7 @@ fn divergent_recorded_pins_refuse_naming_both_and_build_nothing() {
         &registry,
         "nix",
         true,
-        &[("nixpkgs-rev", NIXPKGS_COMMIT), ("nixpkgs-sha256", PIN)],
+        &[("nixpkgs-rev", NIXPKGS_REVISION), ("nixpkgs-sha256", PIN)],
     );
     let second = record_result(
         &content,
@@ -392,7 +395,7 @@ fn divergent_recorded_pins_refuse_naming_both_and_build_nothing() {
         "nix",
         true,
         &[
-            ("nixpkgs-rev", NIXPKGS_COMMIT),
+            ("nixpkgs-rev", NIXPKGS_REVISION),
             ("nixpkgs-sha256", OTHER_PIN),
         ],
     );
@@ -402,7 +405,7 @@ fn divergent_recorded_pins_refuse_naming_both_and_build_nothing() {
         &registry,
         "nix",
         true,
-        &[("nixpkgs-rev", NIXPKGS_COMMIT), ("nixpkgs-sha256", PIN)],
+        &[("nixpkgs-rev", NIXPKGS_REVISION), ("nixpkgs-sha256", PIN)],
     );
     let refusal = resolve(&nix, &content, &registry, &package_set_graph(&PACKAGES))
         .expect_err("divergent pins are refused");
@@ -423,7 +426,7 @@ fn divergent_recorded_pins_refuse_naming_both_and_build_nothing() {
     }
     assert!(
         stated(refusal.provenance(), "detail")
-            .is_some_and(|detail| detail.contains("change 'nixpkgs' to another commit")),
+            .is_some_and(|detail| detail.contains("change 'nixpkgs' to another revision")),
         "the refusal states the recovery: {rendered}"
     );
     assert_eq!(nix.invoked(), 0, "no build runs");
@@ -664,7 +667,7 @@ fn a_history_that_cannot_answer_or_keep_the_input_is_unrecordable() {
         &registry,
         "nix",
         true,
-        &[("nixpkgs-rev", NIXPKGS_COMMIT)],
+        &[("nixpkgs-rev", NIXPKGS_REVISION)],
     );
     let (elsewhere, _) = stores();
     let nix = Arc::new(ScriptedNix::start());
@@ -766,8 +769,9 @@ fn the_rerun_rematerializes_the_input_and_asks_what_giwri_asked_minus_the_root()
     let rerun = crate::provider_rerun(&content, &anchored, &refusal)
         .expect("the input re-materializes")
         .expect("a build refusal is rerunnable");
+    let project = nix.project().display().to_string();
     assert!(
-        rerun.starts_with(&format!("cd {} && nix ", nix.project().display())),
+        rerun.starts_with(&format!("cd {project} && nix ")),
         "{rerun}"
     );
     assert!(!rerun.contains(HELD_ROOTS), "{rerun}");

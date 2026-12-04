@@ -25,7 +25,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-/// The reference nixpkgs commit the plan's Step 0 measured.
+/// The reference nixpkgs revision the plan's Step 0 measured.
 const NIXPKGS: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
 
 fn project(packages: &str) -> tempfile::TempDir {
@@ -148,7 +148,7 @@ fn a_package_set_realizes_in_a_flakeless_checkout_then_reuses_its_recorded_pin()
         );
     }
 
-    // A changed definition — the commit unchanged — reuses the recorded pin
+    // A changed definition — the revision unchanged — reuses the recorded pin
     // rather than asking for it again, and the unchanged packages realize the
     // same output.
     fs::write(

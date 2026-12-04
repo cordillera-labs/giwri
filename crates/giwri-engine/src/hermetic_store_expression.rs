@@ -38,11 +38,11 @@ use giwri_grammar::{NixPackageSet, NixpkgsRevision};
 /// in every result, so bytes from two layouts are never mistaken for one.
 pub(crate) const EXPRESSION_LAYOUT: u32 = 1;
 
-/// Where a pinned nixpkgs commit's source is fetched from (owner decision O2:
+/// Where a pinned nixpkgs revision's source is fetched from (owner decision O2:
 /// the GitHub archive, with no mirror setting).
 const ARCHIVE_PREFIX: &str = "https://github.com/NixOS/nixpkgs/archive/";
 
-/// The archive URL one commit's source is fetched from.
+/// The archive URL one revision's source is fetched from.
 pub(crate) fn archive_url(revision: &NixpkgsRevision) -> String {
     format!("{ARCHIVE_PREFIX}{}.tar.gz", revision.as_str())
 }
@@ -121,12 +121,12 @@ mod tests {
     use giwri_grammar::NixAttributePath;
     use std::collections::BTreeSet;
 
-    const COMMIT: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
+    const REVISION: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
     const PIN: &str = "0bbh1j40p71hp1z3n9857zy0hdf5m4q2xnlml139xc7kks5xrjp6";
 
     fn set(packages: &[&str]) -> NixPackageSet {
         NixPackageSet::new(
-            NixpkgsRevision::parse(COMMIT).expect("a commit"),
+            NixpkgsRevision::parse(REVISION).expect("a revision"),
             packages
                 .iter()
                 .map(|package| NixAttributePath::parse(package).expect("a path"))
@@ -336,10 +336,10 @@ mod tests {
     }
 
     #[test]
-    fn the_archive_is_the_commits_github_tarball() {
+    fn the_archive_is_the_revisions_github_tarball() {
         assert_eq!(
-            archive_url(&NixpkgsRevision::parse(COMMIT).expect("a commit")),
-            format!("https://github.com/NixOS/nixpkgs/archive/{COMMIT}.tar.gz")
+            archive_url(&NixpkgsRevision::parse(REVISION).expect("a revision")),
+            format!("https://github.com/NixOS/nixpkgs/archive/{REVISION}.tar.gz")
         );
     }
 }

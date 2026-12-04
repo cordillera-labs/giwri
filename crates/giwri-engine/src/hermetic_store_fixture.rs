@@ -409,7 +409,7 @@ impl ScriptedNix {
             ) => {
                 let root = (*root).to_owned();
                 if let [.., "--file", file] = rest {
-                    let read = std::fs::read(file).unwrap_or_default();
+                    let read = std::fs::read(file).expect("the adapter wrote the file it named");
                     script.evaluated.push(read);
                 }
                 let realization = if script.queued.is_empty() {
