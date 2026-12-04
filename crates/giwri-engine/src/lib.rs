@@ -500,6 +500,8 @@ pub use runtime_resolution::{
 };
 
 #[cfg(target_os = "linux")]
+pub use hermetic_provider::provider_rerun;
+#[cfg(target_os = "linux")]
 pub use runtime_cache_reclamation::{
     Disposition as ReclamationDisposition, EVIDENCE_UNDECODABLE, GROUP_INCOMPLETE, HoldReason,
     IDENTITY_DISAGREEMENT, IN_FLIGHT_WORKSPACE, IdleThreshold, NIX_PROVIDER, NO_RECORD, NOT_IDLE,

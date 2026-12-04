@@ -831,6 +831,14 @@ pub struct WhyRuntimeResolution {
     pub provenance: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_code: Option<String>,
+    /// The command that puts a failed realization back in front of the
+    /// provider's tooling from the project root, when the refusal was stated
+    /// in rerunnable pieces — with any input it names re-materialized first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rerun: Option<String>,
+    /// Why a rerunnable refusal's input could not be re-materialized.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rerun_unavailable: Option<String>,
     pub statement: String,
 }
 
@@ -1322,6 +1330,8 @@ pub fn explain_runtime_resolution(
         platform: BTreeMap::new(),
         provenance: BTreeMap::new(),
         failure_code: None,
+        rerun: None,
+        rerun_unavailable: None,
         statement: String::new(),
     };
     answer.statement = match result {
@@ -1360,6 +1370,29 @@ pub fn explain_runtime_resolution(
             }
         },
     };
+    Ok(answer)
+}
+
+/// [`explain_runtime_resolution`], with the rerun a failed realization offers
+/// beneath the project `anchored` holds.
+///
+/// Separate because composing a rerun is the one part of this answer that
+/// writes: the input a refusal names is re-materialized from the content store
+/// into the engine's own cache, so the command shown is one that runs. The
+/// write is beneath `.giwri`, never in the author's checkout.
+fn explain_runtime_resolution_anchored(
+    recorded: &Recorded,
+    value: &str,
+    anchored: &ProjectAnchor,
+) -> Result<WhyRuntimeResolution, GiwriError> {
+    let mut answer = explain_runtime_resolution(recorded, value)?;
+    let (_, result) = resolve_runtime_resolution(recorded, value)?;
+    if let Some(ResolutionOutcome::Failed(refusal)) = result.map(RuntimeResolutionResult::outcome) {
+        match giwri_engine::provider_rerun(recorded.content.as_ref(), anchored, refusal) {
+            Ok(rerun) => answer.rerun = rerun,
+            Err(reason) => answer.rerun_unavailable = Some(reason),
+        }
+    }
     Ok(answer)
 }
 
@@ -1421,6 +1454,12 @@ pub fn render_runtime_resolution(answer: &WhyRuntimeResolution) -> String {
     }
     lines.extend(render_facts("  ", "platform", &answer.platform));
     lines.extend(render_facts("  ", "provenance", &answer.provenance));
+    if let Some(rerun) = &answer.rerun {
+        lines.push(format!("  rerun: {rerun}"));
+    }
+    if let Some(reason) = &answer.rerun_unavailable {
+        lines.push(format!("  rerun unavailable: {reason}"));
+    }
     lines.join("\n")
 }
 
@@ -3433,7 +3472,7 @@ pub(crate) fn run_anchored(
         }
         RecordedQuestion::RuntimeResolution => answered(
             json,
-            explain_runtime_resolution(&recorded, id)?,
+            explain_runtime_resolution_anchored(&recorded, id, anchored)?,
             render_runtime_resolution,
         ),
         RecordedQuestion::GraphInstance => answered(
@@ -5649,6 +5688,122 @@ mod tests {
             ),
         ];
         refusals_render_useful_explanations(NIX_SOURCED, "build", "nix", codes);
+    }
+
+    /// A Nix refusal stated in pieces answers with the command that reruns
+    /// it from the project root. The input it names is re-materialized from
+    /// the content store first — the engine's cache of it may be long gone —
+    /// so the command shown is one that runs, and it carries no held root.
+    #[test]
+    fn a_rerunnable_nix_refusal_answers_with_its_rerun_and_restores_its_input() {
+        let (root, ritual) = project(NIX_SOURCED);
+        let loaded = crate::document_loading::load(&ritual).unwrap();
+        let name = giwri_grammar::Name::new("build").unwrap();
+        let observed_at = ObservationTimestamp::new(0, ClockQuality::Unknown);
+        let objects = LocalObjectStore::create(root.path()).unwrap();
+        let content = Arc::new(ContentStore::new(objects));
+        let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+
+        let runtime = giwri_ritual::effective_runtime(loaded.ritual.ritual(), &name).unwrap();
+        let request = giwri_engine::ResolutionRequest::new(
+            runtime,
+            ExecutionContinuationId::generate(),
+            ExecutorInstanceId::generate(),
+        );
+        let resolution = RuntimeResolution::new(
+            RecordId::generate(RecordKind::RuntimeResolution),
+            &request,
+            provider_name("nix"),
+            observed_at,
+        );
+        admit(
+            &content,
+            &registry,
+            RuntimeResolution::DOMAIN,
+            resolution.id(),
+            &resolution.to_canonical_bytes(),
+        );
+        let rendered_input = b"# GIWRI Nix package set, expression layout 1.\n";
+        let given = content
+            .preserve(giwri_domain::DigestDomain::FileContent, rendered_input)
+            .unwrap()
+            .digest();
+        let spelled = format!(
+            ".giwri/runtime/nix-inputs/{}.nix",
+            giwri_domain::render_bare_hex(given.bytes())
+        );
+        let invocation = "nix --extra-experimental-features nix-command build --no-link \
+                          --print-out-paths --option sandbox true --file";
+        let refusal = giwri_engine::ProviderRefusal::new(
+            provider_name("nix_installable_unrealized"),
+            ProviderFacts::stating([
+                (provider_name("provider"), provider_text("nix")),
+                (provider_name("status"), provider_text("exited 1")),
+                (provider_name("invocation"), provider_text(invocation)),
+                (provider_name("installable"), provider_text(&spelled)),
+            ]),
+        )
+        .given(given);
+        let failed = RuntimeResolutionResult::failed(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            resolution.id(),
+            refusal,
+            observed_at,
+        );
+        admit(
+            &content,
+            &registry,
+            RuntimeResolutionResult::DOMAIN,
+            failed.id(),
+            &failed.to_canonical_bytes(),
+        );
+        drop(registry);
+        drop(content);
+
+        let restored = root.path().join(&spelled);
+        assert!(
+            !restored.exists(),
+            "the engine's cache of the input is gone"
+        );
+        let human = run(
+            false,
+            root.path(),
+            RecordedQuestion::RuntimeResolution,
+            &resolution.id().to_string(),
+        )
+        .unwrap();
+        assert!(
+            human.contains(&format!(
+                "  rerun: cd {} && {invocation} {spelled}",
+                root.path().display()
+            )),
+            "{human}"
+        );
+        assert!(!human.contains("nix-held-roots"), "{human}");
+        assert_eq!(std::fs::read(&restored).unwrap(), rendered_input);
+
+        let machine = run(
+            true,
+            root.path(),
+            RecordedQuestion::RuntimeResolution,
+            &failed.id().to_string(),
+        )
+        .unwrap();
+        assert!(machine.contains("\"rerun\":"), "{machine}");
+
+        // An input the cache directory cannot take is said so rather than
+        // shown as a command that would evaluate nothing.
+        std::fs::remove_dir_all(root.path().join(".giwri/runtime/nix-inputs")).unwrap();
+        std::fs::write(root.path().join(".giwri/runtime/nix-inputs"), "blocked").unwrap();
+        let blocked = run(
+            false,
+            root.path(),
+            RecordedQuestion::RuntimeResolution,
+            &resolution.id().to_string(),
+        )
+        .unwrap();
+        assert!(blocked.contains("  rerun unavailable: "), "{blocked}");
+        assert!(!blocked.contains("  rerun: "), "{blocked}");
     }
 
     /// N7's second law: provider-resolution trouble is provider-resolution

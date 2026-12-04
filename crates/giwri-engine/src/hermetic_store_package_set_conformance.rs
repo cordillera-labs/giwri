@@ -16,7 +16,8 @@ use crate::hermetic_provider::{HELD_ROOTS, NIX_INPUTS, NixRuntimeProvider};
 use crate::hermetic_store_expression::{NixpkgsPin, render};
 use crate::hermetic_store_fixture::ScriptedNix;
 use crate::hermetic_store_resolution::{
-    PIN_DIVERGENT, PIN_MALFORMED, UNFETCHABLE, UNREALIZED, shell_word,
+    INPUT_UNWRITABLE, PIN_DIVERGENT, PIN_MALFORMED, UNFETCHABLE, UNREALIZED, UNRECORDABLE,
+    shell_word,
 };
 use crate::hermetic_store_tooling::NixTool;
 use crate::provider_history::ProviderHistory;
@@ -636,4 +637,303 @@ fn nothing_is_written_into_the_authors_checkout() {
         .collect();
     assert_eq!(written, [std::ffi::OsString::from(".giwri")]);
     assert!(Path::new(&nix.project().join(".giwri/runtime").join(NIX_INPUTS)).is_dir());
+}
+
+/// Aborts every Preserve, which is a content store that cannot keep anything.
+#[derive(Debug)]
+struct KeepsNothing;
+
+impl giwri_store::DurabilityObserver for KeepsNothing {
+    fn reach(&self, _point: giwri_store::FailPoint) -> giwri_store::Continue {
+        giwri_store::Continue::Abort
+    }
+}
+
+/// The history a pin is read from, and the store a rendered expression is
+/// preserved into, are storage: when either cannot answer, the realization is
+/// refused before anything is built, because a result that could not name its
+/// input could not be reproduced.
+#[test]
+fn a_history_that_cannot_answer_or_keep_the_input_is_unrecordable() {
+    let (content, registry) = stores();
+    let graph = package_set_graph(&PACKAGES);
+
+    // A registry naming a body its content store does not hold.
+    record_result(
+        &content,
+        &registry,
+        "nix",
+        true,
+        &[("nixpkgs-rev", NIXPKGS_COMMIT)],
+    );
+    let (elsewhere, _) = stores();
+    let nix = Arc::new(ScriptedNix::start());
+    nix.prefetching(PIN);
+    let unreadable = provider(&nix, ProviderHistory::of(&elsewhere, &registry));
+    let refusal = resolve_runtime(
+        &content,
+        &registry,
+        &unreadable,
+        &request(&graph),
+        ClockQuality::Synchronized,
+    )
+    .map(|_| ())
+    .expect_err("an unreadable history refuses");
+    let RuntimeResolutionError::Refused { refusal, .. } = refusal else {
+        panic!("a provider refusal");
+    };
+    assert_eq!(refusal.code(), &name(UNRECORDABLE));
+    assert_eq!(nix.invoked(), 0);
+
+    // A content store that keeps nothing.
+    let keeps_nothing = ContentStore::observed_by(
+        AssumedDurable::new(MemoryObjectStore::new()),
+        giwri_store::DurabilityObservation::by(Arc::new(KeepsNothing)),
+    );
+    let (fresh_content, fresh_registry) = stores();
+    let nix = Arc::new(ScriptedNix::start());
+    nix.prefetching(PIN);
+    let unkeeping = provider(&nix, ProviderHistory::of(&keeps_nothing, &fresh_registry));
+    let refused = resolve_runtime(
+        &fresh_content,
+        &fresh_registry,
+        &unkeeping,
+        &request(&graph),
+        ClockQuality::Synchronized,
+    )
+    .map(|_| ())
+    .expect_err("an input that cannot be preserved refuses");
+    let RuntimeResolutionError::Refused { refusal, .. } = refused else {
+        panic!("a provider refusal");
+    };
+    assert_eq!(refusal.code(), &name(UNRECORDABLE));
+    assert_eq!(refusal.provider_input(), None, "nothing was kept to name");
+    assert!(
+        nix.invocations()
+            .iter()
+            .all(|invocation| invocation.tool() == NixTool::NixPrefetchUrl),
+        "nothing is built on an input that could not be kept"
+    );
+}
+
+/// An input that cannot be written where Nix is handed it is refused naming
+/// the input it would have been — which is preserved, so the refusal can be
+/// reproduced once the directory is fixed.
+#[test]
+fn an_input_that_cannot_be_written_is_refused_naming_it() {
+    let nix = Arc::new(ScriptedNix::start());
+    nix.prefetching(PIN);
+    let runtime = runtime_storage(&nix).path();
+    std::fs::create_dir_all(&runtime).expect("a writable project");
+    std::fs::write(runtime.join(NIX_INPUTS), "not a directory").expect("a blocking file");
+    let (content, registry) = stores();
+    let refusal =
+        resolve(&nix, &content, &registry, &package_set_graph(&PACKAGES)).expect_err("refused");
+    assert_eq!(refusal.code(), &name(INPUT_UNWRITABLE));
+    let given = refusal
+        .provider_input()
+        .expect("the preserved input is named");
+    assert_eq!(
+        content.load(&given).expect("preserved"),
+        rendered(&PACKAGES, PIN).as_bytes()
+    );
+    assert!(nix.evaluated().is_empty(), "nothing was built");
+}
+
+/// The rerun an operator is shown re-materializes the input from the content
+/// store when the cache file is gone, and — run against a separately executed
+/// `nix` from the project root — asks exactly what GIWRI asked, minus the held
+/// root: the same options, `--no-link` where the root was, and the same bytes
+/// behind `--file`.
+#[test]
+fn the_rerun_rematerializes_the_input_and_asks_what_giwri_asked_minus_the_root() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let nix = Arc::new(ScriptedNix::start());
+    nix.prefetching(PIN);
+    nix.failing();
+    let (content, registry) = stores();
+    let refusal = resolve(&nix, &content, &registry, &package_set_graph(&PACKAGES))
+        .expect_err("the build refuses");
+    let given = refusal.provider_input().expect("named");
+    let giwri_asked: Vec<String> = nix.invocations()[1].arguments().to_vec();
+
+    // The cache is cache: delete it.
+    let inputs = runtime_storage(&nix).join(NIX_INPUTS).path();
+    std::fs::remove_dir_all(&inputs).expect("the cache is removable");
+
+    let anchored = crate::ProjectAnchor::open(nix.project()).expect("the project opens");
+    let rerun = crate::provider_rerun(&content, &anchored, &refusal)
+        .expect("the input re-materializes")
+        .expect("a build refusal is rerunnable");
+    assert!(
+        rerun.starts_with(&format!("cd {} && nix ", nix.project().display())),
+        "{rerun}"
+    );
+    assert!(!rerun.contains(HELD_ROOTS), "{rerun}");
+    assert_eq!(
+        std::fs::read(inputs.join(format!("{}.nix", render_bare_hex(given.bytes()))))
+            .expect("re-materialized"),
+        content.load(&given).expect("preserved")
+    );
+
+    // A separately executed `nix` that writes down what it was asked.
+    let tools = tempfile::tempdir().expect("a tool directory");
+    let witness = tools.path().join("asked");
+    let script = format!(
+        "#!/bin/sh\nfor argument in \"$@\"; do printf '%s\\n' \"$argument\" >> {witness}; done\n\
+         printf 'cwd=%s\\n' \"$(pwd -P)\" >> {witness}\nexit 1\n",
+        witness = witness.display()
+    );
+    std::fs::write(tools.path().join("nix"), script).expect("a tool");
+    std::fs::set_permissions(
+        tools.path().join("nix"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .expect("an executable");
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(&rerun)
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", tools.path().display()))
+        .status()
+        .expect("the rerun runs");
+    assert!(
+        !status.success(),
+        "the scripted nix refuses, as the real one did"
+    );
+
+    let said = std::fs::read_to_string(&witness).expect("the tool wrote what it was asked");
+    let mut rerun_asked: Vec<String> = said.lines().map(str::to_owned).collect();
+    let cwd = rerun_asked.pop().expect("the working directory");
+    assert_eq!(
+        cwd,
+        format!(
+            "cwd={}",
+            nix.project()
+                .canonicalize()
+                .expect("a real project")
+                .display()
+        )
+    );
+
+    // GIWRI's argv minus the root: `--out-link <root>` became `--no-link`.
+    let mut expected = giwri_asked.clone();
+    let at = expected
+        .iter()
+        .position(|argument| argument == "--out-link")
+        .expect("GIWRI roots its build");
+    expected.splice(at..at + 2, ["--no-link".to_owned()]);
+    let (expected_file, expected_options) = expected.split_last().expect("a file");
+    let (rerun_file, rerun_options) = rerun_asked.split_last().expect("a file");
+    assert_eq!(rerun_options, expected_options);
+    assert_eq!(
+        nix.project()
+            .join(rerun_file)
+            .canonicalize()
+            .expect("the rerun's file exists"),
+        Path::new(expected_file)
+            .canonicalize()
+            .expect("GIWRI's file exists"),
+        "the same file, named from the project root"
+    );
+}
+
+/// A refusal that never reached the build has nothing to rerun, and one whose
+/// pieces and input disagree is not rerun as though they agreed. An input the
+/// store cannot give back, or that cannot be re-materialized, is said so.
+#[test]
+fn a_rerun_is_offered_only_for_what_it_can_reproduce() {
+    let project = tempfile::tempdir().expect("a project");
+    let anchored = crate::ProjectAnchor::open(project.path()).expect("the project opens");
+    let (content, _) = stores();
+    let code = name(UNREALIZED);
+    let facts = |pieces: &[(&str, &str)]| {
+        crate::runtime_realization::ProviderFacts::stating(
+            pieces
+                .iter()
+                .map(|(fact, value)| (name(fact), ProviderText::new(value).expect("statable"))),
+        )
+    };
+
+    let no_pieces = ProviderRefusal::new(code.clone(), facts(&[("detail", "nothing to rerun")]));
+    assert_eq!(
+        crate::provider_rerun(&content, &anchored, &no_pieces),
+        Ok(None)
+    );
+
+    let installable = ProviderRefusal::new(
+        code.clone(),
+        facts(&[
+            ("invocation", "nix build --no-link --"),
+            ("installable", "./runtime#offline"),
+        ]),
+    );
+    assert_eq!(
+        crate::provider_rerun(&content, &anchored, &installable),
+        Ok(Some(format!(
+            "cd {} && nix build --no-link -- './runtime#offline'",
+            project.path().display()
+        ))),
+        "an authored installable needs no input re-materialized"
+    );
+
+    let absent = ContentDigest::compute(giwri_domain::DigestDomain::FileContent, b"never kept");
+    let spelled = format!(
+        ".giwri/runtime/nix-inputs/{}.nix",
+        render_bare_hex(absent.bytes())
+    );
+    let elsewhere = ProviderRefusal::new(
+        code.clone(),
+        facts(&[
+            ("invocation", "nix build --no-link --file"),
+            ("installable", "other.nix"),
+        ]),
+    )
+    .given(absent);
+    assert_eq!(
+        crate::provider_rerun(&content, &anchored, &elsewhere),
+        Ok(None)
+    );
+
+    let unkept = ProviderRefusal::new(
+        code.clone(),
+        facts(&[
+            ("invocation", "nix build --no-link --file"),
+            ("installable", &spelled),
+        ]),
+    )
+    .given(absent);
+    assert!(
+        crate::provider_rerun(&content, &anchored, &unkept)
+            .expect_err("the store cannot give it back")
+            .contains("could not be read back")
+    );
+
+    let kept = content
+        .preserve(giwri_domain::DigestDomain::FileContent, b"rendered")
+        .expect("an available store")
+        .digest();
+    let blocked = project.path().join(".giwri/runtime");
+    std::fs::create_dir_all(&blocked).expect("a writable project");
+    std::fs::write(blocked.join(NIX_INPUTS), "not a directory").expect("a blocking file");
+    let unwritable = ProviderRefusal::new(
+        code,
+        facts(&[
+            ("invocation", "nix build --no-link --file"),
+            (
+                "installable",
+                &format!(
+                    ".giwri/runtime/nix-inputs/{}.nix",
+                    render_bare_hex(kept.bytes())
+                ),
+            ),
+        ]),
+    )
+    .given(kept);
+    assert!(
+        crate::provider_rerun(&content, &anchored, &unwritable)
+            .expect_err("nowhere to put it")
+            .contains("could not be re-materialized")
+    );
 }

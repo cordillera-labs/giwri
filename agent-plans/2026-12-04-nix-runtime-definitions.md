@@ -185,7 +185,7 @@ Each check runs with an **empty temporary `HOME`** passed through the tooling's 
   - CAS reclamation keeps both inputs.
   - OCI and bootstrap fixtures are unchanged.
   - A body without the member decodes unchanged.
-- [ ] 1.6 Refusals:
+- [x] 1.6 Refusals:
   - Every refusal piece with worst-case input stays within `PROVIDER_TEXT_LIMIT` with no truncation and no held-root path.
   - With the `nix-inputs` file deleted, the CLI rerun re-materializes it, and the rerun run against a scripted `nix` equals GIWRI's invocation minus the root.
   - *Regression guard:* a credential the prefetch tool echoes on stderr reaches no record.
@@ -208,7 +208,7 @@ Each check runs with an **empty temporary `HOME`** passed through the tooling's 
 
 ### Step 4 — Refusals and docs (green 1.6)
 
-- [ ] 4.1 Refusal pieces, plus the CLI re-materialization and rerun rendering.
+- [x] 4.1 Refusal pieces, plus the CLI re-materialization and rerun rendering.
 - [ ] 4.2 The §4 amendments and the N0 supersession note.
 - [ ] 4.3 `DEFERRED.md` entries:
   - the supply-chain cooldown (§2.6: the risk, the two attachment points, and this plan);

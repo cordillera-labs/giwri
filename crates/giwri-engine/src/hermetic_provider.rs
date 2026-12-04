@@ -80,7 +80,7 @@ use crate::hermetic_store_expression::{EXPRESSION_LAYOUT, NixpkgsPin, archive_ur
 use crate::hermetic_store_resolution::{
     Evaluated, INPUT_UNWRITABLE, NIX_CONFIGURATION_DIRECTORY, NIX_STORE_DIRECTORY, PIN_DIVERGENT,
     PIN_MALFORMED, RealizedEnvironment, Realizing, SOURCELESS as NIX_SOURCELESS, UNFETCHABLE,
-    UNRECORDABLE, begin as begin_realizing,
+    UNRECORDABLE, begin as begin_realizing, shell_word,
 };
 use crate::hermetic_store_tooling::{HostNix, NixTooling};
 use crate::provider_history::ProviderHistory;
@@ -832,30 +832,8 @@ impl<'h> NixRuntimeProvider<'h> {
                 ),
             )
         };
-        let name = format!("{}.nix", render_bare_hex(given.bytes()));
-        let anchored = self.inputs.create().map_err(|error| unwritable(&error))?;
-        let directory = anchored.proven().map_err(|error| unwritable(&error))?;
-        let staged = format!(
-            "{name}.{}.{}.staged",
-            std::process::id(),
-            STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        );
-        directory
-            .create_file(OsStr::new(&staged), bytes, 0o644)
-            .map_err(|error| unwritable(&error))?;
-        let placed = match directory.rename_within(OsStr::new(&staged), OsStr::new(&name)) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => directory
-                .exchange_within(OsStr::new(&staged), OsStr::new(&name))
-                .map(drop)
-                .and_then(|()| directory.remove(OsStr::new(&staged), false)),
-            Err(error) => Err(error),
-        };
-        placed.map_err(|error| unwritable(&error))?;
-        let path = anchored
-            .exported_path()
-            .map_err(|error| unwritable(&error))?
-            .join(&name);
+        let name = input_name(given);
+        let path = place(&self.inputs, &name, bytes).map_err(|error| unwritable(&error))?;
         let lexical = self.inputs.path().join(&name);
         let spelled = lexical
             .strip_prefix(&self.project_root)
@@ -864,6 +842,100 @@ impl<'h> NixRuntimeProvider<'h> {
             .to_string();
         Ok((path, spelled))
     }
+}
+
+/// The file name a preserved input is written under: its content identity.
+fn input_name(given: ContentDigest) -> String {
+    format!("{}.nix", render_bare_hex(given.bytes()))
+}
+
+/// Writes `bytes` as `name` beneath `location`, replacing whatever stood
+/// there, and says how a separately executed program names the file.
+///
+/// A temporary name and an atomic exchange rather than a write in place, so
+/// a reader never sees a half-written file and nothing already at the name is
+/// trusted, whatever it holds.
+fn place(location: &EnginePrivateLocation, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    let anchored = location.create()?;
+    let directory = anchored.proven()?;
+    let staged = format!(
+        "{name}.{}.{}.staged",
+        std::process::id(),
+        STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    directory
+        .create_file(OsStr::new(&staged), bytes, 0o644)
+        .map_err(std::io::Error::other)?;
+    // Exclusive first, so the ordinary case is one rename; a name already
+    // taken is exchanged atomically, and what stood there is then removed.
+    let renamed = directory.rename_within(OsStr::new(&staged), OsStr::new(name));
+    if renamed
+        .as_ref()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists)
+    {
+        directory.exchange_within(OsStr::new(&staged), OsStr::new(name))?;
+        directory.remove(OsStr::new(&staged), false)?;
+    } else {
+        renamed?;
+    }
+    Ok(anchored.exported_path()?.join(name))
+}
+
+/// The command an operator runs, from the project root, to put a Nix refusal
+/// back in front of Nix exactly as GIWRI did — and, first, the input that
+/// refusal names, re-materialized from the content store where GIWRI wrote it.
+///
+/// `None` when the refusal is not one stated in rerunnable pieces: a provider
+/// other than Nix, or a refusal that never reached the build. Also `None` when
+/// the pieces and the named input disagree about where the input lives,
+/// because a rerun that evaluated some other file would reproduce nothing.
+///
+/// The input is rewritten even when a file already stands at its name, for
+/// the reason the provider rewrites it: nothing there is trusted. The command
+/// carries no held-root path — the refusal's own invocation has `--no-link`
+/// where the engine's root was.
+///
+/// # Errors
+///
+/// Returns the storage or filesystem failure that kept the input from being
+/// re-materialized. A rerun without its input would evaluate nothing GIWRI
+/// evaluated.
+pub fn provider_rerun<P: giwri_store::PhysicalObjectStore>(
+    content: &giwri_store::ContentStore<P>,
+    anchored: &crate::ProjectAnchor,
+    refusal: &ProviderRefusal,
+) -> Result<Option<String>, String> {
+    let stated = |piece: &str| refusal.provenance().get(&canonical(piece));
+    let (Some(invocation), Some(installable)) = (stated("invocation"), stated("installable"))
+    else {
+        return Ok(None);
+    };
+    if let Some(given) = refusal.provider_input() {
+        let name = input_name(given);
+        let spelled = crate::runtime_cache_reclamation::provider_cache_root(Path::new(""))
+            .join(NIX_INPUTS)
+            .path()
+            .join(&name);
+        if Path::new(installable.as_str()) != spelled {
+            return Ok(None);
+        }
+        let bytes = content
+            .load(&given)
+            .map_err(|error| format!("the input {given} could not be read back: {error}"))?;
+        let location = crate::runtime_cache_reclamation::provider_cache_root_anchored(anchored)
+            .join(NIX_INPUTS);
+        place(&location, &name, &bytes).map_err(|error| {
+            format!(
+                "the input could not be re-materialized beneath {}: {error}",
+                location.path().display()
+            )
+        })?;
+    }
+    Ok(Some(format!(
+        "cd {} && {invocation} {}",
+        shell_word(&anchored.path().display().to_string()),
+        shell_word(installable.as_str())
+    )))
 }
 
 /// Distinguishes one process's concurrent staged writes from each other.
