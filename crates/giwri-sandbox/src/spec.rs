@@ -1809,31 +1809,31 @@ mod tests {
         );
     }
 
-    /// A scratch bound is two numbers, and neither substitutes for the other.
+    /// The scratch surface is a directory the engine owns and the helper
+    /// binds; the sandbox states which one and bounds nothing.
     #[test]
-    fn a_scratch_bound_states_both_halves_or_states_no_bound() {
-        let bound = ScratchBound::new(1_048_576, 64);
-        assert_eq!(bound.bytes(), 1_048_576);
-        assert_eq!(bound.entries(), 64);
-        assert!(!bound.is_unbounded());
-
-        assert!(ScratchBound::unbounded().is_unbounded());
-        assert_eq!(ScratchBound::default(), ScratchBound::unbounded());
-        assert!(
-            ScratchBound::new(1_048_576, 0).is_unbounded(),
-            "bytes alone are not the footprint: a payload can exhaust a filesystem's inodes \
-             while writing almost nothing"
-        );
-        assert!(ScratchBound::new(0, 64).is_unbounded());
-        assert!(format!("{bound:?}").contains("ScratchBound"));
-
-        assert!(spec().scratch_bounded_by(bound).validate_scratch().is_ok());
+    fn a_scratch_surface_names_the_directory_that_backs_it() {
+        assert_eq!(spec().scratch_directory(), None);
         assert!(
             spec().validate().is_ok(),
-            "an unbounded scratch surface is not a malformed specification: the \
-             unsandboxed backend mounts nothing and records the dimension as not established"
+            "a surface with no directory is not a malformed specification: the unsandboxed \
+             backend binds nothing and records the dimension as not established"
         );
         assert!(spec().validate_scratch().is_err());
+
+        let named = spec().scratch_in(PathBuf::from("/engine/scratch/waking"));
+        assert_eq!(
+            named.scratch_directory(),
+            Some(Path::new("/engine/scratch/waking"))
+        );
+        assert!(named.validate_scratch().is_ok());
+        assert!(
+            spec()
+                .scratch_in(PathBuf::from("scratch/waking"))
+                .validate_scratch()
+                .is_err(),
+            "the helper is a separate program, so the directory is named absolutely"
+        );
     }
 
     #[test]

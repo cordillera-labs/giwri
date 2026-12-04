@@ -261,7 +261,7 @@ mod tests {
             SetupStep::BindTarget,
             SetupStep::Bind,
             SetupStep::ReadOnlyRemount,
-            SetupStep::ScratchTmpfs,
+            SetupStep::ScratchSurface,
             SetupStep::DeviceNodes,
             SetupStep::EtcFacility,
             SetupStep::MountProc,
@@ -297,30 +297,27 @@ mod tests {
         }
     }
 
-    /// The bounded scratch mount names its own facility, because a kernel that
-    /// will not take `size=` needs a different answer from a host that denies
-    /// mounts altogether.
+    /// The scratch surface is a bind of an engine-owned directory, so a
+    /// failure to stage it is a mount-topology refusal like any other bind.
+    /// No step and no reason remains for a mount bound: the bound is the
+    /// engine's watchdog's, and the helper no longer establishes one.
     #[test]
-    fn a_scratch_bound_that_cannot_be_established_names_its_own_facility() {
+    fn the_scratch_surface_is_a_mount_step_and_carries_no_bound_of_its_own() {
         assert_eq!(
-            UnavailableReason::of_step(SetupStep::ScratchBound),
-            UnavailableReason::ScratchBoundUnavailable
-        );
-        assert_ne!(
-            UnavailableReason::of_step(SetupStep::ScratchBound),
-            UnavailableReason::of_step(SetupStep::ScratchTmpfs),
-            "the mount attaching and the mount taking its bound are two questions"
+            UnavailableReason::of_step(SetupStep::ScratchSurface),
+            UnavailableReason::MountDenied
         );
         assert_eq!(
-            SetupStep::ScratchBound.stage(),
+            SetupStep::ScratchSurface.stage(),
             SetupStage::RootConstruction
         );
-        assert_eq!(SetupStep::ScratchBound.keyword(), "scratch-bound");
-        assert!(
-            UnavailableReason::ScratchBoundUnavailable
-                .guidance()
-                .contains("refusal rather than degradation"),
-            "a bounded scratch surface is a recorded ceiling, not hardening"
+        assert_eq!(SetupStep::ScratchSurface.keyword(), "scratch-surface");
+        for retired in ["scratch-bound", "scratch-tmpfs"] {
+            assert_eq!(SetupStep::from_keyword(retired), None, "{retired}");
+        }
+        assert_eq!(
+            UnavailableReason::from_keyword("scratch-bound-unavailable"),
+            None
         );
     }
 

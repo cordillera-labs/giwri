@@ -613,14 +613,14 @@ mod tests {
                 ),
                 (
                     "scratch_bytes",
-                    CeilingMechanism::ScratchMount,
+                    CeilingMechanism::ScratchWatchdog,
                     true,
                     true,
                     true
                 ),
                 (
                     "scratch_entries",
-                    CeilingMechanism::ScratchMount,
+                    CeilingMechanism::ScratchWatchdog,
                     true,
                     true,
                     true
@@ -656,6 +656,7 @@ mod tests {
                 "core_file_status",
                 "scratch_bytes",
                 "scratch_entries",
+                "scratch_poll_ms",
                 "scratch_status",
                 "stderr_bytes",
                 "stdout_bytes",
@@ -683,7 +684,12 @@ mod tests {
             SandboxKind::LinuxNamespaces,
         );
         assert_eq!(sandboxed.core_file_status(), EnforcementStatus::Enforced);
-        assert_eq!(sandboxed.scratch_status(), EnforcementStatus::Enforced);
+        assert_eq!(
+            sandboxed.scratch_status(),
+            EnforcementStatus::Monitored,
+            "a disk-backed scratch is watched, and a write between polls can pass the bound"
+        );
+        assert_eq!(sandboxed.scratch_poll(), Some(SCRATCH_POLL_INTERVAL));
 
         let weak = EffectiveResourceCeilings::resolved(
             Duration::from_secs(1),
@@ -697,6 +703,7 @@ mod tests {
             "the development path sets no rlimit and says so"
         );
         assert_eq!(weak.scratch_status(), EnforcementStatus::NotEstablished);
+        assert_eq!(weak.scratch_poll(), None, "nothing watched, so no interval");
         assert_ne!(sandboxed, weak);
     }
 
@@ -721,14 +728,80 @@ mod tests {
                 Some(status)
             );
         }
+        assert_eq!(
+            EnforcementStatus::from_keyword("monitored"),
+            Some(EnforcementStatus::Monitored)
+        );
         assert_eq!(EnforcementStatus::from_keyword("partly"), None);
         for dimension in ResourceDimension::ALL {
             assert_ne!(dimension.keyword(), "");
         }
         assert!(format!("{:?}", ResourceDimension::WallClock).contains("WallClock"));
-        assert!(format!("{:?}", CeilingMechanism::ScratchMount).contains("ScratchMount"));
+        assert!(format!("{:?}", CeilingMechanism::ScratchWatchdog).contains("ScratchWatchdog"));
         assert!(format!("{:?}", EnforcementStatus::Enforced).contains("Enforced"));
         assert!(format!("{:?}", ceilings()).contains("EffectiveResourceCeilings"));
+    }
+
+    /// A monitored scratch states the interval it was polled at, and only a
+    /// monitored one does: the member is the overshoot window a historical
+    /// Waking ran under, and a status that watched nothing has none.
+    #[test]
+    fn a_monitored_scratch_records_its_poll_interval_and_nothing_else_does() {
+        let monitored = ceilings();
+        let text = String::from_utf8(enclosing(&monitored)).expect("canonical bytes are text");
+        assert!(
+            text.contains(&format!(
+                r#""scratch_poll_ms":{},"scratch_status":"monitored""#,
+                SCRATCH_POLL_INTERVAL.as_millis()
+            )),
+            "{text}"
+        );
+        assert_eq!(round_trip(&monitored), monitored);
+
+        let weak = EffectiveResourceCeilings::resolved(
+            Duration::from_secs(1),
+            None,
+            None,
+            SandboxKind::Unsandboxed,
+        );
+        let weak_text = String::from_utf8(enclosing(&weak)).expect("canonical bytes are text");
+        assert!(!weak_text.contains("scratch_poll_ms"), "{weak_text}");
+        assert_eq!(round_trip(&weak), weak);
+
+        // A body written before the status existed carries `enforced` and no
+        // interval, and reads back as exactly that: no interval is invented.
+        let tmpfs_era = text
+            .replace(
+                &format!(
+                    r#""scratch_poll_ms":{},"#,
+                    SCRATCH_POLL_INTERVAL.as_millis()
+                ),
+                "",
+            )
+            .replace(r#""scratch_status":"monitored""#, r#""scratch_status":"enforced""#);
+        let parsed_era = parsed(tmpfs_era.as_bytes()).expect("the body parses");
+        let era = BodyReader::item("envelope", &parsed_era, EffectiveResourceCeilings::decode)
+            .expect("an enforced body without an interval decodes");
+        assert_eq!(era.scratch_status(), EnforcementStatus::Enforced);
+        assert_eq!(era.scratch_poll(), None);
+
+        // The two disagreements are refused rather than resolved in favour of
+        // either member.
+        for broken in [
+            text.replace(
+                &format!(
+                    r#""scratch_poll_ms":{},"#,
+                    SCRATCH_POLL_INTERVAL.as_millis()
+                ),
+                "",
+            ),
+            text.replace(r#""scratch_status":"monitored""#, r#""scratch_status":"enforced""#),
+        ] {
+            let parsed = parsed(broken.as_bytes()).expect("the body still parses");
+            let refused = BodyReader::item("envelope", &parsed, EffectiveResourceCeilings::decode)
+                .expect_err("a poll interval disagreeing with the status is refused");
+            assert!(format!("{refused}").contains("scratch_poll_ms"), "{refused}");
+        }
     }
 
     #[test]

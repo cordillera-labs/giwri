@@ -1109,10 +1109,11 @@ mod tests {
     use std::path::Path;
     use zeroize::ZeroizeOnDrop;
 
-    /// The same specification, bounded as the engine always bounds one, so a
-    /// fixture exercises the encoder rather than the refusal.
+    /// The same specification, naming the scratch directory the engine always
+    /// names for one, so a fixture exercises the encoder rather than the
+    /// refusal.
     fn scratch_bounded(spec: SandboxSpec) -> SandboxSpec {
-        spec.scratch_bounded_by(ScratchBound::new(1024 * 1024, 64))
+        spec.scratch_in(PathBuf::from("/engine/scratch/waking"))
     }
 
     fn path(value: &str) -> ViewPath {
@@ -1125,7 +1126,7 @@ mod tests {
             vec!["/bin/sh".to_owned(), "-c".to_owned(), "echo a b".to_owned()],
             Duration::from_millis(1500),
         )
-        .scratch_bounded_by(ScratchBound::new(1024 * 1024, 64))
+        .scratch_in(PathBuf::from("/engine/scratch dir/waking"))
         .projecting(vec![
             RuntimeProjection::new(
                 PathBuf::from("/engine/runtime/aa/rootfs"),
@@ -1801,8 +1802,7 @@ mod tests {
             ("workdir ", "workdir"),
             ("stdout ", "stdout"),
             ("stderr ", "stderr"),
-            ("scratch-bytes ", "scratch-bytes"),
-            ("scratch-entries ", "scratch-entries"),
+            ("scratch ", "scratch"),
         ] {
             let kept: Vec<String> = text
                 .lines()
@@ -1821,58 +1821,74 @@ mod tests {
         );
     }
 
-    /// The helper is told the whole ceiling set: the one admitted `setrlimit`
-    /// slot, and both halves of the writable-scratch footprint as fields of
-    /// their own.
-    ///
-    /// Their own fields rather than a smuggled `rlimit` because the mechanisms
-    /// differ in kind: a `setrlimit` ceiling bounds one process, and a tmpfs
-    /// bound holds across every process of the Waking. Spelling the second as
-    /// the first would put a name in the `setrlimit` vocabulary that no
-    /// `setrlimit` slot answers to.
+    /// The helper is told the one admitted `setrlimit` slot and the directory
+    /// that backs the scratch surface — and no scratch bound, because the
+    /// bound is the engine's watchdog's and the helper has nothing to apply it
+    /// with.
     #[test]
-    fn the_request_carries_every_mapped_ceiling_and_both_footprint_fields() {
-        let spec = full_spec()
-            .bounded_by(BTreeMap::from([(ResourceCeiling::CoreFileBytes, 0)]))
-            .scratch_bounded_by(ScratchBound::new(1_048_576, 64));
+    fn the_request_carries_the_mapped_ceiling_and_the_scratch_directory() {
+        let spec = full_spec().bounded_by(BTreeMap::from([(ResourceCeiling::CoreFileBytes, 0)]));
         let text = encode_request(&spec, SetupStage::NamespaceCreation).unwrap();
         let rendered: &str = &text;
         assert!(
             rendered.contains("\nrlimit core-file-bytes 0\n"),
             "{rendered}"
         );
-        assert!(rendered.contains("\nscratch-bytes 1048576\n"), "{rendered}");
-        assert!(rendered.contains("\nscratch-entries 64\n"), "{rendered}");
+        assert!(
+            rendered.contains("\nscratch /engine/scratch\\sdir/waking\n"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("scratch-bytes"), "{rendered}");
+        assert!(!rendered.contains("scratch-entries"), "{rendered}");
 
         let (_, decoded) = decode_request(&text).unwrap();
-        assert_eq!(decoded.scratch(), ScratchBound::new(1_048_576, 64));
+        assert_eq!(
+            decoded.scratch_directory(),
+            Some(Path::new("/engine/scratch dir/waking"))
+        );
         assert_eq!(
             decoded.ceilings(),
             &BTreeMap::from([(ResourceCeiling::CoreFileBytes, 0)])
         );
         assert_eq!(decoded, spec);
+
+        // A request of the tmpfs era is refused at its first retired field
+        // rather than read as a surface with no backing.
+        let retired = rendered.replace(
+            "scratch /engine/scratch\\sdir/waking",
+            "scratch-bytes 1048576",
+        );
+        assert!(matches!(
+            decode_request(&retired),
+            Err(ProtocolError::Field { .. })
+        ));
+        assert!(
+            matches!(
+                decode_request(&rendered.replace("/engine/scratch\\sdir/waking", "relative")),
+                Err(ProtocolError::Field { .. })
+            ),
+            "a scratch directory is an absolute host path"
+        );
     }
 
-    /// A specification with no scratch bound never reaches a helper.
+    /// A specification naming no scratch directory never reaches a helper.
     ///
     /// The refusal is here rather than in `validate` because this is the one
-    /// backend that mounts the surface: the explicitly unsandboxed path records
-    /// the dimension as not established and has nothing to apply.
+    /// backend that binds the surface: the explicitly unsandboxed path records
+    /// the dimension as not established and has nothing to bind.
     #[test]
-    fn a_specification_with_no_scratch_bound_is_refused_before_the_helper() {
-        for unbounded in [
-            ScratchBound::unbounded(),
-            ScratchBound::new(0, 64),
-            ScratchBound::new(1_048_576, 0),
-        ] {
-            let spec = full_spec().scratch_bounded_by(unbounded);
-            let refusal = encode_request(&spec, SetupStage::NamespaceCreation)
-                .expect_err("an unbounded scratch surface is refused");
-            assert!(matches!(
-                &refusal,
-                SandboxError::Refused(detail) if detail.contains("writable-scratch footprint")
-            ));
-        }
+    fn a_specification_with_no_scratch_directory_is_refused_before_the_helper() {
+        let spec = SandboxSpec::new(
+            PathBuf::from("/engine/sandbox"),
+            vec!["/bin/true".to_owned()],
+            Duration::from_secs(1),
+        );
+        let refusal = encode_request(&spec, SetupStage::NamespaceCreation)
+            .expect_err("a surface with no backing is refused");
+        assert!(matches!(
+            &refusal,
+            SandboxError::Refused(detail) if detail.contains("names no directory")
+        ));
     }
 
     #[test]

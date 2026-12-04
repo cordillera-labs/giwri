@@ -44,12 +44,12 @@
 
 ### Step 1: tests first (red)
 
-- [ ] 1.1 `EnforcementStatus` round-trips `monitored`, an unknown keyword is still refused, and an envelope carrying `monitored` plus `scratch_poll_ms` encodes and decodes.
-- [ ] 1.2 Reuse key: the layout is the bumped value, and an `enforced` and a `monitored` envelope compute different keys.
-- [ ] 1.3 Watchdog unit, against a real directory: under the bound nothing happens; past the byte bound or the entry bound the stop is requested once and the detail is `scratch_limit_exceeded`; a symlink to a large file outside the directory is not counted.
-- [ ] 1.4 Real-sandbox conformance (`GIWRI_REQUIRE_SANDBOX`): a payload writing past the bound is stopped and terminalizes `execution_failed`/`scratch_limit_exceeded`; `/tmp` and `$HOME` are writable and share the directory; the directory is gone afterwards; a planted leftover is swept at startup.
-- [ ] 1.5 A test that the scratch directory and the state directory report the same `st_dev`.
-- [ ] 1.6 Confirm each new test fails for the stated reason before implementation.
+- [x] 1.1 `EnforcementStatus` round-trips `monitored`, an unknown keyword is still refused, and an envelope carrying `monitored` plus `scratch_poll_ms` encodes and decodes.
+- [x] 1.2 Reuse key: the layout is the bumped value, and an `enforced` and a `monitored` envelope compute different keys.
+- [x] 1.3 Watchdog unit, against a real directory: under the bound nothing happens; past the byte bound or the entry bound the stop is requested once and the detail is `scratch_limit_exceeded`; a symlink to a large file outside the directory is not counted.
+- [x] 1.4 Real-sandbox conformance (`GIWRI_REQUIRE_SANDBOX`): a payload writing past the bound is stopped and terminalizes `execution_failed`/`scratch_limit_exceeded`; `/tmp` and `$HOME` are writable and share the directory; the directory is gone afterwards; a planted leftover is swept at startup.
+- [x] 1.5 A test that the scratch directory and the state directory report the same `st_dev`.
+- [x] 1.6 Confirm each new test fails for the stated reason before implementation. (Confirmed 2026-12-03 by `cargo check --tests`: every new test fails on the absent vocabulary or API it exercises — `Usage`/`usage_within`/`try_lock_exclusive`, `scratch_in`/`scratch_directory`, `SetupStep::ScratchSurface`, `EnforcementStatus::Monitored`, `scratch_poll`, `SCRATCH_POLL_INTERVAL`, `DetailCode::ScratchLimitExceeded`, `ScratchDirectory`/`watch`/`sweep`; the reuse-key layout pin asserts 5 against the current 4.)
 
 ### Step 2: implement (green)
 

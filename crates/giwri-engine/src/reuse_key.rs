@@ -465,8 +465,8 @@ mod tests {
             r#""environment":{"RUST_LOG":"warn"}"#,
             concat!(
                 r#""envelope":{"ceilings":{"core_file_bytes":0,"core_file_status":"enforced","#,
-                r#""scratch_bytes":1073741824,"scratch_entries":65536,"#,
-                r#""scratch_status":"enforced","stdout_bytes":4096,"wall_clock_ms":900000},"#,
+                r#""scratch_bytes":1073741824,"scratch_entries":65536,"scratch_poll_ms":250,"#,
+                r#""scratch_status":"monitored","stdout_bytes":4096,"wall_clock_ms":900000},"#,
                 r#""network":"denied","scope":[{"kind":"create","path":"/dist"}],"#,
                 r#""stderr":{"mode":"uncaptured"},"stdout":{"mode":"captured"}}"#
             ),
@@ -474,7 +474,7 @@ mod tests {
                 r#""inputs":[{{"access":"read","target":"/in/source.txt","value":"{}"}}]"#,
                 digest(b"the source")
             ),
-            r#""layout":4"#,
+            r#""layout":5"#,
             r#""runtime":"sha256:abcdef""#,
             r#""secrets":[{"delivery":"file","destination":"token","reference":"agent-api"}]"#,
             r#""slots":{"report":{"adapter":{"kind":"path","path":"/dist/report.txt"},"kind":"file"}}"#,
@@ -489,7 +489,7 @@ mod tests {
             "a payload whose standard input is empty reads nothing, and a null would claim \
              it reads something unnamed"
         );
-        assert_eq!(REUSE_KEY_LAYOUT, 4);
+        assert_eq!(REUSE_KEY_LAYOUT, 5);
         assert!(!rendered.contains("gate_selectors"));
         assert_eq!(
             body().key().to_string(),
@@ -498,6 +498,35 @@ mod tests {
         assert_eq!(body().key().digest().domain(), DigestDomain::ReuseKey);
         assert_eq!(body(), body().clone());
         assert!(format!("{:?}", body()).contains("ReuseKeyBody"));
+    }
+
+    /// A tmpfs-era scratch (`enforced`) and a disk-backed one (`monitored`)
+    /// are different process-visible contracts — `statfs` on `/tmp` answers
+    /// differently — so they never substitute for each other.
+    #[test]
+    fn an_enforced_and_a_monitored_scratch_compute_different_keys() {
+        let monitored = body();
+        let mut enforced = body();
+        enforced.envelope = EnvelopeSummary::new(
+            vec![EnvelopeScope::new(
+                ViewPath::new("/dist").unwrap(),
+                BindingKind::Create,
+            )],
+            NetworkAuthority::Denied,
+            EffectiveResourceCeilings::resolved(
+                Duration::from_secs(900),
+                Some(4_096),
+                None,
+                SandboxKind::LinuxNamespaces,
+            )
+            .with_scratch_status(crate::EnforcementStatus::Enforced, None),
+        );
+        assert_ne!(monitored.key(), enforced.key());
+        assert!(
+            String::from_utf8(enforced.to_canonical_bytes())
+                .unwrap()
+                .contains(r#""scratch_status":"enforced""#)
+        );
     }
 
     /// The same contract states the same key, and a spelling is a key only in

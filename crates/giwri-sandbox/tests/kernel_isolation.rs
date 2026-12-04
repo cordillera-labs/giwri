@@ -189,6 +189,9 @@ impl Fixture {
         // from every criterion below until the first native run found it.
         std::fs::create_dir_all(directory.path().join("in")).unwrap();
         std::fs::create_dir_all(directory.path().join("out")).unwrap();
+        // The engine creates the per-Waking scratch directory before the
+        // launch; the helper only binds it.
+        std::fs::create_dir_all(directory.path().join("scratch")).unwrap();
         std::fs::write(directory.path().join("in").join("input.txt"), b"declared\n").unwrap();
         Self { directory }
     }
@@ -228,7 +231,7 @@ impl Fixture {
             vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
             Duration::from_secs(30),
         )
-        .scratch_bounded_by(TEST_SCRATCH)
+        .scratch_in(self.at("scratch"))
         .granting(scopes)
         .routing(
             OutputRouting::File(self.at("stdout")),
@@ -771,59 +774,67 @@ fn criterion_4_a_read_only_scope_on_a_nosuid_nodev_mount_is_staged() {
     );
 }
 
-/// The engine-provided writable scratch surface is bounded in both halves, and
-/// the payload is refused with an ordinary error rather than a signal when it
-/// reaches either.
+/// The engine-provided writable scratch surface is the host directory the
+/// specification names: the payload's `/tmp` and its home are its `tmp/` and
+/// `home/`, both writable, and what the payload writes there is on that
+/// directory's own filesystem rather than in host memory.
 ///
-/// This is the mechanism `waking-resource-ceiling-semantics.md` §8 names for the
-/// footprint dimension, exercised at the layer the claim is made: the bound is
-/// the mount's, so it holds across everything the payload starts, and no
-/// `setrlimit` slot is involved. R0 measured that `RLIMIT_FSIZE` permits 512
-/// individually legal files; this is what stops the same payload.
+/// The sandbox bounds nothing here. The bound is the engine's watchdog's
+/// (`waking-resource-ceiling-semantics.md` §8), measured by
+/// `giwri-engine/tests/disk_backed_scratch.rs`; this is the layer underneath
+/// it, which has to put the payload's writes where the watchdog looks.
 ///
 /// Host qualification: a host that grants a sandbox at all. Recorded in
 /// `architecture-test-contract-assessment.md` §7.
 #[test]
-fn criterion_4_the_engine_provided_scratch_surface_is_bounded_in_bytes_and_entries() {
-    let Some(sandbox) = kernel_sandbox("scratch footprint") else {
+fn criterion_4_the_engine_provided_scratch_surface_is_the_named_directory() {
+    let Some(sandbox) = kernel_sandbox("scratch surface") else {
         return;
     };
     let fixture = Fixture::new();
-    let spec = fixture
-        .running(
-            "dd if=/dev/zero of=/tmp/big bs=65536 count=64 2>/dev/null; \
-             echo \"held=$(wc -c < /tmp/big)\"; \
-             i=0; while [ $i -lt 4096 ]; do (: > /tmp/n$i) 2>/dev/null || break; \
-             i=$((i+1)); done; \
-             echo \"names=$i\"",
-        )
-        .scratch_bounded_by(ScratchBound::new(1024 * 1024, 32));
+    let spec = fixture.running(
+        "echo tmp > /tmp/written && echo home > \"$HOME/written\" && \
+         mkdir -p /tmp/deep/er && echo nested > /tmp/deep/er/file && \
+         echo \"home=$HOME\"",
+    );
     let outcome = run(&sandbox, &spec);
-
     assert_eq!(
         outcome,
         TerminalOutcome::Exited { code: 0 },
-        "a bounded tmpfs refuses with ENOSPC and no signal, so the payload ends of its own \
-         accord: {}",
+        "stderr: {}",
         fixture.complained()
     );
-    let said = fixture.said();
-    let held: u64 = reported(&said, "held").parse().expect("a byte count");
-    assert!(
-        held <= 1024 * 1024,
-        "the byte half of the bound held: {said}"
+    let scratch = fixture.at("scratch");
+    assert_eq!(
+        std::fs::read_to_string(scratch.join("tmp/written")).unwrap(),
+        "tmp\n",
+        "the payload's /tmp is the directory's tmp/"
     );
-    assert!(
-        held >= 512 * 1024,
-        "and it is the bound that held rather than the write failing for some other reason: \
-         {said}"
+    assert_eq!(
+        std::fs::read_to_string(scratch.join("home/written")).unwrap(),
+        "home\n",
+        "and its home is the directory's home/"
     );
-    let names: u64 = reported(&said, "names").parse().expect("an entry count");
-    assert!(
-        names < 4096,
-        "the entry half of the bound held, which no per-file ceiling can do: {said}"
+    assert_eq!(
+        std::fs::read_to_string(scratch.join("tmp/deep/er/file")).unwrap(),
+        "nested\n"
     );
-    println!("criterion 4: scratch footprint — {said}");
+    let tmp = std::fs::metadata(scratch.join("tmp")).unwrap();
+    assert_eq!(
+        tmp.mode() & 0o7777,
+        0o1777,
+        "/tmp is world-writable and sticky"
+    );
+    assert_eq!(
+        std::fs::metadata(scratch.join("home")).unwrap().mode() & 0o7777,
+        0o755
+    );
+    assert_eq!(
+        tmp.dev(),
+        std::fs::metadata(&scratch).unwrap().dev(),
+        "what the payload wrote is on the directory's own filesystem"
+    );
+    println!("criterion 4: scratch surface — {}", fixture.said());
 }
 
 /// The payload's `/dev` grants exactly the nodes GIWRI bound there, and the
