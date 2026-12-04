@@ -3508,12 +3508,9 @@ mod tests {
                 .to_string()
                 .contains("scratch directory could not be created")
         );
-        assert!(
-            !timeline
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|entry| entry.starts_with("launch:")),
+        assert_eq!(
+            *timeline.lock().unwrap(),
+            Vec::<String>::new(),
             "the sandbox was never reached"
         );
     }
