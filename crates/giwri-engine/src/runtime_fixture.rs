@@ -181,6 +181,10 @@ impl WholeTreeRuntime {
 
 // clone-accepted: mirrors hermetic_provider.rs::OciRealization's RuntimeRealization impl; a fixture realization stays literal so a test reads the whole trait surface it exercises
 impl RuntimeRealization for WholeTreeRuntime {
+    fn provider_input(&self) -> Option<ContentDigest> {
+        self.given
+    }
+
     fn class(&self) -> &Name {
         &self.class
     }
@@ -203,10 +207,6 @@ impl RuntimeRealization for WholeTreeRuntime {
 
     fn provenance(&self) -> &ProviderFacts {
         &self.provenance
-    }
-
-    fn provider_input(&self) -> Option<ContentDigest> {
-        self.given
     }
 }
 
