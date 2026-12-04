@@ -77,6 +77,7 @@ fn provider(nix: &Arc<ScriptedNix>) -> NixRuntimeProvider {
         nix.store().to_path_buf(),
         EnginePrivateLocation::named(nix.roots()),
         nix.configuration().to_path_buf(),
+        nix.project().to_path_buf(),
     )
 }
 
@@ -344,6 +345,43 @@ fn the_realization_asks_exactly_the_frozen_command_surface() {
     );
 }
 
+/// A relative installable is relative to the project root, the same rule as
+/// a Capture source, a Publish destination or an alias path — never to the
+/// directory `giwri` happened to be invoked from.
+///
+/// Measured where the rule lives: every invocation of a realization runs in
+/// the project root the provider was composed for, so one Ritual text names
+/// one Runtime from every shell, and two realizations of it ask Nix the same
+/// question in the same place. The process's own working directory is not
+/// the project root here, so a provider that let the tool inherit it would
+/// be seen doing so.
+#[test]
+fn a_relative_installable_is_realized_from_the_project_root_wherever_giwri_was_invoked() {
+    let nix = Arc::new(ScriptedNix::start());
+    nix.realizing("aaa-env", 1);
+    let graph = graph();
+    let provider = provider(&nix);
+
+    let first = provider
+        .realize(&authority(&provider, &graph))
+        .expect("the installable realizes");
+    let second = provider
+        .realize(&authority(&provider, &graph))
+        .expect("and realizes again");
+
+    assert_ne!(
+        std::env::current_dir().ok().as_deref(),
+        Some(nix.project()),
+        "the measurement needs a process working directory other than the project root"
+    );
+    assert_eq!(
+        nix.located_in(),
+        vec![nix.project().to_path_buf(), nix.project().to_path_buf()],
+        "every realization asks Nix from the project root"
+    );
+    assert_eq!(first.identity(), second.identity());
+}
+
 /// The forced option is one half of the isolation contract; the attestation is
 /// the other, and the conformance surface states both.
 ///
@@ -504,6 +542,7 @@ fn a_host_with_no_nix_refuses_and_names_what_it_probed() {
         PathBuf::from("/nix/store"),
         EnginePrivateLocation::named(nowhere.path().join("held-roots")),
         nowhere.path().to_path_buf(),
+        nowhere.path().to_path_buf(),
     );
     let graph = graph();
 
@@ -542,7 +581,7 @@ fn a_host_with_no_nix_refuses_and_names_what_it_probed() {
     let working = Arc::new(ScriptedNix::start());
     assert!(
         working
-            .locate()
+            .locate(working.project())
             .expect("the fixture is installed")
             .invoke(&NixInvocation::of(NixTool::Nix, &["flake", "update"]))
             .is_err()
@@ -957,6 +996,7 @@ fn the_provider_neutral_seam_carries_a_nix_realization() {
     let selected = select_provider(
         graph.runtime(&name("only")).expect("declared Summon"),
         &EnginePrivateLocation::named(nix.store()),
+        nix.project(),
     );
     assert_eq!(selected.provider(), &name("nix"));
 
@@ -1661,6 +1701,7 @@ fn a_released_root_is_written_again_by_the_next_ordinary_realization() {
         nix.store().to_path_buf(),
         EnginePrivateLocation::named(roots.clone()),
         nix.configuration().to_path_buf(),
+        nix.project().to_path_buf(),
     );
     let (content, records) = stores();
     let graph = graph();
@@ -1813,6 +1854,7 @@ fn a_realization_beneath_a_held_project_names_an_out_link_nix_can_write() {
         crate::runtime_cache_reclamation::provider_cache_beneath(cache.engine_root())
             .join(crate::hermetic_provider::HELD_ROOTS),
         configuration.path().to_path_buf(),
+        cache.project_root().to_path_buf(),
     );
     let (content, records) = stores();
     let graph = graph();

@@ -88,7 +88,9 @@ pub enum SetupStep {
     /// The second `MS_BIND | MS_REMOUNT | MS_RDONLY` pass, without which a
     /// read-only scope is silently writable.
     ReadOnlyRemount,
-    /// The private `/tmp` tmpfs.
+    /// The engine-provided scratch surface: staged once, its `tmp/` and
+    /// `home/` bound at `/tmp` and the home facility, and the staging mount
+    /// detached.
     ScratchTmpfs,
     /// Establishing the recorded `size=`/`nr_inodes=` bound on that tmpfs, and
     /// verifying that the kernel actually took it.
@@ -101,6 +103,8 @@ pub enum SetupStep {
     ScratchBound,
     /// The minimal `/dev` and its device nodes.
     DeviceNodes,
+    /// GIWRI's own `/etc`: the directory and the files it writes there.
+    EtcFacility,
     /// The private secret facility tmpfs, and the ephemeral files written into
     /// it.
     SecretFacility,
@@ -139,7 +143,7 @@ impl SetupStep {
     /// authority that boundary gives up. Landlock follows it because the
     /// ruleset grants no write access under `/proc`, so the nested identity
     /// maps can only be written while no ruleset is enforced yet.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::ProtocolDecode,
         Self::DeathSignal,
         Self::Unshare,
@@ -150,13 +154,14 @@ impl SetupStep {
         Self::PrivateRoot,
         Self::RootTmpfs,
         Self::RuntimeProjection,
+        Self::ScratchTmpfs,
+        Self::ScratchBound,
         Self::BindSource,
         Self::BindTarget,
         Self::Bind,
         Self::ReadOnlyRemount,
-        Self::ScratchTmpfs,
-        Self::ScratchBound,
         Self::DeviceNodes,
+        Self::EtcFacility,
         Self::SecretFacility,
         Self::MountProc,
         Self::PivotRoot,
@@ -193,6 +198,7 @@ impl SetupStep {
             Self::ScratchTmpfs => "scratch-tmpfs",
             Self::ScratchBound => "scratch-bound",
             Self::DeviceNodes => "device-nodes",
+            Self::EtcFacility => "etc-facility",
             Self::SecretFacility => "secret-facility",
             Self::MountProc => "mount-proc",
             Self::PivotRoot => "pivot-root",
@@ -330,6 +336,7 @@ impl UnavailableReason {
             | SetupStep::ReadOnlyRemount
             | SetupStep::ScratchTmpfs
             | SetupStep::DeviceNodes
+            | SetupStep::EtcFacility
             | SetupStep::SecretFacility
             | SetupStep::MountProc
             | SetupStep::PivotRoot

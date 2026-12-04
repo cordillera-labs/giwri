@@ -102,8 +102,8 @@ pub use report_acknowledgement::{Acknowledged, Acknowledgements, ReportKind, Rep
 pub use ritual::{
     AccessMode, Adapter, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability,
     CapabilityClass, CaptureSummon, ConsumerExpansion, ConsumerGather, ConsumerRitual,
-    ConsumerSummon, DiagnosticCapture, Disposition, GatherSlot, PublishSummon, ReusePolicy,
-    RuntimeDefinition, SlotKind, StreamName, StreamSlot, SummonSlot,
+    ConsumerSummon, DiagnosticCapture, Disposition, GatherSlot, NameService, PublishSummon,
+    ReusePolicy, RuntimeDefinition, SlotKind, StreamName, StreamSlot, SummonSlot,
 };
 pub use runtime_source::{
     NixInstallableError, NixRuntimeSource, OciDigest, OciImmutability, OciReference,

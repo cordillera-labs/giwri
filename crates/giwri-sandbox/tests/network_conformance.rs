@@ -91,7 +91,7 @@
 // /etc, a payload's captured stdout/stderr) where a missing or unreadable
 // file is a valid empty observation rather than a failure to propagate.
 
-use giwri_grammar::Capability;
+use giwri_grammar::{Capability, NameService};
 use giwri_sandbox::{
     Availability, GIWRI_FACILITIES, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting,
     ProjectedEntry, RuntimeProjection, Sandbox, SandboxHandle, SandboxSpec, ScratchBound,
@@ -426,15 +426,19 @@ fn the_payload_role_runs_the_workload_when_a_harness_directs_it() {
         names.sort();
         names.join(" ")
     };
+    let flattened = |path: &str| {
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .replace('\n', " ")
+            .trim()
+            .to_owned()
+    };
     let mut report = vec![
         format!("O5 ETC {}", listing("/etc")),
-        format!(
-            "O5 RESOLV {}",
-            std::fs::read_to_string("/etc/resolv.conf")
-                .unwrap_or_default()
-                .replace('\n', " ")
-                .trim()
-        ),
+        format!("O5 RESOLV {}", flattened("/etc/resolv.conf")),
+        format!("O5 HOSTS {}", flattened("/etc/hosts")),
+        format!("O5 NSSWITCH {}", flattened("/etc/nsswitch.conf")),
+        format!("O5 SSL {}", listing("/etc/ssl")),
     ];
     report.extend(perform(
         &std::env::var(AUTHORITY_VARIABLE).unwrap(),
@@ -483,119 +487,79 @@ fn the_conformance_authority_is_not_trusted_by_this_host() {
 }
 
 // ---------------------------------------------------------------------------
-// Always runs — GIWRI reads no host resolver, trust, or identity configuration
+// Always runs — GIWRI's /etc is its template and the realization's, never the host's
 // ---------------------------------------------------------------------------
 
-/// The structural half of "no ambient host trust or configuration": nothing in
-/// this crate names one of the host files a sandbox would have to read in order
-/// to copy it inward.
+/// In process and without a kernel: an image's `/etc` reaches the payload
+/// only as the image's own entries, projected from the image's own tree, beside
+/// GIWRI's generated files — never as anything of this host's.
 ///
-/// The scan is over code rather than prose — a line whose first non-blank
-/// characters begin a comment is skipped — because the documentation in these
-/// modules discusses `/etc` at length and must go on being able to. What it
-/// forbids is a *literal*: the moment spec construction, projection, or the
-/// helper's root building mentions one of these paths, this fails, and the only
-/// honest way to make it pass again is to stop reading the host's.
+/// This uses the real projection algebra rather than restating it. Under the
+/// generated template, the image's resolver configuration, hosts database and
+/// name-service policy are not projected (GIWRI writes its own in their place)
+/// while its trust store is; under the realization's own name service, all
+/// four are the image's. Every projected source is beneath the realization's
+/// root, so nothing in `/etc` can have come from the host's.
 #[test]
-fn no_host_resolver_trust_or_identity_file_is_named_anywhere_in_this_crate() {
-    const FORBIDDEN: [&str; 12] = [
-        "/etc/resolv.conf",
-        "/etc/hosts",
-        "/etc/nsswitch.conf",
-        "/etc/gai.conf",
-        "/etc/ssl",
-        "/etc/pki",
-        "/etc/ca-certificates",
-        "/usr/lib/ssl",
-        "/etc/passwd",
-        "/etc/group",
-        "/etc/hostname",
-        "/etc/localtime",
-    ];
-
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut occurrences = Vec::new();
-    let mut scanned = 0_usize;
-    let mut pending = vec![source];
-    while let Some(directory) = pending.pop() {
-        for entry in std::fs::read_dir(&directory).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                pending.push(path);
-                continue;
-            }
-            if path.extension().is_none_or(|extension| extension != "rs") {
-                continue;
-            }
-            scanned += 1;
-            let text = std::fs::read_to_string(&path).unwrap();
-            for (number, line) in text.lines().enumerate() {
-                if line.trim_start().starts_with("//") {
-                    continue;
-                }
-                for forbidden in FORBIDDEN {
-                    if line.contains(forbidden) {
-                        occurrences.push(format!("{}:{} {forbidden}", path.display(), number + 1));
-                    }
-                }
-            }
-        }
-    }
-    assert!(scanned >= 8, "the crate's sources were actually scanned");
+fn an_images_etc_is_its_own_entries_beside_what_giwri_generates() {
     assert!(
-        occurrences.is_empty(),
-        "GIWRI supplies no resolver configuration and no trust state; a realization does: \
-         {occurrences:?}"
-    );
-}
-
-/// The behavioural half, in process and without a kernel: `/etc` inside a
-/// sandbox is whatever the realization put there, and GIWRI contributes nothing
-/// to it.
-///
-/// This uses the real projection algebra rather than restating it. A
-/// realization holding a resolver configuration and a trust store projects
-/// exactly those, at exactly those paths, from exactly the realization's own
-/// tree — and `/etc` is not among the facilities GIWRI reserves for itself, so
-/// there is no arrangement in which GIWRI supplies one.
-#[test]
-fn etc_inside_a_sandbox_can_only_have_come_from_the_projected_realization() {
-    assert!(
-        !GIWRI_FACILITIES.contains(&"/etc"),
-        "GIWRI creates /proc, /dev and /tmp; a realization supplies everything else"
+        GIWRI_FACILITIES.contains(&"/etc"),
+        "GIWRI always composes /etc"
     );
 
     let realization = Realization::assemble_offline();
-    let spec = SandboxSpec::new(
-        PathBuf::from("/engine/attempt/sandbox"),
-        vec![WORKLOAD_PATH.to_owned()],
-        Duration::from_secs(5),
-    )
-    .scratch_bounded_by(TEST_SCRATCH)
-    .projecting(vec![RuntimeProjection::new(
-        realization.root().to_path_buf(),
-        PathBuf::from("/"),
-    )]);
+    let spec = |source: NameService| {
+        SandboxSpec::new(
+            PathBuf::from("/engine/attempt/sandbox"),
+            vec![WORKLOAD_PATH.to_owned()],
+            Duration::from_secs(5),
+        )
+        .scratch_bounded_by(TEST_SCRATCH)
+        .projecting(vec![RuntimeProjection::new(
+            realization.root().to_path_buf(),
+            PathBuf::from("/"),
+        )])
+        .reaching(NetworkAuthority::Granted)
+        .resolving_names_through(source)
+    };
+    let beneath_etc = |source: NameService| -> Vec<ProjectedEntry> {
+        giwri_sandbox::projected_entries(&spec(source))
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry.target().starts_with("/etc"))
+            .collect()
+    };
 
-    let projected = giwri_sandbox::projected_entries(&spec).unwrap();
-    let etc = projected
-        .iter()
-        .find(|entry| entry.target() == Path::new("/etc"))
-        .expect("the realization's /etc is projected");
+    let generated = beneath_etc(NameService::Generated);
     assert_eq!(
-        etc,
-        &ProjectedEntry::Directory {
-            source: realization.root().join("etc"),
-            target: PathBuf::from("/etc"),
-        },
-        "the only /etc a payload can see is a read-only bind of the realization's own"
+        generated,
+        [ProjectedEntry::Directory {
+            source: realization.root().join("etc/ssl"),
+            target: PathBuf::from("/etc/ssl"),
+        }],
+        "only the image's trust store is projected; GIWRI writes the name-service files"
+    );
+    let own = beneath_etc(NameService::Realization);
+    let targets: Vec<&Path> = own.iter().map(ProjectedEntry::target).collect();
+    assert_eq!(
+        targets,
+        [
+            Path::new("/etc/hosts"),
+            Path::new("/etc/nsswitch.conf"),
+            Path::new("/etc/resolv.conf"),
+            Path::new("/etc/ssl"),
+        ]
     );
     assert!(
-        spec.facilities().iter().all(|facility| facility != &"/etc"),
-        "and no facility ever shadows it"
+        own.iter().all(|entry| match entry {
+            ProjectedEntry::Directory { source, .. } | ProjectedEntry::File { source, .. } =>
+                source.starts_with(realization.root()),
+            ProjectedEntry::Link { .. } => false,
+        }),
+        "every one of them is the image's own: {own:?}"
     );
     assert!(
-        spec.scopes().is_empty(),
+        spec(NameService::Generated).scopes().is_empty(),
         "this specimen grants no host scope at all, so no scope can smuggle one in either"
     );
 }
@@ -882,8 +846,8 @@ fn run(sandbox: &LinuxNamespaceSandbox, spec: &SandboxSpec) -> TerminalOutcome {
 
 /// §10's first half, end to end.
 ///
-/// The payload resolves a name that exists only in the realization's own hosts
-/// database, connects to it, loads the operating system trust store — which,
+/// Under the realization's own name service, the payload resolves a name that
+/// exists only in the realization's own hosts database, connects to it, loads the operating system trust store — which,
 /// inside this root, is the realization's `/etc/ssl/certs` — and completes a
 /// verified TLS exchange with an authority this host rejects. Its `/etc` is
 /// asserted to be byte-for-byte the set of names the realization supplied, so
@@ -899,11 +863,15 @@ fn granted_networking_resolves_a_name_and_validates_tls_from_the_projected_trust
         return;
     };
     let fixture = Fixture::new();
-    let spec = fixture.specimen(
-        &realization,
-        &endpoint.authority_by_name(),
-        &[Capability::Network],
-    );
+    // The realization carries a network configuration of its own, which is
+    // exactly what an author chooses `name_service = "realization"` for.
+    let spec = fixture
+        .specimen(
+            &realization,
+            &endpoint.authority_by_name(),
+            &[Capability::Network],
+        )
+        .resolving_names_through(NameService::Realization);
     assert_eq!(
         spec.network(),
         NetworkAuthority::Granted,
@@ -919,9 +887,13 @@ fn granted_networking_resolves_a_name_and_validates_tls_from_the_projected_trust
     );
     let said = fixture.said();
 
+    let mut expected = realization.etc();
+    expected.extend(["group".to_owned(), "passwd".to_owned()]);
+    expected.sort();
     assert!(
-        said.contains(&format!("O5 ETC {}", realization.etc().join(" "))),
-        "the payload's /etc is exactly what the realization supplied: {said}"
+        said.contains(&format!("O5 ETC {}\n", expected.join(" "))),
+        "the payload's /etc is what the realization supplied, beside GIWRI's account files: \
+         {said}"
     );
     assert!(
         said.contains("supplied by the Runtime realization"),
@@ -954,6 +926,101 @@ fn granted_networking_resolves_a_name_and_validates_tls_from_the_projected_trust
     assert!(
         realization.projected().contains(&"etc".to_owned()),
         "the realization is what put an /etc in the root in the first place"
+    );
+}
+
+/// The law "GIWRI never copies host resolver, name-service or trust state into
+/// a sandbox", measured end to end against a real kernel.
+///
+/// A network-granted image whose own `/etc` carries a resolver configuration,
+/// a hosts database and a name-service policy runs under the default generated
+/// name service. Inside, each of the three is GIWRI's template byte for byte —
+/// not the image's, and not this host's, whose own files are read here only to
+/// show they differ — while the image's trust store is the only one present.
+#[test]
+fn the_generated_name_service_is_the_template_and_never_the_hosts() {
+    const RESOLV: &str = "nameserver 1.1.1.1 nameserver 8.8.8.8";
+    const HOSTS: &str = "127.0.0.1\tlocalhost ::1\tlocalhost";
+    const NSSWITCH: &str = "hosts: files dns";
+
+    let case = "generated name service";
+    let Some(sandbox) = kernel_sandbox(case) else {
+        return;
+    };
+    let endpoint = Endpoint::start();
+    let Some(realization) = Realization::assemble(case, &endpoint.ca_pem) else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let spec = fixture.specimen(
+        &realization,
+        &endpoint.authority_by_address(),
+        &[Capability::Network],
+    );
+    assert_eq!(spec.name_service(), NameService::Generated, "the default");
+    assert_eq!(
+        run(&sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "the workload ran to completion: {} {}",
+        fixture.said(),
+        fixture.complained()
+    );
+    let said = fixture.said();
+    // A line's own `O5` marker, wherever it falls: the first shares its line
+    // with the test harness's own `test ... ` preamble.
+    let reported = |key: &str| {
+        said.lines()
+            .find_map(|line| {
+                line.split_once(&format!("O5 {key} "))
+                    .map(|(_, value)| value)
+            })
+            .unwrap_or_else(|| panic!("the workload reported {key}: {said}"))
+            .to_owned()
+    };
+
+    assert_eq!(reported("RESOLV"), RESOLV, "{said}");
+    assert_eq!(reported("HOSTS"), HOSTS, "{said}");
+    assert_eq!(reported("NSSWITCH"), NSSWITCH, "{said}");
+    let flattened = |path: &Path| {
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|text| text.replace('\n', " ").trim().to_owned())
+    };
+    for (key, file, generated) in [
+        ("RESOLV", "resolv.conf", RESOLV),
+        ("HOSTS", "hosts", HOSTS),
+        ("NSSWITCH", "nsswitch.conf", NSSWITCH),
+    ] {
+        assert_ne!(
+            flattened(&realization.root().join("etc").join(file)).as_deref(),
+            Some(generated),
+            "the image's own {file} differs, so the template is what replaced it"
+        );
+        // This host's own file, wherever it differs from the template, is not
+        // what the payload read.
+        if let Some(host) = flattened(&Path::new("/etc").join(file))
+            && host != generated
+        {
+            assert_ne!(
+                reported(key),
+                host,
+                "this host's {file} reached the payload"
+            );
+        }
+    }
+    assert_eq!(
+        reported("SSL"),
+        "certs",
+        "the only trust store is the image's own: {said}"
+    );
+    assert!(
+        said.contains("O5 TRUST-ROOTS 1"),
+        "holding exactly its one anchor, so no host anchor was loaded: {said}"
+    );
+    assert_eq!(
+        reported("ETC"),
+        "group hosts nsswitch.conf passwd resolv.conf ssl",
+        "{said}"
     );
 }
 
@@ -1245,11 +1312,12 @@ fn the_store_shaped_fixture_realization_is_a_closure_and_not_a_root_filesystem()
 /// The contrast with
 /// [`granted_networking_resolves_a_name_and_validates_tls_from_the_projected_trust_store`]
 /// is the milestone's own thesis in one pair of tests. Neither payload
-/// receives one byte of ambient host trust or configuration; what differs is
-/// where the realization *keeps* what it supplies. The rootfs one has an
+/// receives one byte of ambient host trust; what differs is where the
+/// realization *keeps* what it supplies. The rootfs one has an
 /// `/etc/ssl/certs` an ordinary client finds unaided. This one has no `/etc`
-/// at all — its anchor is in a store member, named by the realization's own
-/// environment — and the client validates against exactly that one anchor.
+/// of its own — GIWRI's minimal one names only the Waking's account, its anchor
+/// is in a store member named by the realization's own environment — and the
+/// client validates against exactly that one anchor.
 #[test]
 fn a_store_shaped_realization_validates_tls_against_an_anchor_in_its_own_closure() {
     let case = "m2.3 granted TLS over a closure";
@@ -1278,12 +1346,9 @@ fn a_store_shaped_realization_validates_tls_against_an_anchor_in_its_own_closure
     let said = fixture.said();
 
     assert!(
-        said.contains("O5 ETC \n") || said.trim_end().ends_with("O5 ETC"),
-        "a projected closure puts no /etc in the root at all: {said}"
-    );
-    assert!(
-        said.lines().any(|line| line.trim() == "O5 RESOLV"),
-        "and no resolver configuration, host-supplied or otherwise: {said}"
+        said.contains("O5 ETC group hosts nsswitch.conf passwd resolv.conf\n"),
+        "a projected closure puts no /etc of its own in the root, and GIWRI's generated one \
+         holds the account and the name-service template — no trust state at all: {said}"
     );
     assert!(
         said.contains(&format!("O5 RESOLVED {}", endpoint.address)),
@@ -1345,20 +1410,16 @@ fn a_store_shaped_realization_denied_network_reaches_nothing_at_all() {
 }
 
 /// What a store-shaped realization does *not* supply, measured rather than
-/// assumed: name resolution.
+/// assumed: name resolution of its own.
 ///
-/// A closure is store paths. `getaddrinfo` reads `/etc/nsswitch.conf`,
-/// `/etc/hosts`, and `/etc/resolv.conf`, and a realization made of store paths
-/// has none of them — so a payload resolving a name gets no answer, with
-/// network authority fully granted and the endpoint listening. That is the
-/// correct outcome rather than a defect: GIWRI never copies this host's
-/// resolver state inward, and §7 leaves supplying resolver facilities to the
-/// provider. The rootfs-shaped case resolves the very same name, from its own
-/// `/etc/hosts`, which is what makes this a property of the realization's
-/// physical model rather than of the sandbox.
-///
-/// `DEFERRED.md` records what a Nix-backed workload that must resolve names
-/// needs, and why V1 does not manufacture it.
+/// A closure is store paths, with no `/etc`, so its payload resolves only
+/// through GIWRI's generated template: localhost, and the two public resolvers.
+/// A name that exists only in the rootfs-shaped realization's own hosts
+/// database therefore has no answer here, with network authority fully granted
+/// and the endpoint listening — and nothing of this host's resolver state
+/// answers it either. The rootfs-shaped case resolves the very same name under
+/// `name_service = "realization"`, which is what makes this a property of
+/// where the configuration lives rather than of the sandbox.
 #[test]
 fn a_store_shaped_realization_supplies_no_ambient_name_resolution() {
     let case = "m2.3 name resolution over a closure";
@@ -1387,7 +1448,7 @@ fn a_store_shaped_realization_supplies_no_ambient_name_resolution() {
 
     assert!(
         said.contains("O5 UNREACHABLE resolve"),
-        "a name has no answer inside a realization that carries no resolver state: {said}"
+        "a name the template does not hold has no answer: {said}"
     );
     assert!(
         !said.contains("O5 RESOLVED"),

@@ -22,8 +22,9 @@
 //!           uts [, net])                 make the mount tree private
 //!   setgroups=deny                       tmpfs over the sandbox root
 //!   uid_map, gid_map                     project the Runtime userspace
-//!   re-exec self as stage 2  ----------> bind each scope; remount ro
-//!   wait, exit with its status           tmpfs /tmp; minimal /dev
+//!   re-exec self as stage 2  ----------> scratch surface at /tmp and home
+//!   wait, exit with its status           bind each scope; remount ro
+//!                                        minimal /dev; /etc; secrets
 //!                                        mount /proc  (before the pivot)
 //!                                        pivot_root; detach the old root
 //!                                        Landlock; setrlimit; host name
@@ -54,12 +55,12 @@ fn main() -> ExitCode {
 #[cfg(target_os = "linux")]
 mod linux {
     use giwri_sandbox::{
-        HelperControl, HelperReport, InputRouting, NetworkAuthority, OutputRouting, PIVOT_PARKING,
-        ProjectedEntry, ResourceCeiling, SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID,
-        STOP_REQUEST_GRACE, SandboxSpec, ScopeGrant, ScratchBound, SecretDelivery, SetupStage,
-        SetupStep, Writability, decode_any_request, encode_control_frame, encode_payload_started,
-        encode_report, encode_request, encode_stop_control_request, projected_entries,
-        read_control_frame,
+        ETC_FACILITY, HOME_FACILITY, HelperControl, HelperReport, InputRouting, NetworkAuthority,
+        OutputRouting, PIVOT_PARKING, ProjectedEntry, ResourceCeiling, SANDBOX_PAYLOAD_GID,
+        SANDBOX_PAYLOAD_UID, SCRATCH_STAGING, STOP_REQUEST_GRACE, SandboxSpec, ScopeGrant,
+        ScratchBound, SecretDelivery, SetupStage, SetupStep, Writability, decode_any_request,
+        encode_control_frame, encode_payload_started, encode_report, encode_request,
+        encode_stop_control_request, projected_entries, read_control_frame,
     };
     use giwri_threshold::process::GroupMember;
     use std::fs::{self, File, OpenOptions};
@@ -486,6 +487,11 @@ mod linux {
             project(root, &entry)?;
         }
 
+        // The scratch surface before the scopes: a scope may be declared
+        // beneath the home, and its mount point is made inside the home's own
+        // directory. No scope may sit beneath `/tmp`, so nothing here hides one.
+        mount_scratch(root, spec.scratch())?;
+
         // Two passes, and the order is load-bearing. A nested read-only scope such
         // as `/app/out` inside `/app` must have its mount point created through the
         // parent's bind while that bind is still writable; remounting the parent
@@ -501,9 +507,8 @@ mod linux {
             }
         }
 
-        mount_scratch(root, spec.scratch())?;
-
         bind_devices(root)?;
+        compose_etc(root, spec)?;
         deliver_secrets(root, spec.secrets())?;
 
         // Before the pivot, and this ordering is not stylistic. The kernel refuses
@@ -668,20 +673,80 @@ mod linux {
         )
     }
 
-    /// Mounts the payload's `/tmp` under the byte and entry bound the Waking's
-    /// envelope records, and refuses if the kernel did not take it.
+    /// Builds the engine-provided scratch surface — the payload's `/tmp` and
+    /// its home — under the one byte and entry bound the Waking's envelope
+    /// records.
+    ///
+    /// The surface is staged once and exposed twice: its `tmp/` is bound at
+    /// `/tmp` and its `home/` at the home facility, and the staging mount is
+    /// then detached, leaving the two binds as the only ways to reach it. So
+    /// one bound covers both, and the root tmpfs stays something the payload
+    /// cannot write. Only [`stage_scratch`] knows what backs the surface; a
+    /// different backing changes that function and nothing after it.
     fn mount_scratch(root: &Path, bound: ScratchBound) -> Staged<()> {
-        let scratch = root.join("tmp");
-        at(SetupStep::ScratchTmpfs, fs::create_dir_all(&scratch))?;
+        let staging = root.join(SCRATCH_STAGING);
+        stage_scratch(&staging, bound)?;
+        for (within, mode, exposed) in [
+            ("tmp", 0o1777, Path::new("/tmp")),
+            ("home", 0o755, Path::new(HOME_FACILITY)),
+        ] {
+            let source = staging.join(within);
+            at(SetupStep::ScratchTmpfs, fs::create_dir(&source))?;
+            at(
+                SetupStep::ScratchTmpfs,
+                fs::set_permissions(&source, fs::Permissions::from_mode(mode)),
+            )?;
+            let target = root.join(exposed.to_string_lossy().trim_start_matches('/'));
+            at(SetupStep::ScratchTmpfs, fs::create_dir_all(&target))?;
+            at(
+                SetupStep::ScratchTmpfs,
+                mount::<Path, Path, str, str>(Some(&source), &target, None, MsFlags::MS_BIND, None),
+            )?;
+        }
+        at(
+            SetupStep::ScratchTmpfs,
+            umount2(&staging, MntFlags::MNT_DETACH),
+        )?;
+        at(SetupStep::ScratchTmpfs, fs::remove_dir(&staging))
+    }
+
+    /// Stages the scratch surface at `staging`: today a tmpfs mounted under the
+    /// recorded bound, refused if the kernel did not take it.
+    fn stage_scratch(staging: &Path, bound: ScratchBound) -> Staged<()> {
+        at(SetupStep::ScratchTmpfs, fs::create_dir_all(staging))?;
         mount_bounded_tmpfs(
-            &scratch,
-            "1777",
+            staging,
+            "0755",
             bound.bytes(),
             bound.entries(),
             "scratch",
             SetupStep::ScratchTmpfs,
             SetupStep::ScratchBound,
         )
+    }
+
+    /// Writes GIWRI's generated `/etc` from the fixed template the
+    /// specification states; nothing is read from the host.
+    ///
+    /// The directory lives on the root tmpfs, which the payload cannot write:
+    /// Landlock grants it nothing here. An image's own `/etc` entries are
+    /// already there, projected first; GIWRI's files are written beside them,
+    /// in place of the names they replace.
+    fn compose_etc(root: &Path, spec: &SandboxSpec) -> Staged<()> {
+        let etc = root.join(ETC_FACILITY.trim_start_matches('/'));
+        at(SetupStep::EtcFacility, fs::create_dir_all(&etc))?;
+        for (name, content) in spec.etc_files() {
+            let mut file = at(
+                SetupStep::EtcFacility,
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o644)
+                    .open(etc.join(name)),
+            )?;
+            at(SetupStep::EtcFacility, file.write_all(&content))?;
+        }
+        Ok(())
     }
 
     /// Mounts one bounded tmpfs at `target` and refuses if the kernel did not
@@ -854,7 +919,7 @@ mod linux {
     ///
     /// Landlock comes last, after the identity boundary, and that is a measured
     /// constraint rather than a preference. The ruleset grants write access to
-    /// `/tmp`, `/dev` and the writable scopes only, so once `restrict_self` has
+    /// `/tmp`, the home, `/dev` and the writable scopes only, so once `restrict_self` has
     /// run, opening `/proc/self/setgroups`, `/proc/self/uid_map` or
     /// `/proc/self/gid_map` for write is denied with `EACCES` — the nested map
     /// can only be written before the ruleset exists. Landlock itself needs no
@@ -965,7 +1030,7 @@ mod linux {
         )?;
         ruleset = at(SetupStep::Landlock, ruleset.add_rule(readable))?;
 
-        let mut writable: Vec<PathBuf> = vec![PathBuf::from("/tmp")];
+        let mut writable: Vec<PathBuf> = vec![PathBuf::from("/tmp"), PathBuf::from(HOME_FACILITY)];
         writable.extend(
             spec.scopes()
                 .iter()

@@ -120,15 +120,24 @@ pub enum EnvironmentVariableSource {
     /// in the payload's own world, exactly as it already tells it where a
     /// file-delivered secret was placed.
     ScopePath,
+    /// Named by GIWRI itself as a default its sandbox's own facilities
+    /// supply: `HOME`, naming the home facility.
+    ///
+    /// It outranks a provider default — the home is always the facility,
+    /// never an image's own user home, so one rule holds for every provider —
+    /// and an authored entry outranks it, under the same composition rule
+    /// that lets an author override anything a provider supplies.
+    FacilityDefault,
 }
 
 impl EnvironmentVariableSource {
     /// Every source, in the order they are documented.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ProviderDefault,
         Self::Authored,
         Self::SecretFilePath,
         Self::ScopePath,
+        Self::FacilityDefault,
     ];
 
     /// The stable keyword this source is recorded as.
@@ -139,6 +148,7 @@ impl EnvironmentVariableSource {
             Self::Authored => "authored",
             Self::SecretFilePath => "secret_file_path",
             Self::ScopePath => "scope_path",
+            Self::FacilityDefault => "facility_default",
         }
     }
 
@@ -222,6 +232,32 @@ impl EffectiveEnvironment {
             );
         }
         Self { variables }
+    }
+
+    /// The same environment under the defaults the sandbox's own facilities
+    /// supply (`giwri_sandbox::SandboxKind::facility_environment`).
+    ///
+    /// A facility default replaces a provider default of the same name and
+    /// never an authored one: provider default, then facility default, then
+    /// authored `env`, each winning over what came before it.
+    #[must_use]
+    pub fn under_facilities(mut self, defaults: &BTreeMap<String, String>) -> Self {
+        for (name, value) in defaults {
+            let authored = self
+                .variables
+                .get(name)
+                .is_some_and(|variable| variable.source == EnvironmentVariableSource::Authored);
+            if !authored {
+                self.variables.insert(
+                    name.clone(),
+                    EffectiveVariable {
+                        value: value.clone(),
+                        source: EnvironmentVariableSource::FacilityDefault,
+                    },
+                );
+            }
+        }
+        self
     }
 
     /// Whether no variable is effective at all.
@@ -548,6 +584,10 @@ mod tests {
                 "secret_file_path",
             ),
             (EnvironmentVariableSource::ScopePath, "scope_path"),
+            (
+                EnvironmentVariableSource::FacilityDefault,
+                "facility_default",
+            ),
         ];
         assert_eq!(expected.len(), EnvironmentVariableSource::ALL.len());
         for (index, (source, keyword)) in expected.into_iter().enumerate() {
@@ -556,6 +596,43 @@ mod tests {
             assert_eq!(EnvironmentVariableSource::of_keyword(keyword), Some(source));
         }
         assert_eq!(EnvironmentVariableSource::of_keyword("ambient"), None);
+    }
+
+    /// `HOME` names the home facility by default: over a provider's own
+    /// default, under an authored entry, and recorded as the facility's.
+    #[test]
+    fn a_facility_default_outranks_a_provider_default_and_yields_to_an_authored_entry() {
+        let facility = map(&[("HOME", "/home/giwri")]);
+
+        let defaulted = EffectiveEnvironment::compose(
+            &map(&[("HOME", "/root"), ("PATH", "/provider/bin")]),
+            &map(&[("RUST_LOG", "debug")]),
+        )
+        .under_facilities(&facility);
+        assert_eq!(
+            defaulted.as_process_environment(),
+            map(&[
+                ("HOME", "/home/giwri"),
+                ("PATH", "/provider/bin"),
+                ("RUST_LOG", "debug")
+            ])
+        );
+        assert_eq!(
+            defaulted.source_of("HOME"),
+            Some(EnvironmentVariableSource::FacilityDefault)
+        );
+
+        let authored = EffectiveEnvironment::compose(&BTreeMap::new(), &map(&[("HOME", "/work")]))
+            .under_facilities(&facility);
+        assert_eq!(authored.as_process_environment(), map(&[("HOME", "/work")]));
+        assert_eq!(
+            authored.source_of("HOME"),
+            Some(EnvironmentVariableSource::Authored)
+        );
+
+        let unsandboxed = EffectiveEnvironment::compose(&BTreeMap::new(), &BTreeMap::new())
+            .under_facilities(&BTreeMap::new());
+        assert!(unsandboxed.is_empty(), "no facility, no default");
     }
 
     /// The scope companion variable mirrors the secret-path convention: the

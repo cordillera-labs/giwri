@@ -578,17 +578,23 @@ pub(crate) struct NixRuntimeProvider {
     /// attestation is measured on a scripted directory rather than on whatever
     /// the machine running the tests happens to carry.
     configuration: PathBuf,
+    /// The root of the project the realization is for, which every Nix
+    /// invocation runs in: an authored relative installable is relative to it,
+    /// as every other authored project path is.
+    project_root: PathBuf,
 }
 
 impl NixRuntimeProvider {
     /// The provider composing the Nix this host has installed, holding its
-    /// roots beneath the engine-private provider storage at `provider_root`.
-    pub(crate) fn under(provider_root: &EnginePrivateLocation) -> Self {
+    /// roots beneath the engine-private provider storage at `provider_root`
+    /// and resolving a relative installable against `project_root`.
+    pub(crate) fn under(provider_root: &EnginePrivateLocation, project_root: &Path) -> Self {
         Self::composing(
             Box::new(HostNix::of_this_process()),
             PathBuf::from(NIX_STORE_DIRECTORY),
             provider_root.join(HELD_ROOTS),
             PathBuf::from(NIX_CONFIGURATION_DIRECTORY),
+            project_root.to_path_buf(),
         )
     }
 
@@ -604,6 +610,7 @@ impl NixRuntimeProvider {
         store: PathBuf,
         roots: EnginePrivateLocation,
         configuration: PathBuf,
+        project_root: PathBuf,
     ) -> Self {
         Self {
             provider: canonical("nix"),
@@ -611,6 +618,7 @@ impl NixRuntimeProvider {
             store,
             roots,
             configuration,
+            project_root,
         }
     }
 }
@@ -655,6 +663,7 @@ impl RuntimeProvider for NixRuntimeProvider {
             &self.configuration,
             &authority.resolution().to_string(),
             source.installable(),
+            &self.project_root,
         )
         .map(|realized| NixRealization::of(&source, realized))
         .map_err(|unrealized| {
@@ -867,13 +876,16 @@ impl<H: HostObservation> RuntimeProvider for SelectedProvider<H> {
 pub(crate) fn select_provider(
     definition: &RuntimeDefinition,
     cache_root: &EnginePrivateLocation,
+    project_root: &Path,
 ) -> SelectedProvider {
     match &definition.source {
         None => SelectedProvider::Bootstrap(BootstrapProvider::new()),
         Some(RuntimeSource::Oci(_)) => {
             SelectedProvider::Oci(OciRuntimeProvider::under(cache_root.clone()))
         }
-        Some(RuntimeSource::Nix(_)) => SelectedProvider::Nix(NixRuntimeProvider::under(cache_root)),
+        Some(RuntimeSource::Nix(_)) => {
+            SelectedProvider::Nix(NixRuntimeProvider::under(cache_root, project_root))
+        }
     }
 }
 
@@ -971,7 +983,11 @@ pub(crate) mod tests {
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
-        let provider = select_provider(definition, &EnginePrivateLocation::named(root.path()));
+        let provider = select_provider(
+            definition,
+            &EnginePrivateLocation::named(root.path()),
+            root.path(),
+        );
         assert!(matches!(provider, SelectedProvider::Bootstrap(_)));
         assert_eq!(provider.provider(), &fixture_name("bootstrap"));
 
@@ -999,7 +1015,11 @@ pub(crate) mod tests {
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
-        let provider = select_provider(definition, &EnginePrivateLocation::named(root.path()));
+        let provider = select_provider(
+            definition,
+            &EnginePrivateLocation::named(root.path()),
+            root.path(),
+        );
         assert!(matches!(provider, SelectedProvider::Oci(_)));
         assert_eq!(provider.provider(), &fixture_name("oci"));
         assert!(format!("{provider:?}").contains("OciRuntimeProvider"));
@@ -1021,7 +1041,11 @@ pub(crate) mod tests {
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
-        let provider = select_provider(definition, &EnginePrivateLocation::named(root.path()));
+        let provider = select_provider(
+            definition,
+            &EnginePrivateLocation::named(root.path()),
+            root.path(),
+        );
         assert!(matches!(provider, SelectedProvider::Nix(_)));
         assert_eq!(
             provider.provider(),
@@ -1038,7 +1062,8 @@ pub(crate) mod tests {
     fn the_nix_adapter_refuses_a_runtime_that_declares_no_nix_source() {
         let graph = sourced_graph("example.test/base:v1");
         let root = tempfile::tempdir().expect("a temporary engine root");
-        let provider = NixRuntimeProvider::under(&EnginePrivateLocation::named(root.path()));
+        let provider =
+            NixRuntimeProvider::under(&EnginePrivateLocation::named(root.path()), root.path());
 
         let refusal = provider
             .realize(&authority(&provider, &graph))
@@ -1064,6 +1089,7 @@ pub(crate) mod tests {
             host.runtime(&fixture_name("only"))
                 .expect("declared Summon"),
             &EnginePrivateLocation::named(root.path()),
+            root.path(),
         );
         let realization = bootstrap
             .realize(&authority(&bootstrap, &host))
@@ -1075,6 +1101,7 @@ pub(crate) mod tests {
                 .runtime(&fixture_name("only"))
                 .expect("declared Summon"),
             &EnginePrivateLocation::named(root.path()),
+            root.path(),
         );
         assert!(!nix.available(&realization));
     }
@@ -1109,7 +1136,11 @@ pub(crate) mod tests {
         let definition = graph
             .runtime(&fixture_name("only"))
             .expect("declared Summon");
-        let bootstrap = select_provider(definition, &EnginePrivateLocation::named(root.path()));
+        let bootstrap = select_provider(
+            definition,
+            &EnginePrivateLocation::named(root.path()),
+            root.path(),
+        );
         let realization = bootstrap
             .realize(&authority(&bootstrap, &graph))
             .expect("bootstrap never refuses");
@@ -1120,6 +1151,7 @@ pub(crate) mod tests {
                 .runtime(&fixture_name("only"))
                 .expect("declared Summon"),
             &EnginePrivateLocation::named(root.path()),
+            root.path(),
         );
         assert!(!oci.available(&realization));
     }

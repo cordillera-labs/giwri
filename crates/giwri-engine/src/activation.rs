@@ -47,7 +47,7 @@ use giwri_domain::{
 };
 use giwri_grammar::{
     AmbiguousRetry, AuthoredDuration, Capability, ConsumerSummon, DiagnosticCapture, GateSelector,
-    Name, ReusePolicy, RuntimeDefinition, SecretRequirement, StreamName, SummonSlot,
+    Name, NameService, ReusePolicy, RuntimeDefinition, SecretRequirement, StreamName, SummonSlot,
 };
 use giwri_sandbox::{CaptureMode, SandboxKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -243,6 +243,7 @@ pub struct ActivationPlan {
     view: ViewSpec,
     slots: BTreeMap<Name, SummonSlot>,
     capabilities: Vec<Capability>,
+    name_service: NameService,
     environment: BTreeMap<String, String>,
     secrets: Vec<SecretRequirement>,
     ambiguous_retry: AmbiguousRetry,
@@ -424,6 +425,7 @@ impl ActivationPlan {
             view,
             slots: summon.slots.clone(),
             capabilities: runtime.capabilities.clone(),
+            name_service: runtime.name_service,
             environment: runtime.env.clone(),
             secrets: runtime.secrets.clone(),
             ambiguous_retry: summon.effective_ambiguous_retry(runtime),
@@ -510,6 +512,13 @@ impl ActivationPlan {
     #[must_use]
     pub fn capabilities(&self) -> &[Capability] {
         &self.capabilities
+    }
+
+    /// Where the selected Runtime takes a sandboxed payload's name-service
+    /// files from.
+    #[must_use]
+    pub const fn name_service(&self) -> NameService {
+        self.name_service
     }
 
     /// The selected Runtime's authored non-secret environment (R4).

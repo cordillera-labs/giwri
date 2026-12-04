@@ -265,6 +265,7 @@ fn provider(nix: &Arc<ScriptedNix>) -> NixRuntimeProvider {
         nix.store().to_path_buf(),
         EnginePrivateLocation::named(nix.roots()),
         nix.configuration().to_path_buf(),
+        nix.project().to_path_buf(),
     )
 }
 
@@ -447,6 +448,7 @@ impl AuthenticatedHost {
             ),
             store.path().to_path_buf(),
             EnginePrivateLocation::named(engine.path().join("held-roots")),
+            engine.path().to_path_buf(),
             engine.path().to_path_buf(),
         );
         Self {
@@ -678,6 +680,7 @@ fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_re
         Box::new(HostNix::searching(NixSearch::new(Some(nix), Vec::new()))),
         engine.path().join("store"),
         EnginePrivateLocation::named(engine.path().join("held-roots")),
+        engine.path().to_path_buf(),
         engine.path().to_path_buf(),
     );
     let graph = separated_graph();

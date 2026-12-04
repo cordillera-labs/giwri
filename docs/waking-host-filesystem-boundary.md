@@ -45,7 +45,7 @@ A sandboxed Waking normally sees only filesystem objects deliberately placed int
 - immutable values materialized for declared `read` / `edit` inputs;
 - fresh private `create` / `scratch` namespaces;
 - the selected Runtime realization's projected userspace;
-- GIWRI-owned facilities such as `/tmp`, `/proc`, the minimal `/dev`, and secret delivery;
+- GIWRI-owned facilities such as `/tmp`, the home `/home/giwri`, `/proc`, the minimal `/dev`, GIWRI's own `/etc` generated from a fixed template (never from the host's), and secret delivery;
 - other explicitly specified engine-created process surfaces.
 
 Those objects may physically be implemented by copies, reflinks, bind mounts of engine-created materializations, tmpfs instances, or another equivalent mechanism. Their physical source is not semantic. The semantic property is that they form the Waking's declared private execution view rather than an ambient window into mutable host state.

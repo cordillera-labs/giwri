@@ -850,7 +850,11 @@ fn the_provider_neutral_seam_carries_an_oci_realization() {
     // Routing hands back an https-speaking provider, which cannot reach the
     // plain-HTTP fixture — so this asserts the routing and the refusal, and
     // the realization itself is asserted through the plain-HTTP provider.
-    let routed = select_provider(definition, &EnginePrivateLocation::named(cache.path()));
+    let routed = select_provider(
+        definition,
+        &EnginePrivateLocation::named(cache.path()),
+        cache.path(),
+    );
     assert_eq!(routed.provider(), &name("oci"));
     assert!(routed.realize(&authority(&routed, &graph)).is_err());
 
@@ -875,8 +879,12 @@ fn the_provider_neutral_seam_carries_an_oci_realization() {
     // simply performs its own authoritative operation.
     let elsewhere = workspace();
     assert!(
-        !select_provider(definition, &EnginePrivateLocation::named(elsewhere.path()))
-            .available(&realization),
+        !select_provider(
+            definition,
+            &EnginePrivateLocation::named(elsewhere.path()),
+            elsewhere.path()
+        )
+        .available(&realization),
         "a fresh executor's cache holds no tree, so the next Waking needs a \
          new authoritative operation"
     );
@@ -889,6 +897,7 @@ fn the_provider_neutral_seam_carries_an_oci_realization() {
             .runtime(&name("only"))
             .expect("declared Summon"),
         &EnginePrivateLocation::named(cache.path()),
+        cache.path(),
     );
     assert!(!bootstrap.available(&realization));
 }

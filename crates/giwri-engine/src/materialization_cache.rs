@@ -189,6 +189,7 @@ impl<T> LocatedCache<T> for io::Result<T> {
 /// Expanded immutable values, held beneath the engine-private root.
 #[derive(Debug, Clone)]
 pub struct MaterializationCache {
+    project_root: PathBuf,
     engine_root: PathBuf,
     cache_root: PathBuf,
     mechanism: CopyMechanism,
@@ -228,10 +229,19 @@ impl MaterializationCache {
         let engine_root = project_root.join(EnginePrivateRoot::giwri_state().location().as_str());
         let cache_root = engine_root.join(CACHE_DIRECTORY);
         Self {
+            project_root: project_root.to_path_buf(),
             engine_root,
             cache_root,
             mechanism,
         }
+    }
+
+    /// The project root this cache's engine-private root belongs to, spelled
+    /// as the cache was given it — the anchor's descriptor path for a held
+    /// project.
+    #[must_use]
+    pub fn project_root(&self) -> &Path {
+        &self.project_root
     }
 
     /// The engine-private root this cache sits beneath.

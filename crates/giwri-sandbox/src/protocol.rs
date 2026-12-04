@@ -92,7 +92,7 @@ use crate::spec::{
     DeliveredSecret, InputRouting, NetworkAuthority, OutputRouting, ResourceCeiling,
     RuntimeProjection, SandboxSpec, ScopeGrant, ScratchBound, SecretDelivery, Writability,
 };
-use giwri_grammar::ViewPath;
+use giwri_grammar::{NameService, ViewPath};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::BufRead;
@@ -105,8 +105,12 @@ use zeroize::Zeroizing;
 /// Revision 2 moved the request from `argv[1]` to the standard-input pipe so
 /// a delivered secret is never published through `/proc/<pid>/cmdline`;
 /// revision 3 added the payload-started marker between the request and the
-/// report; revision 4 introduced the fixed non-root payload-identity boundary.
-pub const PROTOCOL_VERSION: u32 = 6;
+/// report; revision 4 introduced the fixed non-root payload-identity boundary;
+/// revision 8 gives every payload the home facility and GIWRI's generated
+/// `/etc`, and carries whether the Runtime chose the realization's own name
+/// service instead. (Revision 7 is the stop-control framing's own number,
+/// which wraps a request of this one.)
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// The build both ends must agree on.
 pub const BUILD_FINGERPRINT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
@@ -545,6 +549,14 @@ pub fn encode_request(
     for (name, value) in spec.environment() {
         lines.push(format!("env {} {}", escape(name), escape(value)));
     }
+    // Only the departure from the default crosses: the template itself is
+    // this crate's constant, and both ends are the same build.
+    if spec.name_service() == NameService::Realization {
+        lines.push(format!(
+            "name-service {}",
+            NameService::Realization.keyword()
+        ));
+    }
     if let Some(facility) = spec.secrets().facility() {
         lines.push(format!(
             "secret-facility {}",
@@ -799,6 +811,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     let mut scratch_entries = None;
     let mut environment = BTreeMap::new();
     let mut facility = None;
+    let mut name_service = NameService::Generated;
     let mut secret_files = BTreeMap::new();
     let mut secret_environment = BTreeMap::new();
     let mut working_directory = None;
@@ -863,6 +876,10 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
                     unescape(value).map_err(|detail| field(line, detail))?,
                 );
             }
+            ["name-service", value] => {
+                name_service = NameService::of_keyword(value)
+                    .ok_or_else(|| field(line, "no such name-service source"))?;
+            }
             ["secret-facility", value] => facility = Some(view_path(line, value)?),
             // The two arms below are the only ones carrying a value, and the
             // only ones whose refusal must not quote the line it came from.
@@ -915,6 +932,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
         })?,
     ))
     .told(environment)
+    .resolving_names_through(name_service)
     .delivering(secret_delivery(facility, secret_files, secret_environment))
     .starting_in(working_directory.ok_or(ProtocolError::Missing { field: "workdir" })?)
     .routing(
@@ -1131,6 +1149,7 @@ mod tests {
             ),
         ])
         .reaching(NetworkAuthority::Granted)
+        .resolving_names_through(NameService::Realization)
         .bounded_by(BTreeMap::from([
             (ResourceCeiling::CpuSeconds, 30),
             (ResourceCeiling::AddressSpaceBytes, 1 << 30),
@@ -1177,7 +1196,11 @@ mod tests {
 
         let v6 = encode_request(&spec, SetupStage::RootConstruction).unwrap();
         assert!(v6.starts_with(&format!("{REQUEST_HEADER} {PROTOCOL_VERSION} ")));
-        assert_eq!(PROTOCOL_VERSION, 6);
+        assert_eq!(
+            PROTOCOL_VERSION, 8,
+            "the home and /etc facilities change what the payload gets; 7 is the stop-control \
+             framing's own revision"
+        );
     }
 
     #[test]
@@ -1287,6 +1310,26 @@ mod tests {
             decoded.scopes()[1].host_path(),
             Path::new("/views/w0/app/out dir"),
             "a space inside a path is escaped rather than splitting the field"
+        );
+    }
+
+    /// The generated template is the default and crosses as nothing; the
+    /// realization's own name service crosses as one line; anything else is
+    /// refused.
+    #[test]
+    fn the_name_service_source_crosses_only_when_it_is_the_realizations() {
+        let plain = encode_request(
+            &full_spec().resolving_names_through(NameService::Generated),
+            SetupStage::RootConstruction,
+        )
+        .unwrap();
+        assert!(!plain.contains("name-service"), "{plain:?}");
+        let text = encode_request(&full_spec(), SetupStage::RootConstruction).unwrap();
+        assert!(text.contains("\nname-service realization\n"), "{text:?}");
+        let corrupted = text.replace("name-service realization", "name-service host");
+        assert_eq!(
+            decode_request(&corrupted),
+            Err(field("name-service host", "no such name-service source"))
         );
     }
 

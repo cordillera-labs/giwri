@@ -483,14 +483,17 @@ fn no_ambient_host_credential_location_is_visible_from_inside() {
     let fixture = Fixture::new();
 
     let script = "
-        for shape in /root /home /root/.ssh /root/.docker /root/.aws \
-                     /root/.docker/config.json /etc/passwd
+        for shape in /root /root/.ssh /root/.docker /root/.aws \
+                     /root/.docker/config.json
         do
             if [ -e \"$shape\" ]
             then printf '%s=PRESENT ' \"$shape\"
             else printf '%s=absent ' \"$shape\"
             fi
         done
+        while IFS=: read -r user rest; do printf 'account=%s ' \"$user\"; done < /etc/passwd
+        printf 'homes=%s ' \"$(ls -A /home | tr '\\n' ',')\"
+        printf 'home=%s ' \"$(ls -A /home/giwri | tr '\\n' ',')\"
         ls -a / | sort | tr '\\n' ' '
     ";
     let launch = spec(&fixture, &realization, script, SecretDelivery::none());
@@ -505,22 +508,24 @@ fn no_ambient_host_credential_location_is_visible_from_inside() {
     let said = fixture.said();
     for shape in [
         "/root=absent",
-        "/home=absent",
         "/root/.ssh=absent",
         "/root/.docker=absent",
         "/root/.aws=absent",
         "/root/.docker/config.json=absent",
-        "/etc/passwd=absent",
+        // The only account is GIWRI's generated one: nothing of the host's.
+        "account=giwri ",
+        // The only home is GIWRI's own, empty: nothing of the host's.
+        "homes=giwri, ",
+        "home= ",
     ] {
         assert!(said.contains(shape), "{shape} was not: {said}");
     }
+    assert_eq!(said.matches("account=").count(), 1, "one account: {said}");
     let root: Vec<&str> = said.split_whitespace().collect();
-    for ungranted in ["home", "root"] {
-        assert!(
-            !root.contains(&ungranted),
-            "{ungranted} must never appear at the projected root: {root:?}"
-        );
-    }
+    assert!(
+        !root.contains(&"root"),
+        "root must never appear at the projected root: {root:?}"
+    );
 }
 
 /// The identity half of least authority, inside a projected Runtime rather

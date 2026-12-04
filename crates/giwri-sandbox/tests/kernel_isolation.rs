@@ -30,7 +30,7 @@
 // the whole binary is gated: a non-Linux `cargo check --all-targets` compiles
 // it to nothing rather than failing on the Linux-only sandbox API it uses.
 
-use giwri_grammar::{StreamName, ViewPath};
+use giwri_grammar::{NameService, StreamName, ViewPath};
 use giwri_sandbox::{
     Availability, CaptureEndpoint, CaptureMode, CaptureRouting, CapturedBytes, DeliveredSecret,
     InputRouting, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting, PACKAGED_HELPER_PATH,
@@ -393,11 +393,19 @@ fn criterion_3_the_payload_sees_only_its_execution_view() {
 
     let listing = fixture.said();
     let root: Vec<&str> = listing.split_whitespace().collect();
-    for granted in ["in", "out", "proc", "tmp", "dev", "usr"] {
+    // `etc` and `home` are GIWRI's own: the home facility and the minimal
+    // `/etc` a realization without one is given.
+    for granted in ["in", "out", "proc", "tmp", "dev", "usr", "etc", "home"] {
         assert!(root.contains(&granted), "{granted} was declared: {root:?}");
     }
     for ungranted in [
-        "etc", "home", "root", "var", "boot", "sys", "run", "oldroot",
+        "root",
+        "var",
+        "boot",
+        "sys",
+        "run",
+        "oldroot",
+        giwri_sandbox::SCRATCH_STAGING,
     ] {
         assert!(
             !root.contains(&ungranted),
@@ -859,6 +867,262 @@ fn criterion_5_network_is_denied_by_default_and_reachable_when_granted() {
 }
 
 // ---------------------------------------------------------------------------
+// The home and /etc facilities
+// ---------------------------------------------------------------------------
+
+/// What every facility specimen below asks the payload, one `key=value` line
+/// each: whether the home is there, empty and writable, what `/etc/passwd`
+/// says, whether a resolver configuration is present, and whether `/etc` can
+/// be written.
+const FACILITY_PROBE: &str = "\
+    echo \"home_entries=$(ls -A /home/giwri | wc -l)\"; \
+    (echo written > /home/giwri/written) 2>/dev/null && echo home_write=granted || echo home_write=denied; \
+    echo \"homes=$(ls /home | tr '\\n' ' ')\"; \
+    echo \"passwd=$(cat /etc/passwd 2>/dev/null)\"; \
+    if [ -e /etc/resolv.conf ]; then echo \"resolv=$(cat /etc/resolv.conf | tr '\\n' ' ')\"; else echo resolv=absent; fi; \
+    (: > /etc/planted) 2>/dev/null && echo etc_write=granted || echo etc_write=denied";
+
+/// The facility facts every realization shares: an empty, writable home that is
+/// gone with the Waking, GIWRI's own account line naming it, and an `/etc` the
+/// payload cannot write.
+fn assert_home_and_account(said: &str, fixture: &Fixture) {
+    assert_eq!(
+        reported(said, "home_entries"),
+        "0",
+        "the home starts empty: {said}"
+    );
+    assert_eq!(
+        reported(said, "home_write"),
+        "granted",
+        "and is writable: {said}"
+    );
+    assert_eq!(
+        reported(said, "homes").trim(),
+        "giwri",
+        "and is the only home: {said}"
+    );
+    assert_eq!(
+        reported(said, "passwd"),
+        "giwri:x:1000:1000:GIWRI Waking:/home/giwri:/bin/sh",
+        "/etc/passwd names the Waking's own identity and its home: {said}"
+    );
+    assert_eq!(
+        reported(said, "etc_write"),
+        "denied",
+        "/etc is not writable: {said}"
+    );
+    assert!(
+        walk(fixture.directory.path())
+            .iter()
+            .all(|path| path.file_name() != Some(std::ffi::OsStr::new("written"))),
+        "what the payload wrote into its home reached no host directory"
+    );
+}
+
+/// Every path beneath `root`, without following links.
+fn walk(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                pending.push(path.clone());
+            }
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// A sourceless Waking gets the home and GIWRI's minimal `/etc`; the home
+/// starts empty in the next Waking too, and without `network` there is no
+/// resolver configuration at all.
+#[test]
+fn a_sourceless_waking_gets_an_empty_writable_home_and_a_minimal_etc() {
+    let Some(sandbox) = kernel_sandbox("home and /etc facilities, sourceless") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    for _ in 0..2 {
+        let outcome = run(&sandbox, &fixture.running(FACILITY_PROBE));
+        assert_eq!(
+            outcome,
+            TerminalOutcome::Exited { code: 0 },
+            "{}",
+            fixture.complained()
+        );
+        let said = fixture.said();
+        assert_home_and_account(&said, &fixture);
+        assert_eq!(
+            reported(&said, "resolv"),
+            "absent",
+            "no network, no resolver: {said}"
+        );
+    }
+}
+
+/// A network grant gives the payload GIWRI's generated resolver
+/// configuration: the two approved public resolvers, from the template.
+#[test]
+fn a_network_granted_waking_is_given_the_generated_resolver() {
+    let Some(sandbox) = kernel_sandbox("generated resolver on a network grant") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let spec = fixture
+        .running(FACILITY_PROBE)
+        .reaching(NetworkAuthority::Granted);
+    assert_eq!(
+        run(&sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "{}",
+        fixture.complained()
+    );
+    let said = fixture.said();
+    assert_home_and_account(&said, &fixture);
+    assert_eq!(
+        reported(&said, "resolv").trim(),
+        "nameserver 1.1.1.1 nameserver 8.8.8.8"
+    );
+}
+
+/// A store-shaped realization supplies no `/etc` and no home, and gets both.
+#[test]
+fn a_store_shaped_waking_gets_the_home_and_the_minimal_etc() {
+    let Some(sandbox) = kernel_sandbox("home and /etc facilities, store-shaped") else {
+        return;
+    };
+    let Some(realization) = StoreRealization::assemble("home and /etc facilities, store-shaped")
+    else {
+        return;
+    };
+    let fixture = Fixture::new();
+    // The store's shell has no `ls`, `wc`, `tr` or `cat` beside it, so this
+    // specimen asks only what its builtins can answer.
+    let spec = realized_from_store(
+        &fixture,
+        &realization,
+        "set -- /home/giwri/*; [ -e \"$1\" ] && echo home_entries=1 || echo home_entries=0; \
+         (echo written > /home/giwri/written) 2>/dev/null && echo home_write=granted || echo home_write=denied; \
+         read -r line < /etc/passwd; echo \"passwd=$line\"; \
+         [ -e /etc/resolv.conf ] && echo resolv=present || echo resolv=absent; \
+         (: > /etc/planted) 2>/dev/null && echo etc_write=granted || echo etc_write=denied",
+    );
+    assert_eq!(
+        run(&sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "{}",
+        fixture.complained()
+    );
+    let said = fixture.said();
+    assert_eq!(reported(&said, "home_entries"), "0", "{said}");
+    assert_eq!(reported(&said, "home_write"), "granted", "{said}");
+    assert_eq!(
+        reported(&said, "passwd"),
+        "giwri:x:1000:1000:GIWRI Waking:/home/giwri:/bin/sh",
+        "{said}"
+    );
+    assert_eq!(reported(&said, "resolv"), "absent", "{said}");
+    assert_eq!(reported(&said, "etc_write"), "denied", "{said}");
+}
+
+/// A declared scope beneath the home is how content is put there on purpose,
+/// and it appears there and nowhere else.
+#[test]
+fn a_scope_declared_beneath_the_home_appears_there_and_nowhere_else() {
+    let Some(sandbox) = kernel_sandbox("a scope beneath the home") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.at("config")).unwrap();
+    std::fs::write(fixture.at("config").join("marker"), b"bound on purpose\n").unwrap();
+    let mut spec = fixture.running(
+        "cat /home/giwri/.config/x/marker; \
+         echo \"tmp=$(ls -A /tmp | tr '\\n' ' ')\"; \
+         echo \"home=$(ls -A /home/giwri | tr '\\n' ' ')\"",
+    );
+    let mut scopes = spec.scopes().to_vec();
+    scopes.push(ScopeGrant::new(
+        ViewPath::new("/home/giwri/.config/x").unwrap(),
+        fixture.at("config"),
+        Writability::ReadOnly,
+    ));
+    spec = spec.granting(scopes);
+    assert_eq!(
+        run(&sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "{}",
+        fixture.complained()
+    );
+    let said = fixture.said();
+    assert!(said.contains("bound on purpose"), "{said}");
+    assert_eq!(
+        reported(&said, "tmp").trim(),
+        "",
+        "nothing leaked into /tmp: {said}"
+    );
+    assert_eq!(reported(&said, "home").trim(), ".config", "{said}");
+}
+
+/// An image's `/etc` is composed with GIWRI's: its own other entries stand,
+/// and its name-service files are replaced by the template — unless the
+/// Runtime chose the realization's own, which then stand untouched.
+#[test]
+fn an_images_name_service_is_generated_unless_the_runtime_chose_its_own() {
+    let Some(sandbox) = kernel_sandbox("composed /etc for an image") else {
+        return;
+    };
+    let Some(realization) = Realization::assemble("composed /etc for an image") else {
+        return;
+    };
+    let etc = realization.root().join("etc");
+    std::fs::write(etc.join("resolv.conf"), b"nameserver 10.9.9.9\n").unwrap();
+    std::fs::write(etc.join("hosts"), b"10.9.9.10 internal.example\n").unwrap();
+    // Builtins only: the image need ship nothing but its shell.
+    let script = "while read -r line; do echo \"marker=$line\"; done < /etc/marker; \
+        printf resolv=; while read -r line; do printf '%s ' \"$line\"; done < /etc/resolv.conf; echo; \
+        printf hosts=; while read -r line; do printf '%s ' \"$line\"; done < /etc/hosts; echo; \
+        (: > /etc/planted) 2>/dev/null && echo etc_write=granted || echo etc_write=denied";
+
+    for (source, resolv, hosts) in [
+        (
+            NameService::Generated,
+            "nameserver 1.1.1.1 nameserver 8.8.8.8",
+            "127.0.0.1\tlocalhost ::1\tlocalhost",
+        ),
+        (
+            NameService::Realization,
+            "nameserver 10.9.9.9",
+            "10.9.9.10 internal.example",
+        ),
+    ] {
+        let fixture = Fixture::new();
+        let spec = realized(&fixture, &realization, script)
+            .reaching(NetworkAuthority::Granted)
+            .resolving_names_through(source);
+        assert_eq!(
+            run(&sandbox, &spec),
+            TerminalOutcome::Exited { code: 0 },
+            "{}",
+            fixture.complained()
+        );
+        let said = fixture.said();
+        assert_eq!(
+            reported(&said, "marker"),
+            "from the realization",
+            "the image's own other entries stand: {said}"
+        );
+        assert_eq!(reported(&said, "resolv").trim(), resolv, "{source}: {said}");
+        assert_eq!(reported(&said, "hosts").trim(), hosts, "{source}: {said}");
+        assert_eq!(reported(&said, "etc_write"), "denied", "{said}");
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Criterion 6 — concurrent sandboxes are mutually invisible
 // ---------------------------------------------------------------------------
 
@@ -1249,7 +1513,7 @@ fn a_sandboxed_waking_sees_its_realization_its_view_and_giwris_facilities_and_no
 
     let said = fixture.said();
     let mut expected: Vec<String> = realization.projected();
-    expected.extend(["dev", "proc", "tmp", "in", "out"].map(str::to_owned));
+    expected.extend(["dev", "home", "proc", "tmp", "in", "out"].map(str::to_owned));
     expected.sort();
     assert_eq!(
         said.lines().next().unwrap_or_default().trim(),
@@ -1584,8 +1848,11 @@ fn a_dynamically_linked_payload_resolves_across_store_members_at_their_native_pa
         .collect();
     assert_eq!(
         roots,
-        ["/dev", "/in", "/nix", "/out", "/proc", "/tmp"],
-        "the root holds the store's skeleton, the facilities, and the declared view: {said}"
+        [
+            "/dev", "/etc", "/home", "/in", "/nix", "/out", "/proc", "/tmp"
+        ],
+        "the root holds the store's skeleton, the facilities — GIWRI's minimal /etc and the \
+         home among them — and the declared view: {said}"
     );
     let members: Vec<&str> = said
         .lines()
@@ -1660,8 +1927,8 @@ fn unrelated_store_paths_and_host_userspace_are_absent_from_the_private_root() {
         &fixture,
         &realization,
         &format!(
-            "for path in /usr /bin /sbin /lib /lib64 /etc /home /root /var {unrelated} \
-             {unrelated}/marker; do \
+            "for path in /usr /bin /sbin /lib /lib64 /root /var /etc/ssl /etc/hostname \
+             {unrelated} {unrelated}/marker; do \
              test -e \"$path\" && echo \"REACHED $path\"; done; \
              echo 'the payload looked'; exit 0",
             unrelated = unrelated.display()

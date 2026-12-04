@@ -118,11 +118,15 @@ pub fn runtime_definition_identity(definition: &RuntimeDefinition) -> ContentDig
     // kind of execution-relevant, non-secret fact `capabilities`, `env`, and
     // `secrets` already are. A realization obtained for one declared source —
     // or for no declared source at all — must never be reused for another.
+    // `name_service` is included for the same reason: a realization obtained
+    // for a Runtime reading its own resolver configuration must not stand in
+    // for one reading GIWRI's template.
     let RuntimeDefinition {
         capabilities: _,
         env: _,
         secrets: _,
         source: _,
+        name_service: _,
     } = definition;
 
     ContentDigest::compute(

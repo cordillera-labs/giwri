@@ -69,9 +69,11 @@ pub mod runtime {
     pub const SECRETS: &str = "secrets";
     /// The provider-tagged realization of the Runtime.
     pub const SOURCE: &str = "source";
+    /// Where a sandboxed payload's name-service files come from.
+    pub const NAME_SERVICE: &str = "name_service";
 
     /// Every key one Runtime definition admits.
-    pub const KEYS: &[&str] = &[CAPABILITIES, ENV, SECRETS, SOURCE];
+    pub const KEYS: &[&str] = &[CAPABILITIES, ENV, SECRETS, SOURCE, NAME_SERVICE];
 }
 
 /// One entry of a Runtime's `secrets` list.

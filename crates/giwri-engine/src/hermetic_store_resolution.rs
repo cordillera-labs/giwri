@@ -325,6 +325,7 @@ pub(crate) fn realize(
     configuration: &Path,
     held_as: &str,
     installable: &str,
+    project_root: &Path,
 ) -> Result<RealizedEnvironment, Unrealized> {
     // Before anything is located, asked, or built: a realization this engine
     // would go on to record as isolated, on an installation whose own
@@ -356,8 +357,10 @@ pub(crate) fn realize(
     // Located once, and every command below is asked of this one
     // installation: the origin recorded is the origin of the Nix that
     // answered, not of whichever one a second search would have found.
+    // And asked from the project root: an authored relative installable is
+    // relative to it, never to the directory `giwri` was invoked from.
     let located = tooling
-        .locate()
+        .locate(project_root)
         .map_err(|unavailable| Unrealized::new(TOOLING_UNAVAILABLE, unavailable.detail()))?;
     let nix = located.as_ref();
     let origin = nix.origin();
@@ -1185,6 +1188,7 @@ mod tests {
             nix.configuration(),
             HELD_AS,
             "./runtime#anything",
+            nix.project(),
         )
         .map(|_| ())
     }
@@ -1481,6 +1485,7 @@ included-something = yes
             nix.configuration(),
             HELD_AS,
             "./runtime#solo",
+            nix.project(),
         )
         .expect("it realizes");
         assert_eq!(realized.output, output);
@@ -1509,6 +1514,7 @@ included-something = yes
             nix.configuration(),
             HELD_AS,
             "./runtime#anything",
+            nix.project(),
         )
         .expect_err("no root can be held beneath a file");
         assert_eq!(refusal.code(), UNROOTED);
@@ -1543,6 +1549,7 @@ included-something = yes
                 nix.configuration(),
                 HELD_AS,
                 "./runtime#anything",
+                nix.project(),
             )
             .expect_err("a boundary this engine cannot turn back on is not one it records");
             assert_eq!(refusal.code(), ISOLATION_DISABLED);
@@ -1578,6 +1585,7 @@ included-something = yes
                 nix.configuration(),
                 HELD_AS,
                 "./runtime#solo",
+                nix.project(),
             )
             .expect("an attested installation realizes");
             assert_eq!(realized.output, output);
@@ -1615,6 +1623,7 @@ included-something = yes
                 nix.configuration(),
                 HELD_AS,
                 "./runtime#solo",
+                nix.project(),
             )
             .err()
             .map(|refusal| refusal.code().to_owned())
@@ -1687,6 +1696,7 @@ included-something = yes
             nix.configuration(),
             HELD_AS,
             "./runtime#anything",
+            nix.project(),
         )
         .expect_err("a link is not the engine's own storage");
         assert_eq!(refusal.code(), UNROOTED);
@@ -1711,6 +1721,7 @@ included-something = yes
             nix.configuration(),
             HELD_AS,
             "./runtime#anything",
+            nix.project(),
         )
         .expect_err("no root can be held where a file already stands");
         assert_eq!(refusal.code(), UNROOTED);
@@ -1737,6 +1748,7 @@ included-something = yes
             nix.configuration(),
             HELD_AS,
             "./runtime#bare",
+            nix.project(),
         )
         .expect_err("it has no bin/");
         assert_eq!(refusal.code(), UNUSABLE_OUTPUT);
@@ -1753,6 +1765,7 @@ included-something = yes
             nix.configuration(),
             HELD_AS,
             "./runtime#elsewhere",
+            nix.project(),
         )
         .expect_err("that is not a store path");
         assert_eq!(elsewhere.code(), UNUSABLE_OUTPUT);

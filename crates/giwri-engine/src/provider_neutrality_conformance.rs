@@ -262,6 +262,7 @@ fn nix_workload(
         nix.store().to_path_buf(),
         EnginePrivateLocation::named(nix.roots()),
         nix.configuration().to_path_buf(),
+        nix.project().to_path_buf(),
     );
     (nix, provider, graph)
 }
@@ -369,7 +370,13 @@ fn equivalent_workloads_run_the_identical_generic_lifecycle_under_both_providers
     assert_eq!(
         through_oci.spec.facilities(),
         through_nix.spec.facilities(),
-        "GIWRI supplies its own facilities, and a realization contributes none"
+        "GIWRI supplies its own facilities, its generated /etc among them, and a \
+         realization contributes none"
+    );
+    assert_eq!(
+        through_oci.spec.etc_files(),
+        through_nix.spec.etc_files(),
+        "one template under either provider"
     );
     assert_eq!(
         through_oci.spec.secrets(),

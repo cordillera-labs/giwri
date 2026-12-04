@@ -71,7 +71,7 @@
 //! realization happens to supply rather than a target anybody stated, so
 //! [`accept_placements`] settles that half here, where the tree has been read.
 
-use crate::spec::SandboxSpec;
+use crate::spec::{ETC_FACILITY, SandboxSpec};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -81,6 +81,16 @@ use std::path::{Path, PathBuf};
 /// It is a name inside the private root for the length of one syscall pair, so
 /// no projection may occupy it.
 pub const PIVOT_PARKING: &str = "oldroot";
+
+/// Where the helper stages the engine-provided scratch surface before binding
+/// its `tmp/` and `home/` subdirectories into place and detaching it.
+///
+/// A name inside the private root for the length of root construction, so no
+/// projection may occupy it either. The surface is staged once and exposed
+/// twice so that `/tmp` and the home facility share one recorded bound; how it
+/// is staged — a bounded tmpfs today — is the one thing a different backing
+/// would change.
+pub const SCRATCH_STAGING: &str = "giwri-scratch";
 
 /// One thing that must appear in the private root, already decided.
 ///
@@ -193,6 +203,7 @@ pub fn projected_entries(spec: &SandboxSpec) -> Result<Vec<ProjectedEntry>, Proj
     for projection in spec.runtime() {
         if projection.is_whole_tree() {
             expand(projection.source(), &reserved, &mut entries)?;
+            compose_etc(spec, projection.source(), &mut entries)?;
         } else {
             entries.push(classify(projection.source(), projection.target())?);
         }
@@ -264,10 +275,57 @@ fn accept_placements(
     Ok(())
 }
 
+/// Projects an image's own `/etc` one level down, entry by entry, so GIWRI can
+/// write its generated files beside them.
+///
+/// The image's `etc` is reserved from the top-level expansion, because GIWRI
+/// writes into its own `/etc` and could not write into a read-only bind of the
+/// image's. Each of its entries is then projected exactly as a top-level entry
+/// is — a directory or file bound read-only, a link reproduced — except the
+/// names GIWRI's template takes the place of ([`SandboxSpec::etc_replaced`]).
+/// An image with no `etc` contributes nothing, and `/etc` holds only GIWRI's
+/// files.
+fn compose_etc(
+    spec: &SandboxSpec,
+    tree: &Path,
+    entries: &mut Vec<ProjectedEntry>,
+) -> Result<(), ProjectionFailure> {
+    let source = tree.join(ETC_FACILITY.trim_start_matches('/'));
+    match fs::symlink_metadata(&source) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(failure(&source, &error)),
+        Ok(metadata) if !metadata.is_dir() => {
+            return Err(ProjectionFailure {
+                path: source,
+                detail: "the image's etc is not a directory, so its entries cannot be composed \
+                         with the files GIWRI generates there"
+                    .to_owned(),
+            });
+        }
+        Ok(_) => {}
+    }
+    let replaced: Vec<String> = spec.etc_replaced().into_iter().map(str::to_owned).collect();
+    let mut composed = Vec::new();
+    expand(&source, &replaced, &mut composed)?;
+    for entry in composed {
+        // `expand` targets an entry at `/<name>`; here it is `/etc/<name>`.
+        let target = Path::new(ETC_FACILITY)
+            .join(entry.target().strip_prefix("/").unwrap_or(entry.target()));
+        entries.push(match entry {
+            ProjectedEntry::Directory { source, .. } => {
+                ProjectedEntry::Directory { source, target }
+            }
+            ProjectedEntry::File { source, .. } => ProjectedEntry::File { source, target },
+            ProjectedEntry::Link { link, .. } => ProjectedEntry::Link { target, link },
+        });
+    }
+    Ok(())
+}
+
 /// The top-level names inside the private root that a realization may not
 /// supply, because GIWRI supplies them and writes into them.
 fn reserved_names(spec: &SandboxSpec) -> Vec<String> {
-    let mut reserved = vec![PIVOT_PARKING.to_owned()];
+    let mut reserved = vec![PIVOT_PARKING.to_owned(), SCRATCH_STAGING.to_owned()];
     for facility in spec.facilities() {
         if let Some(first) =
             Path::new(facility)
@@ -499,16 +557,9 @@ mod tests {
 
         assert_eq!(
             targets(&entries),
-            [
-                "/.dockerenv",
-                "/bin",
-                "/etc",
-                "/lib",
-                "/lib64",
-                "/run",
-                "/usr"
-            ],
-            "sorted, and without the /dev, /proc, /tmp GIWRI supplies"
+            ["/.dockerenv", "/bin", "/lib", "/lib64", "/run", "/usr"],
+            "sorted, and without the /dev, /proc, /tmp and /etc GIWRI supplies (this image's \
+             etc is empty, so nothing of it is composed)"
         );
         assert_eq!(
             entries[0],
@@ -525,15 +576,15 @@ mod tests {
             }
         );
         assert_eq!(
-            entries[4],
+            entries[3],
             ProjectedEntry::Link {
                 target: PathBuf::from("/lib64"),
                 link: PathBuf::from("lib"),
             },
             "a relative link is reproduced verbatim, never followed into a directory"
         );
-        assert!(format!("{:?}", entries[4]).contains("Link"));
-        assert_eq!(entries[4].clone(), entries[4]);
+        assert!(format!("{:?}", entries[3]).contains("Link"));
+        assert_eq!(entries[3].clone(), entries[3]);
     }
 
     /// `/run` is not a GIWRI facility on its own — it is one only because this
@@ -761,15 +812,126 @@ mod tests {
     fn a_declared_scope_does_not_remove_the_userspace_it_will_be_bound_over() {
         let held = whole_tree();
         let shadowed = spec(held.path()).granting(vec![ScopeGrant::new(
-            ViewPath::new("/etc").unwrap(),
-            PathBuf::from("/views/w0/etc"),
+            ViewPath::new("/usr").unwrap(),
+            PathBuf::from("/views/w0/usr"),
             Writability::ReadOnly,
         )]);
         shadowed.validate().unwrap();
         assert!(
-            targets(&projected_entries(&shadowed).unwrap()).contains(&"/etc".to_owned()),
+            targets(&projected_entries(&shadowed).unwrap()).contains(&"/usr".to_owned()),
             "the scope is bound over the projection, in that order, by the helper"
         );
+    }
+
+    /// An image's own top-level `home` is excluded rather than mounted over:
+    /// the name is GIWRI's, for the home facility.
+    #[test]
+    fn a_whole_trees_own_home_is_excluded_for_the_home_facility() {
+        let held = whole_tree();
+        fs::create_dir(held.path().join("home")).unwrap();
+        let entries = projected_entries(&spec(held.path())).unwrap();
+        assert!(!targets(&entries).contains(&"/home".to_owned()));
+    }
+
+    /// An image's `/etc` is composed with GIWRI's: its own entries projected
+    /// one level down, except the account files and — under the generated
+    /// template — every name-service file, whether or not this Waking is given
+    /// that file. Under the realization's own name service, the image's three
+    /// name-service files stand.
+    #[test]
+    fn an_images_etc_keeps_its_own_entries_beside_the_generated_files() {
+        let held = whole_tree();
+        let etc = held.path().join("etc");
+        for name in [
+            "passwd",
+            "resolv.conf",
+            "hosts",
+            "nsswitch.conf",
+            "os-release",
+        ] {
+            fs::write(etc.join(name), b"the image's\n").unwrap();
+        }
+        fs::create_dir(etc.join("ssl")).unwrap();
+
+        let generated = targets(&projected_entries(&spec(held.path())).unwrap());
+        assert!(!generated.contains(&"/etc".to_owned()), "{generated:?}");
+        for kept in ["/etc/ssl", "/etc/os-release"] {
+            assert!(
+                generated.contains(&kept.to_owned()),
+                "{kept}: {generated:?}"
+            );
+        }
+        for replaced in [
+            "/etc/passwd",
+            "/etc/resolv.conf",
+            "/etc/hosts",
+            "/etc/nsswitch.conf",
+        ] {
+            assert!(
+                !generated.contains(&replaced.to_owned()),
+                "{replaced}: {generated:?}"
+            );
+        }
+
+        let own = targets(
+            &projected_entries(
+                &spec(held.path()).resolving_names_through(giwri_grammar::NameService::Realization),
+            )
+            .unwrap(),
+        );
+        for kept in ["/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf"] {
+            assert!(own.contains(&kept.to_owned()), "{kept}: {own:?}");
+        }
+        assert!(
+            !own.contains(&"/etc/passwd".to_owned()),
+            "the account is always GIWRI's"
+        );
+    }
+
+    /// The composed `/etc`'s edges: an image with no `etc` contributes
+    /// nothing and GIWRI's files stand alone; a link inside it is
+    /// reproduced at its `/etc` path; an `etc` that is not a directory, or
+    /// that cannot be inspected, refuses the projection naming it.
+    #[test]
+    fn a_composed_etc_reproduces_links_and_refuses_an_etc_it_cannot_list() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let held = whole_tree();
+        let etc = held.path().join("etc");
+        symlink("../usr/share/zoneinfo/UTC", etc.join("localtime")).unwrap();
+        let entries = projected_entries(&spec(held.path())).unwrap();
+        assert!(entries.contains(&ProjectedEntry::Link {
+            target: PathBuf::from("/etc/localtime"),
+            link: PathBuf::from("../usr/share/zoneinfo/UTC"),
+        }));
+
+        fs::remove_dir_all(&etc).unwrap();
+        let entries = projected_entries(&spec(held.path())).unwrap();
+        assert!(
+            entries
+                .iter()
+                .all(|entry| !entry.target().starts_with(crate::spec::ETC_FACILITY)),
+            "an image without an etc composes none of its own"
+        );
+
+        symlink("usr/etc", &etc).unwrap();
+        let failure = projected_entries(&spec(held.path())).expect_err("a linked etc");
+        assert_eq!(failure.path(), etc);
+        assert!(failure.detail().contains("not a directory"), "{failure}");
+
+        // Only `etc` beneath a readable, unsearchable root: the top-level
+        // expansion skips it as reserved, and composing it is what fails.
+        let closed = tempfile::tempdir().unwrap();
+        fs::create_dir(closed.path().join("etc")).unwrap();
+        let mut permissions = fs::metadata(closed.path()).unwrap().permissions();
+        permissions.set_mode(0o400);
+        fs::set_permissions(closed.path(), permissions.clone()).unwrap();
+        let failure = projected_entries(&spec(closed.path()));
+        permissions.set_mode(0o755);
+        fs::set_permissions(closed.path(), permissions).unwrap();
+        let failure = failure.expect_err("its etc cannot be inspected");
+        assert_eq!(failure.path(), closed.path().join("etc"));
+        assert!(failure.detail().contains("denied"), "{failure}");
     }
 
     #[test]
@@ -870,7 +1032,7 @@ mod tests {
             .expect("this realization supplies no /app, so the scope stands on the tmpfs root");
         projected_entries(&nested("/out"))
             .expect("a top-level scope is created on the tmpfs root and overmounts what is there");
-        projected_entries(&nested("/etc"))
+        projected_entries(&nested("/run"))
             .expect("a scope at a projected path is an overmount, not a nested mount point");
     }
 
@@ -918,8 +1080,9 @@ mod tests {
             .expect("a name the realization does not supply");
         assert_eq!(
             projected_entries(&beside).unwrap().len(),
-            8,
-            "the whole tree's seven entries and the placed one, none of them nested in another"
+            7,
+            "the whole tree's six entries and the placed one, none of them nested in another: \
+             its empty etc is GIWRI's facility, so contributes no entries of its own"
         );
     }
 
