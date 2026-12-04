@@ -2777,6 +2777,9 @@ mod tests {
         Run,
         /// Refuse, so a test can prove a launch *was* reached without one.
         Refuse,
+        /// Close a directory inside the Waking's scratch to its own owner, so
+        /// the watchdog cannot measure it, and run until stopped.
+        CloseScratch,
     }
 
     /// The one sandbox every test uses, with every launch written into the
@@ -2864,7 +2867,7 @@ mod tests {
                 arm.store(true, Ordering::SeqCst);
             }
             match self.behaviour {
-                Behaviour::Run => self.inner.launch(spec),
+                Behaviour::Run | Behaviour::CloseScratch => self.inner.launch(spec),
                 Behaviour::Refuse => Err(SandboxError::Refused(
                     "this sandbox exists to record that it was reached".to_owned(),
                 )),
@@ -2876,9 +2879,30 @@ mod tests {
         fn launch_stoppable(
             &self,
             spec: &SandboxSpec,
-            _: &StopRequest,
+            stop: &StopRequest,
         ) -> Result<SandboxHandle, SandboxError> {
-            self.launch(spec)
+            let Behaviour::CloseScratch = self.behaviour else {
+                return self.launch(spec);
+            };
+            note(&self.timeline, "launch:closing its scratch");
+            let directory = spec
+                .scratch_directory()
+                .expect("a sandboxed spec names one");
+            let closed = directory.join("closed");
+            std::fs::create_dir(&closed).expect("the scratch takes a directory");
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000))
+                .expect("closed to its owner");
+            let payload = SandboxSpec::new(
+                spec.sandbox_root().to_path_buf(),
+                vec![
+                    "/bin/sh".to_owned(),
+                    "-c".to_owned(),
+                    "while :; do sleep 1; done".to_owned(),
+                ],
+                spec.timeout(),
+            )
+            .scratch_in(directory.to_path_buf());
+            self.inner.launch_stoppable(&payload, stop)
         }
     }
 
@@ -3392,6 +3416,58 @@ mod tests {
         );
     }
 
+    /// A scratch the watchdog cannot measure is stopped as though it were
+    /// past its bound, because whatever it holds would otherwise go
+    /// uncounted; the Waking's exit is the engine's doing, so it is recorded
+    /// under the watchdog's own detail rather than the payload's status. A
+    /// directory the engine cannot enter it cannot remove either, and the
+    /// cleanup fact says so rather than claiming the scratch is gone.
+    #[test]
+    fn a_scratch_the_watchdog_cannot_measure_is_stopped_as_past_its_bound() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched {
+            behaviour: Behaviour::CloseScratch,
+            kind: SandboxKind::LinuxNamespaces,
+            ..Watched::running(&timeline)
+        };
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        let attempt = executor
+            .execute(&shell("exit 0", ""), any_effective_runtime())
+            .expect("a stopped Waking is a known, recorded outcome")
+            .expect_attempted();
+        let classification = attempt.result().classification();
+        assert_eq!(classification.disposition(), Disposition::ExecutionFailed);
+        assert_eq!(
+            classification.detail().map(DispositionDetail::code),
+            Some(DetailCode::ScratchLimitExceeded)
+        );
+        assert!(matches!(
+            attempt.result().cleanup(),
+            CleanupOutcome::Failed(_)
+        ));
+        // Reopened so the test's own directory can be removed.
+        let scratch = engine
+            .cache
+            .engine_root()
+            .join(crate::scratch_watchdog::SCRATCH_DIRECTORY);
+        for waking in std::fs::read_dir(&scratch).unwrap().flatten() {
+            drop(std::fs::set_permissions(
+                waking.path().join("closed"),
+                std::fs::Permissions::from_mode(0o755),
+            ));
+        }
+    }
+
     /// A sandboxed attempt whose scratch directory cannot be created is
     /// refused before the launch, saying why, and the sandbox is never asked
     /// for anything: a payload whose `/tmp` the engine could not make, and so
@@ -3430,9 +3506,7 @@ mod tests {
                 .result()
                 .outcome()
                 .to_string()
-                .contains("scratch directory could not be created"),
-            "{}",
-            attempt.result().outcome()
+                .contains("scratch directory could not be created")
         );
         assert!(
             !timeline

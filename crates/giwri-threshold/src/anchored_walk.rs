@@ -3295,6 +3295,26 @@ mod tests {
         );
     }
 
+    /// A directory the walk can list but not search names entries it cannot
+    /// measure, which is a refusal too rather than a count of nothing.
+    #[test]
+    fn usage_refuses_an_entry_it_cannot_measure() {
+        let root = TempDir::new().expect("a scratch root");
+        let listed = root.path().join("listed");
+        fs::create_dir(&listed).expect("a directory");
+        fs::write(listed.join("inside"), vec![1_u8; 4096]).expect("content");
+        fs::set_permissions(&listed, fs::Permissions::from_mode(0o400)).expect("unsearchable");
+        let held = Directory::open(root.path()).expect("the root opens");
+        let refused = held.usage_within(Usage::new(u64::MAX, u64::MAX));
+        fs::set_permissions(&listed, fs::Permissions::from_mode(0o755)).expect("reopened");
+        assert_eq!(
+            refused
+                .expect_err("an unmeasurable entry is not free")
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
     /// A held directory takes an exclusive advisory lock on itself, and a
     /// second description of the same directory cannot take it while the
     /// first holds it.

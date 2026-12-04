@@ -1854,11 +1854,10 @@ mod tests {
             decode_request(&retired),
             Err(ProtocolError::Field { .. })
         ));
+        let relative =
+            decode_request(&rendered.replace("/engine/scratch\\sdir/waking", "relative"));
         assert!(
-            matches!(
-                decode_request(&rendered.replace("/engine/scratch\\sdir/waking", "relative")),
-                Err(ProtocolError::Field { .. })
-            ),
+            matches!(relative, Err(ProtocolError::Field { .. })),
             "a scratch directory is an absolute host path"
         );
     }
