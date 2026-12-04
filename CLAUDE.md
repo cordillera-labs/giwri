@@ -34,7 +34,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/waking-host-filesystem-boundary.md` — ordinary Wakings receive engine-constructed private views; Capture/Publish are the normal mutable-filesystem crossings; effect authority does not imply a raw host-path bind
 - `docs/fault-injection-semantics-and-conformance.md` — fault families, injection, conformance
 - `docs/authored-surface-schema.md` — V1 authored workflow surface
-- `docs/ritual-composition-and-slots.md` — **draft, not normative:** shared Rituals with typed holes filled statically by project-owned sub-Rituals; contract, binding, composed identity, Nix O5
+- `docs/ritual-composition-and-alcoves.md` — **draft, not normative:** shared Rituals with typed Alcoves filled statically by project-owned imported Rituals (imported subgraphs); contract, binding, composed identity, Nix O5
 
 **Storage and persistence:**
 - `docs/storage-and-execution-view-semantics.md` — CAS, execution views, storage boundaries
