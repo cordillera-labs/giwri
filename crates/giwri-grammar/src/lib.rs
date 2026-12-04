@@ -106,8 +106,9 @@ pub use ritual::{
     ReusePolicy, RuntimeDefinition, SlotKind, StreamName, StreamSlot, SummonSlot,
 };
 pub use runtime_source::{
-    NixInstallableError, NixRuntimeSource, OciDigest, OciImmutability, OciReference,
-    OciReferenceError, OciRuntimeSource, OciTag, RuntimeSource,
+    MAXIMUM_PACKAGE_PATH, MAXIMUM_PACKAGES, NixAttributePath, NixInstallable, NixInstallableError,
+    NixPackageSet, NixPackageSetError, NixRuntimeSource, NixpkgsRevision, OciDigest,
+    OciImmutability, OciReference, OciReferenceError, OciRuntimeSource, OciTag, RuntimeSource,
 };
 pub use scope::{
     CapturePattern, CapturePatternError, ENGINE_RESERVED_CAPTURE_SEGMENTS, ViewPath, ViewPathError,

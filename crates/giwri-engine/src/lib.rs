@@ -239,6 +239,10 @@ mod resource_ceilings;
 mod reuse_decision;
 mod reuse_key;
 mod reuse_lookup;
+// What a provider may ask of the history it records into. Only a provider
+// adapter asks, so it is gated exactly as they are.
+#[cfg(target_os = "linux")]
+mod provider_history;
 mod runtime_realization;
 mod runtime_resolution;
 mod secret_placement;
@@ -265,6 +269,8 @@ mod hermetic_resolution;
 // tooling is found and invoked, and what one authored source becomes when it
 // is. Named for the immutable store the ecosystem realizes into rather than
 // for the ecosystem, because the module list is generic executor surface.
+#[cfg(target_os = "linux")]
+mod hermetic_store_expression;
 #[cfg(target_os = "linux")]
 mod hermetic_store_resolution;
 #[cfg(target_os = "linux")]
@@ -297,6 +303,8 @@ mod hermetic_registry_fixture;
 mod hermetic_store_conformance;
 #[cfg(all(test, target_os = "linux"))]
 mod hermetic_store_fixture;
+#[cfg(all(test, target_os = "linux"))]
+mod hermetic_store_package_set_conformance;
 
 // The M2.3 N5 proof: one generic driver, both real adapters, and the laws that
 // keep the two ecosystems apart. It names both deliberately, for the same

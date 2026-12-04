@@ -100,6 +100,17 @@ pub mod runtime_source {
     pub const KEYS: &[&str] = &[OCI, NIX];
 }
 
+/// A Runtime's `source.nix`, when it is a table: a package set GIWRI renders.
+pub mod nix_package_set {
+    /// The pinned nixpkgs commit.
+    pub const NIXPKGS: &str = "nixpkgs";
+    /// The packages taken from it.
+    pub const PACKAGES: &str = "packages";
+
+    /// Every key a package set admits.
+    pub const KEYS: &[&str] = &[NIXPKGS, PACKAGES];
+}
+
 /// One `[ritual.summon.<name>]` construct.
 pub mod summon {
     /// The payload argv. Exclusive with [`CAPTURE`] and [`PUBLISH`].

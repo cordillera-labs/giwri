@@ -18,6 +18,7 @@ use crate::runtime_realization::{
     EnvironmentContribution, EnvironmentText, ProviderAuthority, ProviderFacts, ProviderRefusal,
     ProviderText, RealizationIdentity, RuntimeProvider, RuntimeRealization, UserspaceProjection,
 };
+use giwri_domain::ContentDigest;
 use giwri_grammar::{ConsumerRitualDocument, Name};
 use giwri_ritual::{EffectiveRuntime, ValidatedConsumerRitual, effective_runtime};
 use std::cell::{Cell, RefCell};
@@ -122,9 +123,24 @@ pub(crate) struct WholeTreeRuntime {
     environment: Vec<EnvironmentContribution>,
     platform: ProviderFacts,
     provenance: ProviderFacts,
+    given: Option<ContentDigest>,
 }
 
 impl WholeTreeRuntime {
+    /// The same realization, its provenance stating exactly `facts`.
+    pub(crate) fn stating(mut self, facts: &[(&str, &str)]) -> Self {
+        self.provenance =
+            ProviderFacts::stating(facts.iter().map(|(fact, value)| (name(fact), text(value))));
+        self
+    }
+
+    /// The same realization, stating that its provider was handed the
+    /// preserved input `digest`.
+    pub(crate) const fn given(mut self, digest: ContentDigest) -> Self {
+        self.given = Some(digest);
+        self
+    }
+
     /// The same realization, restated in one real provider's own class and
     /// authored source.
     ///
@@ -158,6 +174,7 @@ impl WholeTreeRuntime {
                 (name("architecture"), text("x86_64")),
             ]),
             provenance: ProviderFacts::stating([(name("source"), text("example.test/base:3"))]),
+            given: None,
         }
     }
 }
@@ -186,6 +203,10 @@ impl RuntimeRealization for WholeTreeRuntime {
 
     fn provenance(&self) -> &ProviderFacts {
         &self.provenance
+    }
+
+    fn provider_input(&self) -> Option<ContentDigest> {
+        self.given
     }
 }
 

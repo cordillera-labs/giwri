@@ -18,7 +18,10 @@ use crate::error::DefinitionErrorKind;
 use crate::json_shape::JsonShape;
 use crate::name::{Name, SlotRef};
 use crate::reader::{Keyword, Result, TableReader, ValueReader};
-use crate::runtime_source::{NixRuntimeSource, OciReference, OciRuntimeSource, RuntimeSource};
+use crate::runtime_source::{
+    MAXIMUM_PACKAGES, NixAttributePath, NixPackageSet, NixPackageSetError, NixRuntimeSource,
+    NixpkgsRevision, OciReference, OciRuntimeSource, RuntimeSource,
+};
 use crate::scope::{CapturePattern, ViewPath};
 use crate::secret_requirement::{
     EnvironmentVariableName, SecretDelivery, SecretFileName, SecretRequirement,
@@ -26,7 +29,8 @@ use crate::secret_requirement::{
 };
 use crate::vocabulary::ritual_document::{
     binding, capture_summon, consumer_control as consumer_keys, expansion, gather, gather_slot,
-    publish_summon, ritual, runtime, runtime_source as source_tag, secret, summon, summon_slot,
+    nix_package_set, publish_summon, ritual, runtime, runtime_source as source_tag, secret, summon,
+    summon_slot,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -555,6 +559,8 @@ fn parse_runtime_source(value: &ValueReader<'_>) -> Result<RuntimeSource> {
                 .map_err(|error| oci.error(DefinitionErrorKind::InvalidOciReference(error)))?;
             Ok(RuntimeSource::Oci(OciRuntimeSource::new(reference)))
         }
+        (None, Some(nix)) if nix.value().is_table() => parse_nix_package_set(&nix)
+            .map(|set| RuntimeSource::Nix(NixRuntimeSource::PackageSet(set))),
         (None, Some(nix)) => {
             let installable = NixRuntimeSource::parse(nix.string()?)
                 .map_err(|error| nix.error(DefinitionErrorKind::InvalidNixInstallable(error)))?;
@@ -562,6 +568,42 @@ fn parse_runtime_source(value: &ValueReader<'_>) -> Result<RuntimeSource> {
         }
         (None, None) => Err(value.error(DefinitionErrorKind::MissingKey)),
     }
+}
+
+/// Parses `source.nix` written as a table: a pinned nixpkgs commit and the
+/// packages GIWRI renders an expression for.
+///
+/// The surface is closed — `allow_unfree`, an overlay, a mirror, any key not
+/// named here is refused as unknown — and every refusal is located at the
+/// authored value it is about: the commit, the list, or the one entry.
+fn parse_nix_package_set(value: &ValueReader<'_>) -> Result<NixPackageSet> {
+    let invalid = |reader: &ValueReader<'_>, error: NixPackageSetError| {
+        reader.error(DefinitionErrorKind::InvalidNixPackageSet(error))
+    };
+    let mut reader = value.table()?;
+    let nixpkgs = reader.required(nix_package_set::NIXPKGS)?;
+    let packages = reader.required(nix_package_set::PACKAGES)?;
+    reader.finish()?;
+    let revision =
+        NixpkgsRevision::parse(nixpkgs.string()?).map_err(|error| invalid(&nixpkgs, error))?;
+    let entries = packages.non_empty_array()?;
+    if entries.len() > MAXIMUM_PACKAGES {
+        return Err(invalid(&packages, NixPackageSetError::TooManyPackages));
+    }
+    let mut named = BTreeSet::new();
+    for entry in &entries {
+        let path =
+            NixAttributePath::parse(entry.string()?).map_err(|error| invalid(entry, error))?;
+        if named.contains(&path) {
+            return Err(invalid(
+                entry,
+                NixPackageSetError::DuplicatePackage(path.as_str().to_owned()),
+            ));
+        }
+        named.insert(path);
+    }
+    // Both bounds were refused above, each located where it was authored.
+    Ok(NixPackageSet::new(revision, named).expect("a non-empty set within its bound"))
 }
 
 /// How a consumer's view exposes a bound value. V1 declares reads only.

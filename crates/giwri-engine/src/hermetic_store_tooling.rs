@@ -238,6 +238,9 @@ const NIX_FILE_NAME: &str = "nix";
 /// The store-query tool's file name.
 const NIX_STORE_FILE_NAME: &str = "nix-store";
 
+/// The source-prefetch tool's file name.
+const NIX_PREFETCH_URL_FILE_NAME: &str = "nix-prefetch-url";
+
 /// The multi-user daemon installation's profile.
 const DAEMON_PROFILE: &str = "/nix/var/nix/profiles/default/bin/nix";
 
@@ -284,6 +287,7 @@ impl fmt::Display for NixOrigin {
 pub(crate) struct NixInstallation {
     nix: PathBuf,
     nix_store: PathBuf,
+    nix_prefetch_url: PathBuf,
     origin: NixOrigin,
 }
 
@@ -293,6 +297,7 @@ impl NixInstallation {
         match tool {
             NixTool::Nix => &self.nix,
             NixTool::NixStore => &self.nix_store,
+            NixTool::NixPrefetchUrl => &self.nix_prefetch_url,
         }
     }
 
@@ -437,9 +442,13 @@ fn complete(nix: &Path, origin: NixOrigin) -> Result<NixInstallation, NixResolut
     if !nix_store.is_file() {
         return Err(NixResolutionError::Incomplete(nix.to_path_buf()));
     }
+    // The prefetch tool is the same installation's third half, and is not
+    // required to locate it: only a package-set source asks for it, and an
+    // installation without it answers that one question as unavailable.
     Ok(NixInstallation {
         nix: nix.to_path_buf(),
         nix_store,
+        nix_prefetch_url: nix.with_file_name(NIX_PREFETCH_URL_FILE_NAME),
         origin,
     })
 }
@@ -465,6 +474,9 @@ pub(crate) enum NixTool {
     /// `nix-store`: the runtime closure query, which is Nix's own semantic
     /// question and never GIWRI's traversal.
     NixStore,
+    /// `nix-prefetch-url`: the one question a package-set source asks before
+    /// its first realization — the content hash of a pinned nixpkgs archive.
+    NixPrefetchUrl,
 }
 
 impl NixTool {
@@ -474,6 +486,7 @@ impl NixTool {
         match self {
             Self::Nix => NIX_FILE_NAME,
             Self::NixStore => NIX_STORE_FILE_NAME,
+            Self::NixPrefetchUrl => NIX_PREFETCH_URL_FILE_NAME,
         }
     }
 }
@@ -1026,13 +1039,17 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
 
-    /// An installation directory holding two executables that behave like the
-    /// two Nix tools enough to measure the transport: they print their
+    /// An installation directory holding three executables that behave like
+    /// the three Nix tools enough to measure the transport: they print their
     /// arguments, and exit as told.
     fn installation(root: &Path, script: &str) -> PathBuf {
         let directory = root.join("bin");
         fs::create_dir_all(&directory).expect("a tool directory");
-        for tool in [NIX_FILE_NAME, NIX_STORE_FILE_NAME] {
+        for tool in [
+            NIX_FILE_NAME,
+            NIX_STORE_FILE_NAME,
+            NIX_PREFETCH_URL_FILE_NAME,
+        ] {
             let path = directory.join(tool);
             fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("a tool");
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("an executable");
@@ -1059,6 +1076,11 @@ mod tests {
             resolved.tool(NixTool::NixStore),
             nix.with_file_name(NIX_STORE_FILE_NAME),
             "both tools come from one installation"
+        );
+        assert_eq!(
+            resolved.tool(NixTool::NixPrefetchUrl),
+            nix.with_file_name(NIX_PREFETCH_URL_FILE_NAME),
+            "and so does the prefetch tool"
         );
         assert!(resolved.to_string().contains("stated"));
 
@@ -1217,6 +1239,37 @@ mod tests {
             "nix build --"
         );
         assert_eq!(NixTool::NixStore.file_name(), "nix-store");
+        assert_eq!(NixTool::NixPrefetchUrl.file_name(), "nix-prefetch-url");
+    }
+
+    /// The prefetch tool is answered over the same transport, so a credential
+    /// it echoes on standard error — a mirror or netrc failure naming one —
+    /// is never held by this process at all.
+    #[test]
+    fn a_credential_the_prefetch_tool_echoes_on_standard_error_is_never_held() {
+        let root = temporary();
+        let nix = installation(
+            root.path(),
+            "echo 'error: https://operator:hunter2@mirror.example/archive refused' >&2
+             echo 0bbh1j40p71hp1z3n9857zy0hdf5m4q2xnlml139xc7kks5xrjp6",
+        );
+        let answered = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
+            .locate(&std::env::temp_dir())
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(
+                NixTool::NixPrefetchUrl,
+                &[
+                    "--unpack",
+                    "https://github.com/NixOS/nixpkgs/archive/x.tar.gz",
+                ],
+            ))
+            .expect("the tool ran");
+        assert_eq!(answered.status(), NixStatus::Succeeded);
+        assert_eq!(
+            answered.stdout().trim(),
+            "0bbh1j40p71hp1z3n9857zy0hdf5m4q2xnlml139xc7kks5xrjp6"
+        );
+        assert!(!format!("{answered:?}").contains("hunter2"));
     }
 
     /// Every invocation runs in the directory its installation was located

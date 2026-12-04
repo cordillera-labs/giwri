@@ -50,6 +50,7 @@
 //! disagree with an earlier resolution asks this method rather than checking
 //! whether a digest field happens to be populated.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// Why an authored OCI reference could not be parsed.
@@ -429,8 +430,8 @@ impl std::error::Error for NixInstallableError {}
 /// better answer than a truncated provenance discovered afterwards.
 const MAXIMUM_INSTALLABLE: usize = 256;
 
-/// The Nix form of a Runtime `source`: one *installable*, carried exactly as
-/// authored, for ordinary Nix tooling to interpret.
+/// One Nix *installable*, carried exactly as authored, for ordinary Nix tooling
+/// to interpret.
 ///
 /// A wrapper around a `String` rather than a parsed structure, and that is the
 /// point: the installable grammar belongs to Nix (module doc). What this type
@@ -438,11 +439,9 @@ const MAXIMUM_INSTALLABLE: usize = 256;
 /// that the exact authored spelling survives into the provenance of whatever
 /// it realizes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NixRuntimeSource {
-    installable: String,
-}
+pub struct NixInstallable(String);
 
-impl NixRuntimeSource {
+impl NixInstallable {
     /// Parses `text` as one installable GIWRI can carry to Nix.
     ///
     /// # Errors
@@ -464,15 +463,229 @@ impl NixRuntimeSource {
         if text.chars().count() > MAXIMUM_INSTALLABLE {
             return Err(NixInstallableError::TooLong);
         }
-        Ok(Self {
-            installable: text.to_owned(),
-        })
+        Ok(Self(text.to_owned()))
     }
 
     /// The installable exactly as authored.
     #[must_use]
-    pub fn installable(&self) -> &str {
-        &self.installable
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Why an authored Nix package set is not one GIWRI can render.
+///
+/// Unlike [`NixInstallableError`], these *are* rules about Nix text, because
+/// here GIWRI writes the Nix: every refused spelling is one that would either
+/// reach code position in the rendered expression or name something no
+/// nixpkgs commit can be pinned by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NixPackageSetError {
+    /// `nixpkgs` is not a full 40-character lowercase hexadecimal commit. A
+    /// branch, a tag, or a short revision is a name whose meaning moves, and
+    /// a package set is pinned by what it names.
+    RevisionNotACommit,
+    /// The set names no package at all.
+    Empty,
+    /// The set names more packages than [`MAXIMUM_PACKAGES`].
+    TooManyPackages,
+    /// One entry is longer than [`MAXIMUM_PACKAGE_PATH`] characters.
+    OverlongPackage,
+    /// One entry is not a `.`-separated attribute path whose every component
+    /// matches `[A-Za-z_][A-Za-z0-9_'-]*`.
+    MalformedPackage,
+    /// One entry names a package the set already names.
+    DuplicatePackage(String),
+}
+
+impl fmt::Display for NixPackageSetError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RevisionNotACommit => f.write_str(
+                "a Nix package set's 'nixpkgs' must be a full 40-character lowercase hexadecimal \
+                 commit; a branch, tag, or short revision names something that moves",
+            ),
+            Self::Empty => f.write_str("a Nix package set must name at least one package"),
+            Self::TooManyPackages => write!(
+                f,
+                "a Nix package set may name at most {MAXIMUM_PACKAGES} packages"
+            ),
+            Self::OverlongPackage => write!(
+                f,
+                "a Nix package set entry must be at most {MAXIMUM_PACKAGE_PATH} characters"
+            ),
+            Self::MalformedPackage => f.write_str(
+                "a Nix package set entry must be a '.'-separated attribute path whose every \
+                 component starts with an ASCII letter or '_' and continues with ASCII letters, \
+                 digits, '_', '\'', or '-'",
+            ),
+            Self::DuplicatePackage(package) => write!(
+                f,
+                "the Nix package set already names '{package}'; a package set names each package \
+                 once"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for NixPackageSetError {}
+
+/// The most packages one set may name (owner decision O4).
+pub const MAXIMUM_PACKAGES: usize = 256;
+
+/// The longest one package entry may be (owner decision O4).
+pub const MAXIMUM_PACKAGE_PATH: usize = 128;
+
+/// The nixpkgs commit a package set is evaluated against: exactly 40 lowercase
+/// hexadecimal digits.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NixpkgsRevision(String);
+
+impl NixpkgsRevision {
+    /// Parses `text` as one full commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NixPackageSetError::RevisionNotACommit`] for anything else.
+    pub fn parse(text: &str) -> Result<Self, NixPackageSetError> {
+        if text.len() == 40
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+        {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(NixPackageSetError::RevisionNotACommit)
+        }
+    }
+
+    /// The commit, as authored.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// One package a set names: a `.`-separated nixpkgs attribute path.
+///
+/// Ordered by its spelling, so a set of them has one order however it was
+/// authored.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NixAttributePath(String);
+
+impl NixAttributePath {
+    /// Parses `text` as one attribute path.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NixPackageSetError::OverlongPackage`] past
+    /// [`MAXIMUM_PACKAGE_PATH`] characters, and
+    /// [`NixPackageSetError::MalformedPackage`] when any component is empty or
+    /// strays outside `[A-Za-z_][A-Za-z0-9_'-]*`.
+    pub fn parse(text: &str) -> Result<Self, NixPackageSetError> {
+        if text.chars().count() > MAXIMUM_PACKAGE_PATH {
+            return Err(NixPackageSetError::OverlongPackage);
+        }
+        if text.split('.').all(is_attribute_component) {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(NixPackageSetError::MalformedPackage)
+        }
+    }
+
+    /// The path, as authored.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Each component, in order.
+    pub fn components(&self) -> impl Iterator<Item = &str> {
+        self.0.split('.')
+    }
+}
+
+/// Whether `component` is one plain Nix identifier: `[A-Za-z_][A-Za-z0-9_'-]*`.
+fn is_attribute_component(component: &str) -> bool {
+    let mut bytes = component.bytes();
+    bytes
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'\'' | b'-'))
+}
+
+/// A pinned nixpkgs commit and the packages to take from it.
+///
+/// The packages are a set: authored order is not identity, and nothing that
+/// renders or records one can observe the order it was written in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NixPackageSet {
+    nixpkgs: NixpkgsRevision,
+    packages: BTreeSet<NixAttributePath>,
+}
+
+impl NixPackageSet {
+    /// The set of `packages` taken from `nixpkgs`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NixPackageSetError::Empty`] or
+    /// [`NixPackageSetError::TooManyPackages`] when the set is outside its
+    /// bounds.
+    pub fn new(
+        nixpkgs: NixpkgsRevision,
+        packages: BTreeSet<NixAttributePath>,
+    ) -> Result<Self, NixPackageSetError> {
+        if packages.is_empty() {
+            return Err(NixPackageSetError::Empty);
+        }
+        if packages.len() > MAXIMUM_PACKAGES {
+            return Err(NixPackageSetError::TooManyPackages);
+        }
+        Ok(Self { nixpkgs, packages })
+    }
+
+    /// The pinned nixpkgs commit.
+    #[must_use]
+    pub const fn nixpkgs(&self) -> &NixpkgsRevision {
+        &self.nixpkgs
+    }
+
+    /// The packages, in their one sorted order.
+    #[must_use]
+    pub const fn packages(&self) -> &BTreeSet<NixAttributePath> {
+        &self.packages
+    }
+}
+
+/// The Nix form of a Runtime `source`: either one authored installable, carried
+/// for Nix to interpret, or a package set GIWRI renders into an expression of
+/// its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NixRuntimeSource {
+    /// `source.nix = "<installable>"`.
+    Installable(NixInstallable),
+    /// `source.nix = { nixpkgs = "<commit>", packages = [ … ] }`.
+    PackageSet(NixPackageSet),
+}
+
+impl NixRuntimeSource {
+    /// Parses `text` as the installable form.
+    ///
+    /// # Errors
+    ///
+    /// As [`NixInstallable::parse`].
+    pub fn parse(text: &str) -> Result<Self, NixInstallableError> {
+        NixInstallable::parse(text).map(Self::Installable)
+    }
+
+    /// The installable exactly as authored, when this is the installable form.
+    #[must_use]
+    pub fn installable(&self) -> Option<&str> {
+        match self {
+            Self::Installable(installable) => Some(installable.as_str()),
+            Self::PackageSet(_) => None,
+        }
     }
 }
 
@@ -694,7 +907,7 @@ mod tests {
             "#not-a-comment",
         ] {
             let source = NixRuntimeSource::parse(authored).expect("GIWRI asks nothing of it");
-            assert_eq!(source.installable(), authored);
+            assert_eq!(source.installable(), Some(authored));
             assert_eq!(source.clone(), source);
         }
     }
@@ -773,7 +986,7 @@ mod tests {
     #[test]
     fn nix_runtime_source_wraps_its_installable_and_is_not_an_oci_source() {
         let source = NixRuntimeSource::parse("./runtime#offline").expect("the fixture parses");
-        assert_eq!(source.installable(), "./runtime#offline");
+        assert_eq!(source.installable(), Some("./runtime#offline"));
 
         let variant = RuntimeSource::Nix(source);
         assert_eq!(variant.clone(), variant);
@@ -783,6 +996,136 @@ mod tests {
             RuntimeSource::Oci(OciRuntimeSource::new(
                 OciReference::parse("example.test/base:v1").expect("the fixture parses")
             ))
+        );
+    }
+
+    const COMMIT: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
+
+    fn path(text: &str) -> NixAttributePath {
+        NixAttributePath::parse(text).expect("the fixture parses")
+    }
+
+    /// A commit is exactly 40 lowercase hex digits. A branch, a short SHA, and
+    /// uppercase hex each name something a package set cannot be pinned by.
+    #[test]
+    fn a_nixpkgs_revision_is_a_full_lowercase_commit() {
+        let revision = NixpkgsRevision::parse(COMMIT).expect("a full commit");
+        assert_eq!(revision.as_str(), COMMIT);
+        for refused in [
+            "nixos-unstable",
+            "478c831",
+            &COMMIT.to_uppercase(),
+            &format!("{COMMIT}0"),
+            "478c8314389ef60a6286b825d8ab363ab62f73bg",
+            "",
+        ] {
+            assert_eq!(
+                NixpkgsRevision::parse(refused),
+                Err(NixPackageSetError::RevisionNotACommit),
+                "{refused}"
+            );
+        }
+    }
+
+    /// Every component is one plain Nix identifier, so nothing an author
+    /// writes can reach code position once it is rendered as a string literal.
+    #[test]
+    fn an_attribute_path_is_dotted_plain_identifiers() {
+        for accepted in [
+            "bashInteractive",
+            "python3Packages.numpy",
+            "_private",
+            "gcc-unwrapped",
+            "haskellPackages.lens'",
+            "a.b.c",
+        ] {
+            let parsed = path(accepted);
+            assert_eq!(parsed.as_str(), accepted);
+            assert_eq!(
+                parsed.components().collect::<Vec<_>>(),
+                accepted.split('.').collect::<Vec<_>>()
+            );
+        }
+        for refused in [
+            "",
+            "a\"b",
+            "a$b",
+            "a\\b",
+            "a b",
+            "1password",
+            "a..b",
+            ".a",
+            "a.",
+            "${x}",
+            "a/b",
+            "é",
+        ] {
+            assert_eq!(
+                NixAttributePath::parse(refused),
+                Err(NixPackageSetError::MalformedPackage),
+                "{refused}"
+            );
+        }
+        assert!(NixAttributePath::parse(&"a".repeat(MAXIMUM_PACKAGE_PATH)).is_ok());
+        assert_eq!(
+            NixAttributePath::parse(&"a".repeat(MAXIMUM_PACKAGE_PATH + 1)),
+            Err(NixPackageSetError::OverlongPackage)
+        );
+    }
+
+    /// The set is bounded on both sides, and its order is its own.
+    #[test]
+    fn a_package_set_is_a_bounded_sorted_set() {
+        let revision = NixpkgsRevision::parse(COMMIT).expect("a full commit");
+        assert_eq!(
+            NixPackageSet::new(revision.clone(), BTreeSet::new()),
+            Err(NixPackageSetError::Empty)
+        );
+        let too_many: BTreeSet<NixAttributePath> = (0..=MAXIMUM_PACKAGES)
+            .map(|index| path(&format!("p{index}")))
+            .collect();
+        assert_eq!(
+            NixPackageSet::new(revision.clone(), too_many),
+            Err(NixPackageSetError::TooManyPackages)
+        );
+        let set = NixPackageSet::new(
+            revision.clone(),
+            [path("coreutils"), path("bashInteractive")].into(),
+        )
+        .expect("a bounded set");
+        assert_eq!(set.nixpkgs(), &revision);
+        assert_eq!(
+            set.packages()
+                .iter()
+                .map(NixAttributePath::as_str)
+                .collect::<Vec<_>>(),
+            ["bashInteractive", "coreutils"]
+        );
+        let source = NixRuntimeSource::PackageSet(set);
+        assert_eq!(
+            source.installable(),
+            None,
+            "a package set names no installable"
+        );
+    }
+
+    #[test]
+    fn every_package_set_error_has_a_stable_message() {
+        for error in [
+            NixPackageSetError::RevisionNotACommit,
+            NixPackageSetError::Empty,
+            NixPackageSetError::TooManyPackages,
+            NixPackageSetError::OverlongPackage,
+            NixPackageSetError::MalformedPackage,
+            NixPackageSetError::DuplicatePackage("coreutils".to_owned()),
+        ] {
+            assert_ne!(error.to_string(), "");
+            assert_ne!(format!("{error:?}"), "");
+        }
+        assert!(
+            NixPackageSetError::DuplicatePackage("coreutils".to_owned())
+                .to_string()
+                .contains("'coreutils'")
         );
     }
 }

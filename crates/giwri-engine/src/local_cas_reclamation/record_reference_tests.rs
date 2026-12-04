@@ -590,6 +590,58 @@ fn provenance_decoders_ignore_record_identity_edges() {
     );
 }
 
+/// A preserved provider input is retained evidence on either outcome: a
+/// success and a refusal each keep the exact bytes the provider was handed,
+/// and a tree-domain input is returned for the walk to descend.
+#[test]
+fn a_runtime_result_keeps_its_provider_input_on_either_outcome() {
+    let (_root, content) = local_store();
+    let resolution = RecordId::generate(RecordKind::RuntimeResolution);
+    let observed = ObservationTimestamp::new(1_724_700_001_000, ClockQuality::Synchronized);
+    let file = digest(DigestDomain::FileContent, b"rendered expression");
+    let tree = digest(DigestDomain::Tree, b"captured environment");
+
+    let refused = crate::RuntimeResolutionResult::failed(
+        RecordId::generate(RecordKind::RuntimeResolutionResult),
+        resolution,
+        crate::ProviderRefusal::new(
+            Name::new("unrealized").expect("a valid provider refusal code"),
+            crate::ProviderFacts::none(),
+        )
+        .given(file),
+        observed,
+    );
+    assert_eq!(
+        decode_body(
+            &content,
+            refused.id(),
+            crate::RuntimeResolutionResult::DOMAIN,
+            &refused.to_canonical_bytes()
+        )
+        .expect("a refusal decodes"),
+        vec![file]
+    );
+
+    let resolved = crate::RuntimeResolutionResult::resolved(
+        RecordId::generate(RecordKind::RuntimeResolutionResult),
+        resolution,
+        crate::RealizationFacts::of(
+            &crate::runtime_fixture::WholeTreeRuntime::exactly("sha256:aaa", "/held").given(tree),
+        ),
+        observed,
+    );
+    assert_eq!(
+        decode_body(
+            &content,
+            resolved.id(),
+            crate::RuntimeResolutionResult::DOMAIN,
+            &resolved.to_canonical_bytes()
+        )
+        .expect("a success decodes"),
+        vec![tree]
+    );
+}
+
 #[test]
 fn runtime_resolution_and_result_decoders_ignore_identity_digests() {
     let (_root, content) = local_store();

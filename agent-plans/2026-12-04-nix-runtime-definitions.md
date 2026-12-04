@@ -148,26 +148,29 @@ The owner authorized slice A for execution on 2026-12-04.
 ### Step 0 — Pre-implementation measurements (Nix host; no code)
 
 Each check runs with an **empty temporary `HOME`** passed through the tooling's stated-environment seam (`NixEnvironment::passing`), so the account's `nix.conf` enables nothing.
-- [ ] 0.1 `nix --extra-experimental-features nix-command build --file <§2.2 expression>` realizes a `buildEnv` with `bin/`. The same build without the flag fails.
-- [ ] 0.2 `nix-prefetch-url --unpack --name source --type sha256 <url>` prints the `sha256` that `fetchTarball` accepts, and the following build does not download the tarball again.
-- [ ] 0.3 Inside a git checkout, `--file` on a path under `.giwri/` consults no git: no warning, and no repository copy in the store.
+- [x] 0.1 `nix --extra-experimental-features nix-command build --file <§2.2 expression>` realizes a `buildEnv` with `bin/`. The same build without the flag fails.
+  - *Measured 2026-12-04, Nix 2.35.4, empty `HOME`, env cleared to `HOME` + `NIX_SSL_CERT_FILE`:* without the flag, `error: experimental Nix feature 'nix-command' is disabled`, exit 1. With it, `bashInteractive` + `coreutils` at nixpkgs `478c8314…` realized `/nix/store/iwzf5gqalj1w32141fxg37gdv5j6avkq-giwri-runtime` with `bin/bash`, `bin/cat`, … in 4.7 s.
+- [x] 0.2 `nix-prefetch-url --unpack --name source --type sha256 <url>` prints the `sha256` that `fetchTarball` accepts, and the following build does not download the tarball again.
+  - *Measured:* stdout was exactly one line, `0bbh1j40p71hp1z3n9857zy0hdf5m4q2xnlml139xc7kks5xrjp6` (52 base-32 characters); `path is '/nix/store/zf7wvq…-source'` went to stderr. The prefetch itself downloads every time (54 s here). That `source` path is the one the spike flake's input had already registered, so the pin agrees with Nix's own narHash. The following build registered only the `.drv` and the output (store DB), and its stderr carried no download line.
+- [x] 0.3 Inside a git checkout, `--file` on a path under `.giwri/` consults no git: no warning, and no repository copy in the store.
+  - *Measured:* in a fresh `git init` checkout, both with `.giwri/` ignored and with it untracked, stderr was only `this derivation will be built` / `building …`; the store DB gained only the `.drv` and the output. A misspelled package fails evaluation with `cannot find attribute 'coreutilz'`, exit 1.
 
 ### Step 1 — Tests first (red, except where marked as a regression guard)
 
-- [ ] 1.1 Grammar:
+- [x] 1.1 Grammar:
   - The table form parses, and its inline and standalone spellings normalize alike. A record fixture is pinned.
   - These are located refusals: a non-40-hex revision, an empty list, a duplicate, a bad component (`"`, `$`, `\`, a space, a leading digit, `a..b`), exceeded bounds, an unknown key (including `allow_unfree`).
-- [ ] 1.2 Regression guards (green on day one):
+- [x] 1.2 Regression guards (green on day one):
   - order is not identity;
   - existing record fixtures are byte-identical;
   - `giwri_schema` stays `0.6.0`;
   - `REUSE_KEY_LAYOUT` stays `5`;
   - the architecture scan is clean.
-- [ ] 1.3 Rendering:
+- [x] 1.3 Rendering:
   - The bytes are pinned, and equal definitions render alike.
   - A property test shows no `"`, `\` or `${` reaches code position.
   - The template contains no `getEnv`, no `<…>` lookup, and no path literal.
-- [ ] 1.4 Pin, with scripted tooling and history:
+- [x] 1.4 Pin, with scripted tooling and history:
   - With no pin, prefetch runs only after authority, uses the frozen argv, and records `fetched`.
   - A pin recorded under another definition is reused and records `recorded`.
   - Pins from unauthorized or failed results, or from another provider, are ignored.
@@ -175,7 +178,7 @@ Each check runs with an **empty temporary `HOME`** passed through the tooling's 
   - Divergent pins refuse with `nix_source_pin_divergent`, naming both pins and results, and no build runs.
   - A prefetch failure refuses with `nix_source_unfetchable`.
   - Malformed prefetch output is refused rather than parsed.
-- [ ] 1.5 Command and input:
+- [x] 1.5 Command and input:
   - The package-set argv is frozen, with no `--`, `--impure` or `--expr`. The installable form and provenance calls gain only the flag.
   - A success **and** a Nix refusal each carry `provider_input`, and the CAS bytes equal what Nix was given.
   - A stale `nix-inputs` file is overwritten before evaluation.
@@ -193,15 +196,15 @@ Each check runs with an **empty temporary `HOME`** passed through the tooling's 
 
 ### Step 2 — Grammar (green 1.1–1.2)
 
-- [ ] 2.1 `NixRuntimeSource` becomes two-armed (installable | package set), with §2.1 validation. `runtime_source_record` emits a sorted list and leaves the string arm untouched.
+- [x] 2.1 `NixRuntimeSource` becomes two-armed (installable | package set), with §2.1 validation. `runtime_source_record` emits a sorted list and leaves the string arm untouched.
 
 ### Step 3 — Provider (green 1.3–1.5, 1.7)
 
-- [ ] 3.1 Rendering module, added to the scan allowlist.
-- [ ] 3.2 `NixTool::NixPrefetchUrl` and the shared base-32 validator, used for fresh and recorded pins alike.
-- [ ] 3.3 `ProviderHistory` and the widened `select_provider`. The executor builds it at `waking.rs`. Pin survey and divergence handling per §2.3.
-- [ ] 3.4 `provider_input` on `RealizationFacts` and `ProviderRefusal`: encode, `optional_member` decode, and `record_references` (which walks trees).
-- [ ] 3.5 Render, preserve, write, then build. The feature flag on every `nix` call. New codes registered in the CLI error-code table.
+- [x] 3.1 Rendering module, added to the scan allowlist.
+- [x] 3.2 `NixTool::NixPrefetchUrl` and the shared base-32 validator, used for fresh and recorded pins alike.
+- [x] 3.3 `ProviderHistory` and the widened `select_provider`. The executor builds it at `waking.rs`. Pin survey and divergence handling per §2.3.
+- [x] 3.4 `provider_input` on `RealizationFacts` and `ProviderRefusal`: encode, `optional_member` decode, and `record_references` (which walks trees).
+- [x] 3.5 Render, preserve, write, then build. The feature flag on every `nix` call. New codes registered in the CLI error-code table.
 
 ### Step 4 — Refusals and docs (green 1.6)
 

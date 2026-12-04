@@ -222,6 +222,27 @@ pub(crate) const SOURCELESS: &str = "nix_source_absent";
 /// for an unexplained later disappearance.
 pub(crate) const UNROOTED: &str = "nix_realization_unrooted";
 
+/// A package set's nixpkgs archive could not be pinned: `nix-prefetch-url`
+/// refused, or printed something other than one `sha256` GIWRI can render.
+pub(crate) const UNFETCHABLE: &str = "nix_source_unfetchable";
+
+/// A pin some earlier result recorded for this nixpkgs commit is not a
+/// `sha256` GIWRI can render. Merged-in history is untrusted input that is
+/// about to become code, so it is held to the same check a fresh pin is.
+pub(crate) const PIN_MALFORMED: &str = "nix_source_pin_malformed";
+
+/// Earlier results recorded two or more different pins for one nixpkgs
+/// commit. GIWRI does not choose between them — not by recency, not by
+/// count — and refuses until the definition names another commit.
+pub(crate) const PIN_DIVERGENT: &str = "nix_source_pin_divergent";
+
+/// The history a package set's pin is read from, or the store its rendered
+/// expression is preserved into, could not answer.
+pub(crate) const UNRECORDABLE: &str = "nix_source_unrecordable";
+
+/// The rendered expression could not be written where Nix is handed it.
+pub(crate) const INPUT_UNWRITABLE: &str = "nix_source_unwritable";
+
 /// Where an ordinary Nix installation keeps realized outputs.
 ///
 /// Nix states its system and its version but has no setting that states this
@@ -313,11 +334,64 @@ pub(crate) struct RealizedEnvironment {
     pub(crate) origin: &'static str,
 }
 
+/// What one realization hands `nix build` to evaluate.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Evaluated<'a> {
+    /// An authored installable, carried as one argument after `--`.
+    Installable(&'a str),
+    /// A file this engine wrote from a preserved object: `path` is what Nix is
+    /// handed, and `spelled` is the project-relative spelling a refusal states
+    /// so an operator can hand Nix the same file from the project root.
+    File {
+        /// The file Nix evaluates.
+        path: &'a Path,
+        /// The same file, as the project root names it.
+        spelled: &'a str,
+    },
+}
+
+impl Evaluated<'_> {
+    /// The experimental features this form needs, stated by GIWRI on every
+    /// invocation rather than left to whatever the account's configuration
+    /// enables: the new command line needs `nix-command`, and an installable
+    /// may be a flake reference, which needs `flakes` too. A rendered file is
+    /// evaluated without flakes at all, which is the point of rendering one.
+    const fn features(self) -> &'static str {
+        match self {
+            Self::Installable(_) => INSTALLABLE_FEATURES,
+            Self::File { .. } => COMMAND_FEATURES,
+        }
+    }
+
+    /// What a refusal states as the evaluated thing.
+    fn spelled_text(self) -> String {
+        match self {
+            Self::Installable(installable) => installable.to_owned(),
+            Self::File { spelled, .. } => spelled.to_owned(),
+        }
+    }
+}
+
+/// The option that states a feature set for one invocation.
+const FEATURES_OPTION: &str = "--extra-experimental-features";
+
+/// What every invocation of the new command line needs.
+const COMMAND_FEATURES: &str = "nix-command";
+
+/// What an authored installable may need: it may be a flake reference.
+const INSTALLABLE_FEATURES: &str = "nix-command flakes";
+
 /// Realizes `installable` through `tooling`, and states what was obtained.
 ///
 /// Called only from a provider holding a `ProviderAuthority`, and therefore
 /// only after the durable `RuntimeResolution` exists: not one evaluation,
 /// substitution, or build can precede it.
+///
+/// The installable form in one call, which is how this module's own
+/// specimens drive it; a provider composes [`begin`] and [`Realizing::build`]
+/// itself, because a package set asks the located installation something in
+/// between.
+#[cfg(test)]
 pub(crate) fn realize(
     tooling: &dyn NixTooling,
     store: &Path,
@@ -327,6 +401,40 @@ pub(crate) fn realize(
     installable: &str,
     project_root: &Path,
 ) -> Result<RealizedEnvironment, Unrealized> {
+    begin(tooling, store, roots, configuration, held_as, project_root)?
+        .build(Evaluated::Installable(installable))
+}
+
+/// One realization under way: attested, held against reclamation, rooted, and
+/// asking one located installation everything it asks.
+///
+/// Split from [`Realizing::build`] so a provider that must ask the same
+/// installation something *before* it can say what to build — a package set's
+/// first nixpkgs pin — asks it here, after every guard [`begin`] establishes
+/// and before anything is built.
+pub(crate) struct Realizing<'t> {
+    /// Held for the whole realization, shared with every other provider write
+    /// and exclusive of reclamation. Never read: holding it is its purpose.
+    _against_reclamation: posix::fcntl::Flock<std::fs::File>,
+    root: PathBuf,
+    nix: Box<dyn LocatedNix + 't>,
+    store: &'t Path,
+}
+
+/// Establishes every guard a realization stands on, in order, and locates the
+/// installation it will ask.
+///
+/// # Errors
+///
+/// As [`realize`], for everything before the build.
+pub(crate) fn begin<'t>(
+    tooling: &'t dyn NixTooling,
+    store: &'t Path,
+    roots: &EnginePrivateLocation,
+    configuration: &Path,
+    held_as: &str,
+    project_root: &Path,
+) -> Result<Realizing<'t>, Unrealized> {
     // Before anything is located, asked, or built: a realization this engine
     // would go on to record as isolated, on an installation whose own
     // configuration says builds are not, is a record that is not true.
@@ -336,7 +444,7 @@ pub(crate) fn realize(
     // and exclusive of reclamation: the link this build is about to write is
     // exactly what an eligible-looking entry being moved aside would take with
     // it. See `crate::runtime_cache_reclamation::RECLAMATION_LOCK`.
-    let _against_reclamation = crate::runtime_cache_reclamation::hold_for_provider_write(
+    let against_reclamation = crate::runtime_cache_reclamation::hold_for_provider_write(
         &roots.enclosing(),
     )
     .map_err(|error| {
@@ -359,29 +467,87 @@ pub(crate) fn realize(
     // answered, not of whichever one a second search would have found.
     // And asked from the project root: an authored relative installable is
     // relative to it, never to the directory `giwri` was invoked from.
-    let located = tooling
+    let nix = tooling
         .locate(project_root)
         .map_err(|unavailable| Unrealized::new(TOOLING_UNAVAILABLE, unavailable.detail()))?;
-    let nix = located.as_ref();
-    let origin = nix.origin();
-
-    let built = ask(nix, &build(&root, installable), UNREALIZED)?;
-    let output = sole_output(&built.0)?;
-    accept(store, &output)?;
-
-    let stated = ask(nix, &requisites(&output), CLOSURE_UNSTATED)?;
-    let closure = closure(store, &output, &stated.0)?;
-
-    let system = ask(nix, &system(), PROVENANCE_UNSTATED)?;
-    let version = ask(nix, &version(), PROVENANCE_UNSTATED)?;
-
-    Ok(RealizedEnvironment {
-        output,
-        closure,
-        system: sole_statement(&system.0, "system")?,
-        version: sole_statement(&version.0, "version")?,
-        origin,
+    Ok(Realizing {
+        _against_reclamation: against_reclamation,
+        root,
+        nix,
+        store,
     })
+}
+
+impl Realizing<'_> {
+    /// The one line `nix-prefetch-url` printed for the archive at `url`.
+    ///
+    /// Only the shape is checked here — one line, nothing else — because what
+    /// the line must *be* is the pin validator's question, asked of a fresh
+    /// line and a recorded one alike.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UNFETCHABLE`] when the tool refused or printed anything other
+    /// than one line, and the shared codes when it could not run or decided
+    /// nothing.
+    pub(crate) fn prefetched(&self, url: &str) -> Result<String, Unrealized> {
+        let said = ask(self.nix.as_ref(), &prefetch(url), UNFETCHABLE)?;
+        match lines(&said.0).as_slice() {
+            [only] => Ok((*only).to_owned()),
+            printed => Err(Unrealized::new(
+                UNFETCHABLE,
+                format!(
+                    "`{}` printed {} lines, and a nixpkgs pin is exactly one",
+                    prefetch(url),
+                    printed.len()
+                ),
+            )),
+        }
+    }
+
+    /// Builds `evaluated` into the held root, and states what was obtained.
+    ///
+    /// # Errors
+    ///
+    /// As [`realize`], for the build and everything after it. A build that
+    /// refused or decided nothing states its refusal in pieces — the status,
+    /// GIWRI's own options, and what was evaluated — so a caller can compose
+    /// the exact command an operator reruns without a held-root path in it.
+    pub(crate) fn build(self, evaluated: Evaluated<'_>) -> Result<RealizedEnvironment, Unrealized> {
+        let nix = self.nix.as_ref();
+        let origin = nix.origin();
+
+        let built = match asked(nix, &build(&self.root, evaluated), UNREALIZED) {
+            Ok(said) => said,
+            Err(Unanswered::Unavailable(unrealized)) => return Err(unrealized),
+            Err(Unanswered::Ended { code, status }) => {
+                return Err(Unrealized::stating(
+                    code,
+                    vec![
+                        ("status".to_owned(), status),
+                        ("invocation".to_owned(), rerun_options(evaluated)),
+                        ("installable".to_owned(), evaluated.spelled_text()),
+                    ],
+                ));
+            }
+        };
+        let output = sole_output(&built.0)?;
+        accept(self.store, &output)?;
+
+        let stated = ask(nix, &requisites(&output), CLOSURE_UNSTATED)?;
+        let closure = closure(self.store, &output, &stated.0)?;
+
+        let system = ask(nix, &system(), PROVENANCE_UNSTATED)?;
+        let version = ask(nix, &version(), PROVENANCE_UNSTATED)?;
+
+        Ok(RealizedEnvironment {
+            output,
+            closure,
+            system: sole_statement(&system.0, "system")?,
+            version: sole_statement(&version.0, "version")?,
+            origin,
+        })
+    }
 }
 
 /// Refuses when the installation's own configuration states the build boundary
@@ -697,28 +863,101 @@ fn held(roots: &EnginePrivateLocation, held_as: &str) -> Result<PathBuf, Unreali
         })
 }
 
-/// The realization invocation: every option GIWRI's own, the authored
-/// installable one argument after `--`.
+/// The realization invocation: every option GIWRI's own, and what is evaluated
+/// last — an authored installable as one argument after `--`, or a file this
+/// engine wrote, named by `--file`.
 ///
 /// `--out-link` rather than `--no-link`, and `root` is engine-private
 /// storage rather than the author's checkout: the link is the garbage-
 /// collection root that keeps what was just realized — and its whole closure —
 /// from being collected out from under the records being written about it.
-fn build(root: &Path, installable: &str) -> NixInvocation {
+fn build(root: &Path, evaluated: Evaluated<'_>) -> NixInvocation {
+    let arguments = build_arguments(Some(root), evaluated);
     NixInvocation::of(
         NixTool::Nix,
-        &[
-            "build",
-            "--out-link",
-            &root.display().to_string(),
-            "--print-out-paths",
-            "--no-write-lock-file",
-            "--option",
-            BUILD_ISOLATION_SETTING,
-            "true",
-            "--",
-            installable,
-        ],
+        &arguments.iter().map(String::as_str).collect::<Vec<_>>(),
+    )
+}
+
+/// The realization's arguments, rooted at `root` — or, with no root, as an
+/// operator reruns them: `--no-link`, because the engine's held root is the
+/// engine's and a rerun has no business writing it.
+fn build_arguments(root: Option<&Path>, evaluated: Evaluated<'_>) -> Vec<String> {
+    let mut arguments: Vec<String> = vec![
+        FEATURES_OPTION.to_owned(),
+        evaluated.features().to_owned(),
+        "build".to_owned(),
+    ];
+    match root {
+        Some(root) => {
+            arguments.push("--out-link".to_owned());
+            arguments.push(root.display().to_string());
+        }
+        None => arguments.push("--no-link".to_owned()),
+    }
+    arguments.push("--print-out-paths".to_owned());
+    if let Evaluated::Installable(_) = evaluated {
+        // GIWRI's own, and why resolving a Runtime never rewrites the
+        // author's lock file as a side effect of running a workflow.
+        arguments.push("--no-write-lock-file".to_owned());
+    }
+    arguments.extend(
+        ["--option", BUILD_ISOLATION_SETTING, "true"]
+            .iter()
+            .map(|argument| (*argument).to_owned()),
+    );
+    match evaluated {
+        Evaluated::Installable(installable) => {
+            arguments.push("--".to_owned());
+            arguments.push(installable.to_owned());
+        }
+        Evaluated::File { path, .. } => {
+            arguments.push("--file".to_owned());
+            arguments.push(path.display().to_string());
+        }
+    }
+    arguments
+}
+
+/// GIWRI's options for the realization, as an operator types them: the tool,
+/// every option, and `--no-link` where the held root was — everything but the
+/// evaluated thing, which a refusal states as its own piece.
+///
+/// Bounded by construction: every word is this module's own, so the text is
+/// far below what a durable provider fact carries whatever was authored.
+fn rerun_options(evaluated: Evaluated<'_>) -> String {
+    let mut arguments = build_arguments(None, evaluated);
+    arguments.pop();
+    std::iter::once(NixTool::Nix.file_name().to_owned())
+        .chain(arguments.iter().map(|argument| shell_word(argument)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `word` as one shell word: as it is when it needs no quoting, and single
+/// quoted otherwise.
+pub(crate) fn shell_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'-' | b'_' | b'.' | b'/' | b':' | b'=' | b'@' | b'+' | b','
+                )
+        });
+    if plain {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+/// The one question a package set asks before its first realization: the
+/// content hash of a pinned nixpkgs archive, in the form `fetchTarball` takes.
+fn prefetch(url: &str) -> NixInvocation {
+    NixInvocation::of(
+        NixTool::NixPrefetchUrl,
+        &["--unpack", "--name", "source", "--type", "sha256", url],
     )
 }
 
@@ -784,12 +1023,24 @@ fn requisites(output: &Path) -> NixInvocation {
 /// Nix's own statement of the platform it realizes for. Settled decision 3:
 /// recorded verbatim, never inferred from the host.
 fn system() -> NixInvocation {
-    NixInvocation::of(NixTool::Nix, &["config", "show", "system"])
+    NixInvocation::of(
+        NixTool::Nix,
+        &[
+            FEATURES_OPTION,
+            COMMAND_FEATURES,
+            "config",
+            "show",
+            "system",
+        ],
+    )
 }
 
 /// Nix's own statement of which Nix answered.
 fn version() -> NixInvocation {
-    NixInvocation::of(NixTool::Nix, &["--version"])
+    NixInvocation::of(
+        NixTool::Nix,
+        &[FEATURES_OPTION, COMMAND_FEATURES, "--version"],
+    )
 }
 
 /// One tool's standard output, once the three ways an invocation can fail to
@@ -809,38 +1060,59 @@ fn ask(
     invocation: &NixInvocation,
     refused: &'static str,
 ) -> Result<Said, Unrealized> {
+    asked(tooling, invocation, refused).map_err(|unanswered| match unanswered {
+        Unanswered::Unavailable(unrealized) => unrealized,
+        Unanswered::Ended { code, status } => {
+            Unrealized::new(code, format!("`{invocation}` {status}"))
+        }
+    })
+}
+
+/// Why an invocation produced no answer this module can read.
+enum Unanswered {
+    /// The tooling could not be run at all.
+    Unavailable(Unrealized),
+    /// The tool ran and ended without an answer: `status` says how, in this
+    /// module's words, and `code` is what that ending is refused as.
+    Ended { code: &'static str, status: String },
+}
+
+/// [`ask`], with the ending kept apart from the invocation, so the
+/// realization's own refusal can state the two as separate pieces.
+fn asked(
+    tooling: &dyn LocatedNix,
+    invocation: &NixInvocation,
+    refused: &'static str,
+) -> Result<Said, Unanswered> {
     let answered = tooling.invoke(invocation).map_err(|unavailable| {
-        Unrealized::new(
+        Unanswered::Unavailable(Unrealized::new(
             TOOLING_UNAVAILABLE,
             format!("`{invocation}`: {}", unavailable.detail()),
-        )
+        ))
     })?;
-    match answered.status() {
-        NixStatus::Succeeded => Ok(Said(answered.stdout().to_owned())),
-        NixStatus::Interrupted => Err(Unrealized::new(
+    let (code, status) = match answered.status() {
+        NixStatus::Succeeded => return Ok(Said(answered.stdout().to_owned())),
+        NixStatus::Interrupted => (
             INTERRUPTED,
-            format!("`{invocation}` was terminated by a signal and decided nothing"),
-        )),
-        NixStatus::Overdue(ceiling) => Err(Unrealized::new(
+            "was terminated by a signal and decided nothing".to_owned(),
+        ),
+        NixStatus::Overdue(ceiling) => (
             OVERDUE,
             format!(
-                "`{invocation}` was still running after {} seconds and was ended, so it decided \
-                 nothing",
+                "was still running after {} seconds and was ended, so it decided nothing",
                 ceiling.as_secs()
             ),
-        )),
-        NixStatus::Oversaid(ceiling) => Err(Unrealized::new(
+        ),
+        NixStatus::Oversaid(ceiling) => (
             OVERSAID,
             format!(
-                "`{invocation}` printed more than the {ceiling} bytes this transport accepts and \
-                 was ended, so what it said is incomplete and it decided nothing"
+                "printed more than the {ceiling} bytes this transport accepts and was ended, so \
+                 what it said is incomplete and it decided nothing"
             ),
-        )),
-        NixStatus::Failed(code) => Err(Unrealized::new(
-            refused,
-            format!("`{invocation}` exited {code}"),
-        )),
-    }
+        ),
+        NixStatus::Failed(code) => (refused, format!("exited {code}")),
+    };
+    Err(Unanswered::Ended { code, status })
 }
 
 /// Every non-empty line of a tool's standard output, trimmed.
@@ -1081,25 +1353,95 @@ mod tests {
     /// unit test only needs one.
     const HELD_AS: &str = "01998a0a-0000-7000-8000-00000000000a";
 
-    /// Every command line this module can build, so the frozen V1 surface is
+    /// Every command line this module can build, so the frozen surface is
     /// checked as text rather than trusted to review.
+    ///
+    /// The spike's four commands gain exactly the feature flag GIWRI now
+    /// states for itself, and nothing else. A package set adds its own build
+    /// line — `--file` naming a file this engine wrote, with no `--` and no
+    /// installable — and the one prefetch question.
     #[test]
-    fn the_command_surface_is_the_one_the_spike_froze() {
+    fn the_command_surface_is_the_frozen_one_with_the_features_stated() {
+        let root = Path::new("/engine/runtime/nix-roots/held");
         assert_eq!(
-            build(
-                Path::new("/engine/runtime/nix-roots/held"),
-                "./runtime#offline"
-            )
-            .to_string(),
-            "nix build --out-link /engine/runtime/nix-roots/held --print-out-paths \
-             --no-write-lock-file --option sandbox true -- ./runtime#offline"
+            build(root, Evaluated::Installable("./runtime#offline")).arguments(),
+            [
+                "--extra-experimental-features",
+                "nix-command flakes",
+                "build",
+                "--out-link",
+                "/engine/runtime/nix-roots/held",
+                "--print-out-paths",
+                "--no-write-lock-file",
+                "--option",
+                "sandbox",
+                "true",
+                "--",
+                "./runtime#offline",
+            ]
         );
+        let file = Evaluated::File {
+            path: Path::new("/project/.giwri/runtime/nix-inputs/aa.nix"),
+            spelled: ".giwri/runtime/nix-inputs/aa.nix",
+        };
+        let package_set = build(root, file);
+        assert_eq!(
+            package_set.to_string(),
+            "nix --extra-experimental-features nix-command build --out-link \
+             /engine/runtime/nix-roots/held --print-out-paths --option sandbox true --file \
+             /project/.giwri/runtime/nix-inputs/aa.nix"
+        );
+        for forbidden in ["--", "--impure", "--expr", "--no-write-lock-file"] {
+            assert!(
+                !package_set
+                    .arguments()
+                    .iter()
+                    .any(|argument| argument == forbidden),
+                "{forbidden} is unspellable for a package set"
+            );
+        }
         assert_eq!(
             requisites(Path::new("/nix/store/aaa-env")).to_string(),
             "nix-store --query --requisites /nix/store/aaa-env"
         );
-        assert_eq!(system().to_string(), "nix config show system");
-        assert_eq!(version().to_string(), "nix --version");
+        assert_eq!(
+            system().to_string(),
+            "nix --extra-experimental-features nix-command config show system"
+        );
+        assert_eq!(
+            version().to_string(),
+            "nix --extra-experimental-features nix-command --version"
+        );
+        assert_eq!(
+            prefetch("https://github.com/NixOS/nixpkgs/archive/r.tar.gz").to_string(),
+            "nix-prefetch-url --unpack --name source --type sha256 \
+             https://github.com/NixOS/nixpkgs/archive/r.tar.gz"
+        );
+    }
+
+    /// A rerun is GIWRI's options with `--no-link` where the held root was,
+    /// quoted as one shell word each, and without the evaluated thing — which
+    /// a refusal states as its own piece.
+    #[test]
+    fn the_rerun_options_carry_no_held_root_and_quote_what_needs_it() {
+        assert_eq!(
+            rerun_options(Evaluated::Installable("./runtime#offline")),
+            "nix --extra-experimental-features 'nix-command flakes' build --no-link \
+             --print-out-paths --no-write-lock-file --option sandbox true --"
+        );
+        assert_eq!(
+            rerun_options(Evaluated::File {
+                path: Path::new("/held/x.nix"),
+                spelled: "x.nix",
+            }),
+            "nix --extra-experimental-features nix-command build --no-link --print-out-paths \
+             --option sandbox true --file"
+        );
+        assert_eq!(shell_word("plain/path-1.nix"), "plain/path-1.nix");
+        assert_eq!(shell_word("two words"), "'two words'");
+        assert_eq!(shell_word("it's"), "'it'\\''s'");
+        assert_eq!(shell_word(""), "''");
+        assert_eq!(shell_word("./runtime#offline"), "'./runtime#offline'");
     }
 
     /// A store path is a member of the store, and nothing else is — however it

@@ -279,7 +279,13 @@ fn decode_execution(
         RecordKind::RuntimeResolutionResult => {
             let body = RuntimeResolutionResult::decode(bytes)
                 .map_err(|error| decode_error(kind, &error))?;
-            Ok((body.id(), Vec::new()))
+            // The exact input a provider was handed is retained evidence on
+            // either outcome: it is what reproduces the result from history.
+            let given = match body.outcome() {
+                crate::ResolutionOutcome::Resolved(facts) => facts.provider_input(),
+                crate::ResolutionOutcome::Failed(refusal) => refusal.provider_input(),
+            };
+            Ok((body.id(), given.into_iter().collect()))
         }
         RecordKind::Waking => {
             let body = Waking::decode(bytes).map_err(|error| decode_error(kind, &error))?;

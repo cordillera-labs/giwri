@@ -112,6 +112,7 @@ use crate::input_resolution::ResolvedInputSet;
 use crate::materialization_cache::MaterializationCache;
 use crate::member_arbitration::{SettlementArbitration, WakingAdmission};
 use crate::process_environment::EffectiveEnvironment;
+use crate::provider_history::ProviderHistory;
 use crate::reuse_decision::{ReuseAnswer, ReuseDecision, SubstitutionError, record_substitution};
 use crate::reuse_key::{KeyedInput, ReuseKeyBody};
 use crate::reuse_lookup::{LookupFailure, Substitution, find_substitution};
@@ -609,6 +610,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             runtime.definition(),
             &crate::runtime_cache_reclamation::provider_cache_beneath(self.cache.engine_root()),
             self.cache.project_root(),
+            ProviderHistory::of(self.content, self.registry),
         );
         let obtained =
             resolve_runtime(self.content, self.registry, &provider, &request, self.clock)

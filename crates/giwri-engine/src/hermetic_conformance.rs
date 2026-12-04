@@ -854,6 +854,7 @@ fn the_provider_neutral_seam_carries_an_oci_realization() {
         definition,
         &EnginePrivateLocation::named(cache.path()),
         cache.path(),
+        crate::provider_history::ProviderHistory::detached(),
     );
     assert_eq!(routed.provider(), &name("oci"));
     assert!(routed.realize(&authority(&routed, &graph)).is_err());
@@ -882,7 +883,8 @@ fn the_provider_neutral_seam_carries_an_oci_realization() {
         !select_provider(
             definition,
             &EnginePrivateLocation::named(elsewhere.path()),
-            elsewhere.path()
+            elsewhere.path(),
+            crate::provider_history::ProviderHistory::detached(),
         )
         .available(&realization),
         "a fresh executor's cache holds no tree, so the next Waking needs a \
@@ -898,6 +900,7 @@ fn the_provider_neutral_seam_carries_an_oci_realization() {
             .expect("declared Summon"),
         &EnginePrivateLocation::named(cache.path()),
         cache.path(),
+        crate::provider_history::ProviderHistory::detached(),
     );
     assert!(!bootstrap.available(&realization));
 }

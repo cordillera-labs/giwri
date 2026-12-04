@@ -76,23 +76,29 @@ use crate::bootstrap_runtime::{
 use crate::engine_private_location::EnginePrivateLocation;
 use crate::hermetic_blob_cache::BlobCache;
 use crate::hermetic_resolution::{ResolvedUserspace, SOURCELESS, Unrealized, realize};
+use crate::hermetic_store_expression::{EXPRESSION_LAYOUT, NixpkgsPin, archive_url, render};
 use crate::hermetic_store_resolution::{
-    NIX_CONFIGURATION_DIRECTORY, NIX_STORE_DIRECTORY, RealizedEnvironment,
-    SOURCELESS as NIX_SOURCELESS, realize as realize_environment,
+    Evaluated, INPUT_UNWRITABLE, NIX_CONFIGURATION_DIRECTORY, NIX_STORE_DIRECTORY, PIN_DIVERGENT,
+    PIN_MALFORMED, RealizedEnvironment, Realizing, SOURCELESS as NIX_SOURCELESS, UNFETCHABLE,
+    UNRECORDABLE, begin as begin_realizing,
 };
 use crate::hermetic_store_tooling::{HostNix, NixTooling};
+use crate::provider_history::ProviderHistory;
 use crate::runtime_realization::{
     EnvironmentContribution, PROVIDER_TEXT_LIMIT, ProviderAuthority, ProviderFacts,
     ProviderRefusal, ProviderText, RealizationIdentity, RuntimeProvider, RuntimeRealization,
     UserspaceProjection,
 };
+use giwri_domain::{ContentDigest, render_bare_hex};
 use giwri_grammar::{
-    Name, NixRuntimeSource, OciDigest, OciReference, RuntimeDefinition, RuntimeSource,
+    Name, NixPackageSet, NixRuntimeSource, NixpkgsRevision, OciDigest, OciReference,
+    RuntimeDefinition, RuntimeSource,
 };
 use oci_client::Client;
 use oci_client::client::{ClientConfig, ClientProtocol};
 use oci_client::secrets::RegistryAuth;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -394,6 +400,8 @@ pub(crate) struct NixRealization {
     /// physical detail that `RealizationFacts` cannot see: the durable result
     /// records the closure's size and never its members.
     closure: Vec<PathBuf>,
+    /// The preserved expression Nix evaluated, when GIWRI rendered one.
+    given: Option<ContentDigest>,
 }
 
 impl NixRealization {
@@ -405,7 +413,35 @@ impl NixRealization {
     /// installable realizing to a byte-identical output path in two
     /// independent stores, so it names content rather than a place. No closure
     /// fingerprint is invented here for a consumer that does not exist.
-    fn of(source: &NixRuntimeSource, realized: RealizedEnvironment) -> Self {
+    fn of(
+        source: &[(&str, String)],
+        given: Option<ContentDigest>,
+        realized: RealizedEnvironment,
+    ) -> Self {
+        let mut provenance = source.to_vec();
+        provenance.extend([
+            // Explanatory, never identity, and a count rather than the
+            // members: where this executor holds them is not history.
+            ("closure-count", realized.closure.len().to_string()),
+            // Nix's own statement of which Nix answered, verbatim. The key
+            // names the *version*, beside the origin key naming where that
+            // Nix was found: a durable vocabulary says what each fact is.
+            ("realization-tool-version", realized.version.clone()),
+            // How the tooling was located, so a result says which Nix
+            // answered without carrying a host-local path into history.
+            ("realization-tool-origin", realized.origin.to_owned()),
+            // What the build boundary rested on, stated rather than
+            // assumed. GIWRI forces the setting on the command line, which
+            // settles it wherever the client is the builder; where a daemon
+            // is, the client cannot settle it at all, so the installation's
+            // own configuration was read and found not to disable it. A
+            // result that could claim neither never became a result — see
+            // `crate::hermetic_store_resolution`'s attestation.
+            (
+                "realization-build-isolation",
+                "forced by this engine; system configuration attested not to disable it".to_owned(),
+            ),
+        ]);
         Self {
             class: canonical(NIX_REALIZATION_CLASS),
             identity: RealizationIdentity::Strong(stated_text(
@@ -443,33 +479,10 @@ impl NixRealization {
             // a realization whose platform nothing states is one nothing can
             // explain.
             platform: facts(&[("system", realized.system.clone())]),
-            provenance: facts(&[
-                ("source", source.installable().to_owned()),
-                // Explanatory, never identity, and a count rather than the
-                // members: where this executor holds them is not history.
-                ("closure-count", realized.closure.len().to_string()),
-                // Nix's own statement of which Nix answered, verbatim. The key
-                // names the *version*, beside the origin key naming where that
-                // Nix was found: a durable vocabulary says what each fact is.
-                ("realization-tool-version", realized.version.clone()),
-                // How the tooling was located, so a result says which Nix
-                // answered without carrying a host-local path into history.
-                ("realization-tool-origin", realized.origin.to_owned()),
-                // What the build boundary rested on, stated rather than
-                // assumed. GIWRI forces the setting on the command line, which
-                // settles it wherever the client is the builder; where a daemon
-                // is, the client cannot settle it at all, so the installation's
-                // own configuration was read and found not to disable it. A
-                // result that could claim neither never became a result — see
-                // `crate::hermetic_store_resolution`'s attestation.
-                (
-                    "realization-build-isolation",
-                    "forced by this engine; system configuration attested not to disable it"
-                        .to_owned(),
-                ),
-            ]),
+            provenance: facts(&provenance),
             output: realized.output,
             closure: realized.closure,
+            given,
         }
     }
 
@@ -535,6 +548,10 @@ impl RuntimeRealization for NixRealization {
     fn provenance(&self) -> &ProviderFacts {
         &self.provenance
     }
+
+    fn provider_input(&self) -> Option<ContentDigest> {
+        self.given
+    }
 }
 
 /// Where this adapter's engine-held garbage-collection roots live, beneath the
@@ -545,8 +562,17 @@ impl RuntimeRealization for NixRealization {
 /// here is a link into a store this engine does not own.
 pub(crate) const HELD_ROOTS: &str = "nix-held-roots";
 
-/// The Nix Runtime provider: an authored installable in, an exact realized
-/// output and its stated closure out, or a refusal that explains itself.
+/// Where a package-set source's rendered expressions are written for Nix to
+/// evaluate, beside [`HELD_ROOTS`] beneath the same engine-private storage.
+///
+/// Cache and nothing else: every file here is rewritten from the preserved
+/// object on every realization before Nix is handed it, so deleting the whole
+/// directory loses nothing a result names.
+pub(crate) const NIX_INPUTS: &str = "nix-inputs";
+
+/// The Nix Runtime provider: an authored installable or package set in, an
+/// exact realized output and its stated closure out, or a refusal that
+/// explains itself.
 ///
 /// It owns no cache. Nix's store *is* the cache, it is already
 /// content-addressed, and a second GIWRI-owned copy of it would duplicate the
@@ -562,7 +588,7 @@ pub(crate) const HELD_ROOTS: &str = "nix-held-roots";
 /// *root*, not a cache: nothing is copied, nothing is looked up here, and the
 /// answer to reuse remains the store's.
 #[derive(Debug)]
-pub(crate) struct NixRuntimeProvider {
+pub(crate) struct NixRuntimeProvider<'h> {
     provider: Name,
     tooling: Box<dyn NixTooling>,
     /// Where this host's Nix keeps realized outputs. A stated constant for an
@@ -573,6 +599,8 @@ pub(crate) struct NixRuntimeProvider {
     /// author's checkout, which is what `--no-link` was originally chosen to
     /// keep clean, and never inside the store.
     roots: EnginePrivateLocation,
+    /// Engine-private storage for rendered expressions, beside the roots.
+    inputs: EnginePrivateLocation,
     /// Where this host states the configuration a build daemon obeys. A stated
     /// constant for an ordinary installation, and injectable so the isolation
     /// attestation is measured on a scripted directory rather than on whatever
@@ -582,24 +610,34 @@ pub(crate) struct NixRuntimeProvider {
     /// invocation runs in: an authored relative installable is relative to it,
     /// as every other authored project path is.
     project_root: PathBuf,
+    /// The history this provider's results are recorded into: where a package
+    /// set's rendered expression is preserved, and where its nixpkgs pin is
+    /// read back from.
+    history: ProviderHistory<'h>,
 }
 
-impl NixRuntimeProvider {
+impl<'h> NixRuntimeProvider<'h> {
     /// The provider composing the Nix this host has installed, holding its
-    /// roots beneath the engine-private provider storage at `provider_root`
-    /// and resolving a relative installable against `project_root`.
-    pub(crate) fn under(provider_root: &EnginePrivateLocation, project_root: &Path) -> Self {
+    /// roots beneath the engine-private provider storage at `provider_root`,
+    /// resolving a relative installable against `project_root`, and recording
+    /// into `history`.
+    pub(crate) fn under(
+        provider_root: &EnginePrivateLocation,
+        project_root: &Path,
+        history: ProviderHistory<'h>,
+    ) -> Self {
         Self::composing(
             Box::new(HostNix::of_this_process()),
             PathBuf::from(NIX_STORE_DIRECTORY),
             provider_root.join(HELD_ROOTS),
             PathBuf::from(NIX_CONFIGURATION_DIRECTORY),
             project_root.to_path_buf(),
+            history,
         )
     }
 
     /// The provider composing `tooling` over the store at `store`, holding its
-    /// roots at `roots`.
+    /// roots at `roots` and writing rendered expressions beside them.
     ///
     /// The seam is the process boundary and nothing higher: every argument
     /// vector is still the one `crate::hermetic_store_resolution` builds, so a
@@ -611,19 +649,270 @@ impl NixRuntimeProvider {
         roots: EnginePrivateLocation,
         configuration: PathBuf,
         project_root: PathBuf,
+        history: ProviderHistory<'h>,
     ) -> Self {
         Self {
             provider: canonical("nix"),
             tooling,
             store,
+            inputs: roots.enclosing().join(NIX_INPUTS),
             roots,
             configuration,
             project_root,
+            history,
         }
+    }
+
+    /// Everything every realization begins with, keyed by the durable
+    /// operation that authorized it.
+    fn begin(&self, authority: &ProviderAuthority<'_>) -> Result<Realizing<'_>, Unrealized> {
+        // The held root is keyed by the durable operation that authorized this
+        // realization, so a replay of the same operation rewrites one link
+        // while a second authoritative operation gets its own — never
+        // displacing a root some earlier result still stands on.
+        begin_realizing(
+            self.tooling.as_ref(),
+            &self.store,
+            &self.roots,
+            &self.configuration,
+            &authority.resolution().to_string(),
+            &self.project_root,
+        )
+    }
+
+    /// Realizes an authored installable, carried exactly as authored.
+    fn realize_installable(
+        &self,
+        authority: &ProviderAuthority<'_>,
+        installable: &str,
+    ) -> Result<NixRealization, ProviderRefusal> {
+        let source = [("source", installable.to_owned())];
+        self.begin(authority)
+            .and_then(|realizing| realizing.build(Evaluated::Installable(installable)))
+            .map(|realized| NixRealization::of(&source, None, realized))
+            .map_err(|unrealized| nix_refusal(&unrealized, &source, None))
+    }
+
+    /// Realizes a package set: pin, render, preserve, write, then build — in
+    /// that order, so what Nix evaluates is exactly the bytes the result
+    /// names, and the result can name them whichever way it ends.
+    fn realize_package_set(
+        &self,
+        authority: &ProviderAuthority<'_>,
+        set: &NixPackageSet,
+    ) -> Result<NixRealization, ProviderRefusal> {
+        let revision = set.nixpkgs();
+        let mut stated = vec![("nixpkgs-rev", revision.as_str().to_owned())];
+        let recorded = self
+            .recorded_pin(revision)
+            .map_err(|unrealized| nix_refusal(&unrealized, &stated, None))?;
+        let realizing = self
+            .begin(authority)
+            .map_err(|unrealized| nix_refusal(&unrealized, &stated, None))?;
+        let (pin, origin) = match recorded {
+            Some(pin) => (pin, "recorded"),
+            None => (
+                fetched_pin(&realizing, revision)
+                    .map_err(|unrealized| nix_refusal(&unrealized, &stated, None))?,
+                "fetched",
+            ),
+        };
+        stated.push(("nixpkgs-sha256", pin.as_str().to_owned()));
+        stated.push(("nixpkgs-sha256-origin", origin.to_owned()));
+        stated.push(("package-count", set.packages().len().to_string()));
+        stated.push(("expression-layout", EXPRESSION_LAYOUT.to_string()));
+
+        let rendered = render(set, &pin);
+        let given = self
+            .history
+            .preserve(rendered.as_bytes())
+            .map_err(|error| {
+                nix_refusal(
+                    &Unrealized::new(
+                        UNRECORDABLE,
+                        format!("the rendered expression could not be preserved: {error}"),
+                    ),
+                    &stated,
+                    None,
+                )
+            })?;
+        let (path, spelled) = self
+            .write_input(given, rendered.as_bytes())
+            .map_err(|unrealized| nix_refusal(&unrealized, &stated, Some(given)))?;
+        realizing
+            .build(Evaluated::File {
+                path: &path,
+                spelled: &spelled,
+            })
+            .map(|realized| NixRealization::of(&stated, Some(given), realized))
+            .map_err(|unrealized| nix_refusal(&unrealized, &stated, Some(given)))
+    }
+
+    /// The one pin authorized, successful results of this provider recorded
+    /// for `revision`, under any definition — or none, when none did.
+    ///
+    /// # Errors
+    ///
+    /// [`PIN_MALFORMED`] when a recorded pin is not one GIWRI can render,
+    /// [`PIN_DIVERGENT`] when two or more different ones were recorded, and
+    /// [`UNRECORDABLE`] when the history could not be read.
+    fn recorded_pin(&self, revision: &NixpkgsRevision) -> Result<Option<NixpkgsPin>, Unrealized> {
+        let recorded = self
+            .history
+            .recorded(self.provider.as_str(), "nixpkgs-rev", revision.as_str())
+            .map_err(|error| {
+                Unrealized::new(
+                    UNRECORDABLE,
+                    format!("the recorded pins for this nixpkgs commit could not be read: {error}"),
+                )
+            })?;
+        let pin_fact = canonical("nixpkgs-sha256");
+        let mut pins: BTreeMap<NixpkgsPin, Vec<String>> = BTreeMap::new();
+        for result in &recorded {
+            let pin = result
+                .provenance()
+                .get(&pin_fact)
+                .and_then(|pin| NixpkgsPin::parse(pin.as_str()))
+                .ok_or_else(|| {
+                    Unrealized::new(
+                        PIN_MALFORMED,
+                        format!(
+                            "result {} recorded no nixpkgs pin GIWRI can render for this commit; \
+                             merged-in history is checked exactly as a fresh pin is",
+                            result.result()
+                        ),
+                    )
+                })?;
+            pins.entry(pin)
+                .or_default()
+                .push(result.result().to_string());
+        }
+        if pins.len() > 1 {
+            let mut pieces: Vec<(String, String)> = vec![(
+                "detail".to_owned(),
+                "earlier results recorded different nixpkgs pins for this commit, and GIWRI does \
+                 not choose between them; change 'nixpkgs' to another commit to resolve"
+                    .to_owned(),
+            )];
+            // One fact per pin, each naming the first result that recorded it
+            // and how many more agree: bounded however many results there are.
+            for (ordinal, (pin, results)) in pins.iter().enumerate() {
+                let others = match results.len() - 1 {
+                    0 => String::new(),
+                    more => format!(" and {more} more"),
+                };
+                pieces.push((
+                    format!("divergent-pin-{}", ordinal + 1),
+                    format!("{} recorded by {}{others}", pin.as_str(), results[0]),
+                ));
+            }
+            return Err(Unrealized::stating(PIN_DIVERGENT, pieces));
+        }
+        Ok(pins.into_keys().next())
+    }
+
+    /// Writes `bytes` — the object `given` names — where Nix is handed it, and
+    /// says how Nix and an operator each name the file.
+    ///
+    /// Rewritten on every realization, through a temporary name and an atomic
+    /// exchange, so the file Nix evaluates holds exactly the bytes in memory
+    /// that were just preserved: nothing already standing at the name is
+    /// trusted, whatever it holds.
+    fn write_input(
+        &self,
+        given: ContentDigest,
+        bytes: &[u8],
+    ) -> Result<(PathBuf, String), Unrealized> {
+        let unwritable = |error: &dyn fmt::Display| {
+            Unrealized::new(
+                INPUT_UNWRITABLE,
+                format!(
+                    "{} is not a place this engine can write a rendered expression: {error}",
+                    self.inputs.path().display()
+                ),
+            )
+        };
+        let name = format!("{}.nix", render_bare_hex(given.bytes()));
+        let anchored = self.inputs.create().map_err(|error| unwritable(&error))?;
+        let directory = anchored.proven().map_err(|error| unwritable(&error))?;
+        let staged = format!(
+            "{name}.{}.{}.staged",
+            std::process::id(),
+            STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        directory
+            .create_file(OsStr::new(&staged), bytes, 0o644)
+            .map_err(|error| unwritable(&error))?;
+        let placed = match directory.rename_within(OsStr::new(&staged), OsStr::new(&name)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => directory
+                .exchange_within(OsStr::new(&staged), OsStr::new(&name))
+                .map(drop)
+                .and_then(|()| directory.remove(OsStr::new(&staged), false)),
+            Err(error) => Err(error),
+        };
+        placed.map_err(|error| unwritable(&error))?;
+        let path = anchored
+            .exported_path()
+            .map_err(|error| unwritable(&error))?
+            .join(&name);
+        let lexical = self.inputs.path().join(&name);
+        let spelled = lexical
+            .strip_prefix(&self.project_root)
+            .unwrap_or(&lexical)
+            .display()
+            .to_string();
+        Ok((path, spelled))
     }
 }
 
-impl RuntimeProvider for NixRuntimeProvider {
+/// Distinguishes one process's concurrent staged writes from each other.
+static STAGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A fresh pin for `revision`, asked of the installation `realizing` located.
+fn fetched_pin(
+    realizing: &Realizing<'_>,
+    revision: &NixpkgsRevision,
+) -> Result<NixpkgsPin, Unrealized> {
+    let url = archive_url(revision);
+    let line = realizing.prefetched(&url)?;
+    NixpkgsPin::parse(&line).ok_or_else(|| {
+        Unrealized::new(
+            UNFETCHABLE,
+            format!(
+                "`nix-prefetch-url` printed one line for {url} that is not a sha256 GIWRI can \
+                 render, and it is refused rather than parsed"
+            ),
+        )
+    })
+}
+
+/// The durable refusal one unrealized Nix realization becomes: the provider,
+/// what was being realized, and either the refusal's own pieces or its detail.
+fn nix_refusal(
+    unrealized: &Unrealized,
+    source: &[(&str, String)],
+    given: Option<ContentDigest>,
+) -> ProviderRefusal {
+    let mut stated = source.to_vec();
+    if unrealized.pieces().is_empty() {
+        stated.push(("detail", unrealized.detail().to_owned()));
+    } else {
+        stated.extend(
+            unrealized
+                .pieces()
+                .iter()
+                .map(|(piece, value)| (piece.as_str(), value.clone())),
+        );
+    }
+    let refusal = refusal("nix", unrealized.code(), &stated);
+    match given {
+        Some(given) => refusal.given(given),
+        None => refusal,
+    }
+}
+
+impl RuntimeProvider for NixRuntimeProvider<'_> {
     type Realization = NixRealization;
 
     fn provider(&self) -> &Name {
@@ -638,44 +927,22 @@ impl RuntimeProvider for NixRuntimeProvider {
         // at all required that authority, which required the durable
         // `RuntimeResolution`: no evaluation, substitution, or build can
         // precede it.
-        let source = match &authority.runtime().definition().source {
-            Some(RuntimeSource::Nix(source)) => source.clone(),
-            Some(RuntimeSource::Oci(_)) | None => {
-                return Err(refusal(
-                    "nix",
-                    NIX_SOURCELESS,
-                    &[(
-                        "detail",
-                        "the pinned Runtime declares no Nix source".to_owned(),
-                    )],
-                ));
+        match &authority.runtime().definition().source {
+            Some(RuntimeSource::Nix(NixRuntimeSource::Installable(installable))) => {
+                self.realize_installable(authority, installable.as_str())
             }
-        };
-
-        // The held root is keyed by the durable operation that authorized this
-        // realization, so a replay of the same operation rewrites one link
-        // while a second authoritative operation gets its own — never
-        // displacing a root some earlier result still stands on.
-        realize_environment(
-            self.tooling.as_ref(),
-            &self.store,
-            &self.roots,
-            &self.configuration,
-            &authority.resolution().to_string(),
-            source.installable(),
-            &self.project_root,
-        )
-        .map(|realized| NixRealization::of(&source, realized))
-        .map_err(|unrealized| {
-            refusal(
+            Some(RuntimeSource::Nix(NixRuntimeSource::PackageSet(set))) => {
+                self.realize_package_set(authority, set)
+            }
+            Some(RuntimeSource::Oci(_)) | None => Err(refusal(
                 "nix",
-                unrealized.code(),
-                &[
-                    ("source", source.installable().to_owned()),
-                    ("detail", unrealized.detail().to_owned()),
-                ],
-            )
-        })
+                NIX_SOURCELESS,
+                &[(
+                    "detail",
+                    "the pinned Runtime declares no Nix source".to_owned(),
+                )],
+            )),
+        }
     }
 
     fn available(&self, realization: &Self::Realization) -> bool {
@@ -754,10 +1021,10 @@ fn stated_text(value: &str) -> ProviderText {
 /// declared source to decide which; every other generic executor path only
 /// ever needs to know it obtained *a* [`RuntimeProvider`], never which one.
 #[derive(Debug)]
-pub(crate) enum SelectedProvider<H: HostObservation = AmbientHost> {
+pub(crate) enum SelectedProvider<'h, H: HostObservation = AmbientHost> {
     Bootstrap(BootstrapProvider<H>),
     Oci(OciRuntimeProvider),
-    Nix(NixRuntimeProvider),
+    Nix(NixRuntimeProvider<'h>),
 }
 
 /// The realization either provider in [`SelectedProvider`] hands back.
@@ -816,9 +1083,17 @@ impl RuntimeRealization for SelectedRealization {
             Self::Nix(realization) => realization.provenance(),
         }
     }
+
+    fn provider_input(&self) -> Option<ContentDigest> {
+        match self {
+            Self::Bootstrap(realization) => realization.provider_input(),
+            Self::Oci(realization) => realization.provider_input(),
+            Self::Nix(realization) => realization.provider_input(),
+        }
+    }
 }
 
-impl<H: HostObservation> RuntimeProvider for SelectedProvider<H> {
+impl<H: HostObservation> RuntimeProvider for SelectedProvider<'_, H> {
     type Realization = SelectedRealization;
 
     fn provider(&self) -> &Name {
@@ -866,25 +1141,28 @@ impl<H: HostObservation> RuntimeProvider for SelectedProvider<H> {
 /// Chooses the provider `definition` must be realized through: the bootstrap
 /// provider when it declares no source, the OCI adapter when it names an OCI
 /// reference (caching beneath `cache_root`), and the Nix adapter when it names
-/// a Nix installable.
+/// a Nix source.
 ///
 /// `cache_root` is the OCI adapter's, and the asymmetry is the point: the Nix
-/// adapter owns no cache, because Nix's store already is one.
+/// adapter owns no cache, because Nix's store already is one. `history` is
+/// what the executor records into; only the Nix adapter asks anything of it,
+/// and only for a package set.
 ///
 /// This is the one place generic executor routing touches a provider
 /// ecosystem's name, and it touches only the tag `RuntimeSource` carries.
-pub(crate) fn select_provider(
+pub(crate) fn select_provider<'h>(
     definition: &RuntimeDefinition,
     cache_root: &EnginePrivateLocation,
     project_root: &Path,
-) -> SelectedProvider {
+    history: ProviderHistory<'h>,
+) -> SelectedProvider<'h> {
     match &definition.source {
         None => SelectedProvider::Bootstrap(BootstrapProvider::new()),
         Some(RuntimeSource::Oci(_)) => {
             SelectedProvider::Oci(OciRuntimeProvider::under(cache_root.clone()))
         }
         Some(RuntimeSource::Nix(_)) => {
-            SelectedProvider::Nix(NixRuntimeProvider::under(cache_root, project_root))
+            SelectedProvider::Nix(NixRuntimeProvider::under(cache_root, project_root, history))
         }
     }
 }
@@ -939,6 +1217,25 @@ pub(crate) mod tests {
         ))
     }
 
+    /// The commit every package-set specimen pins: the one Step 0 measured.
+    pub(crate) const NIXPKGS_COMMIT: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
+
+    pub(crate) fn package_set_graph(packages: &[&str]) -> ValidatedConsumerRitual {
+        let listed = packages
+            .iter()
+            .map(|package| format!("\"{package}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        graph(&format!(
+            "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\n\
+             runtime.local = {{ source = {{ nix = {{ nixpkgs = \"{NIXPKGS_COMMIT}\", \
+             packages = [{listed}] }} }} }}\n\
+             default-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n\
+             [ritual.summon.only]\ncommand = [\"make\"]\n",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
+        ))
+    }
+
     /// The durable authority a provider cannot be asked for anything without.
     pub(crate) fn authority<'g, V: RuntimeProvider>(
         provider: &V,
@@ -987,6 +1284,7 @@ pub(crate) mod tests {
             definition,
             &EnginePrivateLocation::named(root.path()),
             root.path(),
+            crate::provider_history::ProviderHistory::detached(),
         );
         assert!(matches!(provider, SelectedProvider::Bootstrap(_)));
         assert_eq!(provider.provider(), &fixture_name("bootstrap"));
@@ -1019,6 +1317,7 @@ pub(crate) mod tests {
             definition,
             &EnginePrivateLocation::named(root.path()),
             root.path(),
+            crate::provider_history::ProviderHistory::detached(),
         );
         assert!(matches!(provider, SelectedProvider::Oci(_)));
         assert_eq!(provider.provider(), &fixture_name("oci"));
@@ -1045,6 +1344,7 @@ pub(crate) mod tests {
             definition,
             &EnginePrivateLocation::named(root.path()),
             root.path(),
+            crate::provider_history::ProviderHistory::detached(),
         );
         assert!(matches!(provider, SelectedProvider::Nix(_)));
         assert_eq!(
@@ -1062,8 +1362,11 @@ pub(crate) mod tests {
     fn the_nix_adapter_refuses_a_runtime_that_declares_no_nix_source() {
         let graph = sourced_graph("example.test/base:v1");
         let root = tempfile::tempdir().expect("a temporary engine root");
-        let provider =
-            NixRuntimeProvider::under(&EnginePrivateLocation::named(root.path()), root.path());
+        let provider = NixRuntimeProvider::under(
+            &EnginePrivateLocation::named(root.path()),
+            root.path(),
+            crate::provider_history::ProviderHistory::detached(),
+        );
 
         let refusal = provider
             .realize(&authority(&provider, &graph))
@@ -1090,6 +1393,7 @@ pub(crate) mod tests {
                 .expect("declared Summon"),
             &EnginePrivateLocation::named(root.path()),
             root.path(),
+            crate::provider_history::ProviderHistory::detached(),
         );
         let realization = bootstrap
             .realize(&authority(&bootstrap, &host))
@@ -1102,6 +1406,7 @@ pub(crate) mod tests {
                 .expect("declared Summon"),
             &EnginePrivateLocation::named(root.path()),
             root.path(),
+            crate::provider_history::ProviderHistory::detached(),
         );
         assert!(!nix.available(&realization));
     }
@@ -1140,6 +1445,7 @@ pub(crate) mod tests {
             definition,
             &EnginePrivateLocation::named(root.path()),
             root.path(),
+            crate::provider_history::ProviderHistory::detached(),
         );
         let realization = bootstrap
             .realize(&authority(&bootstrap, &graph))
@@ -1152,6 +1458,7 @@ pub(crate) mod tests {
                 .expect("declared Summon"),
             &EnginePrivateLocation::named(root.path()),
             root.path(),
+            crate::provider_history::ProviderHistory::detached(),
         );
         assert!(!oci.available(&realization));
     }
