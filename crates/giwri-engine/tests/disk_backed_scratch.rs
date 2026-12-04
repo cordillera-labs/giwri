@@ -155,14 +155,38 @@ fn project(scratch: &Path) -> std::path::PathBuf {
 /// The per-Waking directories the engine's scratch root holds now — every
 /// entry but the lock file that orders their creation against a sweep.
 fn scratch_entries(scratch: &Path) -> Vec<String> {
-    std::fs::read_dir(project(scratch).join(".giwri").join("scratch"))
-        .map(|entries| {
-            entries
-                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                .filter(|name| name != ".lock")
-                .collect()
-        })
-        .unwrap_or_default()
+    let root = project(scratch).join(".giwri").join("scratch");
+    match std::fs::read_dir(&root) {
+        Ok(entries) => entries
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != ".lock")
+            .collect(),
+        // No scratch root yet holds no Waking's directory.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => panic!(
+            "the scratch root {} cannot be read: {error}",
+            root.display()
+        ),
+    }
+}
+
+/// The filesystem type `busybox stat -f` names for `path`, read on the host
+/// with the same busybox the payload runs, so the two spellings agree.
+fn filesystem_type(busybox: &[u8], scratch: &Path, path: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    // Named `busybox`, which is the applet name it dispatches on.
+    let host = scratch.join("host");
+    std::fs::create_dir_all(&host).unwrap();
+    let host_busybox = host.join("busybox");
+    std::fs::write(&host_busybox, busybox).unwrap();
+    std::fs::set_permissions(&host_busybox, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = std::process::Command::new(&host_busybox)
+        .args(["stat", "-f", "-c", "%T"])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 #[test]
@@ -224,18 +248,27 @@ fn tmp_and_home_are_one_writable_disk_directory_removed_after_the_waking() {
     std::fs::create_dir_all(leftover.join("tmp")).unwrap();
     std::fs::write(leftover.join("tmp").join("residue"), b"a dead Waking's").unwrap();
 
+    // `/tmp` is on the state directory's own filesystem, whatever that is:
+    // a host whose temporary directory is itself a tmpfs (as a CI runner's
+    // may be) puts the state directory, and so the scratch, there too.
+    let state = filesystem_type(&busybox, scratch.path(), &project(scratch.path()));
+    // Each check exits with its own status, so a failure names which one.
     let attempt = attempt(
         scratch.path(),
         &sandbox,
         &busybox,
-        "echo a > /tmp/a && echo b > \"$HOME/b\" && \
-         [ \"$(/bin/busybox stat -c %d /tmp)\" = \"$(/bin/busybox stat -c %d \"$HOME\")\" ] && \
-         [ \"$(/bin/busybox stat -f -c %T /tmp)\" != tmpfs ]",
+        &format!(
+            "echo a > /tmp/a || exit 11; echo b > \"$HOME/b\" || exit 12; \
+             [ \"$(/bin/busybox stat -c %d /tmp)\" = \"$(/bin/busybox stat -c %d \"$HOME\")\" ] \
+               || exit 13; \
+             [ \"$(/bin/busybox stat -f -c %T /tmp)\" = {state:?} ] || exit 14"
+        ),
     );
     assert_eq!(
         attempt.result().classification().disposition(),
         Disposition::Resolved,
-        "{:?}",
+        "{:?} (11: /tmp unwritable, 12: home unwritable, 13: /tmp and home on two \
+         devices, 14: /tmp not on the state directory's filesystem, {state})",
         attempt.result().outcome()
     );
     assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Removed);
