@@ -2,12 +2,12 @@
 
 **Date:** 2026-12-04
 **Status:** Not Started
-**Owner decision (2026-12-04):** custom local flakes are allowed and snapshotted, not refused: they have particular value for Nix-based dev-workflow Rituals, where the sandbox is developed beside the Ritual that uses it. Still open: where the opt-in project-store setting lives (`giwri.toml` proposed, with a host-local override deferred). Sequenced after `agent-plans/2026-12-04-nix-runtime-definitions.md` (slice A), whose `provider_input`, refusal pieces and feature-flag handling it consumes.
+**Owner decision (2026-12-04):** custom local flakes are allowed and snapshotted, not refused: they have particular value for Nix-based dev-workflow Rituals, where the sandbox is developed beside the Ritual that uses it. The opt-in project-store setting lives in `giwri.toml` (owner, 2026-12-04); a host-local override is not planned. Sequenced after `agent-plans/2026-12-04-nix-runtime-definitions.md` (slice A), whose `provider_input`, refusal pieces and feature-flag handling it consumes.
 **Scope:** Stop handing Nix a working-tree path. A relative installable (`./dir#attr`) is snapshotted into the CAS through the Capture walk and evaluated from an engine-private materialization via `path:`. Add an opt-in chroot store under `.giwri/`, kept out of every identity.
 **Consumes:** the parent plan's `provider_input`, refusal pieces, and feature-flag handling.
 **Does not implement:** shipping Nix, Nix GC (the operator runs `nix store gc --store …`), or recording locked URLs for floating remote references (possible follow-up).
 
-## Decisions (local-flake snapshotting owner-decided 2026-12-04; the rest proposed)
+## Decisions (local-flake snapshotting and the `giwri.toml` store setting owner-decided 2026-12-04; the rest proposed)
 
 - **Local flakes are classified by GIWRI.**
   - **Local:** a spelling beginning `./`, or `.`/`.#…`. It must stay inside the project with no `..`, name a directory holding `flake.nix`, and be covered by `[capture].include`, since preserving it is a persistent filesystem crossing.
