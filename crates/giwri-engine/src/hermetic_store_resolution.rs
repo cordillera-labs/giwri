@@ -9,22 +9,30 @@
 //! Everything below it belongs to Nix: no evaluator, no lock semantics, no
 //! store graph traversal, and no derivation format is written here.
 //!
-//! # The four commands, and nothing else
+//! # The commands, and nothing else
 //!
 //! `agent-plans/2026-09-01-m2.3-n0-nix-tooling-spike.md` froze the V1 command
-//! surface, and [`realize`] composes exactly it:
+//! surface, and `agent-plans/2026-12-04-nix-runtime-definitions.md` widened it
+//! by exactly what a package-set source needs. [`Realizing`] composes it:
 //!
 //! ```text
-//! nix build --out-link <engine-held root> --print-out-paths --no-write-lock-file -- <installable>
+//! nix-prefetch-url --unpack --name source --type sha256 <archive url>     (package set, first use)
+//! nix --extra-experimental-features 'nix-command flakes' build --out-link <root> \
+//!     --print-out-paths --no-write-lock-file --option sandbox true -- <installable>
+//! nix --extra-experimental-features nix-command build --out-link <root> \
+//!     --print-out-paths --option sandbox true --file <file GIWRI wrote>    (package set)
 //! nix-store --query --requisites <realized output>
-//! nix config show system
+//! nix --extra-experimental-features nix-command config show system
 //! nix --version
 //! ```
 //!
-//! The first realizes. The second is Nix's own answer to what the runtime
-//! closure is — GIWRI never traverses references, never parses a NAR, and
-//! never recomputes the store graph. The last two are provenance, asked only
-//! once a realization exists, so a host with no Nix pays for nothing.
+//! The prefetch establishes a nixpkgs pin no history recorded yet. A build
+//! realizes; `--file` is only ever followed by a file this engine rendered
+//! from its own template, so no authored string reaches it. The store query
+//! is Nix's own answer to what the runtime closure is — GIWRI never traverses
+//! references, never parses a NAR, and never recomputes the store graph. The
+//! last two are provenance, asked only once a realization exists, so a host
+//! with no Nix pays for nothing.
 //!
 //! # What holds the realization still while GIWRI records it
 //!

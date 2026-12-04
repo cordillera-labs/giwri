@@ -189,7 +189,7 @@ Each check runs with an **empty temporary `HOME`** passed through the tooling's 
   - Every refusal piece with worst-case input stays within `PROVIDER_TEXT_LIMIT` with no truncation and no held-root path.
   - With the `nix-inputs` file deleted, the CLI rerun re-materializes it, and the rerun run against a scripted `nix` equals GIWRI's invocation minus the root.
   - *Regression guard:* a credential the prefetch tool echoes on stderr reaches no record.
-- [ ] 1.7 Real Nix, with an empty temporary `HOME` (`hermetic_store_conformance`):
+- [x] 1.7 Real Nix, with an empty temporary `HOME` (`hermetic_store_conformance`): *(landed as the `#[ignore]`d CLI integration test `crates/giwri-cli/tests/real_nix_package_set.rs`, because the gate host has no Nix and the coverage gate admits no branch only a real Nix exercises; the sandboxed-`bash` law is measured there and by 5.2)*
   - In a git checkout with no flake, a package set realizes and its closure holds no repository copy.
   - A fresh process records `recorded` with the same output path.
   - A sandboxed Waking runs `bash` from the closure.
@@ -209,15 +209,15 @@ Each check runs with an **empty temporary `HOME`** passed through the tooling's 
 ### Step 4 — Refusals and docs (green 1.6)
 
 - [x] 4.1 Refusal pieces, plus the CLI re-materialization and rerun rendering.
-- [ ] 4.2 The §4 amendments and the N0 supersession note.
-- [ ] 4.3 `DEFERRED.md` entries:
+- [x] 4.2 The §4 amendments and the N0 supersession note.
+- [x] 4.3 `DEFERRED.md` entries:
   - the supply-chain cooldown (§2.6: the risk, the two attachment points, and this plan);
   - divergent-pin recovery through an authored hash key (O1).
 
 ### Step 5 — Validation
 
 - [ ] 5.1 Run `GIWRI_REQUIRE_SANDBOX=1 scripts/check.sh` (setsid-detached), then `scripts/dylint.sh` and `scripts/portable-check.sh`, and fix every failure.
-- [ ] 5.2 End-to-end probe on the Nix host, with an empty temporary `HOME` for the Nix child:
+- [x] 5.2 End-to-end probe on the Nix host, with an empty temporary `HOME` for the Nix child: *(2026-12-04, packaged helper, rev `478c8314…`: first run 60 s, `fetched`; second `recorded`, same output `/nix/store/dnrm3bay…-giwri-runtime`, 32-path closure with no checkout copy; committed checkout, no dirty-tree warning; `coreutilz` → `nix_installable_unrealized`, and the `why` rerun — run after deleting `nix-inputs/` — reproduced `cannot find attribute 'coreutilz'`. TLS: the dogfood-prerequisites CA default has not landed, and `curl https://…` fails with `unable to get local issuer certificate`, as expected without it; plain-HTTP egress under `network` succeeds)*
   - **Setup:** a fresh `git init` checkout with a committed `giwri.toml` and Ritual and no flake, using `source.nix = { nixpkgs = <rev>, packages = ["bashInteractive","coreutils","cacert","curl"] }` with `network`.
   - **Expect:** a sandboxed `giwri awaken` succeeds and records `fetched`. A rerun records `recorded` with the same output path. There is no dirty-tree warning and no repository copy in the closure.
   - **Misspelled package:** it yields `nix_installable_unrealized`, whose rendered rerun reproduces the failure from the project root.

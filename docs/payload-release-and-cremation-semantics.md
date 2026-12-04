@@ -249,6 +249,8 @@ Everything this document says about Reclaim is about a **payload copy**: a store
 
 GIWRI also holds physical state of a second kind: **engine-private provider cache residency** — a garbage-collection root into a package store GIWRI does not own, and a root filesystem materialized from verified layers. That is not a payload copy. No preservation root governs it, no `RetentionClaim` can name it, and no durable record depends on its presence: a result records the authored reference and the provider-native identity, both of which survive the content's release untouched.
 
+**[Added 2026-12-04]** A **provider input** — the preserved bytes of a rendered Nix package-set expression, named by a `RuntimeResolutionResult` as its `provider_input` — is neither of the two. It is not payload: no Waking produced it and no slot or Capture names it. It is not cache: it is the CAS object that makes the result reproducible, held by the result's reference rather than by a residency policy, and Cache Reclaim never touches it. Only its file copy under `.giwri/runtime/nix-inputs/` is cache residency.
+
 The two are therefore gated on different things, by owner decision (2026-09-03):
 
 | | **Record Reclaim** | **Cache Reclaim** |
