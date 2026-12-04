@@ -95,7 +95,8 @@ use giwri_grammar::FaultOverlay;
 use giwri_grammar::Name;
 use giwri_grammar::SlotRef;
 use giwri_grammar::{
-    Adapter, Binding, BoundarySummon, CaptureSummon, PublishSummon, RuntimeDefinition, SummonSlot,
+    Adapter, Binding, BoundarySummon, CaptureSummon, NameService, PublishSummon, RuntimeDefinition,
+    SummonSlot,
 };
 use std::fmt;
 
@@ -489,6 +490,16 @@ pub(crate) fn runtime_definition_record(runtime: &RuntimeDefinition) -> Canonica
     // omitted member this record digests.
     if let Some(source) = &runtime.source {
         members.push(member("source", runtime_source_record(source)));
+    }
+    // Where the payload's name-service files come from is part of the
+    // environment contract: a realization's own resolver configuration and
+    // GIWRI's template are two environments. The default is absent, so every
+    // Runtime recorded before the key existed keeps its identity.
+    if runtime.name_service != NameService::Generated {
+        members.push(member(
+            "name_service",
+            CanonicalJson::string(runtime.name_service.keyword()),
+        ));
     }
     CanonicalJson::object_of_distinct_members(members)
 }
@@ -1109,6 +1120,29 @@ mod tests {
             0,
             "a Runtime declaring no source records no member for one"
         );
+    }
+
+    /// `name_service` is recorded only when it departs from its default, so
+    /// every Runtime identity taken before the key existed is unchanged and a
+    /// Runtime spelling the default is the same Runtime as one omitting it.
+    #[test]
+    fn a_runtimes_name_service_is_recorded_only_when_it_is_the_realizations() {
+        let declared = |declaration: &str| {
+            ritual_record(&MINIMAL.replace(
+                "runtime.local.capabilities = []",
+                &format!("runtime.local.capabilities = []\nruntime.local.{declaration}"),
+            ))
+        };
+        let realization = declared("name_service = \"realization\"");
+        assert!(
+            realization.contains(r#""name_service":"realization""#),
+            "{realization}"
+        );
+        assert_eq!(
+            declared("name_service = \"generated\""),
+            ritual_record(MINIMAL)
+        );
+        assert!(!ritual_record(MINIMAL).contains("name_service"));
     }
 
     /// Runtime-authored `env` is a keyed set: authored order and repetition

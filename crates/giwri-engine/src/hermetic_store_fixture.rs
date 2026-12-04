@@ -118,6 +118,9 @@ struct Script {
     /// How many times this fixture has been asked to locate an installation.
     /// One logical operation locates once, and a test measures that here.
     locations: usize,
+    /// The working directory each location was asked to run its invocations
+    /// in, in the order asked.
+    located_in: Vec<PathBuf>,
     states_closure: bool,
     states_system: bool,
     runs: bool,
@@ -133,6 +136,9 @@ pub(crate) struct ScriptedNix {
     /// would model a boundary GIWRI does not have.
     roots: tempfile::TempDir,
     configuration: tempfile::TempDir,
+    /// The project a realization is asked for: the directory an authored
+    /// relative installable is relative to.
+    project: tempfile::TempDir,
     script: Mutex<Script>,
 }
 
@@ -168,6 +174,10 @@ impl ScriptedNix {
                 .prefix("giwri-nix-conf")
                 .tempdir()
                 .expect("a temporary configuration directory"),
+            project: tempfile::Builder::new()
+                .prefix("giwri-nix-project")
+                .tempdir()
+                .expect("a temporary project root"),
             script: Mutex::new(Script {
                 states_closure: true,
                 states_system: true,
@@ -175,6 +185,16 @@ impl ScriptedNix {
                 ..Script::default()
             }),
         }
+    }
+
+    /// The project root a provider composing this fixture realizes for.
+    pub(crate) fn project(&self) -> &Path {
+        self.project.path()
+    }
+
+    /// The working directory every location was asked for, in order.
+    pub(crate) fn located_in(&self) -> Vec<PathBuf> {
+        self.locked().located_in.clone()
     }
 
     /// The store this fixture's Nix realizes into.
@@ -325,8 +345,11 @@ impl ScriptedNix {
 }
 
 impl NixTooling for ScriptedNix {
-    fn locate(&self) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable> {
-        self.locked().locations += 1;
+    fn locate(&self, working_directory: &Path) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable> {
+        let mut script = self.locked();
+        script.locations += 1;
+        script.located_in.push(working_directory.to_path_buf());
+        drop(script);
         Ok(Box::new(ScriptedInstallation(self)))
     }
 }
@@ -449,7 +472,7 @@ fn link_out(root: &str, printed: &str) {
 /// A shared fixture is the tooling too, so a test can keep hold of the script
 /// while the provider owns its seam.
 impl NixTooling for std::sync::Arc<ScriptedNix> {
-    fn locate(&self) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable> {
-        self.as_ref().locate()
+    fn locate(&self, working_directory: &Path) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable> {
+        self.as_ref().locate(working_directory)
     }
 }

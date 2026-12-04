@@ -6,7 +6,7 @@ use crate::slot_observation::SlotFailure;
 use crate::terminal::{DispositionDetail, RecordedAttempt, TerminalClassification};
 use crate::view_assembly::{BoundScope, MaterializationSource, ViewSpec, assemble};
 use giwri_domain::{ClockQuality, ExecutionContinuationId, TreeEntry, TreeRecord};
-use giwri_grammar::{ConsumerRitualDocument, ConsumerSummon, RuntimeDefinition};
+use giwri_grammar::{ConsumerRitualDocument, ConsumerSummon, NameService, RuntimeDefinition};
 use giwri_ritual::ValidatedConsumerRitual;
 use giwri_sandbox::TerminalOutcome;
 use giwri_store::AssumedDurable;
@@ -583,6 +583,52 @@ fn a_recorded_waking_reads_back_as_the_attempt_it_authorized() {
         AttemptCoordinates::after(2, earlier),
         "the retry coordinate that names the attempt this one follows survives"
     );
+}
+
+/// A kernel-sandboxed Waking's envelope records where its name-service files
+/// came from, and the body reads back as itself; an envelope that states no
+/// source — an unsandboxed Waking's, or one recorded before the generated
+/// `/etc` existed — has no member and still reads.
+#[test]
+fn an_envelope_records_its_name_service_source_only_when_giwri_built_etc() {
+    let plan = planned();
+    for source in [NameService::Generated, NameService::Realization] {
+        let waking = Waking::new(
+            plan.mint_record(RecordKind::Waking),
+            WakingId::generate(),
+            &plan,
+            ReuseOutcome::Miss,
+            None,
+            &any_obtained_runtime(),
+            envelope().resolving_names_through(source),
+            SandboxKind::LinuxNamespaces,
+            ExecutorInstanceId::generate(),
+            ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+        );
+        assert_eq!(waking.envelope().name_service(), Some(source));
+        let bytes = waking.to_canonical_bytes();
+        assert!(
+            encoded(bytes.clone()).contains(&format!("\"name_service\":\"{source}\"")),
+            "{}",
+            encoded(bytes.clone())
+        );
+        let decoded = Waking::decode(&bytes).expect("reads back");
+        assert_eq!(decoded, waking);
+        assert_eq!(decoded.to_canonical_bytes(), bytes);
+
+        let corrupted = encoded(bytes).replace(
+            &format!("\"name_service\":\"{source}\""),
+            "\"name_service\":\"host\"",
+        );
+        assert!(
+            Waking::decode(corrupted.as_bytes()).is_err(),
+            "the host is no source"
+        );
+    }
+
+    let silent = waking_of(&plan, WakingId::generate());
+    assert_eq!(silent.envelope().name_service(), None);
+    assert!(!encoded(silent.to_canonical_bytes()).contains("name_service"));
 }
 
 /// A reuse keyword this build does not record is refused naming the

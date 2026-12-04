@@ -936,6 +936,72 @@ fn check_counts_a_single_report_in_the_singular() {
     );
 }
 
+/// An authored `env.HOME` may move `HOME` off the home facility, and `check`
+/// warns when it names no place the payload can write: not `/tmp`, not the
+/// home facility, and not one of the Summon's own writable scopes.
+#[test]
+fn check_warns_when_an_authored_home_names_no_writable_place() {
+    let homed = |home: &str, binding: &str| {
+        format!(
+            "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\nname = \"one\"\nentries = [\"only\"]\n\
+             default-runtime = \"local\"\n[ritual.runtime.local]\nenv = {{ HOME = \"{home}\" }}\n\
+             [ritual.summon.only]\ncommand = [\"true\"]\n{binding}",
+            giwri_schema_version = giwri_grammar::SCHEMA_VERSION
+        )
+    };
+    let warnings = |text: &str| -> Vec<Value> {
+        let output = run("check", text, &["--json"]);
+        assert!(output.success(), "a warning never fails check");
+        let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+        envelope
+            .get("warnings")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+
+    let warned = warnings(&homed("/opt/home", ""));
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert_eq!(warned[0]["code"], "authored_home_unwritable");
+    assert_eq!(warned[0]["location"], "ritual.runtime.local.env.HOME");
+    assert!(
+        warned[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("'only' cannot write /opt/home"),
+        "{warned:?}"
+    );
+    let text = run("check", &homed("/opt/home", ""), &[]);
+    assert!(text.success());
+    assert!(
+        String::from_utf8(text.stdout)
+            .unwrap()
+            .contains("warning: ritual.runtime.local.env.HOME: 'only' cannot write /opt/home"),
+        "the text view lists the warning after the reports"
+    );
+    let read_only = homed(
+        "/work/home",
+        "binding = [{ kind = \"read\", path = \"/work/\" }]\n",
+    );
+    assert_eq!(
+        warnings(&read_only).len(),
+        1,
+        "a read scope is not writable"
+    );
+
+    for quiet in [
+        homed("/tmp/home", ""),
+        homed("/home/giwri", ""),
+        homed("/home/giwri/sub", ""),
+        homed(
+            "/work/home",
+            "binding = [{ kind = \"create\", path = \"/work/\" }]\n",
+        ),
+    ] {
+        assert!(warnings(&quiet).is_empty(), "{quiet}");
+    }
+}
+
 /// A refused Ritual fails `check` with its refusal and no document, exactly
 /// as `validate` and `graph` refuse it; a 0.5.1 document is unsupported.
 #[test]

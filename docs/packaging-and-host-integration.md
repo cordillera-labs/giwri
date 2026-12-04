@@ -325,7 +325,7 @@ silently downgraded — a version-skewed helper is refused by exactly the same l
 that refuses a host without user namespaces.
 
 Milestone 2 made this operationally visible twice, and the protocol now stands at
-version 6. Version 1 handed the request to stage 1 as `argv[1]`, which
+version 8 (see the end of this section). Version 1 handed the request to stage 1 as `argv[1]`, which
 `/proc/<pid>/cmdline` publishes host-wide; once a request could carry ephemeral
 secret delivery, that became a credential published to every process on the
 machine, so version 2 writes the whole request to standard input instead
@@ -400,6 +400,18 @@ filesystem involved — the engine's own workspace was already reachable. The
 version-6 mount options need none either: the profile grants `mount` and
 `umount` unqualified, and `size=`/`nr_inodes=` are options on a mount it already
 permits.
+
+The home and `/etc` facilities then moved it to version 8 (version 7 is the
+stop-control framing's own number, which wraps a request of the current
+revision). What the payload gets changed again: every payload has a home at
+`/home/giwri`, staged with `/tmp` from one scratch surface, and GIWRI writes its
+own generated `/etc` from a fixed template the helper itself holds. A request
+carries one new line, `name-service realization`, only when the Runtime chose
+the realization's own name-service files; the template is the default and
+crosses as nothing. A version-6 helper handed that line refuses it at
+`protocol-decode`. The profile again needs no change: the staging
+mount is a tmpfs, its two exposures are binds, and its detach is an `umount`,
+all already permitted.
 
 The consequence for anyone with the package installed is therefore concrete: a
 `.deb`-installed helper built before either change speaks an older version than

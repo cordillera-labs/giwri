@@ -115,6 +115,22 @@ impl SandboxKind {
         matches!(self, Self::LinuxNamespaces)
     }
 
+    /// The environment defaults this backend's own facilities supply, which an
+    /// authored Runtime `env` overrides and a provider default does not.
+    ///
+    /// The kernel sandbox names its home facility as `HOME`. The explicitly
+    /// unsandboxed path creates no facility and supplies nothing.
+    #[must_use]
+    pub fn facility_environment(self) -> std::collections::BTreeMap<String, String> {
+        match self {
+            Self::LinuxNamespaces => std::collections::BTreeMap::from([(
+                "HOME".to_owned(),
+                crate::spec::HOME_FACILITY.to_owned(),
+            )]),
+            Self::Unsandboxed => std::collections::BTreeMap::new(),
+        }
+    }
+
     /// Numeric identity the payload actually observes for this realization.
     ///
     /// Kernel-sandboxed execution is the fixed engine invariant, which is why it

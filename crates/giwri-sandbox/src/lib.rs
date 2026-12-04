@@ -112,12 +112,15 @@ pub use protocol::{
     encode_payload_started, encode_report, encode_request, encode_stop_control_request,
     payload_started, read_control_frame,
 };
-pub use runtime_projection::{PIVOT_PARKING, ProjectedEntry, ProjectionFailure, projected_entries};
+pub use runtime_projection::{
+    PIVOT_PARKING, ProjectedEntry, ProjectionFailure, SCRATCH_STAGING, projected_entries,
+};
 pub use spec::{
     CAPTURE_BUDGET_BYTES, CaptureMode, CapturedBytes, DIAGNOSTIC_HEAD_BYTES, DIAGNOSTIC_TAIL_BYTES,
-    DeliveredSecret, GIWRI_FACILITIES, InputRouting, NetworkAuthority, OutputRouting,
-    ResourceCeiling, RuntimeProjection, SandboxSpec, ScopeGrant, ScratchBound, SecretDelivery,
-    StreamCapture, Writability,
+    DeliveredSecret, ETC_FACILITY, GENERATED_NAMESERVERS, GIWRI_FACILITIES, HOME_FACILITY,
+    InputRouting, NAME_SERVICE_FILES, NetworkAuthority, OutputRouting, ResourceCeiling,
+    RuntimeProjection, SandboxSpec, ScopeGrant, ScratchBound, SecretDelivery, StreamCapture,
+    Writability,
 };
 
 #[cfg(target_os = "linux")]

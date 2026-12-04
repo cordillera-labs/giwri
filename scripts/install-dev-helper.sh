@@ -99,7 +99,11 @@ if [ "${mode}" = package ]; then
     echo "Installing ${package} (requires root)."
     echo "This replaces the packaged engine as well as its helper, so both come from"
     echo "this tree and agree on the sandbox protocol."
-    sudo apt-get install -y "./${package}"
+    # A tree build is versioned by cargo-deb from Cargo.toml (0.1.0-1), which can
+    # sort below a package installed from another build (0.1.0+git<sha>), and
+    # apt refuses that as a downgrade under -y. Installing this tree's package is
+    # the point of --package whatever the version order says.
+    sudo apt-get install -y --allow-downgrades "./${package}"
     echo
     echo "Installed. Workflows run against a coherent packaged GIWRI."
     echo

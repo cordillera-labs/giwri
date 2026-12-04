@@ -44,10 +44,14 @@
 //! composed environments, and stating the contribution as well would key one
 //! fact twice.
 //!
-//! *`uid`/`gid`.* Process-visible, and safely omitted only because a
-//! substitution source must have been kernel-confined, whose payload identity
-//! is a build constant. If that ever stops being true this member joins the
-//! key.
+//! *`uid`/`gid`, the home facility, and GIWRI's generated `/etc`.*
+//! Process-visible, and safely omitted only because a substitution source must
+//! have been kernel-confined, whose payload identity, home and `/etc` template
+//! are build constants. If that ever stops being true they join the key; when
+//! one of the constants changes, the layout does. What the template yields for
+//! one Waking is fully determined by those constants, the network grant and the
+//! Runtime's `name_service` choice — and the latter two are in the key, through
+//! the envelope.
 //!
 //! # The layout integer
 //!
@@ -71,7 +75,16 @@ use std::fmt;
 /// Owned by the key rather than by any record family: two builds that compute
 /// over different member sets must not accidentally agree, and a build reading
 /// a stored key must be able to see which set produced it.
-pub const REUSE_KEY_LAYOUT: i32 = 3;
+///
+/// Layout 4 marks the sandbox's own engine constants changing under every key:
+/// since it, a kernel-sandboxed payload has a home at `/home/giwri`, is told
+/// `HOME`, and reads GIWRI's generated `/etc`. Those are process-visible and,
+/// like uid/gid, omitted as build constants — so a key computed before them
+/// must not equal one computed after, or a substitution would carry a result
+/// across a contract the source never ran under. The envelope's
+/// `name_service` member, present for every kernel-sandboxed Waking, arrived
+/// with it.
+pub const REUSE_KEY_LAYOUT: i32 = 4;
 
 /// One resolved input, as the payload could observe it.
 ///
@@ -461,7 +474,7 @@ mod tests {
                 r#""inputs":[{{"access":"read","target":"/in/source.txt","value":"{}"}}]"#,
                 digest(b"the source")
             ),
-            r#""layout":3"#,
+            r#""layout":4"#,
             r#""runtime":"sha256:abcdef""#,
             r#""secrets":[{"delivery":"file","destination":"token","reference":"agent-api"}]"#,
             r#""slots":{"report":{"adapter":{"kind":"path","path":"/dist/report.txt"},"kind":"file"}}"#,
@@ -476,11 +489,11 @@ mod tests {
             "a payload whose standard input is empty reads nothing, and a null would claim \
              it reads something unnamed"
         );
-        assert_eq!(REUSE_KEY_LAYOUT, 3);
+        assert_eq!(REUSE_KEY_LAYOUT, 4);
         assert!(!rendered.contains("gate_selectors"));
         assert_eq!(
             body().key().to_string(),
-            "reuse-key:b3:9067799bedba4080bffbb1b0749321fc61149fbac0039b9a35838c3f3a2cc037"
+            "reuse-key:b3:94ad8d04a293d22d8e95c41c541caa4dc1c378f165941caa19ed1d0049d3c3cd"
         );
         assert_eq!(body().key().digest().domain(), DigestDomain::ReuseKey);
         assert_eq!(body(), body().clone());
@@ -603,7 +616,7 @@ mod tests {
         );
         assert_eq!(
             classified.key().to_string(),
-            "reuse-key:b3:0934ec505076f4e4b634f0c5197cffa57e26708b32765561f8876bf5562da34d"
+            "reuse-key:b3:e56077cefd2a4f7b24c013d4c915ee3a8cc5c9fe1002c6c136ed35dd440aaf2d"
         );
     }
 

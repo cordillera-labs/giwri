@@ -211,8 +211,11 @@ stage 2  (the same binary, PID 1 of the new PID namespace)
         |    make the inherited mount tree private
         |    tmpfs over the engine-owned sandbox root
         |    project the Runtime realization's userspace, read-only
+        |    stage the scratch surface (bounded tmpfs); bind its tmp/ at /tmp and
+        |      its home/ at /home/giwri; detach the staging mount
         |    bind each materialized filesystem scope; remount read-only scopes MS_RDONLY
-        |    tmpfs /tmp; minimal /dev (null, zero, full, random, urandom)
+        |    minimal /dev (null, zero, full, random, urandom)
+        |    GIWRI's generated /etc from its fixed template (0755 dir, 0644 files)
         |    tmpfs the secret facility (0700); write its files (0600)
         |    mount /proc                   <- BEFORE pivot_root
         |    pivot_root; umount2(MNT_DETACH) the old root
@@ -232,7 +235,7 @@ Three constraints in that ordering are not stylistic, and each was established b
 - **`/proc` before `pivot_root`.** The kernel's `mount_too_revealing()` check refuses a fresh procfs when the mount namespace is owned by a non-initial user namespace and no fully visible procfs is already present. Detaching the old root removes the last one, so mounting afterwards fails with `EPERM`. The same constraint applies to `sysfs`.
 - **Read-only binds need an explicit remount.** A bind mount does not inherit read-only from the flags of the original `mount` call: `MS_BIND` first, then a second `MS_BIND | MS_REMOUNT | MS_RDONLY` on the same target. Omitting the second call yields a silently writable "read-only" input, which no test catches unless it specifically tries to write to a read-only scope.
 
-**Landlock is required, not optional.** Mount topology alone leaves the sandbox's own tmpfs root writable: a payload can create files anywhere in the pivoted root that no read-only bind happens to cover. The ruleset — read-only on `/`, read-write only on the materialized writable filesystem scopes plus `/tmp` and `/dev` — closes that, at no measurable cost. A kernel that will not enforce it is a degraded configuration to be classified, not silently accepted; `landlock`'s best-effort compatibility level degrades gracefully by design, so the returned `RulesetStatus` is checked and `NotEnforced` is treated as unavailability.
+**Landlock is required, not optional.** Mount topology alone leaves the sandbox's own tmpfs root writable: a payload can create files anywhere in the pivoted root that no read-only bind happens to cover. The ruleset — read-only on `/`, read-write only on the materialized writable filesystem scopes plus `/tmp`, the home facility `/home/giwri`, and `/dev` — closes that, at no measurable cost. A kernel that will not enforce it is a degraded configuration to be classified, not silently accepted; `landlock`'s best-effort compatibility level degrades gracefully by design, so the returned `RulesetStatus` is checked and `NotEnforced` is treated as unavailability.
 
 **The request travels on a pipe, not in `argv`.** Protocol version 1 handed the
 request to stage 1 as `argv[1]`, which is world-readable through
@@ -297,8 +300,14 @@ nothing else. A realization that projects nothing — the bootstrap one, whose
 userspace is ambient host state — yields the specification the sandbox has always
 been given.
 
-Precedence follows the ordering: the realization first, then GIWRI's own `/proc`,
-`/dev`, `/tmp` and secret facility, then the materialized filesystem scopes. The
+Precedence follows the ordering: the realization first, then the scratch surface
+(`/tmp` and the home), then the materialized filesystem scopes, then GIWRI's
+own `/dev`, composed `/etc`, secret facility and `/proc`. A scope may be declared
+beneath `/home/giwri` — that is how content is placed in the home on purpose —
+but a scope at or beneath `/proc`, `/dev`, `/etc` or `/tmp` is refused before
+launch ("which GIWRI creates itself"), as is a scope that would cover the home:
+the first would be mounted over or would hide part of the recorded scratch
+surface, which before 2026-12-03 happened silently for a scope under `/tmp`. The
 facilities are excluded from a whole-tree projection outright rather than mounted
 over it, because GIWRI writes *into* `/dev` and into the secret facility while
 building the root and cannot write into a read-only bind of an image's own `./dev`;
@@ -376,23 +385,46 @@ usable interface, so there is nothing for a policy to be about. This is the same
 shape as behaviour 1: absence rather than refusal, so a payload cannot probe
 authority through the shape of its own failures.
 
-**A grant carries no configuration with it.** Reachability is a namespace; DNS
-and TLS are userspace, and GIWRI supplies neither.
+**A grant carries no host configuration with it.** Reachability is a
+namespace; DNS and TLS are userspace. The law, as restated by the owner on
+2026-12-03 (plan `agent-plans/2026-12-03-sandbox-home-etc-and-installable-base.md`
+§3A):
 
-> **GIWRI never copies host resolver configuration, host name databases, or host
-> trust state into a sandbox. `/etc/resolv.conf`, `/etc/hosts`,
-> `/etc/nsswitch.conf`, and `/etc/ssl` inside a sandbox are whatever the
-> resolved Runtime realization projected there, or they do not exist.**
+> **GIWRI never copies host resolver, name-service or trust state into a
+> sandbox. It may supply a generated `/etc` that does not depend on the host.**
 
-That is a direct consequence of how the root is built rather than a rule applied
-on top of it. The private root is a `tmpfs`; the only things mounted into it are
-the realization's projected userspace, the materialized filesystem scopes, and
-GIWRI's own `/proc`, `/dev`, `/tmp`, and secret facility. `/etc` is not among the
-facilities GIWRI reserves, so there is no path by which GIWRI could supply one. A
-Waking that needs to resolve names or validate certificates gets those facilities
-from provider-supplied userspace — which is exactly the law Milestone 2.2
-landed and Milestone 2.3 measured again against a second ecosystem: the provider
-supplies executable userspace and GIWRI supplies authority.
+Hermeticity and least authority are the reasons for the law, and the restated
+form keeps both. Every kernel-sandboxed Waking gets GIWRI's own `/etc`, written
+by the helper from a fixed engine template, and nothing in it is read from the
+host:
+
+| File | When | Content |
+| --- | --- | --- |
+| `passwd`, `group` | always | one entry for the Waking's fixed uid/gid (`giwri:x:1000:1000:GIWRI Waking:/home/giwri:/bin/sh`) |
+| `hosts` | unless `name_service = "realization"` | localhost only |
+| `nsswitch.conf` | unless `name_service = "realization"` | `hosts: files dns` |
+| `resolv.conf` | with `network` granted, unless `name_service = "realization"` | `nameserver 1.1.1.1`, `nameserver 8.8.8.8` (owner-approved public resolvers) |
+
+An image's other `/etc` entries — `ssl`, `os-release`, and the rest — are
+projected one level down, read-only, beside the generated files. The image's
+own `passwd`, `group`, `resolv.conf`, `hosts` and `nsswitch.conf` are not
+projected; GIWRI's take their place. A store-shaped realization has no `/etc`,
+so its payload sees the generated files alone. `/etc` is a facility on the root
+tmpfs: it is not Landlock-writable, and its files are `0644`.
+
+**The author can override the name service, and only the author.** An image or
+flake prepared with a network configuration of its own — internal DNS, a
+resolver of its own — is selected with the Runtime's `name_service =
+"realization"`. GIWRI then writes none of the three name-service files, and the
+realization's own stand untouched; a store closure carrying none has none. The
+choice is part of the Runtime definition's identity, is recorded on the
+Waking's envelope (`name_service`, present for every kernel-sandboxed Waking),
+and is in the exact-reuse key through that envelope. There is no value naming
+the host and no authored resolver list: a custom network setup belongs in a
+realization.
+
+Trust state is never GIWRI's to supply under either choice: a payload validates
+TLS only against anchors its realization carries.
 
 The practical reading for an author: a Runtime whose image ships no CA bundle
 will fail TLS verification inside the sandbox even with `network` granted, and
@@ -401,18 +433,35 @@ that carries its own trust store, not an engine that lends the payload the
 host's.
 
 **How this is measured.** `crates/giwri-sandbox/tests/network_conformance.rs`
-holds the specimen, hermetically and on the loopback interface. A throwaway
+holds the specimens, hermetically and on the loopback interface. A throwaway
 certificate authority is minted in the test process, signs a leaf for a name
 under RFC 6761's reserved `.test`, and is baked into a fixture realization's own
 `/etc/ssl/certs`; the same realization ships the `/etc/nsswitch.conf`,
-`/etc/hosts`, and `/etc/resolv.conf` that a name lookup reads. The payload —
-built by the same `cargo test`, not a checked-in artifact — resolves the name
-through `getaddrinfo(3)`, connects, loads the operating-system trust store the
-way any TLS client does, and completes a verified exchange. With `network`
-granted it succeeds and reports exactly one trust anchor; without it the
-endpoint is unreachable and the interface list is `lo` alone. That the same
-authority is rejected by *this host's* trust store is asserted unconditionally,
-so a passing granted case cannot be explained by ambient trust.
+`/etc/hosts`, and `/etc/resolv.conf` that a name lookup reads.
+
+- `the_generated_name_service_is_the_template_and_never_the_hosts` runs that
+  realization with `network` and the default name service. Inside, the three
+  name-service files equal the template byte for byte — not the image's, and
+  not this host's, whose files are read only to show they differ. The only
+  trust store is the image's, holding its one anchor.
+- `granted_networking_resolves_a_name_and_validates_tls_from_the_projected_trust_store`
+  runs it with `name_service = "realization"`. The payload — built by the same
+  `cargo test`, not a checked-in artifact — resolves the name through
+  `getaddrinfo(3)` out of the image's own hosts database, connects, loads the
+  operating-system trust store the way any TLS client does, and completes a
+  verified exchange. With `network` granted it succeeds and reports exactly one
+  trust anchor; without it the endpoint is unreachable and the interface list is
+  `lo` alone. That the same authority is rejected by *this host's* trust store
+  is asserted unconditionally, so a passing granted case cannot be explained by
+  ambient trust.
+- `an_images_etc_is_its_own_entries_beside_what_giwri_generates` states the
+  same composition in process, through the real projection algebra.
+
+This replaces a structural guard that forbade the sandbox crate from naming
+any host `/etc` file. That guard encoded the old law, under which GIWRI
+supplied no `/etc` at all. Under the restated law the sandbox writes such files
+itself, so the guarantee is measured where it holds: in what the payload
+reads.
 
 Name resolution in that specimen goes through the realization's hosts database
 rather than over a wire, and the file says so rather than implying otherwise.
@@ -422,23 +471,18 @@ because `resolv.conf` names a server only on port 53, which an unprivileged test
 process cannot bind. A specimen that resolves over a socket it owns waits on the
 graduated network grant.
 
-**A store-shaped realization supplies no resolver at all today**, and the law
-above is why. Milestone 2.3 measured it in the same file's store-shaped cases
-(`a_store_shaped_realization_supplies_no_ambient_name_resolution`) against a real
-kernel: a payload running from a projected Nix closure, with `network` granted
-and the endpoint listening, reaches that endpoint by address and completes a TLS
-exchange against an anchor held in one of its own projected store members — and
-cannot resolve a name. `getaddrinfo` answers `Temporary failure in name
-resolution`, and the private root's `/etc` is empty. A closure is store paths at
-their native absolute locations and carries no `/etc`, while libc reads
-`/etc/nsswitch.conf`, `/etc/hosts`, and `/etc/resolv.conf` at compiled-in
-absolute paths that no store path can be. Manufacturing an `/etc` for the
-payload would be the synthetic root filesystem that provider deliberately does
-not build, and copying this host's is precisely what the law above forbids. So
-nothing here claims a Nix-backed payload resolves names: it reaches endpoints by
-address, or resolves by a means of its own that does not go through NSS.
-`DEFERRED.md` carries the provider-supplied resolver facility and what each
-candidate for it would cost.
+**A store-shaped realization supplies no resolver of its own.** A closure is
+store paths at their native absolute locations and carries no `/etc`, while
+libc reads `/etc/nsswitch.conf`, `/etc/hosts`, and `/etc/resolv.conf` at
+compiled-in absolute paths that no store path can be. Before 2026-12-03 that
+meant a network-granted Nix payload could not resolve a name at all (Milestone
+2.3 measured it: `getaddrinfo` answered `Temporary failure in name
+resolution`). It now resolves through the generated template — localhost and
+the two public resolvers — and through nothing of the host's.
+`a_store_shaped_realization_supplies_no_ambient_name_resolution` still shows
+that a name only the rootfs realization's hosts database holds has no answer
+here. The TLS case beside it shows GIWRI's `/etc` for a closure holding exactly
+the account and the name-service template, with no trust store.
 
 ### Availability is established by launching, and unavailability is refusal
 
@@ -452,7 +496,7 @@ Because every setup step is individually named, classification is a match on the
 | --- | --- |
 | `unshare`, `setgroups-deny`, `uid-map`, `gid-map` | `userns_denied` |
 | any mount, bind, remount, `pivot-root`, `detach-old-root` | `mount_denied` |
-| `secret-facility` | `mount_denied` |
+| `secret-facility`, `etc-facility` | `mount_denied` |
 | `landlock` | `landlock_unavailable` |
 | `protocol-decode` | `helper_protocol_mismatch` |
 | the helper binary is missing or not executable | `helper_missing` |

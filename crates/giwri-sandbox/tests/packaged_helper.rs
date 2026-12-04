@@ -207,7 +207,13 @@ fn a_packaged_installation_isolates_a_real_payload() {
         said.contains("giwri-waking"),
         "the payload sees the sandbox's host name, not the engine's: {said}"
     );
-    for ungranted in ["etc", "home", "root", "var", "oldroot"] {
+    for facility in ["etc", "home", "tmp"] {
+        assert!(
+            said.split_whitespace().any(|entry| entry == facility),
+            "every payload is given its {facility} facility: {said}"
+        );
+    }
+    for ungranted in ["root", "var", "oldroot"] {
         assert!(
             !said.split_whitespace().any(|entry| entry == ungranted),
             "{ungranted} was never declared and must not exist: {said}"

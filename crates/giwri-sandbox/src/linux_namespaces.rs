@@ -208,8 +208,9 @@ pub(crate) mod tests {
     /// varies with the distribution, so the first candidate the trust check
     /// accepts is taken rather than any one path being assumed; a fixed binary
     /// path made these tests pass locally and fail on hosts laid out differently.
-    /// (Host identity files such as the passwd database are not candidates:
-    /// `network_conformance` forbids naming them in the sandbox crate.)
+    /// (Host identity files such as the passwd database are not candidates: a
+    /// sandbox's `/etc/passwd` is GIWRI's generated one, so the host's is host
+    /// state no test here should lean on.)
     fn trusted_file() -> &'static Path {
         ["/proc/version", "/usr/bin/env", "/etc/shells"]
             .into_iter()

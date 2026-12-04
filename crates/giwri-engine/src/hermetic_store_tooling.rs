@@ -600,8 +600,9 @@ impl NixUnavailable {
 /// the one whose origin the result records.
 pub(crate) trait NixTooling: fmt::Debug + Send + Sync {
     /// Locates the installation this operation will use, once, or says why
-    /// none could be located.
-    fn locate(&self) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable>;
+    /// none could be located. Every invocation asked of the answer runs in
+    /// `working_directory`.
+    fn locate(&self, working_directory: &Path) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable>;
 }
 
 /// One located Nix installation, for the length of one logical operation.
@@ -762,9 +763,10 @@ impl HostNix {
 }
 
 impl NixTooling for HostNix {
-    fn locate(&self) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable> {
+    fn locate(&self, working_directory: &Path) -> Result<Box<dyn LocatedNix + '_>, NixUnavailable> {
         Ok(Box::new(HostInstallation {
             installation: self.search.resolve().map_err(NixUnavailable::new)?,
+            working_directory: working_directory.to_path_buf(),
             environment: &self.environment,
             ceiling: self.ceiling,
             said_ceiling: self.said_ceiling,
@@ -778,6 +780,10 @@ impl NixTooling for HostNix {
 #[derive(Debug)]
 struct HostInstallation<'tooling> {
     installation: NixInstallation,
+    /// Where every invocation runs: the project root, so an authored relative
+    /// installable means the project's own path and never the engine's
+    /// working directory.
+    working_directory: PathBuf,
     environment: &'tooling NixEnvironment,
     ceiling: Duration,
     said_ceiling: usize,
@@ -796,6 +802,12 @@ impl LocatedNix for HostInstallation<'_> {
         let mut command = Command::new(executable);
         command
             .args(invocation.arguments())
+            // Never the engine's own working directory: a relative installable
+            // is relative to the project root, as every authored project path
+            // is. A held project's root is its anchor's descriptor path, which
+            // resolves here because the change of directory happens in the
+            // starting process, before `exec`.
+            .current_dir(&self.working_directory)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             // And no standard error either. What Nix writes there is free
@@ -1175,7 +1187,9 @@ mod tests {
             "echo \"$@\"\n[ \"$1\" = fail ] && { echo 'error: refused' >&2; exit 7; }\nexit 0",
         );
         let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()));
-        let located = tooling.locate().expect("the tool is there");
+        let located = tooling
+            .locate(&std::env::temp_dir())
+            .expect("the tool is there");
 
         assert_eq!(located.origin(), "stated");
 
@@ -1205,6 +1219,44 @@ mod tests {
         assert_eq!(NixTool::NixStore.file_name(), "nix-store");
     }
 
+    /// Every invocation runs in the directory its installation was located
+    /// for, which is how a relative installable comes to mean the project's
+    /// own `./runtime` rather than whatever directory the engine was started
+    /// in.
+    ///
+    /// Measured with a held project's own spelling too: an anchored project
+    /// root is the anchor's `/proc/self/fd/<n>`, which is safe as a working
+    /// directory — unlike as an argument — because the change of directory
+    /// happens in the starting process, before `exec`, where the descriptor
+    /// is still this process's own.
+    #[test]
+    fn every_invocation_runs_in_the_directory_it_was_located_for() {
+        let root = temporary();
+        let project = temporary();
+        let real = project.path().canonicalize().expect("a real project root");
+        let nix = installation(root.path(), "pwd -P");
+        let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()));
+
+        let answered = tooling
+            .locate(project.path())
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
+            .expect("the tool ran");
+        assert_eq!(answered.stdout().trim(), real.display().to_string());
+
+        let held = fs::File::open(project.path()).expect("a held project root");
+        let descriptor = PathBuf::from(format!(
+            "/proc/self/fd/{}",
+            std::os::fd::AsRawFd::as_raw_fd(&held)
+        ));
+        let answered = tooling
+            .locate(&descriptor)
+            .expect("the tool is there")
+            .invoke(&NixInvocation::of(NixTool::NixStore, &["--query"]))
+            .expect("the tool ran");
+        assert_eq!(answered.stdout().trim(), real.display().to_string());
+    }
+
     /// *(guard)* A name only this process can resolve never reaches the tool.
     ///
     /// The out-link of a held project's realization was once composed beneath
@@ -1219,7 +1271,7 @@ mod tests {
         let marker = root.path().join("ran");
         let nix = installation(root.path(), &format!("touch '{}'", marker.display()));
         let refused = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the tool is there")
             .invoke(&NixInvocation::of(
                 NixTool::Nix,
@@ -1269,7 +1321,7 @@ mod tests {
 
         let plain = HostNix::searching(NixSearch::new(Some(nix.clone()), Vec::new()));
         let scrubbed = plain
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the tool is there")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect("the tool ran");
@@ -1289,7 +1341,7 @@ mod tests {
             ]),
         );
         let stated = passing
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the tool is there")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect("the tool ran");
@@ -1392,11 +1444,13 @@ mod tests {
         let nix = installation(root.path(), "echo \"$@\"\nexit 0");
         let tooling = HostNix::searching(NixSearch::new(Some(nix.clone()), Vec::new()));
 
-        let located = tooling.locate().expect("the installation is there");
+        let located = tooling
+            .locate(&std::env::temp_dir())
+            .expect("the installation is there");
         fs::remove_file(nix.with_file_name(NIX_STORE_FILE_NAME)).expect("the sibling tool");
 
         assert!(
-            tooling.locate().is_err(),
+            tooling.locate(&std::env::temp_dir()).is_err(),
             "a second search would now find only half an installation"
         );
         assert_eq!(located.origin(), "stated");
@@ -1419,7 +1473,7 @@ mod tests {
         let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()));
 
         let answered = tooling
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the tool is there")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect("the tool ran");
@@ -1451,7 +1505,7 @@ mod tests {
             .waiting(Duration::from_millis(300));
 
         let answered = tooling
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the tool is there")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect("the tool ran, and ran too long");
@@ -1499,7 +1553,7 @@ mod tests {
             .waiting(Duration::from_secs(60));
 
         let answered = tooling
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the tool is there")
             .invoke(&NixInvocation::of(
                 NixTool::NixStore,
@@ -1550,7 +1604,7 @@ mod tests {
 
         let began = Instant::now();
         let answered = tooling
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the tool is there")
             .invoke(&NixInvocation::of(
                 NixTool::NixStore,
@@ -1601,7 +1655,7 @@ mod tests {
         let tooling = HostNix::searching(NixSearch::new(Some(nix), Vec::new()));
 
         let answered = tooling
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the tool is there")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect("a tool busy for a moment still runs");
@@ -1626,7 +1680,7 @@ mod tests {
 
         let began = Instant::now();
         let refused = tooling
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the tool is there")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect_err("a tool held busy cannot run");
@@ -1670,7 +1724,7 @@ mod tests {
 
         let began = Instant::now();
         let answered = tooling
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the tool is there")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect("the tool ran");
@@ -1744,7 +1798,7 @@ mod tests {
 
         let began = Instant::now();
         let answered = tooling
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the tool is there")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect("the tool ran");
@@ -1815,7 +1869,7 @@ mod tests {
             .waiting(Duration::from_secs(60))
             .accepting(ACCEPTS);
         let answered = tooling
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the tool is there")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect("the tool ran");
@@ -1831,7 +1885,7 @@ mod tests {
         let answered = HostNix::searching(NixSearch::new(Some(nix), Vec::new()))
             .waiting(Duration::from_secs(60))
             .accepting(ACCEPTS)
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the tool is there")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect("the tool ran");
@@ -1854,7 +1908,7 @@ mod tests {
             Vec::new(),
         ));
         let unavailable = tooling
-            .locate()
+            .locate(&std::env::temp_dir())
             .expect("the file is there, executable or not")
             .invoke(&NixInvocation::of(NixTool::Nix, &["build"]))
             .expect_err("the file is not executable");
@@ -1867,7 +1921,10 @@ mod tests {
             None,
             vec![(NixOrigin::Daemon, root.path().join("absent"))],
         ));
-        let unlocatable = nowhere.locate().err().expect("nothing is installed");
+        let unlocatable = nowhere
+            .locate(&std::env::temp_dir())
+            .err()
+            .expect("nothing is installed");
         assert!(unlocatable.detail().contains("probed"));
         assert!(
             unlocatable.detail().contains("no Nix installation"),

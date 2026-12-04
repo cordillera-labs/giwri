@@ -809,6 +809,41 @@ fn a_runtime_with_no_source_declares_none() {
     assert_eq!(declared.runtimes[&name("local")].source, None);
 }
 
+/// `name_service` chooses where a sandboxed payload's name-service files come
+/// from: GIWRI's generated template (the default, whether omitted or spelled)
+/// or the realization's own files, untouched. Nothing else is a value.
+#[test]
+fn a_runtime_chooses_generated_or_realization_name_service() {
+    let of =
+        |body: &str| agent_runtime(body).map(|ritual| ritual.runtimes[&name("agent")].name_service);
+    assert_eq!(
+        of("").unwrap(),
+        NameService::Generated,
+        "omitted is generated"
+    );
+    assert_eq!(
+        of("name_service = \"generated\"").unwrap(),
+        NameService::Generated
+    );
+    assert_eq!(
+        of("name_service = \"realization\"").unwrap(),
+        NameService::Realization
+    );
+    assert_eq!(NameService::Realization.keyword(), "realization");
+    assert_eq!(NameService::Generated.to_string(), "generated");
+
+    let refused = of("name_service = \"host\"").unwrap_err();
+    assert_eq!(refused.location(), "ritual.runtime.agent.name_service");
+    assert_eq!(
+        refused.kind(),
+        &DefinitionErrorKind::UnknownValue {
+            value: "host".to_owned(),
+            expected: "\"generated\", \"realization\"",
+        },
+        "the host is never a name-service source"
+    );
+}
+
 /// The one V1 tag, `oci`, parses into the reference the Runtime declares.
 #[test]
 fn a_runtime_declares_an_oci_source() {
@@ -1193,6 +1228,7 @@ fn the_effective_ambiguous_retry_follows_declared_authority_unless_overridden() 
         env: BTreeMap::new(),
         secrets: Vec::new(),
         source: None,
+        name_service: NameService::Generated,
     };
 
     for (body, runtime, authority, expected) in [
@@ -2518,6 +2554,7 @@ fn a_runtime_definition_claims_exactly_its_declared_keys() {
             (runtime::ENV, "{ TOKEN = \"v\" }"),
             (runtime::SECRETS, "[]"),
             (runtime::SOURCE, "{}"),
+            (runtime::NAME_SERVICE, "\"realization\""),
         ],
         &[],
         |entries| {

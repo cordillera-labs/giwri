@@ -267,9 +267,14 @@ pub(crate) fn check(
     path: &Path,
     json: bool,
     strict: bool,
-    warnings: Vec<MachineWarning>,
+    mut warnings: Vec<MachineWarning>,
 ) -> Result<(String, bool), GiwriError> {
-    let document = topology_of(path)?;
+    let loaded = load(path)?;
+    let homes = authored_home_warnings(loaded.ritual.ritual());
+    let document = static_topology(
+        loaded.ritual.topology(),
+        loaded.identity.normalized_definition(),
+    );
     let unacknowledged = document
         .diagnostics
         .iter()
@@ -277,9 +282,18 @@ pub(crate) fn check(
         .count();
     let failed = strict && unacknowledged > 0;
     let mut rendered = if json {
+        warnings.extend(homes);
         canonical(&MachineEnvelope::with_warnings(document, warnings))
     } else {
-        check_text(&document)
+        let mut text = check_text(&document);
+        for warning in &homes {
+            let _ = write!(
+                text,
+                "\n{}",
+                crate::capture_warning_report::warning_line(warning)
+            );
+        }
+        text
     };
     if failed && !json {
         let _ = write!(
@@ -289,6 +303,49 @@ pub(crate) fn check(
         );
     }
     Ok((rendered, !failed))
+}
+
+/// One warning per Summon whose Runtime's authored `env.HOME` names no place
+/// that Summon's payload can write.
+///
+/// An authored `HOME` may move the home off the facility — the composition
+/// rule lets an author override any default — but a home a payload cannot
+/// write is almost always a mistake, and the tools that read `HOME` (cargo,
+/// git, an agent's own configuration) fail in ways far from the cause. Writable
+/// means `/tmp`, the home facility, or one of the Summon's own `edit`, `create`
+/// or `scratch` scopes. It is a warning and not a refusal: the payload may
+/// never write its home at all.
+fn authored_home_warnings(ritual: &giwri_grammar::ConsumerRitual) -> Vec<MachineWarning> {
+    ritual
+        .summons
+        .iter()
+        .filter_map(|(name, summon)| {
+            let runtime = ritual::effective_runtime(ritual, name)?;
+            let home = runtime.definition().env.get("HOME")?;
+            let within = |place: &str| {
+                let place = place.trim_end_matches('/');
+                home == place || home.starts_with(&format!("{place}/"))
+            };
+            let writable = within("/tmp")
+                || within(giwri_sandbox::HOME_FACILITY)
+                || summon.bindings.iter().any(|binding| {
+                    giwri_sandbox::Writability::of_binding(binding.kind)
+                        == giwri_sandbox::Writability::Writable
+                        && within(binding.path.as_node())
+                });
+            (!writable).then(|| {
+                MachineWarning::new(
+                    "authored_home_unwritable",
+                    format!("ritual.runtime.{}.env.HOME", runtime.name()),
+                    format!(
+                        "'{name}' cannot write {home}: an authored HOME outside /tmp, {} and the \
+                         Summon's writable scopes is a home the payload cannot write to",
+                        giwri_sandbox::HOME_FACILITY
+                    ),
+                )
+            })
+        })
+        .collect()
 }
 
 /// The validated Ritual's static topology document.

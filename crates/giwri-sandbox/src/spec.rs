@@ -24,8 +24,9 @@
 //! turns one into the other. The dependency runs that way and only that way: an
 //! executor composes a sandbox, a sandbox never composes an executor.
 
+use crate::boundary::{SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID};
 use crate::failure::SandboxError;
-use giwri_grammar::{BindingKind, Capability, ViewPath};
+use giwri_grammar::{BindingKind, Capability, NameService, ViewPath};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -122,10 +123,67 @@ impl ScopeGrant {
 ///
 /// They are named here rather than only in the helper because they are part of
 /// the authorization algebra: a Runtime realization may not cover one, and its
-/// own `./proc`, `./dev` and `./tmp` are shadowed by these rather than binding
-/// over them. `docs/execution-sandbox-isolation.md` states the same list as the
-/// facilities the sandbox supplies itself.
-pub const GIWRI_FACILITIES: [&str; 3] = ["/proc", "/dev", "/tmp"];
+/// own `./proc`, `./dev`, `./tmp`, `./home` and `./etc` are shadowed by these
+/// rather than binding over them — an image's `etc` entries are projected one
+/// level down, inside GIWRI's `/etc`, beside the files GIWRI generates.
+/// `docs/execution-sandbox-isolation.md` states the same list as the facilities
+/// the sandbox supplies itself. The secret facility joins them whenever a file
+/// is delivered.
+pub const GIWRI_FACILITIES: [&str; 5] = ["/proc", "/dev", "/tmp", HOME_FACILITY, ETC_FACILITY];
+
+/// The facilities no declared scope may sit at or beneath: the scope would be
+/// hidden by what GIWRI mounts there, or would hide it. The home is the one
+/// facility a scope may sit beneath, which is how content is put there on
+/// purpose.
+const SCOPE_EXCLUDED: [&str; 4] = ["/proc", "/dev", ETC_FACILITY, "/tmp"];
+
+/// Where every sandboxed Waking's home is: an empty, writable directory GIWRI
+/// creates on the same engine-provided scratch surface as `/tmp`, under the
+/// same recorded bound, and gone with the Waking.
+///
+/// One path for every provider, never an image's own user home, so one rule
+/// holds whatever realized the userspace.
+pub const HOME_FACILITY: &str = "/home/giwri";
+
+/// GIWRI's own `/etc`: the files it generates from a fixed template, beside an
+/// image's other `/etc` entries.
+pub const ETC_FACILITY: &str = "/etc";
+
+/// The name-service files GIWRI's template replaces an image's own copies of,
+/// unless the Runtime chose the realization's ([`NameService::Realization`]).
+pub const NAME_SERVICE_FILES: [&str; 3] = ["hosts", "nsswitch.conf", "resolv.conf"];
+
+/// The resolvers the generated `resolv.conf` names, for a network-granted
+/// Waking only. Fixed and public, so what a payload resolves through never
+/// depends on the host it ran on (owner-approved, 2026-12-03).
+pub const GENERATED_NAMESERVERS: [&str; 2] = ["1.1.1.1", "8.8.8.8"];
+
+/// The generated `hosts`: localhost, and nothing of the host's.
+const GENERATED_HOSTS: &str = "127.0.0.1\tlocalhost\n::1\tlocalhost\n";
+
+/// The generated `nsswitch.conf`: hosts from the generated `hosts`, then DNS.
+const GENERATED_NSSWITCH: &str = "hosts: files dns\n";
+
+/// The account line GIWRI's `/etc` gives the payload: its own fixed identity,
+/// with the home facility as its home.
+fn account_line() -> String {
+    format!(
+        "giwri:x:{SANDBOX_PAYLOAD_UID}:{SANDBOX_PAYLOAD_GID}:GIWRI Waking:{HOME_FACILITY}:/bin/sh\n"
+    )
+}
+
+/// The group line beside it.
+fn group_line() -> String {
+    format!("giwri:x:{SANDBOX_PAYLOAD_GID}:\n")
+}
+
+/// The generated `resolv.conf`.
+fn resolver_lines() -> String {
+    GENERATED_NAMESERVERS
+        .iter()
+        .flat_map(|server| ["nameserver ", server, "\n"])
+        .collect()
+}
 
 /// One region of the resolved Runtime realization's userspace, and where the
 /// payload sees it.
@@ -783,6 +841,7 @@ pub struct SandboxSpec {
     scratch: ScratchBound,
     environment: BTreeMap<String, String>,
     secrets: SecretDelivery,
+    name_service: NameService,
     working_directory: ViewPath,
     argv: Vec<String>,
     stdin: InputRouting,
@@ -814,6 +873,7 @@ impl SandboxSpec {
             scratch: ScratchBound::unbounded(),
             environment: BTreeMap::new(),
             secrets: SecretDelivery::none(),
+            name_service: NameService::Generated,
             working_directory: ViewPath::root(),
             argv,
             stdin: InputRouting::Null,
@@ -889,6 +949,15 @@ impl SandboxSpec {
         self
     }
 
+    /// The same sandbox, taking the payload's name-service files from
+    /// `source`: GIWRI's template by default, or the realization's own files,
+    /// untouched, when the Runtime chose them.
+    #[must_use]
+    pub const fn resolving_names_through(mut self, source: NameService) -> Self {
+        self.name_service = source;
+        self
+    }
+
     /// The same sandbox, whose payload starts in `working_directory`.
     #[must_use]
     pub fn starting_in(mut self, working_directory: ViewPath) -> Self {
@@ -945,6 +1014,48 @@ impl SandboxSpec {
             facilities.push(facility.as_node());
         }
         facilities
+    }
+
+    /// Where the payload's name-service files come from.
+    #[must_use]
+    pub const fn name_service(&self) -> NameService {
+        self.name_service
+    }
+
+    /// Every file GIWRI writes into the payload's `/etc`, by name, in name
+    /// order: the fixed template, and nothing read from the host.
+    ///
+    /// The account files always. The name-service files unless the Runtime
+    /// chose the realization's: `hosts` and `nsswitch.conf` always, and
+    /// `resolv.conf` only with a network grant, since without one there is no
+    /// resolver to name. An image's own entries of these names are not
+    /// projected ([`crate::projected_entries`]); its other `/etc` entries are.
+    #[must_use]
+    pub fn etc_files(&self) -> Vec<(&'static str, Vec<u8>)> {
+        let mut files = vec![
+            ("group", group_line().into_bytes()),
+            ("passwd", account_line().into_bytes()),
+        ];
+        if self.name_service == NameService::Generated {
+            files.push(("hosts", GENERATED_HOSTS.as_bytes().to_vec()));
+            files.push(("nsswitch.conf", GENERATED_NSSWITCH.as_bytes().to_vec()));
+            if self.network == NetworkAuthority::Granted {
+                files.push(("resolv.conf", resolver_lines().into_bytes()));
+            }
+        }
+        files
+    }
+
+    /// The names of an image's own `/etc` entries GIWRI's take the place of:
+    /// the account files always, and every name-service file under the
+    /// generated template, whether or not this Waking is given that file.
+    #[must_use]
+    pub fn etc_replaced(&self) -> Vec<&'static str> {
+        let mut replaced = vec!["group", "passwd"];
+        if self.name_service == NameService::Generated {
+            replaced.extend(NAME_SERVICE_FILES);
+        }
+        replaced
     }
 
     /// Whether the payload keeps network reachability.
@@ -1046,6 +1157,7 @@ impl SandboxSpec {
             }
             seen.push(node);
             absolute_utf8(&scope.host_path, node)?;
+            self.validate_scope_placement(node)?;
         }
 
         for (name, value) in &self.environment {
@@ -1207,6 +1319,41 @@ impl SandboxSpec {
         // top-level name the scope sits under, which validation cannot see and
         // must not guess; [`crate::projected_entries`] refuses that pair once
         // the tree has been read, with the same reason and the same locus.
+        Ok(())
+    }
+
+    /// Refuses a scope GIWRI's own facilities would hide, or that would hide
+    /// one of them.
+    ///
+    /// The helper binds every scope after the scratch surface and before the
+    /// other facilities, so a scope beneath `/proc`, `/dev` or `/etc` would be
+    /// mounted over, and one beneath `/tmp` would hide part of the recorded
+    /// scratch surface. Beneath the home is the exception: a scope there is
+    /// bound over the home's own directory, which is how content is placed in
+    /// the home on purpose.
+    fn validate_scope_placement(&self, node: &str) -> Result<(), SandboxError> {
+        if let Some(facility) = SCOPE_EXCLUDED
+            .iter()
+            .find(|facility| covers(facility, node))
+        {
+            return Err(refused(format!(
+                "{node} is declared at or beneath {facility}, which GIWRI creates itself"
+            )));
+        }
+        // The secret facility is left to `validate_secrets`, which refuses a
+        // scope holding it for the reason that matters there: the alias walk
+        // and harvest reach inside a scope.
+        let secret = self.secrets.facility().map(ViewPath::as_node);
+        if let Some(facility) = self
+            .facilities()
+            .into_iter()
+            .filter(|facility| Some(*facility) != secret)
+            .find(|facility| covers(node, facility))
+        {
+            return Err(refused(format!(
+                "a scope at {node} would cover {facility}, which GIWRI creates itself"
+            )));
+        }
         Ok(())
     }
 
@@ -1722,7 +1869,10 @@ mod tests {
             bare.runtime().is_empty(),
             "a realization that projects nothing is the shape every sandbox had before this"
         );
-        assert_eq!(bare.facilities(), ["/proc", "/dev", "/tmp"]);
+        assert_eq!(
+            bare.facilities(),
+            ["/proc", "/dev", "/tmp", "/home/giwri", "/etc"]
+        );
 
         let projection = RuntimeProjection::new(
             PathBuf::from("/engine/runtime/aa/rootfs"),
@@ -1754,8 +1904,15 @@ mod tests {
             spec().delivering(SecretDelivery::none().at_facility(view_path("/run/giwri-secrets")));
         assert_eq!(
             delivering.facilities(),
-            ["/proc", "/dev", "/tmp", "/run/giwri-secrets"],
-            "the secret facility is a GIWRI-created facility like the other three"
+            [
+                "/proc",
+                "/dev",
+                "/tmp",
+                "/home/giwri",
+                "/etc",
+                "/run/giwri-secrets"
+            ],
+            "the secret facility is a GIWRI-created facility like the others"
         );
     }
 
@@ -2117,5 +2274,144 @@ mod tests {
             "{detail}"
         );
         assert!(!detail.contains("sk_live"));
+    }
+
+    fn whole_tree() -> RuntimeProjection {
+        RuntimeProjection::new(PathBuf::from("/held/rootfs"), PathBuf::from("/"))
+    }
+
+    fn store_member() -> RuntimeProjection {
+        RuntimeProjection::new(
+            PathBuf::from("/nix/store/aaa-env"),
+            PathBuf::from("/nix/store/aaa-env"),
+        )
+    }
+
+    /// Every sandboxed Waking gets the home facility and GIWRI's own `/etc`,
+    /// whatever realized its userspace.
+    #[test]
+    fn the_home_and_etc_are_always_facilities() {
+        for realized in [
+            spec(),
+            spec().projecting(vec![store_member()]),
+            spec().projecting(vec![whole_tree()]),
+        ] {
+            let facilities = realized.facilities();
+            assert!(facilities.contains(&HOME_FACILITY), "{facilities:?}");
+            assert!(facilities.contains(&ETC_FACILITY), "{facilities:?}");
+        }
+    }
+
+    /// A scope may sit beneath the home — that is how content is put there on
+    /// purpose — and nowhere at or beneath any other facility, where it would
+    /// be hidden or would hide what GIWRI built.
+    #[test]
+    fn a_scope_beneath_the_home_is_accepted_and_beneath_any_other_facility_refused() {
+        let scoped = |path: &str| {
+            spec().granting(vec![ScopeGrant::new(
+                view_path(path),
+                PathBuf::from("/host/scope"),
+                Writability::Writable,
+            )])
+        };
+        scoped("/home/giwri/.config/x").validate().unwrap();
+        for path in ["/proc/x", "/dev/x", "/etc/x", "/tmp/x", "/tmp", "/etc"] {
+            assert!(
+                refusal(&scoped(path)).contains("which GIWRI creates itself"),
+                "{path} is refused"
+            );
+        }
+        for covering in ["/home", "/home/giwri"] {
+            assert!(
+                refusal(&scoped(covering)).contains("would cover /home/giwri"),
+                "{covering} would hide the home"
+            );
+        }
+    }
+
+    /// The generated `/etc` is a fixed template: the Waking's own account,
+    /// localhost, DNS after files, and — only with a network grant — the two
+    /// approved public resolvers. Nothing in it depends on the host.
+    #[test]
+    fn the_generated_etc_is_the_fixed_template() {
+        let files = |spec: &SandboxSpec| -> Vec<(String, String)> {
+            spec.etc_files()
+                .into_iter()
+                .map(|(name, content)| (name.to_owned(), String::from_utf8(content).unwrap()))
+                .collect()
+        };
+        let account = (
+            "passwd".to_owned(),
+            format!(
+                "giwri:x:{SANDBOX_PAYLOAD_UID}:{SANDBOX_PAYLOAD_GID}:GIWRI Waking:/home/giwri:/bin/sh\n"
+            ),
+        );
+        let group = (
+            "group".to_owned(),
+            format!("giwri:x:{SANDBOX_PAYLOAD_GID}:\n"),
+        );
+        let hosts = (
+            "hosts".to_owned(),
+            "127.0.0.1\tlocalhost\n::1\tlocalhost\n".to_owned(),
+        );
+        let nsswitch = ("nsswitch.conf".to_owned(), "hosts: files dns\n".to_owned());
+        let resolver = (
+            "resolv.conf".to_owned(),
+            "nameserver 1.1.1.1\nnameserver 8.8.8.8\n".to_owned(),
+        );
+
+        assert_eq!(
+            files(&spec()),
+            [
+                group.clone(),
+                account.clone(),
+                hosts.clone(),
+                nsswitch.clone()
+            ],
+            "without a grant there is no resolver to name"
+        );
+        let granted = spec().reaching(NetworkAuthority::Granted);
+        assert_eq!(
+            files(&granted),
+            [group.clone(), account.clone(), hosts, nsswitch, resolver]
+        );
+        assert_eq!(
+            files(
+                &spec()
+                    .projecting(vec![whole_tree()])
+                    .reaching(NetworkAuthority::Granted)
+            ),
+            files(&granted),
+            "an image is given the same template, in place of its own copies"
+        );
+        assert_eq!(
+            granted.etc_replaced(),
+            ["group", "passwd", "hosts", "nsswitch.conf", "resolv.conf"]
+        );
+
+        let own = granted.resolving_names_through(NameService::Realization);
+        assert_eq!(own.name_service(), NameService::Realization);
+        assert_eq!(
+            files(&own),
+            [group, account],
+            "under the realization's own name service GIWRI writes only the account"
+        );
+        assert_eq!(own.etc_replaced(), ["group", "passwd"]);
+        assert_eq!(spec().name_service(), NameService::Generated);
+    }
+
+    /// The kernel sandbox names its home facility as `HOME`; the explicitly
+    /// unsandboxed path creates no facility and so names nothing.
+    #[test]
+    fn the_kernel_sandbox_names_its_home_and_the_unsandboxed_path_names_nothing() {
+        assert_eq!(
+            crate::SandboxKind::LinuxNamespaces.facility_environment(),
+            BTreeMap::from([("HOME".to_owned(), HOME_FACILITY.to_owned())])
+        );
+        assert!(
+            crate::SandboxKind::Unsandboxed
+                .facility_environment()
+                .is_empty()
+        );
     }
 }

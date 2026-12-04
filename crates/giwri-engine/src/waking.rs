@@ -285,6 +285,7 @@ pub fn sandbox_spec(
         .projecting(projections)
         .granting(view.scopes().iter().map(scope_grant).collect())
         .reaching(NetworkAuthority::of_capabilities(plan.capabilities()))
+        .resolving_names_through(plan.name_service())
         .told(environment.as_process_environment())
         .delivering(secrets)
         .routing(streams.stdout.clone(), streams.stderr.clone())
@@ -603,6 +604,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let provider = select_provider(
             runtime.definition(),
             &crate::runtime_cache_reclamation::provider_cache_beneath(self.cache.engine_root()),
+            self.cache.project_root(),
         );
         let obtained =
             resolve_runtime(self.content, self.registry, &provider, &request, self.clock)
@@ -693,7 +695,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let environment = EffectiveEnvironment::compose(
             &provider_default(obtained.realization()),
             plan.environment(),
-        );
+        )
+        .under_facilities(&self.sandbox.kind().facility_environment());
 
         let sandbox_root = self.sandbox_root(&attempt_root, &view);
         let projections = runtime_projections(obtained.realization());
@@ -885,11 +888,17 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     ) -> Result<EnvelopeSummary, ExecutionFailure> {
         let scopes = composed_envelope_scopes(plan.view())
             .map_err(|error| ExecutionFailure::Staging(Box::new(error)))?;
-        Ok(EnvelopeSummary::new(
+        let envelope = EnvelopeSummary::new(
             scopes,
             NetworkAuthority::of_capabilities(plan.capabilities()),
             plan.effective_ceilings(sandbox),
-        ))
+        );
+        // Only the kernel sandbox builds GIWRI's `/etc`; an unsandboxed
+        // payload reads the host's own, which no choice here governs.
+        Ok(match sandbox {
+            SandboxKind::LinuxNamespaces => envelope.resolving_names_through(plan.name_service()),
+            SandboxKind::Unsandboxed => envelope,
+        })
     }
 
     /// The process-visible execution contract of this Activation.
@@ -2499,7 +2508,7 @@ mod tests {
         ActivationId, ContentDigest, DigestDomain, ExecutionContinuationId, RecordId, RecordKind,
     };
     use giwri_grammar::{
-        AmbiguousRetry, BindingKind, ConsumerRitualDocument, ConsumerSummon, Name,
+        AmbiguousRetry, BindingKind, ConsumerRitualDocument, ConsumerSummon, Name, NameService,
         RuntimeDefinition, ViewPath,
     };
     use giwri_ritual::ValidatedConsumerRitual;
@@ -3257,6 +3266,91 @@ mod tests {
             1,
             "and the durable authority for that provider work exists too"
         );
+    }
+
+    /// A kernel-sandboxed payload is told its home, recorded as the facility's
+    /// default, and is given GIWRI's generated name service unless its Runtime
+    /// chose the realization's own; the choice reaches the sandbox, is recorded
+    /// on the Waking's envelope, and is part of the exact-reuse key. The
+    /// unsandboxed path builds no `/etc`, names no home, and records no choice.
+    #[test]
+    fn a_sandboxed_waking_is_told_its_home_and_records_its_name_service_source() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched::claiming_isolation(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let body = "command = [\"/bin/sh\", \"-c\", \"exit 0\"]\nruntime = \"net\"";
+        let mut own_runtime = runtime_of(body);
+        own_runtime.name_service = NameService::Realization;
+        let own = ActivationPlan::of_summon(
+            ActivationId::generate(),
+            ExecutionContinuationId::generate(),
+            name("build"),
+            &summon(body),
+            &own_runtime,
+            None,
+            RecordId::generate(RecordKind::ResolvedInputSet),
+            ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))]),
+        );
+        assert_eq!(own.name_service(), NameService::Realization);
+
+        let generated = executor
+            .execute(&plan_of(body), any_effective_runtime())
+            .expect("a refused launch is still a recorded outcome")
+            .expect_attempted();
+        let spec = sandbox.last();
+        assert_eq!(
+            spec.environment().get("HOME").map(String::as_str),
+            Some("/home/giwri")
+        );
+        assert_eq!(
+            generated.waking().environment().get("HOME"),
+            Some(&crate::EnvironmentVariableSource::FacilityDefault)
+        );
+        assert_eq!(spec.name_service(), NameService::Generated);
+        assert_eq!(
+            generated.waking().envelope().name_service(),
+            Some(NameService::Generated)
+        );
+
+        let realization = executor
+            .execute(&own, any_effective_runtime())
+            .expect("a refused launch is still a recorded outcome")
+            .expect_attempted();
+        assert_eq!(sandbox.last().name_service(), NameService::Realization);
+        assert_eq!(
+            realization.waking().envelope().name_service(),
+            Some(NameService::Realization)
+        );
+        assert_ne!(
+            generated.waking().envelope().to_canonical_value(),
+            realization.waking().envelope().to_canonical_value(),
+            "the key is computed over this value, so the two choices never share a key"
+        );
+
+        let unsandboxed = Watched::refusing(&timeline);
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &unsandboxed,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let bare = executor
+            .execute(&plan_of(body), any_effective_runtime())
+            .expect("a refused launch is still a recorded outcome")
+            .expect_attempted();
+        assert_eq!(unsandboxed.last().environment().get("HOME"), None);
+        assert_eq!(bare.waking().envelope().name_service(), None);
     }
 
     /// A staging failure is infrastructure and produces no Waking at all, so

@@ -4,7 +4,7 @@ use crate::execution_view::ExecutionView;
 use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use crate::resource_ceilings::EffectiveResourceCeilings;
 use giwri_domain::CanonicalJson;
-use giwri_grammar::{BindingKind, ViewPath};
+use giwri_grammar::{BindingKind, NameService, ViewPath};
 use giwri_sandbox::NetworkAuthority;
 
 /// One scope of the process-visible view, as the envelope states it.
@@ -127,6 +127,7 @@ pub struct EnvelopeSummary {
     scopes: Vec<EnvelopeScope>,
     network: NetworkAuthority,
     ceilings: EffectiveResourceCeilings,
+    name_service: Option<NameService>,
 }
 
 impl EnvelopeSummary {
@@ -147,7 +148,27 @@ impl EnvelopeSummary {
             scopes,
             network,
             ceilings,
+            name_service: None,
         }
+    }
+
+    /// The same envelope, under a kernel sandbox that builds GIWRI's `/etc`
+    /// and takes the payload's name-service files from `source`.
+    ///
+    /// Absent for an unsandboxed Waking, which reads the host's own `/etc`
+    /// and is governed by no such choice, and on every body recorded before
+    /// the generated `/etc` existed.
+    #[must_use]
+    pub const fn resolving_names_through(mut self, source: NameService) -> Self {
+        self.name_service = Some(source);
+        self
+    }
+
+    /// Where the payload's name-service files came from, when GIWRI built its
+    /// `/etc`.
+    #[must_use]
+    pub const fn name_service(&self) -> Option<NameService> {
+        self.name_service
     }
 
     /// The envelope of `view`, bounded by `ceilings` and reaching `network`.
@@ -165,6 +186,7 @@ impl EnvelopeSummary {
                 .collect(),
             network,
             ceilings,
+            name_service: None,
         }
     }
 
@@ -211,7 +233,7 @@ impl EnvelopeSummary {
     /// drift, and a key that drifted from the record would answer a question
     /// about a program nobody ran.
     pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
-        CanonicalJson::object_of_distinct_members(vec![
+        let mut members = vec![
             member("ceilings", self.ceilings.to_canonical_value()),
             member("network", CanonicalJson::string(self.network.keyword())),
             member(
@@ -220,7 +242,16 @@ impl EnvelopeSummary {
             ),
             member("stderr", self.stderr().to_canonical_value()),
             member("stdout", self.stdout().to_canonical_value()),
-        ])
+        ];
+        // Part of the process-visible contract, so part of the exact-reuse
+        // key too: the key is computed over this same value.
+        if let Some(source) = self.name_service {
+            members.push(member(
+                "name_service",
+                CanonicalJson::string(source.keyword()),
+            ));
+        }
+        CanonicalJson::object_of_distinct_members(members)
     }
 
     pub(super) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
@@ -233,6 +264,10 @@ impl EnvelopeSummary {
                 .collect::<Result<Vec<_>, _>>()?,
             network: reader.named("network", NetworkAuthority::from_keyword)?,
             ceilings,
+            name_service: reader
+                .optional_member("name_service")
+                .map(|_| reader.named("name_service", NameService::of_keyword))
+                .transpose()?,
         };
         // The stream members are derived from the ceilings, so a body whose
         // two spellings disagree is a body no conforming encoder produced.

@@ -263,6 +263,7 @@ mod tests {
             SetupStep::ReadOnlyRemount,
             SetupStep::ScratchTmpfs,
             SetupStep::DeviceNodes,
+            SetupStep::EtcFacility,
             SetupStep::MountProc,
             SetupStep::PivotRoot,
             SetupStep::DetachOldRoot,

@@ -250,6 +250,58 @@ impl fmt::Display for Capability {
     }
 }
 
+/// Where a kernel-sandboxed payload's name-service files — `resolv.conf`,
+/// `hosts` and `nsswitch.conf` — come from.
+///
+/// GIWRI never copies the host's: by default it writes its own from a fixed
+/// template, in place of whatever the realization ships. An author whose image
+/// or flake carries a network configuration of its own — internal DNS, a
+/// resolver of its own — chooses `realization`, and the realization's files
+/// stand untouched. There is no third value naming the host, and no authored
+/// resolver list: a custom setup is a realization's to carry.
+/// `docs/execution-sandbox-isolation.md` states the law.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NameService {
+    /// GIWRI's fixed template, replacing the realization's own files.
+    #[default]
+    Generated,
+    /// The realization's own files, untouched; GIWRI writes none of the three.
+    Realization,
+}
+
+impl NameService {
+    /// The authored keyword, and the spelling every record carries.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::Generated => "generated",
+            Self::Realization => "realization",
+        }
+    }
+
+    /// The choice a recorded keyword names, or `None` when it names none.
+    #[must_use]
+    pub fn of_keyword(value: &str) -> Option<Self> {
+        <Self as Keyword>::from_keyword(value)
+    }
+}
+
+impl Keyword for NameService {
+    const EXPECTED: &'static str = "\"generated\", \"realization\"";
+
+    fn from_keyword(value: &str) -> Option<Self> {
+        [Self::Generated, Self::Realization]
+            .into_iter()
+            .find(|choice| choice.keyword() == value)
+    }
+}
+
+impl fmt::Display for NameService {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.keyword())
+    }
+}
+
 /// One named reusable execution environment and the ambient authority a
 /// Waking realized from it receives.
 ///
@@ -290,6 +342,9 @@ pub struct RuntimeDefinition {
     pub env: BTreeMap<String, String>,
     pub secrets: Vec<SecretRequirement>,
     pub source: Option<RuntimeSource>,
+    /// Where a sandboxed payload's name-service files come from; see
+    /// [`NameService`].
+    pub name_service: NameService,
 }
 
 impl RuntimeDefinition {
@@ -408,12 +463,17 @@ impl RuntimeDefinition {
             Some(entry) => Some(parse_runtime_source(&entry)?),
             None => None,
         };
+        let name_service = match reader.optional(runtime::NAME_SERVICE) {
+            Some(entry) => entry.keyword()?,
+            None => NameService::default(),
+        };
         reader.finish()?;
         Ok(Self {
             capabilities,
             env,
             secrets,
             source,
+            name_service,
         })
     }
 
