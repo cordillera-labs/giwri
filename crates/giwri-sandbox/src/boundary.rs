@@ -38,6 +38,7 @@ use crate::capture::CaptureEndpoint;
 use crate::failure::{Unavailability, UnavailableReason};
 #[cfg(target_os = "linux")]
 use crate::protocol::{decode_report, payload_started};
+#[cfg(target_os = "linux")]
 use crate::spec::{CaptureMode, StreamCapture};
 #[cfg(target_os = "linux")]
 use crate::supervision::{Reader, RunOutcome, StreamDrain, Supervised};

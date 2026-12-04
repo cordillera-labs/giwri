@@ -24,4 +24,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 TARGET="${GIWRI_PORTABLE_TARGET:-aarch64-apple-darwin}"
 
 rustup target add "${TARGET}" >/dev/null 2>&1 || true
-cargo check -p giwri-sandbox -p giwri-ritual --target "${TARGET}"
+# Warnings are errors here: a Linux-only item left ungated compiles off Linux
+# as dead code, and only this target can see it.
+RUSTFLAGS="${RUSTFLAGS:-} -D warnings" \
+    cargo check -p giwri-sandbox -p giwri-ritual --target "${TARGET}"
