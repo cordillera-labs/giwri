@@ -12,7 +12,7 @@
 **Consumes:** the M2.3 Nix provider (`hermetic_provider.rs`, `hermetic_store_resolution.rs`, `hermetic_store_tooling.rs`); `survey_provider_operations`; the `optional_member` decoding precedent (`scratch_poll_ms`, `persistence-schema-freeze-requirements.md`); the pre-1.0 schema policy (#178).
 **Unblocks:** dogfooding with a Nix Runtime declared inline, in a git checkout with no flake.
 **Does not implement:**
-- local-flake snapshots, a project store, or any schema bump (the follow-up is under owner discussion);
+- project-declared environments (a flake or devShell in the captured project tree), a project store, or any schema bump (shelved: `agent-plans/shelved/2026-12-04-nix-project-declared-environments-and-project-store.md`); Ritual-carried local flakes are omitted (owner, 2026-12-04);
 - `allow_unfree` (later, if needed);
 - the supply-chain cooldown (§2.6);
 - shipping Nix, OCI changes, multi-system builds, Nix GC;
@@ -73,7 +73,7 @@ packages = ["bashInteractive", "coreutils", "python3Packages.numpy"]
 
 ### 2.4 Preserved provider input, on success and on failure
 
-- **The field:** `RealizationFacts` **and** `ProviderRefusal` each gain an optional, provider-neutral `provider_input: ContentDigest`. It may be any digest domain: a file today, and a tree if the follow-up snapshots flakes.
+- **The field:** `RealizationFacts` **and** `ProviderRefusal` each gain an optional, provider-neutral `provider_input: ContentDigest`. It may be any digest domain: a file today; the shelved project-environment plan would record a captured flake subtree's tree digest.
 - **Reclamation:** `record_references` returns it for both outcomes. Today it returns nothing for `RuntimeResolutionResult` (`record_references.rs`). When the digest names a tree, reclamation walks it.
 - **Decoding:** read with `optional_member`, following the `scratch_poll_ms` precedent. A body without it decodes unchanged, so no record schema moves. Older builds refuse bodies that carry it; the decoder is closed, which is acceptable before 1.0.
 - **Order inside `realize`:** render, preserve to the CAS, then **write the in-memory bytes** to `.giwri/runtime/nix-inputs/<digest>.nix` (temp file plus rename, rewritten on every realize), then hand that path to Nix. The evaluated bytes are therefore the preserved bytes, without trusting a cache entry. Preserve completes before Record.
@@ -139,6 +139,7 @@ packages = ["bashInteractive", "coreutils", "python3Packages.numpy"]
 - **O2:** fix the nixpkgs URL to the GitHub archive, with no mirror setting? *Yes.*
 - **O3:** have GIWRI state `--extra-experimental-features`? *Yes.*
 - **O4:** bounds of 256 entries and 128 characters each? *Yes.*
+- **O5:** the `./…` relative installable is a trap today: Nix's git semantics hide untracked flakes and copy the repository, and its meaning floats when a Ritual moves between projects. Remove or refuse it in this slice (a breaking change, with a Ritual-domain minor plus a `giwri_schema` minor), or leave it to the shelved plan? *Recommend refusing it here as a located error at `source.nix`, pointing at the package-list form.* Every dogfood use it served is better served by a package list. Refusing removes the trap now rather than leaving it live for an indefinite shelf period. The shelved plan would reintroduce project environments under its own spelling, not this one. If the owner prefers no schema bump in slice A, leave it, and add only a `giwri check` warning for a `./` installable (an additive change).
 
 ## 6. Checklist
 
