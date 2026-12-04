@@ -1372,6 +1372,7 @@ pub(crate) mod tests {
         assert_eq!(realization.environment(), []);
         assert!(realization.platform().is_empty());
         assert!(!realization.provenance().is_empty());
+        assert_eq!(realization.provider_input(), None);
         assert_ne!(realization.class().as_str(), "");
         assert!(
             !provider.available(&realization),

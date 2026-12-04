@@ -518,6 +518,17 @@ pub enum RuntimeResolutionError {
     Storage(StoreError),
 }
 
+#[cfg(test)]
+impl RuntimeResolutionError {
+    /// The provider's refusal, when this is one: how a specimen reads it.
+    pub(crate) const fn refusal(&self) -> Option<&ProviderRefusal> {
+        match self {
+            Self::Refused { refusal, .. } => Some(refusal),
+            Self::Storage(_) => None,
+        }
+    }
+}
+
 impl fmt::Display for RuntimeResolutionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1562,10 +1573,11 @@ mod tests {
         let decoded = RuntimeResolutionResult::decode(&refused.to_canonical_bytes())
             .expect("a body it wrote");
         assert_eq!(decoded, refused);
-        let ResolutionOutcome::Failed(read_back) = decoded.outcome() else {
-            panic!("a refusal reads back as one");
-        };
-        assert_eq!(read_back.provider_input(), Some(input));
+        assert!(
+            matches!(decoded.outcome(), ResolutionOutcome::Failed(read_back)
+                if read_back.provider_input() == Some(input)),
+            "a refusal reads back as one, naming its input"
+        );
 
         let resolved = RuntimeResolutionResult::resolved(
             RecordId::generate(RecordKind::RuntimeResolutionResult),
@@ -1792,6 +1804,10 @@ mod tests {
             )
             .expect_err("the resolution never became authoritative");
             assert!(matches!(interrupted, RuntimeResolutionError::Storage(_)));
+            assert!(
+                interrupted.refusal().is_none(),
+                "a storage failure is no refusal"
+            );
             assert_eq!(
                 provider.asked(),
                 0,

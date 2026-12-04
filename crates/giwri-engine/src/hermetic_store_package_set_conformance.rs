@@ -26,7 +26,7 @@ use crate::runtime_realization::{
     PROVIDER_TEXT_LIMIT, ProviderRefusal, ProviderText, RealizationFacts, RuntimeProvider,
 };
 use crate::runtime_resolution::{
-    ResolutionRequest, RuntimeResolutionError, RuntimeResolutionResult, record_runtime_resolution,
+    ResolutionRequest, RuntimeResolutionResult, record_runtime_resolution,
     record_runtime_resolution_result, resolve_runtime,
 };
 use giwri_domain::{
@@ -102,10 +102,7 @@ fn resolve<P: PhysicalObjectStore, R: RecordRegistry>(
         ClockQuality::Synchronized,
     )
     .map(|obtained| RealizationFacts::of(obtained.realization()))
-    .map_err(|error| match error {
-        RuntimeResolutionError::Refused { refusal, .. } => refusal,
-        RuntimeResolutionError::Storage(error) => panic!("storage: {error}"),
-    })
+    .map_err(|error| error.refusal().expect("a provider refusal").clone())
 }
 
 fn stated(facts: &crate::runtime_realization::ProviderFacts, fact: &str) -> Option<String> {
@@ -459,6 +456,23 @@ fn a_prefetch_that_fails_or_says_something_else_is_unfetchable() {
     }
 }
 
+/// A prefetch tool that will not run at all is the installation being
+/// unusable, which is refused as such — and nothing is built.
+#[test]
+fn a_prefetch_tool_that_will_not_run_refuses_as_unavailable() {
+    let nix = Arc::new(ScriptedNix::start());
+    nix.breaking();
+    let (content, registry) = stores();
+    let refusal = resolve(&nix, &content, &registry, &package_set_graph(&PACKAGES))
+        .expect_err("no pin, no build");
+    assert_eq!(
+        refusal.code(),
+        &name(crate::hermetic_store_resolution::TOOLING_UNAVAILABLE)
+    );
+    assert_eq!(refusal.provider_input(), None);
+    assert!(nix.evaluated().is_empty());
+}
+
 /// A Nix refusal names the exact input it was handed, exactly as a success
 /// does, and states itself in bounded pieces an operator can rerun: GIWRI's
 /// own options with `--no-link`, and the project-relative file.
@@ -682,9 +696,7 @@ fn a_history_that_cannot_answer_or_keep_the_input_is_unrecordable() {
     )
     .map(|_| ())
     .expect_err("an unreadable history refuses");
-    let RuntimeResolutionError::Refused { refusal, .. } = refusal else {
-        panic!("a provider refusal");
-    };
+    let refusal = refusal.refusal().expect("a provider refusal");
     assert_eq!(refusal.code(), &name(UNRECORDABLE));
     assert_eq!(nix.invoked(), 0);
 
@@ -696,7 +708,10 @@ fn a_history_that_cannot_answer_or_keep_the_input_is_unrecordable() {
     let (fresh_content, fresh_registry) = stores();
     let nix = Arc::new(ScriptedNix::start());
     nix.prefetching(PIN);
-    let unkeeping = provider(&nix, ProviderHistory::of(&keeps_nothing, &fresh_registry));
+    // A registry of its own, so the pin lookup reads an empty history and the
+    // failure is the Preserve's.
+    let unread = MemoryRecordRegistry::new();
+    let unkeeping = provider(&nix, ProviderHistory::of(&keeps_nothing, &unread));
     let refused = resolve_runtime(
         &fresh_content,
         &fresh_registry,
@@ -706,9 +721,7 @@ fn a_history_that_cannot_answer_or_keep_the_input_is_unrecordable() {
     )
     .map(|_| ())
     .expect_err("an input that cannot be preserved refuses");
-    let RuntimeResolutionError::Refused { refusal, .. } = refused else {
-        panic!("a provider refusal");
-    };
+    let refusal = refused.refusal().expect("a provider refusal");
     assert_eq!(refusal.code(), &name(UNRECORDABLE));
     assert_eq!(refusal.provider_input(), None, "nothing was kept to name");
     assert!(

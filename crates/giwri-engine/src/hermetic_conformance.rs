@@ -870,6 +870,11 @@ fn the_provider_neutral_seam_carries_an_oci_realization() {
     assert_eq!(realization.environment(), []);
     assert!(!realization.platform().is_empty());
     assert!(!realization.provenance().is_empty());
+    assert_eq!(
+        realization.provider_input(),
+        None,
+        "an image names no input"
+    );
     assert!(
         routed.available(&realization),
         "availability is the local tree, so a second provider over the same \
