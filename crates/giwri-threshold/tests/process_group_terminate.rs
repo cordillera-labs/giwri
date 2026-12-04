@@ -66,9 +66,12 @@ fn read_pair(receive: &Receiver<u8>) -> [u8; 2] {
 #[test]
 fn terminate_sends_sigterm_to_the_owned_process_group() {
     let script = concat!(
-        "trap 'printf P; stop=1' TERM; ",
+        // `stop=0` precedes the ready byte: the test signals as soon as it has
+        // read `p`, and a trap that ran before the assignment would be undone,
+        // leaving the leader spinning and `reap` waiting forever.
+        "stop=0; trap 'printf P; stop=1' TERM; ",
         "(trap 'printf C; exit 0' TERM; printf c; while :; do :; done) & ",
-        "child=$!; printf p; stop=0; ",
+        "child=$!; printf p; ",
         "while [ \"$stop\" -eq 0 ]; do :; done; wait \"$child\""
     );
     let mut command = Command::new("/bin/sh");
