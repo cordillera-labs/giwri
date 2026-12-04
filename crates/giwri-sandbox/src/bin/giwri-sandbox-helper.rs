@@ -599,7 +599,8 @@ mod linux {
                         MsFlags::MS_BIND
                             | MsFlags::MS_REC
                             | MsFlags::MS_REMOUNT
-                            | MsFlags::MS_RDONLY,
+                            | MsFlags::MS_RDONLY
+                            | locked_flags(&mount_point)?,
                         None,
                     ),
                 )
@@ -667,10 +668,35 @@ mod linux {
                 None,
                 &target,
                 None,
-                MsFlags::MS_BIND | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY,
+                MsFlags::MS_BIND
+                    | MsFlags::MS_REMOUNT
+                    | MsFlags::MS_RDONLY
+                    | locked_flags(&target)?,
                 None,
             ),
         )
+    }
+
+    /// The flags a bind at `target` inherited from its source and may not
+    /// shed.
+    ///
+    /// Inside a user namespace the kernel locks `nosuid`, `nodev` and `noexec`
+    /// on a bind whose source carried them, and refuses with `EPERM` a remount
+    /// that does not restate them — so a read-only scope from a `nosuid,nodev`
+    /// tmpfs such as `/dev/shm` could never be sealed. Restating them only keeps
+    /// what the source already imposed; the atime flags need no restating,
+    /// because a bind remount that names none keeps the mount's own.
+    fn locked_flags(target: &Path) -> Staged<MsFlags> {
+        use nix::sys::statvfs::FsFlags;
+        let held = at(SetupStep::ReadOnlyRemount, statvfs(target))?.flags();
+        Ok([
+            (FsFlags::ST_NOSUID, MsFlags::MS_NOSUID),
+            (FsFlags::ST_NODEV, MsFlags::MS_NODEV),
+            (FsFlags::ST_NOEXEC, MsFlags::MS_NOEXEC),
+        ]
+        .into_iter()
+        .filter(|(observed, _)| held.contains(*observed))
+        .fold(MsFlags::empty(), |flags, (_, restated)| flags | restated))
     }
 
     /// Builds the engine-provided scratch surface — the payload's `/tmp` and

@@ -717,6 +717,60 @@ fn criterion_4_a_writable_scope_nested_in_a_read_only_one_stays_writable() {
     );
 }
 
+/// A read-only scope whose host source lies on a `nosuid,nodev` mount.
+///
+/// Inside a user namespace the kernel locks the flags a bind inherits from its
+/// source, and a read-only remount that does not restate them is refused with
+/// `EPERM`: a state directory under `/dev/shm`, or any such tmpfs, failed
+/// every Waking at `read-only-remount` before the payload ran. `/dev/shm` is
+/// that kind of mount on every Linux host and container this suite runs on.
+#[test]
+fn criterion_4_a_read_only_scope_on_a_nosuid_nodev_mount_is_staged() {
+    let Some(sandbox) = kernel_sandbox("read-only scope on a nosuid,nodev mount") else {
+        return;
+    };
+    let shm = tempfile::tempdir_in("/dev/shm").expect("/dev/shm is writable");
+    let flags = nix::sys::statvfs::statvfs(shm.path()).unwrap().flags();
+    assert!(
+        flags.contains(nix::sys::statvfs::FsFlags::ST_NOSUID)
+            && flags.contains(nix::sys::statvfs::FsFlags::ST_NODEV),
+        "this test needs /dev/shm mounted nosuid,nodev, as Linux mounts it: {flags:?}"
+    );
+    std::fs::write(shm.path().join("input.txt"), "declared\n").unwrap();
+
+    let fixture = Fixture::new();
+    let mut scopes = fixture.running("true").scopes().to_vec();
+    scopes.push(ScopeGrant::new(
+        ViewPath::new("/shm").unwrap(),
+        shm.path().to_path_buf(),
+        Writability::ReadOnly,
+    ));
+    let script = "
+        cat /shm/input.txt
+        if printf sneak > /shm/input.txt 2>/dev/null
+        then printf 'write=OK '
+        else printf 'write=DENIED '
+        fi
+    ";
+
+    let outcome = run(&sandbox, &fixture.running(script).granting(scopes));
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "the scope stages and the payload runs: {}",
+        fixture.said()
+    );
+    let observed = fixture.said();
+    assert!(
+        observed.contains("declared"),
+        "the scope is readable: {observed}"
+    );
+    assert!(
+        observed.contains("write=DENIED"),
+        "the scope is still read-only: {observed}"
+    );
+}
+
 /// The engine-provided writable scratch surface is bounded in both halves, and
 /// the payload is refused with an ordinary error rather than a signal when it
 /// reaches either.
