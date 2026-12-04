@@ -119,6 +119,7 @@ use crate::runtime_realization::{RealizationIdentity, RuntimeRealization};
 use crate::runtime_resolution::{
     ObtainedRuntime, ResolutionRequest, RuntimeResolutionError, resolve_runtime,
 };
+use crate::scratch_watchdog::{ScratchDirectory, ScratchVerdict, sweep};
 use crate::secret_placement::{
     EphemeralCaptureDirectory, EphemeralSecretDirectory, PlacementBoundary, PlacementError,
 };
@@ -281,7 +282,6 @@ pub fn sandbox_spec(
     let ceilings = plan.effective_ceilings(sandbox);
     SandboxSpec::new(sandbox_root, plan.command().to_vec(), ceilings.wall_clock())
         .bounded_by(ceilings.backend_ceilings())
-        .scratch_bounded_by(ceilings.scratch())
         .projecting(projections)
         .granting(view.scopes().iter().map(scope_grant).collect())
         .reaching(NetworkAuthority::of_capabilities(plan.capabilities()))
@@ -405,6 +405,9 @@ pub struct Executor<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandb
     /// re-read the project's whole `Waking` history to find an authorization it
     /// wrote itself. See [`WakingAdmissions`].
     admissions: WakingAdmissions,
+    /// Whether this executor has swept the scratch directories dead Wakings
+    /// left, which it does once, before its first sandboxed Waking makes one.
+    scratch_swept: std::sync::Once,
 }
 
 impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'engine, P, R, S> {
@@ -435,6 +438,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             ephemeral_root: None,
             capture_root: None,
             admissions: WakingAdmissions::new(),
+            scratch_swept: std::sync::Once::new(),
         }
     }
 
@@ -1057,6 +1061,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             SandboxKind::LinuxNamespaces => self.launch_sandboxed(
                 plan,
                 view,
+                waking.waking(),
                 environment,
                 sandbox_root,
                 projections,
@@ -1114,11 +1119,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         reason = "the launch sequence is exactly these facts in exactly this order; \
                   a struct holding them would name the same obligation twice"
     )]
-    // clone-accepted: the NeverLaunched return on a scope-path refusal and the telling_scope_paths environment composition also appear in launch_unsandboxed; the two launches differ in secret delivery and in cleanup on every failure exit, so a shared pre-launch step would have to thread the placement/cleanup difference through it
     fn launch_sandboxed(
         &self,
         plan: &ActivationPlan,
         view: &ExecutionView,
+        waking: WakingId,
         environment: EffectiveEnvironment,
         sandbox_root: PathBuf,
         projections: Vec<RuntimeProjection>,
@@ -1134,12 +1139,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             Ok(scope_paths) => scope_paths,
             Err(refusal) => {
                 let (_, directory) = streams.draining();
-                return AttemptedOutcome {
-                    outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(refusal)),
-                    secrets: delivered.provenance().clone(),
-                    streams: DrainedStreams::default(),
-                    capture_directory: Some(directory),
-                };
+                return AttemptedOutcome::refused(
+                    refusal,
+                    delivered.provenance().clone(),
+                    directory,
+                );
             }
         };
         let environment = environment
@@ -1154,7 +1158,25 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                     .iter()
                     .map(|(reference, path)| (reference.as_str(), path.as_node().to_owned())),
             );
-        let (outcome, drained, capture_directory) = self.run(
+        // Swept before this executor makes its first, so a directory a dead
+        // Waking left is reclaimed rather than accumulating; created after
+        // every pre-launch refusal above, so none of them has one to remove.
+        self.scratch_swept
+            .call_once(|| sweep(self.cache.engine_root()));
+        let scratch = match ScratchDirectory::create(self.cache.engine_root(), waking) {
+            Ok(scratch) => scratch,
+            Err(error) => {
+                let (_, directory) = streams.draining();
+                return AttemptedOutcome::refused(
+                    giwri_sandbox::SandboxError::Refused(format!(
+                        "the Waking's scratch directory could not be created: {error}"
+                    )),
+                    delivered.provenance().clone(),
+                    directory,
+                );
+            }
+        };
+        let (outcome, drained, capture_directory, verdict) = self.run(
             view,
             plan,
             sandbox_root,
@@ -1162,6 +1184,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             &environment,
             delivered.delivery().clone(),
             streams,
+            Some(&scratch),
             stop,
         );
         AttemptedOutcome {
@@ -1169,6 +1192,10 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             secrets: delivered.provenance().clone(),
             streams: drained,
             capture_directory,
+            scratch: verdict,
+            // Removed as soon as the payload is done with it, on every path
+            // that made one, and recorded beside the other removals.
+            scratch_cleanup: scratch.discard(),
         }
     }
 
@@ -1179,7 +1206,6 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         reason = "the launch sequence is exactly these facts in exactly this order; \
                   a struct holding them would name the same obligation twice"
     )]
-    // clone-accepted: the scope-path refusal exit and environment composition mirror launch_sandboxed, with the ephemeral-directory cleanup this path alone owes on each exit; kept in line so every early return shows its cleanup
     fn launch_unsandboxed(
         &self,
         plan: &ActivationPlan,
@@ -1229,12 +1255,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 let cleanup =
                     placement.map_or(CleanupOutcome::Removed, EphemeralSecretDirectory::discard);
                 let (_, directory) = streams.draining();
-                return AttemptedOutcome {
-                    outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(refusal)),
-                    secrets: delivered.provenance().clone().with_cleanup(cleanup),
-                    streams: DrainedStreams::default(),
-                    capture_directory: Some(directory),
-                };
+                return AttemptedOutcome::refused(
+                    refusal,
+                    delivered.provenance().clone().with_cleanup(cleanup),
+                    directory,
+                );
             }
         };
         let environment = environment
@@ -1256,7 +1281,9 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 .map(|(name, value)| (name.clone(), DeliveredSecret::new(value.as_str())))
                 .collect(),
         );
-        let (outcome, drained, capture_directory) = self.run(
+        // No scratch surface: the development path binds nothing, and its
+        // envelope records the footprint as not established.
+        let (outcome, drained, capture_directory, _) = self.run(
             view,
             plan,
             sandbox_root,
@@ -1264,6 +1291,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             &environment,
             secrets,
             streams,
+            None,
             stop,
         );
 
@@ -1276,6 +1304,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             secrets: delivered.provenance_after(cleanup),
             streams: drained,
             capture_directory,
+            scratch: ScratchVerdict::Within,
+            scratch_cleanup: CleanupOutcome::Removed,
         }
     }
 
@@ -1312,6 +1342,13 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
 
     /// Starts the payload and waits for it, which is the only place in GIWRI
     /// that a process comes into being.
+    ///
+    /// A sandboxed attempt names its `scratch` directory, which becomes the
+    /// payload's `/tmp` and home, and is watched for as long as the payload
+    /// runs: the watchdog stops the payload through the same stop request a
+    /// group stop is delivered through — the gate's own when one gates the
+    /// attempt, a private one otherwise — so every sandboxed launch is a
+    /// stoppable one.
     #[expect(
         clippy::too_many_arguments,
         reason = "the launch sequence is exactly these facts in exactly this order; \
@@ -1326,11 +1363,13 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         environment: &EffectiveEnvironment,
         secrets: SandboxSecretDelivery,
         streams: CaptureTransport,
+        scratch: Option<&ScratchDirectory>,
         stop: Option<&StopRequest>,
     ) -> (
         AttemptOutcome,
         DrainedStreams,
         Option<EphemeralCaptureDirectory>,
+        ScratchVerdict,
     ) {
         let specification = sandbox_spec(
             view,
@@ -1342,11 +1381,18 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             secrets,
             &streams.bound(),
         );
+        let specification = match scratch {
+            Some(scratch) => specification.scratch_in(scratch.exported().to_path_buf()),
+            None => specification,
+        };
+        let ceilings = plan.effective_ceilings(self.sandbox.kind());
         // The readers are attached between the launch and the wait, because
         // they have to be running while the payload does: a ceiling enforced
         // by a reader that started afterwards would be a ceiling measured
         // after the fact.
         let (routing, directory) = streams.draining();
+        let private = StopRequest::new();
+        let stopping = stop.unwrap_or(&private);
         // One arm for every way an attempt can fail to become a terminal
         // outcome: a specification the sandbox refuses — a root it cannot
         // prepare among them — an image that cannot be started, and a sandbox
@@ -1354,13 +1400,38 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // without a report are all "no process ran under this Waking", and
         // separating them here would only invite them to be handled
         // differently for no reason the record can express.
-        let launched = match stop {
-            None => self.sandbox.launch(&specification),
-            Some(stop) => self.sandbox.launch_stoppable(&specification, stop),
+        let launched = if stop.is_some() || scratch.is_some() {
+            self.sandbox.launch_stoppable(&specification, stopping)
+        } else {
+            self.sandbox.launch(&specification)
         };
-        let ended = launched
-            .map(|handle| handle.draining(routing))
-            .and_then(SandboxHandle::wait_draining);
+        let (ended, verdict) = std::thread::scope(|scope| {
+            let (finished, ending) = std::sync::mpsc::channel::<()>();
+            // The same interval the envelope records, so the overshoot window
+            // a Waking states is the one it ran under.
+            let watching = scratch.map(|scratch| {
+                scope.spawn(move || {
+                    scratch.watch(
+                        ceilings.scratch(),
+                        ceilings
+                            .scratch_poll()
+                            .unwrap_or(crate::SCRATCH_POLL_INTERVAL),
+                        stopping,
+                        &ending,
+                    )
+                })
+            });
+            let ended = launched
+                .map(|handle| handle.draining(routing))
+                .and_then(SandboxHandle::wait_draining);
+            drop(finished);
+            let verdict = watching.map_or(ScratchVerdict::Within, |watching| {
+                watching
+                    .join()
+                    .expect("the scratch watchdog does not panic")
+            });
+            (ended, verdict)
+        });
         // The directory is handed back rather than discarded here. A large
         // semantic capture *spilled* into it, and the terminal boundary has
         // not read that spill yet: removing it now would delete the value the
@@ -1373,7 +1444,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 DrainedStreams::default(),
             ),
         };
-        (outcome, streams, Some(directory))
+        (outcome, streams, Some(directory), verdict)
     }
 
     /// Observes, classifies, harvests, cleans up, and records — in that order,
@@ -1402,6 +1473,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             secrets,
             mut streams,
             capture_directory,
+            scratch,
+            scratch_cleanup,
         } = attempted;
 
         // The streams first, and before anything that can fail. Everything
@@ -1426,7 +1499,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             Attempted {
                 outcome,
                 secrets,
-                capture_cleanup,
+                capture_cleanup: capture_cleanup.merged(scratch_cleanup),
+                scratch,
             },
             &drained,
             elapsed,
@@ -1469,6 +1543,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             outcome,
             secrets,
             capture_cleanup,
+            scratch,
         } = attempted;
         let path_slots = observe_slots(target, view, plan.slots())?;
         let candidates = merged_candidates(plan, &path_slots, drained);
@@ -1479,6 +1554,10 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let mut outcome_set = None;
         let classification = if drained.iter().any(|(_, observed)| observed.breached()) {
             TerminalClassification::detailed(DispositionDetail::stdio_capture_limit_exceeded())
+        } else if let Some(breach) = scratch.detail() {
+            // The same reason: the watchdog stopped the payload, so the exit
+            // it ended with is the engine's doing rather than the command's.
+            TerminalClassification::detailed(breach)
         } else if let Some(contract) = plan.outcome_contract() {
             let values = selector_values(target, contract, &candidates)?;
             let classified = crate::classify_outcome_set(&outcome, &candidates, contract, &values)
@@ -1710,7 +1789,10 @@ impl StagedOutcome {
 struct Attempted {
     outcome: AttemptOutcome,
     secrets: SecretDeliveryProvenance,
+    /// Every private directory's removal, merged: the capture transport's and
+    /// the scratch surface's.
     capture_cleanup: CleanupOutcome,
+    scratch: ScratchVerdict,
 }
 
 /// One stream's reader answer, beside the slot observation it produced.
@@ -1995,6 +2077,12 @@ struct AttemptedOutcome {
     /// spilled capture is read out of it at the terminal boundary. Its removal
     /// is a recorded fact rather than an assumption, taken there.
     capture_directory: Option<EphemeralCaptureDirectory>,
+    /// What the scratch watchdog concluded, `within` for every attempt that
+    /// had no scratch surface to watch.
+    scratch: ScratchVerdict,
+    /// The scratch directory's removal, `removed` for every attempt that never
+    /// made one.
+    scratch_cleanup: CleanupOutcome,
 }
 
 impl AttemptedOutcome {
@@ -2023,6 +2111,8 @@ impl AttemptedOutcome {
             secrets,
             streams: DrainedStreams::default(),
             capture_directory: None,
+            scratch: ScratchVerdict::Within,
+            scratch_cleanup: CleanupOutcome::Removed,
         }
     }
 
@@ -2048,6 +2138,26 @@ impl AttemptedOutcome {
             secrets: refusal.provenance().clone(),
             streams: DrainedStreams::default(),
             capture_directory: None,
+            scratch: ScratchVerdict::Within,
+            scratch_cleanup: CleanupOutcome::Removed,
+        }
+    }
+
+    /// A launch the sandbox side refused before any payload ran: its secrets
+    /// as delivered, its capture directory for the caller to discard, and no
+    /// scratch directory made, so none to remove.
+    fn refused(
+        refusal: giwri_sandbox::SandboxError,
+        secrets: SecretDeliveryProvenance,
+        capture_directory: EphemeralCaptureDirectory,
+    ) -> Self {
+        Self {
+            outcome: AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(refusal)),
+            secrets,
+            streams: DrainedStreams::default(),
+            capture_directory: Some(capture_directory),
+            scratch: ScratchVerdict::Within,
+            scratch_cleanup: CleanupOutcome::Removed,
         }
     }
 
@@ -2068,6 +2178,8 @@ impl AttemptedOutcome {
             secrets: SecretDeliveryProvenance::default().with_cleanup(CleanupOutcome::Removed),
             streams: DrainedStreams::default(),
             capture_directory: None,
+            scratch: ScratchVerdict::Within,
+            scratch_cleanup: CleanupOutcome::Removed,
         }
     }
 
@@ -2085,6 +2197,8 @@ impl AttemptedOutcome {
             secrets: SecretDeliveryProvenance::default(),
             streams: DrainedStreams::default(),
             capture_directory: None,
+            scratch: ScratchVerdict::Within,
+            scratch_cleanup: CleanupOutcome::Removed,
         }
     }
 }
@@ -2663,6 +2777,9 @@ mod tests {
         Run,
         /// Refuse, so a test can prove a launch *was* reached without one.
         Refuse,
+        /// Close a directory inside the Waking's scratch to its own owner, so
+        /// the watchdog cannot measure it, and run until stopped.
+        CloseScratch,
     }
 
     /// The one sandbox every test uses, with every launch written into the
@@ -2750,11 +2867,42 @@ mod tests {
                 arm.store(true, Ordering::SeqCst);
             }
             match self.behaviour {
-                Behaviour::Run => self.inner.launch(spec),
+                Behaviour::Run | Behaviour::CloseScratch => self.inner.launch(spec),
                 Behaviour::Refuse => Err(SandboxError::Refused(
                     "this sandbox exists to record that it was reached".to_owned(),
                 )),
             }
+        }
+
+        /// Every sandboxed launch is a stoppable one, because the scratch
+        /// watchdog stops through it; recorded exactly as a plain launch is.
+        fn launch_stoppable(
+            &self,
+            spec: &SandboxSpec,
+            stop: &StopRequest,
+        ) -> Result<SandboxHandle, SandboxError> {
+            let Behaviour::CloseScratch = self.behaviour else {
+                return self.launch(spec);
+            };
+            note(&self.timeline, "launch:closing its scratch");
+            let directory = spec
+                .scratch_directory()
+                .expect("a sandboxed spec names one");
+            let closed = directory.join("closed");
+            std::fs::create_dir(&closed).expect("the scratch takes a directory");
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000))
+                .expect("closed to its owner");
+            let payload = SandboxSpec::new(
+                spec.sandbox_root().to_path_buf(),
+                vec![
+                    "/bin/sh".to_owned(),
+                    "-c".to_owned(),
+                    "while :; do sleep 1; done".to_owned(),
+                ],
+                spec.timeout(),
+            )
+            .scratch_in(directory.to_path_buf());
+            self.inner.launch_stoppable(&payload, stop)
         }
     }
 
@@ -3265,6 +3413,105 @@ mod tests {
                 .len(),
             1,
             "and the durable authority for that provider work exists too"
+        );
+    }
+
+    /// A scratch the watchdog cannot measure is stopped as though it were
+    /// past its bound, because whatever it holds would otherwise go
+    /// uncounted; the Waking's exit is the engine's doing, so it is recorded
+    /// under the watchdog's own detail rather than the payload's status. A
+    /// directory the engine cannot enter it cannot remove either, and the
+    /// cleanup fact says so rather than claiming the scratch is gone.
+    #[test]
+    fn a_scratch_the_watchdog_cannot_measure_is_stopped_as_past_its_bound() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched {
+            behaviour: Behaviour::CloseScratch,
+            kind: SandboxKind::LinuxNamespaces,
+            ..Watched::running(&timeline)
+        };
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        let attempt = executor
+            .execute(&shell("exit 0", ""), any_effective_runtime())
+            .expect("a stopped Waking is a known, recorded outcome")
+            .expect_attempted();
+        let classification = attempt.result().classification();
+        assert_eq!(classification.disposition(), Disposition::ExecutionFailed);
+        assert_eq!(
+            classification.detail().map(DispositionDetail::code),
+            Some(DetailCode::ScratchLimitExceeded)
+        );
+        assert!(matches!(
+            attempt.result().cleanup(),
+            CleanupOutcome::Failed(_)
+        ));
+        // Reopened so the test's own directory can be removed.
+        let scratch = engine
+            .cache
+            .engine_root()
+            .join(crate::scratch_watchdog::SCRATCH_DIRECTORY);
+        for waking in std::fs::read_dir(&scratch).unwrap().flatten() {
+            drop(std::fs::set_permissions(
+                waking.path().join("closed"),
+                std::fs::Permissions::from_mode(0o755),
+            ));
+        }
+    }
+
+    /// A sandboxed attempt whose scratch directory cannot be created is
+    /// refused before the launch, saying why, and the sandbox is never asked
+    /// for anything: a payload whose `/tmp` the engine could not make, and so
+    /// could not watch, does not run.
+    #[test]
+    fn a_scratch_directory_that_cannot_be_created_refuses_before_the_launch() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched::claiming_isolation(&timeline);
+        std::fs::create_dir_all(engine.cache.engine_root()).unwrap();
+        std::fs::write(
+            engine
+                .cache
+                .engine_root()
+                .join(crate::scratch_watchdog::SCRATCH_DIRECTORY),
+            b"not a directory",
+        )
+        .unwrap();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+
+        let attempt = executor
+            .execute(&shell("exit 0", ""), any_effective_runtime())
+            .expect("a refused launch is still a known, recorded outcome")
+            .expect_attempted();
+        assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
+        assert!(
+            attempt
+                .result()
+                .outcome()
+                .to_string()
+                .contains("scratch directory could not be created")
+        );
+        assert_eq!(
+            *timeline.lock().unwrap(),
+            Vec::<String>::new(),
+            "the sandbox was never reached"
         );
     }
 
@@ -4315,8 +4562,12 @@ mod tests {
                 "this plan populates the one admitted slot and none of the five R0 measured \
                  and did not admit"
             );
-            assert_eq!(spec.scratch(), ceilings.scratch());
-            assert!(!spec.scratch().is_unbounded());
+            assert_eq!(
+                spec.scratch_directory(),
+                None,
+                "the scratch bound is the engine's watchdog's, never the sandbox's; the \
+                 directory is named only once a Waking has made one"
+            );
             assert_eq!(
                 ceilings.stdout_bytes(),
                 Some(4_096),

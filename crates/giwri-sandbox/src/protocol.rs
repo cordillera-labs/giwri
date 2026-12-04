@@ -90,7 +90,7 @@ use crate::boundary::TerminalOutcome;
 use crate::failure::{SandboxError, SetupStage, SetupStep, Unavailability, UnavailableReason};
 use crate::spec::{
     DeliveredSecret, InputRouting, NetworkAuthority, OutputRouting, ResourceCeiling,
-    RuntimeProjection, SandboxSpec, ScopeGrant, ScratchBound, SecretDelivery, Writability,
+    RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, Writability,
 };
 use giwri_grammar::{NameService, ViewPath};
 use std::collections::BTreeMap;
@@ -109,8 +109,14 @@ use zeroize::Zeroizing;
 /// revision 8 gives every payload the home facility and GIWRI's generated
 /// `/etc`, and carries whether the Runtime chose the realization's own name
 /// service instead. (Revision 7 is the stop-control framing's own number,
-/// which wraps a request of this one.)
-pub const PROTOCOL_VERSION: u32 = 8;
+/// which wraps a request of this one.) Revision 9 backs the scratch surface
+/// with a host directory the request names, bound in place of a tmpfs, and
+/// drops the tmpfs's `scratch-bytes`/`scratch-entries` bound, which the
+/// engine's watchdog now holds. A helper of revision 8 would mount a bounded
+/// tmpfs where the engine is watching a directory, so the two must not meet:
+/// the version says so at the first line rather than leaving it to the
+/// closed field vocabulary.
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// The build both ends must agree on.
 pub const BUILD_FINGERPRINT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
@@ -541,11 +547,10 @@ pub fn encode_request(
     for (ceiling, value) in spec.ceilings() {
         lines.push(format!("rlimit {} {value}", ceiling.keyword()));
     }
-    // Their own fields rather than a smuggled `rlimit`: this is a mount bound,
-    // not a process ceiling, and spelling it as one would put a name in the
-    // `setrlimit` vocabulary that no `setrlimit` slot answers to.
-    lines.push(format!("scratch-bytes {}", spec.scratch().bytes()));
-    lines.push(format!("scratch-entries {}", spec.scratch().entries()));
+    // `validate_scratch` above refused a specification naming no directory.
+    if let Some(directory) = spec.scratch_directory() {
+        lines.push(format!("scratch {}", escape(&directory.to_string_lossy())));
+    }
     for (name, value) in spec.environment() {
         lines.push(format!("env {} {}", escape(name), escape(value)));
     }
@@ -807,8 +812,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     let mut network = None;
     let mut timeout = None;
     let mut ceilings = BTreeMap::new();
-    let mut scratch_bytes = None;
-    let mut scratch_entries = None;
+    let mut scratch = None;
     let mut environment = BTreeMap::new();
     let mut facility = None;
     let mut name_service = NameService::Generated;
@@ -864,12 +868,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
                     .ok_or_else(|| field(line, "no such resource ceiling"))?;
                 ceilings.insert(ceiling, number(line, value, "ceiling")?);
             }
-            ["scratch-bytes", value] => {
-                scratch_bytes = Some(number(line, value, "byte count")?);
-            }
-            ["scratch-entries", value] => {
-                scratch_entries = Some(number(line, value, "entry count")?);
-            }
+            ["scratch", value] => scratch = Some(absolute_path(line, value)?),
             ["env", name, value] => {
                 environment.insert(
                     unescape(name).map_err(|detail| field(line, detail))?,
@@ -923,14 +922,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     .granting(scopes)
     .reaching(network.ok_or(ProtocolError::Missing { field: "network" })?)
     .bounded_by(ceilings)
-    .scratch_bounded_by(ScratchBound::new(
-        scratch_bytes.ok_or(ProtocolError::Missing {
-            field: "scratch-bytes",
-        })?,
-        scratch_entries.ok_or(ProtocolError::Missing {
-            field: "scratch-entries",
-        })?,
-    ))
+    .scratch_in(scratch.ok_or(ProtocolError::Missing { field: "scratch" })?)
     .told(environment)
     .resolving_names_through(name_service)
     .delivering(secret_delivery(facility, secret_files, secret_environment))
@@ -1109,10 +1101,11 @@ mod tests {
     use std::path::Path;
     use zeroize::ZeroizeOnDrop;
 
-    /// The same specification, bounded as the engine always bounds one, so a
-    /// fixture exercises the encoder rather than the refusal.
+    /// The same specification, naming the scratch directory the engine always
+    /// names for one, so a fixture exercises the encoder rather than the
+    /// refusal.
     fn scratch_bounded(spec: SandboxSpec) -> SandboxSpec {
-        spec.scratch_bounded_by(ScratchBound::new(1024 * 1024, 64))
+        spec.scratch_in(PathBuf::from("/engine/scratch/waking"))
     }
 
     fn path(value: &str) -> ViewPath {
@@ -1125,7 +1118,7 @@ mod tests {
             vec!["/bin/sh".to_owned(), "-c".to_owned(), "echo a b".to_owned()],
             Duration::from_millis(1500),
         )
-        .scratch_bounded_by(ScratchBound::new(1024 * 1024, 64))
+        .scratch_in(PathBuf::from("/engine/scratch dir/waking"))
         .projecting(vec![
             RuntimeProjection::new(
                 PathBuf::from("/engine/runtime/aa/rootfs"),
@@ -1197,9 +1190,9 @@ mod tests {
         let v6 = encode_request(&spec, SetupStage::RootConstruction).unwrap();
         assert!(v6.starts_with(&format!("{REQUEST_HEADER} {PROTOCOL_VERSION} ")));
         assert_eq!(
-            PROTOCOL_VERSION, 8,
-            "the home and /etc facilities change what the payload gets; 7 is the stop-control \
-             framing's own revision"
+            PROTOCOL_VERSION, 9,
+            "a disk-backed scratch surface changes what the helper builds; 7 is the \
+             stop-control framing's own revision"
         );
     }
 
@@ -1801,8 +1794,7 @@ mod tests {
             ("workdir ", "workdir"),
             ("stdout ", "stdout"),
             ("stderr ", "stderr"),
-            ("scratch-bytes ", "scratch-bytes"),
-            ("scratch-entries ", "scratch-entries"),
+            ("scratch ", "scratch"),
         ] {
             let kept: Vec<String> = text
                 .lines()
@@ -1821,58 +1813,73 @@ mod tests {
         );
     }
 
-    /// The helper is told the whole ceiling set: the one admitted `setrlimit`
-    /// slot, and both halves of the writable-scratch footprint as fields of
-    /// their own.
-    ///
-    /// Their own fields rather than a smuggled `rlimit` because the mechanisms
-    /// differ in kind: a `setrlimit` ceiling bounds one process, and a tmpfs
-    /// bound holds across every process of the Waking. Spelling the second as
-    /// the first would put a name in the `setrlimit` vocabulary that no
-    /// `setrlimit` slot answers to.
+    /// The helper is told the one admitted `setrlimit` slot and the directory
+    /// that backs the scratch surface — and no scratch bound, because the
+    /// bound is the engine's watchdog's and the helper has nothing to apply it
+    /// with.
     #[test]
-    fn the_request_carries_every_mapped_ceiling_and_both_footprint_fields() {
-        let spec = full_spec()
-            .bounded_by(BTreeMap::from([(ResourceCeiling::CoreFileBytes, 0)]))
-            .scratch_bounded_by(ScratchBound::new(1_048_576, 64));
+    fn the_request_carries_the_mapped_ceiling_and_the_scratch_directory() {
+        let spec = full_spec().bounded_by(BTreeMap::from([(ResourceCeiling::CoreFileBytes, 0)]));
         let text = encode_request(&spec, SetupStage::NamespaceCreation).unwrap();
         let rendered: &str = &text;
         assert!(
             rendered.contains("\nrlimit core-file-bytes 0\n"),
             "{rendered}"
         );
-        assert!(rendered.contains("\nscratch-bytes 1048576\n"), "{rendered}");
-        assert!(rendered.contains("\nscratch-entries 64\n"), "{rendered}");
+        assert!(
+            rendered.contains("\nscratch /engine/scratch\\sdir/waking\n"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("scratch-bytes"), "{rendered}");
+        assert!(!rendered.contains("scratch-entries"), "{rendered}");
 
         let (_, decoded) = decode_request(&text).unwrap();
-        assert_eq!(decoded.scratch(), ScratchBound::new(1_048_576, 64));
+        assert_eq!(
+            decoded.scratch_directory(),
+            Some(Path::new("/engine/scratch dir/waking"))
+        );
         assert_eq!(
             decoded.ceilings(),
             &BTreeMap::from([(ResourceCeiling::CoreFileBytes, 0)])
         );
         assert_eq!(decoded, spec);
+
+        // A request of the tmpfs era is refused at its first retired field
+        // rather than read as a surface with no backing.
+        let retired = rendered.replace(
+            "scratch /engine/scratch\\sdir/waking",
+            "scratch-bytes 1048576",
+        );
+        assert!(matches!(
+            decode_request(&retired),
+            Err(ProtocolError::Field { .. })
+        ));
+        let relative =
+            decode_request(&rendered.replace("/engine/scratch\\sdir/waking", "relative"));
+        assert!(
+            matches!(relative, Err(ProtocolError::Field { .. })),
+            "a scratch directory is an absolute host path"
+        );
     }
 
-    /// A specification with no scratch bound never reaches a helper.
+    /// A specification naming no scratch directory never reaches a helper.
     ///
     /// The refusal is here rather than in `validate` because this is the one
-    /// backend that mounts the surface: the explicitly unsandboxed path records
-    /// the dimension as not established and has nothing to apply.
+    /// backend that binds the surface: the explicitly unsandboxed path records
+    /// the dimension as not established and has nothing to bind.
     #[test]
-    fn a_specification_with_no_scratch_bound_is_refused_before_the_helper() {
-        for unbounded in [
-            ScratchBound::unbounded(),
-            ScratchBound::new(0, 64),
-            ScratchBound::new(1_048_576, 0),
-        ] {
-            let spec = full_spec().scratch_bounded_by(unbounded);
-            let refusal = encode_request(&spec, SetupStage::NamespaceCreation)
-                .expect_err("an unbounded scratch surface is refused");
-            assert!(matches!(
-                &refusal,
-                SandboxError::Refused(detail) if detail.contains("writable-scratch footprint")
-            ));
-        }
+    fn a_specification_with_no_scratch_directory_is_refused_before_the_helper() {
+        let spec = SandboxSpec::new(
+            PathBuf::from("/engine/sandbox"),
+            vec!["/bin/true".to_owned()],
+            Duration::from_secs(1),
+        );
+        let refusal = encode_request(&spec, SetupStage::NamespaceCreation)
+            .expect_err("a surface with no backing is refused");
+        assert!(matches!(
+            &refusal,
+            SandboxError::Refused(detail) if detail.contains("names no directory")
+        ));
     }
 
     #[test]

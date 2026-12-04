@@ -273,6 +273,10 @@ mod hermetic_store_tooling;
 // adapters' engine-private layouts, so it is gated exactly as they are.
 #[cfg(target_os = "linux")]
 mod runtime_cache_reclamation;
+// The per-Waking disk-backed scratch directory and the watchdog that bounds
+// it: a held directory, an advisory lock and a walk, all Linux mechanisms.
+#[cfg(target_os = "linux")]
+mod scratch_watchdog;
 #[cfg(target_os = "linux")]
 mod waking;
 
@@ -461,7 +465,7 @@ pub use record_encoding::RecordDecodeError;
 pub use resource_ceilings::{
     CORE_FILE_BYTES, CeilingMechanism, DEFAULT_CAPTURE_LIMIT, DEFAULT_CEILING,
     DEFAULT_SCRATCH_BYTES, DEFAULT_SCRATCH_ENTRIES, EffectiveResourceCeilings, EnforcementStatus,
-    ResourceDimension,
+    ResourceDimension, SCRATCH_POLL_INTERVAL, ScratchBound,
 };
 
 pub use reuse_decision::{

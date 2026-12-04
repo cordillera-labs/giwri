@@ -159,6 +159,45 @@ impl std::fmt::Display for NodeState {
     }
 }
 
+/// What a tree beneath one held directory occupies on its filesystem.
+///
+/// Both halves are what the filesystem *charges*, which is the question a
+/// footprint bound asks: an entry is any node at all, and the bytes are the
+/// blocks each node holds (`st_blocks × 512`), so a sparse file counts for
+/// what it wrote rather than the size it claims, and a hard link's blocks
+/// count once however many names it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Usage {
+    bytes: u64,
+    entries: u64,
+}
+
+impl Usage {
+    /// `bytes` of allocated storage across `entries` nodes.
+    #[must_use]
+    pub const fn new(bytes: u64, entries: u64) -> Self {
+        Self { bytes, entries }
+    }
+
+    /// The allocated bytes.
+    #[must_use]
+    pub const fn bytes(self) -> u64 {
+        self.bytes
+    }
+
+    /// The number of nodes.
+    #[must_use]
+    pub const fn entries(self) -> u64 {
+        self.entries
+    }
+
+    /// Whether either half is past the same half of `ceiling`.
+    #[must_use]
+    pub const fn exceeds(self, ceiling: Self) -> bool {
+        self.bytes > ceiling.bytes || self.entries > ceiling.entries
+    }
+}
+
 /// Kernel identity of one no-follow directory entry.
 ///
 /// Callers use it to prove that a later destructive operation still
@@ -389,6 +428,25 @@ thread_local! {
     /// disagree.
     pub(crate) static BETWEEN_RESOLUTIONS: std::cell::RefCell<Option<Box<dyn Fn()>>> =
         const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs before a usage walk inspects each listed entry and again before
+    /// it descends into one, which are the windows a running writer's own
+    /// deletions land in.
+    pub(crate) static BEFORE_USAGE_ENTRY: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs whatever a test installed for the window before a usage inspection.
+#[cfg(test)]
+fn tamper_before_usage_entry() {
+    BEFORE_USAGE_ENTRY.with(|slot| {
+        if let Some(tamper) = slot.borrow().as_ref() {
+            tamper();
+        }
+    });
 }
 
 /// Runs whatever a test installed for the window between the two resolutions.
@@ -1204,6 +1262,118 @@ impl Directory {
         Ok(names)
     }
 
+    /// What the tree beneath this directory occupies, read no-follow, and
+    /// read only until either half is past `ceiling`.
+    ///
+    /// Every node beneath — not this directory itself — is one entry, and its
+    /// allocated blocks are its bytes. A symbolic link is a node of its own,
+    /// charged its own blocks and never its target's: the walk descends with
+    /// the same no-follow open as every other walk here, so a link cannot send
+    /// it, or the count, anywhere else.
+    ///
+    /// The walk stops at the first node that takes either half past `ceiling`
+    /// and answers with what it had counted by then. That is what bounds its
+    /// cost by the ceiling rather than by whatever a writer made: a caller
+    /// asking "is this within the bound?" learns "no" one node past it.
+    ///
+    /// It is iterative, holding one descriptor per level of the tree it is
+    /// inside, so a deep tree costs descriptors rather than stack.
+    ///
+    /// A node removed between the listing and its inspection is skipped: a
+    /// running writer deletes its own temporary files, and a node that is no
+    /// longer there occupies nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal of a listing, an inspection, or
+    /// a descent other than that absence. A directory the walk cannot read is
+    /// a refusal rather than an empty directory, because whatever it holds
+    /// would otherwise go uncounted.
+    pub fn usage_within(&self, ceiling: Usage) -> io::Result<Usage> {
+        let mut usage = Usage::default();
+        let mut linked = std::collections::HashSet::new();
+        let mut pending = vec![(
+            Self {
+                held: self.held.try_clone()?,
+            },
+            self.entry_names()?.into_iter(),
+        )];
+        while let Some((directory, names)) = pending.last_mut() {
+            let Some(name) = names.next() else {
+                pending.pop();
+                continue;
+            };
+            #[cfg(test)]
+            tamper_before_usage_entry();
+            let status = match directory.stat(&name) {
+                Ok(status) => status,
+                Err(nix::errno::Errno::ENOENT) => continue,
+                Err(errno) => return Err(errno.into()),
+            };
+            let state = NodeState::of(&status);
+            usage.entries = usage.entries.saturating_add(1);
+            // A second name for a file already charged adds an entry and no
+            // bytes. A directory cannot have a second name, so only files are
+            // remembered.
+            if state == NodeState::Directory
+                || status.st_nlink <= 1
+                || linked.insert((status.st_dev, status.st_ino))
+            {
+                let blocks = u64::try_from(status.st_blocks).unwrap_or(0);
+                usage.bytes = usage.bytes.saturating_add(blocks.saturating_mul(512));
+            }
+            if usage.exceeds(ceiling) {
+                return Ok(usage);
+            }
+            if state != NodeState::Directory {
+                continue;
+            }
+            #[cfg(test)]
+            tamper_before_usage_entry();
+            let child = match directory.descend(&name) {
+                Ok(child) => child,
+                // Gone, or replaced by something that is not a directory,
+                // since it was inspected: it was counted as what it was.
+                Err(error)
+                    if matches!(
+                        error.raw_os_error().map(nix::errno::Errno::from_raw),
+                        Some(
+                            nix::errno::Errno::ENOENT
+                                | nix::errno::Errno::ENOTDIR
+                                | nix::errno::Errno::ELOOP
+                        )
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let names = child.entry_names()?;
+            pending.push((child, names.into_iter()));
+        }
+        Ok(usage)
+    }
+
+    /// Takes an exclusive advisory lock on this directory itself, or answers
+    /// `None` at once when another open description of it holds one.
+    ///
+    /// The lock is `flock` on a duplicate of the held descriptor, so it lives
+    /// as long as the returned guard, and a process that dies releases it with
+    /// its descriptors — which is what makes "nobody holds it" mean "nobody
+    /// alive is using it".
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal of the duplicate or the lock,
+    /// other than the contention this answers with `None`.
+    pub fn try_lock_exclusive(&self) -> io::Result<Option<Flock<File>>> {
+        let duplicate = File::from(self.held.try_clone()?);
+        match Flock::lock(duplicate, FlockArg::LockExclusiveNonblock) {
+            Err((_, nix::errno::Errno::EWOULDBLOCK)) => Ok(None),
+            attempt => taken(attempt).map(Some),
+        }
+    }
+
     /// Removes `name` and everything beneath it, proving every node before it
     /// is unlinked.
     ///
@@ -1726,9 +1896,9 @@ fn unix_millis(seconds: i64, nanos: i64) -> io::Result<i64> {
 #[cfg(test)]
 mod tests {
     use crate::anchored_walk::{
-        ACCESS_BITS, AFTER_MKDIR, AnchoredDirectory, BEFORE_DESCENT, BETWEEN_RESOLUTIONS, Created,
-        Directory, Exchanged, NodeIdentity, NodeState, WITHOUT_OPENAT2, beneath_without_symlinks,
-        taken,
+        ACCESS_BITS, AFTER_MKDIR, AnchoredDirectory, BEFORE_DESCENT, BEFORE_USAGE_ENTRY,
+        BETWEEN_RESOLUTIONS, Created, Directory, Exchanged, NodeIdentity, NodeState, Usage,
+        WITHOUT_OPENAT2, beneath_without_symlinks, taken,
     };
     use nix::errno::Errno;
     use nix::fcntl::{Flock, FlockArg};
@@ -2989,6 +3159,182 @@ mod tests {
                 .to_string()
                 .contains("neither resolution is trusted"),
             "{refused}"
+        );
+    }
+
+    /// Allocated bytes and entries beneath a held directory, read the way the
+    /// filesystem charges them: every node counts as an entry, a file counts
+    /// for the blocks it holds rather than the size it claims, a hard link's
+    /// blocks count once, and a symbolic link is a node of its own rather than
+    /// whatever it names.
+    #[test]
+    fn usage_counts_what_the_filesystem_charges_and_never_follows_a_link() {
+        let root = TempDir::new().expect("a scratch root");
+        let outside = TempDir::new().expect("somewhere else entirely");
+        fs::write(outside.path().join("large"), vec![7_u8; 1024 * 1024]).expect("a large file");
+        fs::create_dir_all(root.path().join("tmp/nested")).expect("nested directories");
+        fs::write(root.path().join("tmp/nested/data"), vec![1_u8; 64 * 1024]).expect("data");
+        fs::hard_link(
+            root.path().join("tmp/nested/data"),
+            root.path().join("tmp/again"),
+        )
+        .expect("a second name");
+        std::os::unix::fs::symlink(outside.path().join("large"), root.path().join("tmp/link"))
+            .expect("a link out");
+        let sparse = fs::File::create(root.path().join("tmp/sparse")).expect("a sparse file");
+        sparse
+            .set_len(512 * 1024 * 1024)
+            .expect("claimed, never written");
+
+        let held = Directory::open(root.path()).expect("the root opens");
+        let usage = held
+            .usage_within(Usage::new(u64::MAX, u64::MAX))
+            .expect("the tree is measured");
+        assert_eq!(
+            usage.entries(),
+            6,
+            "tmp, nested, data, again, link and sparse: {usage:?}"
+        );
+        assert!(
+            usage.bytes() >= 64 * 1024,
+            "the written data is charged: {usage:?}"
+        );
+        assert!(
+            usage.bytes() < 512 * 1024,
+            "neither the second name, the link's target, nor the sparse file's claimed size \
+             is charged: {usage:?}"
+        );
+    }
+
+    /// The walk stops as soon as either half is past the ceiling, so its cost
+    /// is bounded by the ceiling rather than by whatever a writer made.
+    #[test]
+    fn usage_stops_once_either_half_is_past_the_ceiling() {
+        let root = TempDir::new().expect("a scratch root");
+        for index in 0..32 {
+            fs::write(root.path().join(format!("n{index}")), b"").expect("an entry");
+        }
+        let held = Directory::open(root.path()).expect("the root opens");
+        let entries = held
+            .usage_within(Usage::new(u64::MAX, 4))
+            .expect("the tree is measured");
+        assert_eq!(entries.entries(), 5, "one past the ceiling, and no further");
+        assert!(entries.exceeds(Usage::new(u64::MAX, 4)));
+        assert!(!entries.exceeds(Usage::new(u64::MAX, 5)));
+
+        fs::write(root.path().join("big"), vec![1_u8; 256 * 1024]).expect("data");
+        let bytes = held
+            .usage_within(Usage::new(4096, u64::MAX))
+            .expect("the tree is measured");
+        assert!(bytes.exceeds(Usage::new(4096, u64::MAX)), "{bytes:?}");
+        assert_eq!(Usage::default(), Usage::new(0, 0));
+    }
+
+    /// A node removed between the listing and its inspection is gone, which is
+    /// not a refusal: a running writer deletes its own temporary files.
+    #[test]
+    fn usage_skips_a_node_removed_while_it_was_measured() {
+        let root = TempDir::new().expect("a scratch root");
+        fs::create_dir(root.path().join("going")).expect("a directory that will go");
+        let held = Directory::open(root.path()).expect("the root opens");
+        let going = root.path().join("going");
+        BEFORE_USAGE_ENTRY.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || drop(fs::remove_dir(&going))));
+        });
+        let usage = held.usage_within(Usage::new(u64::MAX, u64::MAX));
+        BEFORE_USAGE_ENTRY.with(|slot| *slot.borrow_mut() = None);
+        assert_eq!(usage.expect("a vanished node is skipped").entries(), 0);
+    }
+
+    /// The same, when the directory goes between its inspection and the
+    /// descent into it: it was counted as what it was, and nothing beneath it
+    /// is there to count.
+    #[test]
+    fn usage_skips_a_directory_removed_before_its_descent() {
+        let root = TempDir::new().expect("a scratch root");
+        fs::create_dir(root.path().join("going")).expect("a directory that will go");
+        let held = Directory::open(root.path()).expect("the root opens");
+        let going = root.path().join("going");
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = std::rc::Rc::clone(&calls);
+        BEFORE_USAGE_ENTRY.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                counted.set(counted.get() + 1);
+                if counted.get() == 2 {
+                    fs::remove_dir(&going).expect("removed before the descent");
+                }
+            }));
+        });
+        let usage = held.usage_within(Usage::new(u64::MAX, u64::MAX));
+        BEFORE_USAGE_ENTRY.with(|slot| *slot.borrow_mut() = None);
+        assert_eq!(
+            calls.get(),
+            2,
+            "once before the inspection, once before the descent"
+        );
+        assert_eq!(usage.expect("a vanished directory is skipped").entries(), 1);
+    }
+
+    /// A directory the walk cannot read is a refusal rather than an empty
+    /// directory: whatever it holds would otherwise be uncounted.
+    #[test]
+    fn usage_refuses_a_directory_it_cannot_read() {
+        let root = TempDir::new().expect("a scratch root");
+        let hidden = root.path().join("hidden");
+        fs::create_dir(&hidden).expect("a directory");
+        fs::write(hidden.join("inside"), vec![1_u8; 4096]).expect("content");
+        fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).expect("closed");
+        let held = Directory::open(root.path()).expect("the root opens");
+        let refused = held.usage_within(Usage::new(u64::MAX, u64::MAX));
+        fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755)).expect("reopened");
+        assert_eq!(
+            refused
+                .expect_err("an unreadable directory is not empty")
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    /// A directory the walk can list but not search names entries it cannot
+    /// measure, which is a refusal too rather than a count of nothing.
+    #[test]
+    fn usage_refuses_an_entry_it_cannot_measure() {
+        let root = TempDir::new().expect("a scratch root");
+        let listed = root.path().join("listed");
+        fs::create_dir(&listed).expect("a directory");
+        fs::write(listed.join("inside"), vec![1_u8; 4096]).expect("content");
+        fs::set_permissions(&listed, fs::Permissions::from_mode(0o400)).expect("unsearchable");
+        let held = Directory::open(root.path()).expect("the root opens");
+        let refused = held.usage_within(Usage::new(u64::MAX, u64::MAX));
+        fs::set_permissions(&listed, fs::Permissions::from_mode(0o755)).expect("reopened");
+        assert_eq!(
+            refused
+                .expect_err("an unmeasurable entry is not free")
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    /// A held directory takes an exclusive advisory lock on itself, and a
+    /// second description of the same directory cannot take it while the
+    /// first holds it.
+    #[test]
+    fn a_held_directory_locks_itself_exclusively() {
+        let root = TempDir::new().expect("a directory");
+        let first = Directory::open(root.path()).expect("opens");
+        let second = Directory::open(root.path()).expect("opens again");
+        let held = first
+            .try_lock_exclusive()
+            .expect("asked")
+            .expect("the first takes it");
+        assert!(
+            second.try_lock_exclusive().expect("asked").is_none(),
+            "a live holder keeps it"
+        );
+        drop(held);
+        assert!(
+            second.try_lock_exclusive().expect("asked").is_some(),
+            "and a released one is free"
         );
     }
 }

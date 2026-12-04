@@ -94,17 +94,12 @@
 use giwri_grammar::{Capability, NameService};
 use giwri_sandbox::{
     Availability, GIWRI_FACILITIES, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting,
-    ProjectedEntry, RuntimeProjection, Sandbox, SandboxHandle, SandboxSpec, ScratchBound,
-    TerminalOutcome, probe,
+    ProjectedEntry, RuntimeProjection, Sandbox, SandboxHandle, SandboxSpec, TerminalOutcome, probe,
 };
 use std::io::{Read as _, Write as _};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-
-/// The scratch bound every specimen here runs under: the engine always states
-/// one, and a specification that states none never reaches a helper.
-const TEST_SCRATCH: ScratchBound = ScratchBound::new(8 * 1024 * 1024, 128);
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -514,7 +509,7 @@ fn an_images_etc_is_its_own_entries_beside_what_giwri_generates() {
             vec![WORKLOAD_PATH.to_owned()],
             Duration::from_secs(5),
         )
-        .scratch_bounded_by(TEST_SCRATCH)
+        .scratch_in(PathBuf::from("/engine/attempt/scratch"))
         .projecting(vec![RuntimeProjection::new(
             realization.root().to_path_buf(),
             PathBuf::from("/"),
@@ -789,6 +784,17 @@ impl Fixture {
         self.directory.path().join(name)
     }
 
+    /// A fresh per-Waking scratch directory, as the engine creates one for
+    /// every Waking: the helper refuses a scratch surface that already holds
+    /// a previous Waking's `tmp/` and `home/`.
+    fn scratch(&self) -> PathBuf {
+        tempfile::Builder::new()
+            .prefix("scratch-")
+            .tempdir_in(self.directory.path())
+            .unwrap()
+            .keep()
+    }
+
     fn said(&self) -> String {
         std::fs::read_to_string(self.at("stdout")).unwrap_or_default()
     }
@@ -816,7 +822,7 @@ impl Fixture {
             ],
             Duration::from_secs(60),
         )
-        .scratch_bounded_by(TEST_SCRATCH)
+        .scratch_in(self.scratch())
         .projecting(vec![RuntimeProjection::new(
             realization.root().to_path_buf(),
             PathBuf::from("/"),
@@ -1223,7 +1229,7 @@ impl Fixture {
             realization.command(),
             Duration::from_secs(60),
         )
-        .scratch_bounded_by(TEST_SCRATCH)
+        .scratch_in(self.scratch())
         .projecting(realization.projections())
         .reaching(NetworkAuthority::of_capabilities(capabilities))
         .told(StoreRealization::told(authority))

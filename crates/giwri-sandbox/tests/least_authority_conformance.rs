@@ -49,18 +49,13 @@
 use giwri_grammar::ViewPath;
 use giwri_sandbox::{
     Availability, DeliveredSecret, LinuxNamespaceSandbox, RuntimeProjection, Sandbox, SandboxSpec,
-    ScopeGrant, ScratchBound, SecretDelivery, TerminalOutcome, UnavailableReason, Writability,
-    probe,
+    ScopeGrant, SecretDelivery, TerminalOutcome, UnavailableReason, Writability, probe,
 };
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
-
-/// The scratch bound every specimen here runs under: the engine always states
-/// one, and a specification that states none never reaches a helper.
-const TEST_SCRATCH: ScratchBound = ScratchBound::new(8 * 1024 * 1024, 128);
 
 /// The helper this test binary was built alongside.
 const HELPER: &str = env!("CARGO_BIN_EXE_giwri-sandbox-helper");
@@ -182,6 +177,17 @@ impl Fixture {
         self.directory.path().join(name)
     }
 
+    /// A fresh per-Waking scratch directory, as the engine creates one for
+    /// every Waking: the helper refuses a scratch surface that already holds
+    /// a previous Waking's `tmp/` and `home/`.
+    fn scratch(&self) -> PathBuf {
+        tempfile::Builder::new()
+            .prefix("scratch-")
+            .tempdir_in(self.directory.path())
+            .unwrap()
+            .keep()
+    }
+
     fn said(&self) -> String {
         std::fs::read_to_string(self.at("stdout")).unwrap_or_default()
     }
@@ -299,7 +305,7 @@ fn spec(
         vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
         Duration::from_secs(30),
     )
-    .scratch_bounded_by(TEST_SCRATCH)
+    .scratch_in(fixture.scratch())
     .projecting(vec![RuntimeProjection::new(
         realization.root().to_path_buf(),
         PathBuf::from("/"),

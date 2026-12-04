@@ -35,7 +35,7 @@ use giwri_sandbox::{
     Availability, CaptureEndpoint, CaptureMode, CaptureRouting, CapturedBytes, DeliveredSecret,
     InputRouting, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting, PACKAGED_HELPER_PATH,
     ResourceCeiling, RuntimeProjection, Sandbox, SandboxError, SandboxHandle, SandboxKind,
-    SandboxSpec, ScopeGrant, ScratchBound, SecretDelivery, SetupStage, SetupStep, TerminalOutcome,
+    SandboxSpec, ScopeGrant, SecretDelivery, SetupStage, SetupStep, TerminalOutcome,
     UnavailableReason, Writability, probe,
 };
 use std::collections::BTreeMap;
@@ -43,11 +43,6 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-
-/// The scratch bound every specimen here runs under, generous enough that no
-/// ordinary case reaches it and small enough that the case which means to
-/// reach it does so quickly.
-const TEST_SCRATCH: ScratchBound = ScratchBound::new(8 * 1024 * 1024, 128);
 
 // The store-shaped realization M2.3 §8 is measured over, shared with
 // `tests/network_conformance.rs` because it is a physical construction that
@@ -197,6 +192,17 @@ impl Fixture {
         self.directory.path().join(name)
     }
 
+    /// A fresh per-Waking scratch directory, as the engine creates one for
+    /// every Waking: the helper refuses a scratch surface that already holds
+    /// a previous Waking's `tmp/` and `home/`.
+    fn scratch(&self) -> PathBuf {
+        tempfile::Builder::new()
+            .prefix("scratch-")
+            .tempdir_in(self.directory.path())
+            .unwrap()
+            .keep()
+    }
+
     /// A specification that runs `script` under `/bin/sh`, with the host's
     /// system directories bound read-only, `/in` read-only, and `/out`
     /// writable.
@@ -228,7 +234,7 @@ impl Fixture {
             vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
             Duration::from_secs(30),
         )
-        .scratch_bounded_by(TEST_SCRATCH)
+        .scratch_in(self.scratch())
         .granting(scopes)
         .routing(
             OutputRouting::File(self.at("stdout")),
@@ -316,7 +322,6 @@ fn criterion_2_availability_is_established_by_launching_a_real_sandbox() {
                     unavailability.reason(),
                     UnavailableReason::UsernsDenied
                         | UnavailableReason::MountDenied
-                        | UnavailableReason::ScratchBoundUnavailable
                         | UnavailableReason::LandlockUnavailable
                 ),
                 "a refusing host must name the facility at fault, not merely fail: {unavailability}"
@@ -771,59 +776,66 @@ fn criterion_4_a_read_only_scope_on_a_nosuid_nodev_mount_is_staged() {
     );
 }
 
-/// The engine-provided writable scratch surface is bounded in both halves, and
-/// the payload is refused with an ordinary error rather than a signal when it
-/// reaches either.
+/// The engine-provided writable scratch surface is the host directory the
+/// specification names: the payload's `/tmp` and its home are its `tmp/` and
+/// `home/`, both writable, and what the payload writes there is on that
+/// directory's own filesystem rather than in host memory.
 ///
-/// This is the mechanism `waking-resource-ceiling-semantics.md` §8 names for the
-/// footprint dimension, exercised at the layer the claim is made: the bound is
-/// the mount's, so it holds across everything the payload starts, and no
-/// `setrlimit` slot is involved. R0 measured that `RLIMIT_FSIZE` permits 512
-/// individually legal files; this is what stops the same payload.
+/// The sandbox bounds nothing here. The bound is the engine's watchdog's
+/// (`waking-resource-ceiling-semantics.md` §8), measured by
+/// `giwri-engine/tests/disk_backed_scratch.rs`; this is the layer underneath
+/// it, which has to put the payload's writes where the watchdog looks.
 ///
 /// Host qualification: a host that grants a sandbox at all. Recorded in
 /// `architecture-test-contract-assessment.md` §7.
 #[test]
-fn criterion_4_the_engine_provided_scratch_surface_is_bounded_in_bytes_and_entries() {
-    let Some(sandbox) = kernel_sandbox("scratch footprint") else {
+fn criterion_4_the_engine_provided_scratch_surface_is_the_named_directory() {
+    let Some(sandbox) = kernel_sandbox("scratch surface") else {
         return;
     };
     let fixture = Fixture::new();
-    let spec = fixture
-        .running(
-            "dd if=/dev/zero of=/tmp/big bs=65536 count=64 2>/dev/null; \
-             echo \"held=$(wc -c < /tmp/big)\"; \
-             i=0; while [ $i -lt 4096 ]; do (: > /tmp/n$i) 2>/dev/null || break; \
-             i=$((i+1)); done; \
-             echo \"names=$i\"",
-        )
-        .scratch_bounded_by(ScratchBound::new(1024 * 1024, 32));
+    let spec = fixture.running(
+        "echo tmp > /tmp/written && echo home > /home/giwri/written && \
+         mkdir -p /tmp/deep/er && echo nested > /tmp/deep/er/file",
+    );
     let outcome = run(&sandbox, &spec);
-
     assert_eq!(
         outcome,
         TerminalOutcome::Exited { code: 0 },
-        "a bounded tmpfs refuses with ENOSPC and no signal, so the payload ends of its own \
-         accord: {}",
+        "stderr: {}",
         fixture.complained()
     );
-    let said = fixture.said();
-    let held: u64 = reported(&said, "held").parse().expect("a byte count");
-    assert!(
-        held <= 1024 * 1024,
-        "the byte half of the bound held: {said}"
+    let scratch = spec.scratch_directory().expect("named").to_path_buf();
+    assert_eq!(
+        std::fs::read_to_string(scratch.join("tmp/written")).unwrap(),
+        "tmp\n",
+        "the payload's /tmp is the directory's tmp/"
     );
-    assert!(
-        held >= 512 * 1024,
-        "and it is the bound that held rather than the write failing for some other reason: \
-         {said}"
+    assert_eq!(
+        std::fs::read_to_string(scratch.join("home/written")).unwrap(),
+        "home\n",
+        "and its home is the directory's home/"
     );
-    let names: u64 = reported(&said, "names").parse().expect("an entry count");
-    assert!(
-        names < 4096,
-        "the entry half of the bound held, which no per-file ceiling can do: {said}"
+    assert_eq!(
+        std::fs::read_to_string(scratch.join("tmp/deep/er/file")).unwrap(),
+        "nested\n"
     );
-    println!("criterion 4: scratch footprint — {said}");
+    let tmp = std::fs::metadata(scratch.join("tmp")).unwrap();
+    assert_eq!(
+        tmp.mode() & 0o7777,
+        0o1777,
+        "/tmp is world-writable and sticky"
+    );
+    assert_eq!(
+        std::fs::metadata(scratch.join("home")).unwrap().mode() & 0o7777,
+        0o755
+    );
+    assert_eq!(
+        tmp.dev(),
+        std::fs::metadata(&scratch).unwrap().dev(),
+        "what the payload wrote is on the directory's own filesystem"
+    );
+    println!("criterion 4: scratch surface — {}", fixture.said());
 }
 
 /// The payload's `/dev` grants exactly the nodes GIWRI bound there, and the
@@ -968,8 +980,12 @@ fn assert_home_and_account(said: &str, fixture: &Fixture) {
     assert!(
         walk(fixture.directory.path())
             .iter()
-            .all(|path| path.file_name() != Some(std::ffi::OsStr::new("written"))),
-        "what the payload wrote into its home reached no host directory"
+            .filter(|path| path.file_name() == Some(std::ffi::OsStr::new("written")))
+            .all(|path| path
+                .strip_prefix(fixture.directory.path())
+                .is_ok_and(|within| within.to_string_lossy().starts_with("scratch-"))),
+        "what the payload wrote into its home reached no host directory but the Waking's own \
+         scratch directory, which the engine removes with the Waking"
     );
 }
 
@@ -1296,7 +1312,7 @@ fn criterion_8_a_ceiling_is_reported_as_a_timeout_rather_than_a_signal() {
         ],
         limit,
     )
-    .scratch_bounded_by(TEST_SCRATCH)
+    .scratch_in(fixture.scratch())
     .granting(fixture.running("true").scopes().to_vec())
     .routing(
         OutputRouting::File(fixture.at("stdout")),
@@ -1363,7 +1379,7 @@ fn criterion_9_setup_spawn_and_payload_failures_stay_distinct() {
         vec!["/bin/there-is-no-such-program".to_owned()],
         Duration::from_secs(30),
     )
-    .scratch_bounded_by(TEST_SCRATCH)
+    .scratch_in(fixture.scratch())
     .granting(fixture.running("true").scopes().to_vec());
     let error = sandbox
         .launch(&absent_image)
@@ -1395,12 +1411,13 @@ fn criterion_10_a_sandboxed_launch_costs_a_bounded_amount_more_than_a_direct_one
         return;
     };
     let fixture = Fixture::new();
-    let spec = fixture
-        .running("exit 0")
-        .bounded_by(BTreeMap::from([(ResourceCeiling::OpenFiles, 256)]));
-
     let mut samples = Vec::new();
     for _ in 0..7 {
+        // One specification per launch, because each Waking gets its own
+        // scratch directory; building it is not the launch being measured.
+        let spec = fixture
+            .running("exit 0")
+            .bounded_by(BTreeMap::from([(ResourceCeiling::OpenFiles, 256)]));
         let started = Instant::now();
         assert_eq!(run(&sandbox, &spec), TerminalOutcome::Exited { code: 0 });
         samples.push(started.elapsed());
@@ -1512,7 +1529,7 @@ fn realized(fixture: &Fixture, realization: &Realization, script: &str) -> Sandb
         vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()],
         Duration::from_secs(30),
     )
-    .scratch_bounded_by(TEST_SCRATCH)
+    .scratch_in(fixture.scratch())
     .projecting(vec![RuntimeProjection::new(
         realization.root().to_path_buf(),
         PathBuf::from("/"),
@@ -1730,7 +1747,7 @@ fn a_realization_that_cannot_be_projected_fails_setup_rather_than_running_withou
         vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit 0".to_owned()],
         Duration::from_secs(30),
     )
-    .scratch_bounded_by(TEST_SCRATCH)
+    .scratch_in(fixture.scratch())
     .projecting(vec![RuntimeProjection::new(
         fixture.at("no-such-realization"),
         PathBuf::from("/"),
@@ -1828,7 +1845,7 @@ fn realized_from_store(
         realization.command(script),
         Duration::from_secs(30),
     )
-    .scratch_bounded_by(TEST_SCRATCH)
+    .scratch_in(fixture.scratch())
     .projecting(realization.projections())
     .granting(vec![
         ScopeGrant::new(

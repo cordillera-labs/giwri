@@ -300,6 +300,8 @@ fn wall_clock_on_the_namespace_backend_reaches_a_session_escapee() {
         }
     }
 
+    let scratch = workspace.path().join("scratch");
+    std::fs::create_dir_all(&scratch).expect("the engine creates the scratch directory");
     let spec = SandboxSpec::new(
         workspace.path().join("root"),
         vec![
@@ -311,9 +313,9 @@ fn wall_clock_on_the_namespace_backend_reaches_a_session_escapee() {
         ],
         Duration::from_millis(800),
     )
-    // The engine always states one, and the namespace backend refuses a
+    // The engine always names one, and the namespace backend refuses a
     // specification that does not.
-    .scratch_bounded_by(giwri_sandbox::ScratchBound::new(1024 * 1024, 64))
+    .scratch_in(scratch)
     .granting(scopes)
     .routing(OutputRouting::Discard, OutputRouting::Discard);
 

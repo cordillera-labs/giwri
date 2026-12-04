@@ -1,0 +1,442 @@
+//! A sandboxed Waking's scratch surface on disk, and the engine watchdog that
+//! bounds it (`docs/waking-resource-ceiling-semantics.md` §8).
+//!
+//! # Where it lives
+//!
+//! Each kernel-sandboxed Waking gets one directory,
+//! `<engine state dir>/scratch/<waking uuid>/`, which the sandbox helper binds
+//! as the staging point of the payload's `/tmp` and home. It is on disk rather
+//! than in a tmpfs so that many Wakings running at once do not each pin their
+//! scratch in host memory, and it is beneath the state directory — created
+//! through the same anchored creation as every other engine-private directory
+//! — so it is always on that directory's own filesystem, where a reflink out
+//! of it stays possible.
+//!
+//! # How it is bounded
+//!
+//! A directory carries no kernel bound of its own, so the engine watches it:
+//! [`watch`] polls the tree's allocated bytes and entry count through a
+//! no-follow anchored walk, and when either is past the bound it requests the
+//! Waking's stop and answers [`ScratchVerdict::Exceeded`]. The Waking then
+//! terminalizes under `scratch_limit_exceeded`, which only this mechanism can
+//! claim, because only it knows why the payload was stopped. A write between
+//! two polls can pass the bound before the stop lands, which is why the
+//! envelope records the footprint as `monitored` with its poll interval rather
+//! than as `enforced`.
+//!
+//! # How it goes away
+//!
+//! The directory is removed on every terminal path, refusals included, and the
+//! removal is part of the Waking's recorded cleanup fact. A process that dies
+//! mid-Waking cannot remove it, so each directory is held under an exclusive
+//! advisory lock for its Waking's life: [`sweep`] removes exactly the ones
+//! nobody alive holds, whichever process created them, and leaves every live
+//! one alone. A crash therefore leaves at most one sweepable directory per
+//! in-flight Waking rather than growth without bound.
+
+use crate::engine_private_location::EnginePrivateLocation;
+use crate::{CleanupOutcome, DispositionDetail, ScratchBound};
+use giwri_domain::WakingId;
+use giwri_sandbox::StopRequest;
+use giwri_threshold::anchored_walk::{Directory, Usage};
+use posix::fcntl::Flock;
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
+
+/// Where the per-Waking scratch directories live, beneath the engine-private
+/// root.
+pub(crate) const SCRATCH_DIRECTORY: &str = "scratch";
+
+/// The lock file beneath [`SCRATCH_DIRECTORY`] that orders a creation against
+/// a sweep: a creator holds it shared from the `mkdir` until its own lock is
+/// taken, and a sweep holds it exclusively, so a sweep can never mistake a
+/// directory created a moment ago for one nobody holds.
+const CREATION_LOCK: &str = ".lock";
+
+/// One Waking's scratch directory, held and locked for as long as the Waking
+/// runs.
+pub(crate) struct ScratchDirectory {
+    /// This process's own name for the directory, which it is removed by.
+    path: PathBuf,
+    /// The kernel's name for it, for the separately executed helper.
+    exported: PathBuf,
+    /// The directory itself, descended no-follow from its held parent, which
+    /// the watchdog walks.
+    held: Directory,
+    /// Held until the directory is discarded, so a sweep leaves it alone.
+    _live: Flock<File>,
+}
+
+impl ScratchDirectory {
+    /// Creates `waking`'s scratch directory beneath `engine_root`, and locks
+    /// it as live.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of any anchored creation, of either lock, or of the
+    /// exported name; nothing has been launched, and the caller refuses the
+    /// attempt on it.
+    pub(crate) fn create(engine_root: &Path, waking: WakingId) -> io::Result<Self> {
+        let root = EnginePrivateLocation::beneath(engine_root, SCRATCH_DIRECTORY);
+        let parent = root.create()?;
+        let creating = parent.lock(OsStr::new(CREATION_LOCK), false)?;
+        let name = waking.as_uuid().to_string();
+        let location = root.join(&name);
+        location.create()?;
+        let held = parent.proven()?.descend(OsStr::new(&name))?;
+        // A fresh Waking's directory is one nobody else can hold.
+        let live = held
+            .try_lock_exclusive()?
+            .ok_or(io::ErrorKind::AlreadyExists)?;
+        drop(creating);
+        Ok(Self {
+            path: location.path(),
+            exported: held.exported_path()?,
+            held,
+            _live: live,
+        })
+    }
+
+    /// The directory's name for the sandbox helper.
+    pub(crate) fn exported(&self) -> &Path {
+        &self.exported
+    }
+
+    /// Watches this directory under `bound`, polling every `interval`, until
+    /// `ended` says the Waking is over or the watchdog stops it.
+    pub(crate) fn watch(
+        &self,
+        bound: ScratchBound,
+        interval: Duration,
+        stop: &StopRequest,
+        ended: &Receiver<()>,
+    ) -> ScratchVerdict {
+        watch(&self.held, bound, interval, stop, ended)
+    }
+
+    /// Removes the directory and everything the payload left in it, as the
+    /// recorded cleanup fact.
+    pub(crate) fn discard(self) -> CleanupOutcome {
+        match std::fs::remove_dir_all(&self.path) {
+            Ok(()) => CleanupOutcome::Removed,
+            Err(error) => CleanupOutcome::Failed(format!("{}: {error}", self.path.display())),
+        }
+    }
+}
+
+/// What the watchdog concluded about one Waking's scratch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScratchVerdict {
+    /// The Waking ended with its scratch never measured past the bound.
+    Within,
+    /// The watchdog found the scratch past the bound — or could not measure
+    /// it — and requested the Waking's stop.
+    Exceeded,
+}
+
+impl ScratchVerdict {
+    /// The terminal detail this verdict decides, when it decides one.
+    pub(crate) const fn detail(self) -> Option<DispositionDetail> {
+        match self {
+            Self::Within => None,
+            Self::Exceeded => Some(DispositionDetail::scratch_limit_exceeded()),
+        }
+    }
+}
+
+/// Measures `directory` against `bound` at once and then every `interval`,
+/// until `ended` is signalled or dropped, or until a measurement is past the
+/// bound — in which case `stop` is requested, once, and the watch ends.
+///
+/// A walk that fails is treated as past the bound. The walk refuses only what
+/// it cannot read — a directory the payload closed to its own owner, say —
+/// and whatever is inside one is uncounted, so a scratch that cannot be
+/// measured is not one the record could call bounded.
+pub(crate) fn watch(
+    directory: &Directory,
+    bound: ScratchBound,
+    interval: Duration,
+    stop: &StopRequest,
+    ended: &Receiver<()>,
+) -> ScratchVerdict {
+    let ceiling = Usage::new(bound.bytes(), bound.entries());
+    loop {
+        if !directory
+            .usage_within(ceiling)
+            .is_ok_and(|usage| !usage.exceeds(ceiling))
+        {
+            return stopped(stop);
+        }
+        if ended.recv_timeout(interval) != Err(RecvTimeoutError::Timeout) {
+            return ScratchVerdict::Within;
+        }
+    }
+}
+
+/// Requests the stop and answers the verdict that requested it.
+fn stopped(stop: &StopRequest) -> ScratchVerdict {
+    stop.request();
+    ScratchVerdict::Exceeded
+}
+
+/// Removes every scratch directory beneath `engine_root` that no live Waking
+/// holds, ignoring every failure to.
+///
+/// Opportunistic, as the hermetic blob cache's own sweep is: a directory that
+/// cannot be swept now is inert residue the next sweep will try again, and an
+/// executor that refused to run because it could not tidy up would trade a
+/// real capability for a cosmetic one.
+pub(crate) fn sweep(engine_root: &Path) {
+    drop(sweep_unheld(engine_root));
+}
+
+fn sweep_unheld(engine_root: &Path) -> io::Result<()> {
+    let root = EnginePrivateLocation::beneath(engine_root, SCRATCH_DIRECTORY);
+    let scratch = root.open()?;
+    let _sweeping = scratch.lock(OsStr::new(CREATION_LOCK), true)?;
+    let parent = scratch.proven()?;
+    for name in parent.entry_names()? {
+        if name == CREATION_LOCK {
+            continue;
+        }
+        // A directory whose lock can be taken is one no live Waking holds,
+        // because a Waking's lock dies only with its directory's discard or
+        // its process.
+        if let Ok(child) = parent.descend(&name)
+            && let Ok(Some(_unheld)) = child.try_lock_exclusive()
+        {
+            drop(std::fs::remove_dir_all(root.path().join(&name)));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DispositionDetail, ScratchBound};
+    use giwri_domain::DetailCode;
+    use giwri_sandbox::StopRequest;
+    use giwri_threshold::anchored_walk::Directory;
+    use std::fs;
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    const QUICK: Duration = Duration::from_millis(5);
+
+    /// Watches `directory` under `bound` until either the watchdog decides or
+    /// `settle` has passed, and reports the verdict and whether the stop was
+    /// requested.
+    fn watched(
+        directory: &std::path::Path,
+        bound: ScratchBound,
+        settle: Duration,
+    ) -> (ScratchVerdict, bool) {
+        let held = Directory::open(directory).expect("the directory opens");
+        let stop = StopRequest::new();
+        let (ended, finished) = mpsc::channel::<()>();
+        let verdict = std::thread::scope(|scope| {
+            let stop = &stop;
+            let held = &held;
+            let watching = scope.spawn(move || watch(held, bound, QUICK, stop, &finished));
+            std::thread::sleep(settle);
+            drop(ended);
+            watching.join().expect("the watchdog does not panic")
+        });
+        (verdict, stop.is_requested())
+    }
+
+    #[test]
+    fn a_scratch_within_its_bound_is_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("small"), vec![1_u8; 4096]).unwrap();
+        let (verdict, stopped) = watched(
+            root.path(),
+            ScratchBound::new(1024 * 1024, 64),
+            Duration::from_millis(60),
+        );
+        assert_eq!(verdict, ScratchVerdict::Within);
+        assert!(!stopped, "nothing was over, so nothing was stopped");
+        assert_eq!(verdict.detail(), None);
+    }
+
+    #[test]
+    fn a_scratch_past_its_byte_bound_is_stopped_with_its_own_detail() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("large"), vec![1_u8; 256 * 1024]).unwrap();
+        // Held open far longer than the watchdog needs: a verdict that waited
+        // for the end of the Waking would be no watchdog at all.
+        let (verdict, stopped) = watched(
+            root.path(),
+            ScratchBound::new(64 * 1024, 64),
+            Duration::from_millis(60),
+        );
+        assert_eq!(verdict, ScratchVerdict::Exceeded);
+        assert!(stopped, "the stop was requested");
+        let detail = verdict.detail().expect("a breach is detailed");
+        assert_eq!(detail, DispositionDetail::scratch_limit_exceeded());
+        assert_eq!(detail.code(), DetailCode::ScratchLimitExceeded);
+        assert_eq!(detail.code().keyword(), "scratch_limit_exceeded");
+    }
+
+    #[test]
+    fn a_scratch_past_its_entry_bound_is_stopped() {
+        let root = tempfile::tempdir().unwrap();
+        for index in 0..16 {
+            fs::write(root.path().join(format!("n{index}")), b"").unwrap();
+        }
+        let (verdict, stopped) = watched(
+            root.path(),
+            ScratchBound::new(u64::MAX, 8),
+            Duration::from_millis(60),
+        );
+        assert_eq!(verdict, ScratchVerdict::Exceeded);
+        assert!(stopped);
+    }
+
+    /// A link to a large file elsewhere is one entry and the link's own
+    /// blocks, never its target's.
+    #[test]
+    fn a_link_out_of_the_scratch_is_not_counted_as_what_it_names() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("large"), vec![1_u8; 1024 * 1024]).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("large"), root.path().join("link")).unwrap();
+        let (verdict, stopped) = watched(
+            root.path(),
+            ScratchBound::new(64 * 1024, 64),
+            Duration::from_millis(60),
+        );
+        assert_eq!(verdict, ScratchVerdict::Within);
+        assert!(!stopped);
+    }
+
+    /// A scratch the watchdog cannot measure is a scratch it cannot keep
+    /// within the bound, so the payload is stopped rather than left
+    /// unwatched.
+    #[test]
+    fn a_scratch_that_cannot_be_measured_is_stopped() {
+        let root = tempfile::tempdir().unwrap();
+        let closed = root.path().join("closed");
+        fs::create_dir(&closed).unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        let (verdict, stopped) = watched(
+            root.path(),
+            ScratchBound::new(u64::MAX, u64::MAX),
+            Duration::from_millis(60),
+        );
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(verdict, ScratchVerdict::Exceeded);
+        assert!(stopped);
+    }
+
+    fn engine_root() -> (tempfile::TempDir, std::path::PathBuf) {
+        let project = tempfile::tempdir().unwrap();
+        let engine = project.path().join(".giwri");
+        fs::create_dir_all(&engine).unwrap();
+        (project, engine)
+    }
+
+    fn waking() -> giwri_domain::WakingId {
+        giwri_domain::WakingId::generate()
+    }
+
+    /// The per-Waking directory is on the state directory's own filesystem,
+    /// which is what keeps a reflink from it possible.
+    #[test]
+    fn the_scratch_directory_shares_the_state_directory_device() {
+        let (_project, engine) = engine_root();
+        let scratch = ScratchDirectory::create(&engine, waking()).expect("created");
+        let exported = scratch.exported().to_path_buf();
+        assert_eq!(
+            fs::metadata(&exported).unwrap().dev(),
+            fs::metadata(&engine).unwrap().dev()
+        );
+        assert!(exported.starts_with(fs::canonicalize(&engine).unwrap().join(SCRATCH_DIRECTORY)));
+        assert_eq!(scratch.discard(), crate::CleanupOutcome::Removed);
+        assert!(!exported.exists(), "the directory is gone after the Waking");
+    }
+
+    /// Removal takes whatever the payload left, however deep.
+    #[test]
+    fn a_discarded_scratch_takes_its_contents_with_it() {
+        let (_project, engine) = engine_root();
+        let scratch = ScratchDirectory::create(&engine, waking()).expect("created");
+        let exported = scratch.exported().to_path_buf();
+        fs::create_dir_all(exported.join("tmp/a/b")).unwrap();
+        fs::write(exported.join("tmp/a/b/c"), b"left behind").unwrap();
+        assert_eq!(scratch.discard(), crate::CleanupOutcome::Removed);
+        assert!(!exported.exists());
+    }
+
+    /// A removal the filesystem refuses is a recorded failure naming the
+    /// directory, never a claim that the residue went.
+    #[test]
+    fn a_scratch_that_cannot_be_removed_says_so() {
+        let (_project, engine) = engine_root();
+        let scratch = ScratchDirectory::create(&engine, waking()).expect("created");
+        let exported = scratch.exported().to_path_buf();
+        fs::create_dir_all(exported.join("tmp/closed")).unwrap();
+        fs::write(exported.join("tmp/closed/kept"), b"held").unwrap();
+        fs::set_permissions(
+            exported.join("tmp/closed"),
+            fs::Permissions::from_mode(0o500),
+        )
+        .unwrap();
+        let cleanup = scratch.discard();
+        fs::set_permissions(
+            exported.join("tmp/closed"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        assert!(
+            matches!(&cleanup, crate::CleanupOutcome::Failed(detail) if detail.contains("scratch")),
+            "{cleanup:?}"
+        );
+    }
+
+    /// The watchdog of a held directory watches that very directory.
+    #[test]
+    fn a_scratch_directory_watches_itself() {
+        let (_project, engine) = engine_root();
+        let scratch = ScratchDirectory::create(&engine, waking()).expect("created");
+        fs::write(scratch.exported().join("large"), vec![1_u8; 64 * 1024]).unwrap();
+        let stop = StopRequest::new();
+        let (_ended, finished) = mpsc::channel::<()>();
+        assert_eq!(
+            scratch.watch(ScratchBound::new(4096, 64), QUICK, &stop, &finished),
+            ScratchVerdict::Exceeded
+        );
+        assert!(stop.is_requested());
+        assert_eq!(scratch.discard(), crate::CleanupOutcome::Removed);
+    }
+
+    /// A directory whose Waking is not live — nobody holds its lock — is
+    /// swept; one whose Waking is live is not, whichever process holds it.
+    #[test]
+    fn a_sweep_removes_only_what_no_live_waking_holds() {
+        let (_project, engine) = engine_root();
+        let live = ScratchDirectory::create(&engine, waking()).expect("created");
+        let leftover = engine
+            .join(SCRATCH_DIRECTORY)
+            .join(waking().as_uuid().to_string());
+        fs::create_dir_all(leftover.join("tmp")).unwrap();
+        fs::write(leftover.join("tmp/residue"), b"a crashed Waking's").unwrap();
+
+        sweep(&engine);
+
+        assert!(!leftover.exists(), "the dead Waking's directory was swept");
+        assert!(live.exported().exists(), "the live one was not");
+        assert_eq!(live.discard(), crate::CleanupOutcome::Removed);
+
+        // An engine root with nothing beneath it has nothing to sweep.
+        let (_empty, nothing) = engine_root();
+        sweep(&nothing);
+        assert!(!nothing.join(SCRATCH_DIRECTORY).exists());
+    }
+}

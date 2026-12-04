@@ -372,6 +372,21 @@ impl DispositionDetail {
         }
     }
 
+    /// The engine's watchdog stopped the payload because its scratch directory
+    /// went past the bound, or could no longer be measured against it.
+    ///
+    /// The watchdog sends the stop itself, so it is the one mechanism that
+    /// knows why the payload ended — the standard every resource code here
+    /// meets — and the signal or exit the payload ended with is the engine's
+    /// doing rather than the command's.
+    #[must_use]
+    pub const fn scratch_limit_exceeded() -> Self {
+        Self {
+            code: DetailCode::ScratchLimitExceeded,
+            evidence: TerminalEvidence::Absent,
+        }
+    }
+
     /// The transport a capture is enforced through could not be established,
     /// so nothing was spawned.
     #[must_use]
@@ -1312,6 +1327,14 @@ mod tests {
                 Disposition::ExecutionFailed,
                 EvidenceShape::ExitCode,
             ),
+            // The engine's scratch watchdog, appended: it stops the payload
+            // itself, so it is the one mechanism that knows why it ended.
+            (
+                DetailCode::ScratchLimitExceeded,
+                "scratch_limit_exceeded",
+                Disposition::ExecutionFailed,
+                EvidenceShape::Absent,
+            ),
         ];
 
         assert_eq!(expected.len(), DetailCode::ALL.len());
@@ -1336,35 +1359,38 @@ mod tests {
         );
     }
 
-    /// Only a mechanism whose cause the backend can establish gets a typed
-    /// resource-limit code, and today exactly two do.
+    /// Only a mechanism whose cause the engine can establish gets a typed
+    /// resource-limit code, and today exactly three do.
     ///
-    /// The registry's two resource-caused codes both come from the engine's own
-    /// bounded reader, which knows why it stopped. Nothing else does. R0
-    /// measured that a CPU breach under the helper's soft-equals-hard spelling
-    /// is an uncatchable `SIGKILL` indistinguishable from the supervisor's own
-    /// timeout kill, and CPU is not an admitted dimension anyway; whether a
-    /// writable-scratch breach is attributable is **unmeasured** — a payload
-    /// meeting `ENOSPC` may exit any way it likes, and the engine sees only the
-    /// exit — so the footprint keeps ordinary signal/exit classification and
-    /// gets no code until somebody measures otherwise. This pins that absence:
-    /// registering a footprint code is a deliberate act with a measurement
-    /// behind it, not a tidying-up.
+    /// Two come from the engine's own bounded reader and the third from its
+    /// scratch watchdog; each stops the payload itself, so each knows why it
+    /// stopped. Nothing else does. R0 measured that a CPU breach under the
+    /// helper's soft-equals-hard spelling is an uncatchable `SIGKILL`
+    /// indistinguishable from the supervisor's own timeout kill, and CPU is not
+    /// an admitted dimension anyway. The scratch footprint gained its code when
+    /// its mechanism moved from a tmpfs `ENOSPC` — which a payload may answer
+    /// with any exit it likes, so the engine could attribute nothing — to the
+    /// watchdog, which sends the stop and so is the cause on record. This pins
+    /// the set: registering a code is a deliberate act with a mechanism behind
+    /// it, not a tidying-up.
     #[test]
     fn a_typed_resource_limit_code_exists_only_where_the_backend_can_establish_the_cause() {
         let resource_caused: Vec<DetailCode> = DetailCode::ALL
             .into_iter()
-            .filter(|code| code.keyword().contains("capture"))
+            .filter(|code| {
+                code.keyword().contains("capture") || code.keyword().ends_with("limit_exceeded")
+            })
             .collect();
         assert_eq!(
             resource_caused,
             vec![
                 DetailCode::StdioCaptureLimitExceeded,
-                DetailCode::CaptureUnenforceable
+                DetailCode::CaptureUnenforceable,
+                DetailCode::ScratchLimitExceeded,
             ],
-            "both are the engine's own reader, which is the only mechanism that knows why it \
-             stopped — `retry_limit_exhausted` names a retry budget rather than a machine \
-             resource, and is not one of these"
+            "the engine's own reader and its own watchdog are the only mechanisms that know \
+             why they stopped — `retry_limit_exhausted` names a retry budget rather than a \
+             machine resource, and is not one of these"
         );
         for absent in [
             "scratch_footprint_exceeded",
@@ -1423,6 +1449,7 @@ mod tests {
             DispositionDetail::capture_unenforceable(),
             DispositionDetail::outcome_unmatched(),
             DispositionDetail::unclaimed_exit(0),
+            DispositionDetail::scratch_limit_exceeded(),
         ];
 
         let generic_codes: Vec<_> = DetailCode::ALL
@@ -1618,8 +1645,8 @@ mod tests {
     ///
     /// Two refusals, two shapes. The engine's own transport refuses with
     /// `capture_unenforceable`, which asserts that no payload process ran; a
-    /// helper that could not establish the bounded scratch mount refuses at the
-    /// `scratch-bound` setup step, which reaches `spawn_failed` — the code for
+    /// helper that could not stage the scratch surface refuses at the
+    /// `scratch-surface` setup step, which reaches `spawn_failed` — the code for
     /// an authorized attempt under which no payload ran at all — carrying the
     /// sandbox's own prose so an operator reads which host facility was at
     /// fault. Neither can be confused with a payload's nonzero exit, which is
@@ -1628,8 +1655,8 @@ mod tests {
     fn a_refusal_to_establish_a_ceiling_is_not_a_payload_failure() {
         let unbounded = SandboxError::SetupFailed {
             stage: giwri_sandbox::SetupStage::RootConstruction,
-            step: giwri_sandbox::SetupStep::ScratchBound,
-            detail: "this kernel did not take the bound".to_owned(),
+            step: giwri_sandbox::SetupStep::ScratchSurface,
+            detail: "the scratch directory could not be bound".to_owned(),
         };
         let refused = AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(unbounded));
         let classified = classify(&refused, &[satisfied("report")]);
@@ -1643,7 +1670,7 @@ mod tests {
              is no payload disposition to report"
         );
         assert!(
-            refused.to_string().contains("scratch-bound"),
+            refused.to_string().contains("scratch-surface"),
             "the step an operator must act on survives into the record: {refused}"
         );
 

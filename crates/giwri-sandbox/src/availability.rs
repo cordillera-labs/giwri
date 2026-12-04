@@ -35,7 +35,7 @@
 
 use crate::boundary::{Sandbox, SandboxHandle, TerminalOutcome};
 use crate::failure::{SandboxError, Unavailability, UnavailableReason};
-use crate::spec::{SandboxSpec, ScratchBound};
+use crate::spec::SandboxSpec;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -46,15 +46,6 @@ use std::time::Duration;
 /// The spike measured a sandboxed launch at roughly 10ms. Anything three orders
 /// of magnitude beyond that is a wedged host rather than a slow one.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The scratch bound a probe mounts under.
-///
-/// Nominal rather than policy: a probe runs no payload, so nothing writes here
-/// and the number is not an execution-policy default. It is stated small and
-/// explicitly so the probe answers the question a real Waking asks — will this
-/// kernel take `size=` and `nr_inodes=` on the payload's `/tmp`? — rather than
-/// leaving it for the first Waking to discover.
-const PROBE_SCRATCH: ScratchBound = ScratchBound::new(1024 * 1024, 64);
 
 static PROBED: OnceLock<Availability> = OnceLock::new();
 
@@ -96,13 +87,25 @@ impl fmt::Display for Availability {
 /// Establishes whether `sandbox` works on this host, by using it.
 ///
 /// `sandbox_root` is an empty directory the caller owns, used exactly as a real
-/// Waking's would be.
+/// Waking's would be. Its scratch surface is a sibling directory the probe
+/// creates and removes, standing where the engine's per-Waking one would: the
+/// question is whether this host will bind a host directory there, and a
+/// probe that ran no payload writes nothing into it.
 #[must_use]
 pub fn probe(sandbox: &dyn Sandbox, sandbox_root: PathBuf) -> Availability {
+    let mut scratch = sandbox_root.clone().into_os_string();
+    scratch.push("-scratch");
+    let scratch = PathBuf::from(scratch);
+    // A directory that cannot be created is not refused here: the helper's
+    // bind then fails at its own scratch-surface step, which names the host
+    // facility at fault just as a real Waking's would.
+    drop(std::fs::create_dir_all(&scratch));
     let spec =
-        SandboxSpec::new(sandbox_root, Vec::new(), PROBE_TIMEOUT).scratch_bounded_by(PROBE_SCRATCH);
+        SandboxSpec::new(sandbox_root, Vec::new(), PROBE_TIMEOUT).scratch_in(scratch.clone());
     let image = sandbox.image();
-    match sandbox.launch(&spec).and_then(SandboxHandle::wait) {
+    let ended = sandbox.launch(&spec).and_then(SandboxHandle::wait);
+    drop(std::fs::remove_dir_all(&scratch));
+    match ended {
         Ok(TerminalOutcome::Exited { code: 0 }) => Availability::Available,
         Ok(other) => unavailable(
             image,
@@ -205,6 +208,10 @@ mod tests {
         assert!(
             root.is_dir(),
             "the probe's own mount point exists before the helper mounts over it"
+        );
+        assert!(
+            !workspace.path().join("sandbox-probe-scratch").exists(),
+            "and the scratch directory it bound is removed once it has answered"
         );
     }
 
