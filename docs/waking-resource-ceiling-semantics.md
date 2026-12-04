@@ -258,14 +258,24 @@ the namespace and need a new report kind to say why it stopped, so the engine is
 where it lives.
 
 What it costs and what it lets through were measured on 2026-12-03 on ext4 (the
-development host's only state-directory filesystem; an AMD Ryzen 5 4600H VM):
+development host's only state-directory filesystem; an AMD Ryzen 5 4600H VM
+under VMware), and on 2026-12-04 on btrfs (`mercury`: Debian 13, kernel 6.12,
+an Intel Core i3-4170 with 4 threads, bare metal, its home on btrfs with
+`ssd,discard=async,space_cache=v2`). The two are different machines, one
+virtualized and one not, so they are not a like-for-like comparison of the
+filesystems; each is what that host measured, the same binaries' worth of
+harness on each:
 
 - **Walk cost at the default entry bound.** One no-follow walk of 65,536
   entries — 256 directories of 255 files, or one flat directory of 65,536 —
   took 0.58–0.86 s, median ≈ 0.63–0.66 s, warm cache, release or debug alike
   (`find -printf '%b'` over the same tree took 0.61–0.71 s, so this is the
   host's `fstatat` cost, ≈ 10 µs an entry, not the walk's). A 100-entry
-  scratch took ≈ 1 ms. The walk stops one entry past either half of the
+  scratch took ≈ 1 ms. On btrfs (`mercury`) the same two trees took
+  88–91 ms, median ≈ 88.5 ms, with `find` over the same tree at 0.10–0.11
+  s, and a 100-entry scratch ≈ 0.11 ms — seven times cheaper, which is the
+  host's `fstatat` (≈ 1.4 µs an entry on bare metal) rather than anything
+  btrfs does. The walk stops one entry past either half of the
   bound, so its cost is capped by the bound rather than by what a payload
   made; a payload sitting just under the entry bound keeps the watchdog
   walking for ≈ 0.6 s of every 1.1 s, about half of one core, and an ordinary
@@ -275,15 +285,21 @@ development host's only state-directory filesystem; an AMD Ryzen 5 4600H VM):
   `scratch_limit_exceeded`; the largest file observed before the stop landed
   was past the 1 GiB bound by 28–136 MiB over six runs at the chosen 500 ms
   interval. For comparison, 250 ms let 15–76 MiB through and 1 s let 13–269
-  MiB through. 500 ms is the chosen `SCRATCH_POLL_INTERVAL`: it keeps the
-  overshoot near a tenth of the bound for a writer of that speed while
-  halving, against 250 ms, what an entry-heavy scratch costs in walks.
+  MiB through. On btrfs (`mercury`, the same writer and harness) every run
+  was stopped the same way, past the bound by 62–199 MiB over six runs at
+  500 ms, 57–153 MiB at 250 ms (3 runs) and 192–249 MiB at 1 s (3 runs);
+  btrfs charges a written extent to `st_blocks` as it is written, so the
+  byte half sees the same growth there as on ext4. 500 ms is the chosen
+  `SCRATCH_POLL_INTERVAL`, and the btrfs figures do not move it: it keeps a
+  fast writer's overshoot within about a fifth of the bound on both hosts
+  (typically under a tenth) while halving, against 250 ms, what an
+  entry-heavy scratch costs in walks; 1 s roughly doubles the overshoot on
+  btrfs.
 
 The window is one interval, plus one walk, plus the stop's own delivery; a
 payload that ignores the termination request writes on through the stop grace
 too. That is the overshoot the `monitored` status and its recorded
-`scratch_poll_ms` say plainly. btrfs was not measured: the host has no btrfs
-state directory and no root to make one (`DEFERRED.md`).
+`scratch_poll_ms` say plainly.
 
 ### Measured and deliberately not admitted
 

@@ -70,7 +70,7 @@ only disagreement (an interval beside a status that watched nothing, or
 the other two. `CANONICAL_RECORD_SCHEMA` is untouched; `REUSE_KEY_LAYOUT` moved
 to 5, as 1.3 planned.
 
-**Poll interval: 500 ms.** End to end through the real sandbox, a busybox `dd`
+**Poll interval: 500 ms** (confirmed on btrfs 2026-12-04, item 3.1b). End to end through the real sandbox, a busybox `dd`
 writing ≈ 400 MiB/s into `/tmp` was always stopped with
 `scratch_limit_exceeded`. Largest file seen past the 1 GiB bound: 15–76 MiB at
 250 ms (3 runs), 28–136 MiB at 500 ms (6 runs), 13–269 MiB at 1 s (3 runs).
@@ -112,5 +112,5 @@ directory there yields a recorded `failed` cleanup, as a writable scope does.
 ### Step 3: validation
 
 - [x] 3.1 Measure on ext4: the walk cost at the default entry bound, and the overshoot observed with a fast writer at the chosen poll interval. Record both in `waking-resource-ceiling-semantics.md`. (Recorded in §8 and in "Decisions resolved during execution" above.)
-- [ ] 3.1b The same two measurements on btrfs. _(deferred)_ — no btrfs state directory and no root on the host; `DEFERRED.md`, "The scratch watchdog's walk cost and overshoot on btrfs".
+- [x] 3.1b The same two measurements on btrfs. (Measured 2026-12-04 on `mercury`, a different, bare-metal 4-thread host: walk ≈ 88.5 ms at 65,536 entries; overshoot 62–199 MiB at 500 ms over six runs, 57–153 MiB at 250 ms, 192–249 MiB at 1 s. 500 ms holds. Recorded in `waking-resource-ceiling-semantics.md` §8.)
 - [x] 3.2 `GIWRI_REQUIRE_SANDBOX=1 scripts/check.sh`: architecture checks, fmt, pedantic Clippy with warnings denied, the workspace tests, and the coverage gate, all passing. Run `cargo clean` after. (Passed 2026-12-04, `GIWRI_REQUIRE_SANDBOX=1`, GATE-EXIT 0. `packaged_helper.rs` skips with `helper-protocol-mismatch`: the installed /usr/lib/giwri helper speaks protocol 8.)
