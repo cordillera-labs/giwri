@@ -1,7 +1,7 @@
 # Plan: Nix package-list Runtime sources GIWRI owns
 
 **Date:** 2026-12-04
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Add a Nix Runtime source GIWRI owns: a pinned nixpkgs commit plus a package list.
 - GIWRI renders it into a plain (non-flake) expression under `.giwri/` and realizes it with `nix build --file`, so Nix's git semantics never reach it.
 - The exact input is preserved in the CAS and named by the result, whether the result succeeded or failed.
@@ -133,13 +133,15 @@ packages = ["bashInteractive", "coreutils", "python3Packages.numpy"]
 | `technical-spec.md`, `roadmap.md` | one line each |
 | `agent-plans/2026-09-01-m2.3-n0-nix-tooling-spike.md` | dated note that the "V1 source restriction" and the four-command surface are superseded |
 
-## 5. Open owner questions (with recommendation)
+## 5. Owner decisions (2026-12-04)
 
-- **O1:** add an optional authored `nixpkgs_sha256` key now? *No;* it is also the later recovery path for divergence.
-- **O2:** fix the nixpkgs URL to the GitHub archive, with no mirror setting? *Yes.*
-- **O3:** have GIWRI state `--extra-experimental-features`? *Yes.*
-- **O4:** bounds of 256 entries and 128 characters each? *Yes.*
-- **O5:** the `./…` relative installable is a trap today: Nix's git semantics hide untracked flakes and copy the repository, and its meaning floats when a Ritual moves between projects. Remove or refuse it in this slice (a breaking change, with a Ritual-domain minor plus a `giwri_schema` minor), or leave it to the shelved plan? *Recommend refusing it here as a located error at `source.nix`, pointing at the package-list form.* Every dogfood use it served is better served by a package list. Refusing removes the trap now rather than leaving it live for an indefinite shelf period. The shelved plan would reintroduce project environments under its own spelling, not this one. If the owner prefers no schema bump in slice A, leave it, and add only a `giwri check` warning for a `./` installable (an additive change).
+The owner authorized slice A for execution on 2026-12-04.
+
+- **O1:** no authored `nixpkgs_sha256` key now. It is the later recovery path for a divergent pin.
+- **O2:** the nixpkgs source is fixed to the GitHub archive URL, with no mirror setting.
+- **O3:** GIWRI states `--extra-experimental-features` itself.
+- **O4:** bounds of 256 entries and 128 characters each.
+- **O5:** deferred. Slice A does not refuse or change the `./…` relative installable. The owner reframed the shared-versus-project environment question as Ritual composition: a shared Ritual with slots that project-specific sub-Rituals fill, embedded statically at invocation. A project-owned sub-Ritual's `./` reference is unambiguous, so the form's fate belongs to that design note, not to this plan.
 
 ## 6. Checklist
 
