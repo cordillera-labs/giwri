@@ -1043,6 +1043,11 @@ fn the_provider_neutral_seam_carries_a_nix_realization() {
     );
     assert!(!realization.platform().is_empty());
     assert!(!realization.provenance().is_empty());
+    assert_eq!(
+        realization.provider_input(),
+        None,
+        "an authored installable is evaluated as written, with no input GIWRI rendered"
+    );
     assert!(output.is_dir());
 }
 
