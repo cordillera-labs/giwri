@@ -78,7 +78,7 @@ fn an_alcove_admission_when_is_parsed() {
         panic!("alcoves");
     };
     assert!(alcoves[&name("build")].when.is_some());
-    assert!(alcoves[&name("build")].after.is_empty());
+    assert_eq!(alcoves[&name("build")].after, Vec::<Name>::new());
 }
 
 #[test]
@@ -378,7 +378,7 @@ fn a_conflict_error_renders_a_message_for_every_new_kind() {
         DefinitionErrorKind::SlashInComposingName(name("a/b")),
         DefinitionErrorKind::InvalidFill("bad".to_owned()),
     ] {
-        assert!(!kind.to_string().is_empty());
+        assert_ne!(kind.to_string(), "");
     }
 }
 

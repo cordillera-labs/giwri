@@ -23,9 +23,9 @@ const SOURCE: &str = "source = { oci = \"docker.io/library/busybox:latest\" }\n"
 
 fn run(args: &[&str]) -> (bool, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let mut argv = vec!["giwri"];
-    argv.extend(args);
-    let code = execute(&argv, &mut out, &mut err);
+    let mut command_line = vec!["giwri"];
+    command_line.extend(args);
+    let code = execute(&command_line, &mut out, &mut err);
     (
         format!("{code:?}") == format!("{:?}", ExitCode::SUCCESS),
         String::from_utf8(out).unwrap(),
@@ -34,9 +34,9 @@ fn run(args: &[&str]) -> (bool, String, String) {
 }
 
 fn json(args: &[&str]) -> Value {
-    let mut argv = vec!["--json"];
-    argv.extend(args);
-    let (_, out, _) = run(&argv);
+    let mut flagged = vec!["--json"];
+    flagged.extend(args);
+    let (_, out, _) = run(&flagged);
     serde_json::from_str(&out).unwrap_or(Value::Null)
 }
 

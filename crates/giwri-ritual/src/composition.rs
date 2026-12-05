@@ -245,6 +245,12 @@ impl Composition {
     /// Returns the first refusal, located in the component whose text is
     /// wrong: a component's own parse or validation refusal, or one of the
     /// [`CompositionCode`]s.
+    ///
+    /// # Panics
+    ///
+    /// Never in practice: every component normalized on its own, and
+    /// flattening only renames and moves what they declared, so the
+    /// flattened Ritual normalizes too.
     pub fn compose(root: &str, fills: &BTreeMap<Name, &str>) -> Result<Self, CompositionRefusal> {
         let (identity, document) = DocumentIdentity::compute(root)
             .map_err(|error| identity_refusal(Component::Root, error))?;

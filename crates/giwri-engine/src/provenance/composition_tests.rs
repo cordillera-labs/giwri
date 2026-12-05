@@ -190,7 +190,7 @@ fn content_references_are_argument_values_and_fill_texts_only() {
     assert_eq!(references, vec![argument, fill]);
     assert!(!references.contains(&pinned().flattened_definition()));
     let legacy = EffectiveConfigurationSnapshot::new(&[], EntrySelectionSource::Explicit);
-    assert!(legacy.content_references().is_empty());
+    assert_eq!(legacy.content_references(), Vec::<ContentDigest>::new());
 }
 
 fn instance_for(configuration: &EffectiveConfigurationSnapshot) -> GraphInstanceRecord {

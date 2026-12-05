@@ -88,7 +88,7 @@ fn a_capture_entry_is_anchored_by_the_alcove_when() {
             attempt: None,
         }))
     );
-    assert!(snap.control.after.is_empty());
+    assert_eq!(snap.control.after, Vec::<Name>::new());
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn the_alcove_admission_is_pushed_down_onto_exactly_the_fill_entries() {
     }
     let c = &ritual.summons[&name("build/c")].control;
     assert!(c.when.is_none());
-    assert!(c.after.is_empty());
+    assert_eq!(c.after, Vec::<Name>::new());
     assert_eq!(source(&ritual, "build/c", 0), "build/a.log");
 }
 

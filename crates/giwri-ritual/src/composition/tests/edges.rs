@@ -7,20 +7,20 @@ use super::*;
 #[test]
 fn a_refusal_of_any_layer_renders_its_message() {
     let unparsable = refused("not toml =", &[]);
-    assert!(!unparsable.message().is_empty());
+    assert_ne!(unparsable.message(), "");
     let metadata = format!("{PARENT}[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n");
     let normalization = refused(&metadata, &[("build", BUILD)]);
     assert!(
         code(&normalization).starts_with("normalization:"),
         "{normalization}"
     );
-    assert!(!normalization.message().is_empty());
+    assert_ne!(normalization.message(), "");
     let admission = refused(
         &BUILD.replace("entries = [\"compile\"]", "entries = [\"x\"]"),
         &[],
     );
     assert!(code(&admission).starts_with("admission:"), "{admission}");
-    assert!(!admission.message().is_empty());
+    assert_ne!(admission.message(), "");
 }
 
 #[test]

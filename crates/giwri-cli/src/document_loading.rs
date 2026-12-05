@@ -650,7 +650,7 @@ mod tests {
     #[test]
     fn every_shipped_composed_example_loads_with_its_fills() {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-        let mut composed = 0;
+        let mut parents = 0;
         for entry in fs::read_dir(&examples).expect("the examples directory ships with the repo") {
             let example = entry.expect("a readable directory entry").path();
             let Ok(text) = fs::read_to_string(example.join("giwri.toml")) else {
@@ -668,7 +668,7 @@ mod tests {
                 assert!(loaded.is_ok(), "{shown}: {loaded:?}");
                 let composes = loaded.is_ok_and(|loaded| loaded.composed.is_some());
                 assert_eq!(composes, !binding.fill.is_empty(), "{shown}");
-                composed += usize::from(!binding.fill.is_empty());
+                parents += usize::from(!binding.fill.is_empty());
                 load(&path).map_or_else(
                     |error| assert_eq!(crate::error_code::code(&error), "missing_fill"),
                     |standalone| assert!(standalone.composed.is_none()),
@@ -678,7 +678,7 @@ mod tests {
                 load_text(inline).expect("the inline twin loads");
             }
         }
-        assert!(composed >= 1, "the composed example was found: {composed}");
+        assert!(parents >= 1, "the composed example was found: {parents}");
     }
 
     fn pinned_store() -> (
