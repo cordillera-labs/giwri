@@ -39,7 +39,7 @@ use giwri_store::{
     AssumedDurable, ContentStore, LocalObjectStore, MemoryObjectStore, MemoryRecordRegistry,
     PhysicalObjectStore, RecordRegistry,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The pin Step 0 measured `nix-prefetch-url` printing for [`NIXPKGS_REVISION`].
@@ -1069,4 +1069,120 @@ fn a_rerun_is_offered_only_for_what_it_can_reproduce() {
         "{refused}"
     );
     assert!(!refused.contains("/proc/"), "{refused}");
+}
+
+/// One executable answering as `nix`, `nix-store` and `nix-prefetch-url`
+/// alike, by the name it was run as. Every tool writes `said` — a
+/// credential-bearing mirror URL, as a netrc or mirror failure echoes one — on
+/// its standard error and into `witness`, so the test can prove the child
+/// really said it. The prefetch then prints `pin` and succeeds when one is
+/// given and refuses otherwise; every other tool refuses.
+fn echoing_installation(root: &Path, witness: &Path, said: &str, pin: Option<&str>) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::create_dir_all(root).expect("a tool directory");
+    let prefetched = pin.map_or_else(|| "exit 1".to_owned(), |pin| format!("echo {pin}; exit 0"));
+    let script = format!(
+        "#!/bin/sh\n\
+         printf '%s\\n' \"{said}\" >&2\n\
+         printf '%s\\n' \"{said}\" >> {witness}\n\
+         case \"$(basename \"$0\")\" in\n\
+         nix-prefetch-url) {prefetched} ;;\n\
+         *) exit 1 ;;\n\
+         esac\n",
+        witness = witness.display(),
+    );
+    for tool in ["nix", "nix-store", "nix-prefetch-url"] {
+        let path = root.join(tool);
+        std::fs::write(&path, &script).expect("a tool");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("an executable");
+    }
+    root.join("nix")
+}
+
+/// The credential law, through the package-set path end to end: a real
+/// `nix-prefetch-url` child that echoes a credential-bearing URL on its
+/// standard error — and then either refuses, or prints a pin for a `nix build`
+/// that echoes the same and refuses — leaves that credential in no refusal,
+/// no durable byte, and no rerun line an operator is shown.
+#[test]
+fn a_credential_the_prefetch_tool_echoes_reaches_no_record_refusal_or_rerun() {
+    const CREDENTIAL: &str = "specimen-PREFETCHMARKER-51c2e8";
+    let said = format!(
+        "error: unable to download \
+         'https://giwri:{CREDENTIAL}@mirror.example.test/nixpkgs.tar.gz': HTTP error 401"
+    );
+
+    for pin in [None, Some(PIN)] {
+        let project = tempfile::tempdir().expect("a project");
+        let witness = project.path().join("what-the-tools-said");
+        let nix = echoing_installation(&project.path().join("tooling"), &witness, &said, pin);
+        let content = ContentStore::new(
+            LocalObjectStore::create(&project.path().join("content")).expect("a store"),
+        );
+        let registry = MemoryRecordRegistry::new();
+        let provider = NixRuntimeProvider::composing(
+            Box::new(crate::hermetic_store_tooling::HostNix::searching(
+                crate::hermetic_store_tooling::NixSearch::new(Some(nix), Vec::new()),
+            )),
+            project.path().join("store"),
+            EnginePrivateLocation::beneath(project.path(), ".giwri/runtime").join(HELD_ROOTS),
+            project.path().join("configuration"),
+            project.path().to_path_buf(),
+            ProviderHistory::of(&content, &registry),
+        );
+        let graph = package_set_graph(&PACKAGES);
+        let failure = resolve_runtime(
+            &content,
+            &registry,
+            &provider,
+            &request(&graph),
+            ClockQuality::Synchronized,
+        )
+        .map(|_| ())
+        .expect_err("every tool here refuses in the end");
+        let refusal = failure.refusal().expect("a provider refusal");
+        let expected = if pin.is_some() {
+            UNREALIZED
+        } else {
+            UNFETCHABLE
+        };
+        assert_eq!(refusal.code(), &name(expected), "{refusal:?}");
+
+        // The child really said it, so its absence below is containment.
+        assert!(
+            std::fs::read_to_string(&witness)
+                .expect("the child wrote what it said")
+                .contains(CREDENTIAL),
+            "the prefetch child really echoed the credential"
+        );
+
+        let anchored = crate::ProjectAnchor::open(project.path()).expect("the project opens");
+        let rerun = crate::provider_rerun(&content, &anchored, "nix", refusal)
+            .expect("the input re-materializes")
+            .unwrap_or_default();
+        assert_eq!(
+            !rerun.is_empty(),
+            pin.is_some(),
+            "a failed build is rerunnable, and a failed prefetch has nothing to rerun: {rerun}"
+        );
+
+        let scan = |what: &str, rendered: &str| {
+            assert!(
+                !rendered.contains(CREDENTIAL),
+                "{what} holds the credential"
+            );
+            assert!(
+                !rendered.contains("mirror.example.test"),
+                "{what} names the host the credential authenticates to"
+            );
+        };
+        scan("the refusal", &format!("{refusal:?}"));
+        scan("the rendered failure", &failure.to_string());
+        scan("the rerun line", &rerun);
+        crate::durable_scan::scan_durable_tree(&project.path().join("content"), &|named, held| {
+            scan(named, &String::from_utf8_lossy(held));
+        });
+    }
 }

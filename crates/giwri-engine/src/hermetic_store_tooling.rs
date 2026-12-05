@@ -1242,11 +1242,13 @@ mod tests {
         assert_eq!(NixTool::NixPrefetchUrl.file_name(), "nix-prefetch-url");
     }
 
-    /// The prefetch tool is answered over the same transport, so a credential
-    /// it echoes on standard error — a mirror or netrc failure naming one —
-    /// is never held by this process at all.
+    /// The prefetch tool is answered over the same transport as every other
+    /// tool: its standard output is the answer, and its standard error is not
+    /// part of the answer at all. The end-to-end credential law for the
+    /// prefetch path is measured by
+    /// `crate::hermetic_store_package_set_conformance`.
     #[test]
-    fn a_credential_the_prefetch_tool_echoes_on_standard_error_is_never_held() {
+    fn the_prefetch_tool_is_answered_by_its_standard_output_alone() {
         let root = temporary();
         let nix = installation(
             root.path(),

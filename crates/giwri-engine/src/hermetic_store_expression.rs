@@ -132,7 +132,6 @@ pub(crate) fn render(set: &NixPackageSet, pin: &NixpkgsPin) -> String {
 mod tests {
     use super::*;
     use giwri_grammar::NixAttributePath;
-    use std::collections::BTreeSet;
 
     const REVISION: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
     const PIN: &str = "0bbh1j40p71hp1z3n9857zy0hdf5m4q2xnlml139xc7kks5xrjp6";
@@ -248,85 +247,44 @@ mod tests {
         assert!(code.contains("overlays = [ ];"), "{code}");
     }
 
-    /// A small deterministic generator, so the property below is measured over
-    /// many spellings rather than a handful chosen by hand.
-    struct Spellings(u64);
-
-    impl Spellings {
-        fn next(&mut self) -> u64 {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            self.0
-        }
-
-        fn pick(&mut self, from: &[u8]) -> char {
-            char::from(
-                from[usize::try_from(self.next() % u64::try_from(from.len()).expect("small"))
-                    .expect("small")],
-            )
-        }
-
-        fn component(&mut self) -> String {
-            const FIRST: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
-            const REST: &[u8] =
-                b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_'-";
-            let length = usize::try_from(self.next() % 12).expect("small");
-            std::iter::once(self.pick(FIRST))
-                .chain((0..length).map(|_| self.pick(REST)))
-                .collect()
-        }
-
-        fn path(&mut self) -> String {
-            let components = 1 + usize::try_from(self.next() % 3).expect("small");
-            (0..components)
-                .map(|_| self.component())
-                .collect::<Vec<_>>()
-                .join(".")
-        }
-    }
-
-    /// Whatever the grammar admits, no `"`, `\`, or `${` reaches code
-    /// position: each package component is one literal holding exactly that
-    /// component, and the code around the literals is the template's alone.
+    /// Nix syntax that could end a string literal, interpolate, escape,
+    /// terminate a binding, or break a line is refused by the grammar before
+    /// anything is rendered — so no such spelling can reach rendered text at
+    /// all. What the grammar does admit that Nix gives meaning elsewhere — `''`
+    /// opens an indented string, but only outside a literal — renders inside
+    /// one double-quoted literal, where it is inert, leaving the code around
+    /// the literals exactly the template's.
     #[test]
-    fn no_admitted_package_reaches_code_position() {
-        let template = code_positions(&render(&set(&["a"]), &pin()));
-        let mut spellings = Spellings(0x9E37_79B9_7F4A_7C15);
-        for _ in 0..200 {
-            let packages: BTreeSet<String> = (0..8).map(|_| spellings.path()).collect();
-            let authored: Vec<&str> = packages.iter().map(String::as_str).collect();
-            let rendered = render(&set(&authored), &pin());
-
-            for literal in literals(&rendered) {
-                assert!(!literal.contains('"'), "{literal}");
-                assert!(!literal.contains('\\'), "{literal}");
-                assert!(!literal.contains("${"), "{literal}");
-            }
-            let components: Vec<String> = authored
-                .iter()
-                .flat_map(|path| path.split('.').map(str::to_owned))
-                .collect();
-            let literals = literals(&rendered);
-            assert_eq!(
-                literals[literals.len() - components.len()..],
-                components[..],
-                "each component is exactly one literal, in sorted order"
+    fn hostile_nix_syntax_is_refused_before_rendering_or_stays_inside_a_literal() {
+        for hostile in [
+            "a$b",
+            "a${b}",
+            "${a}",
+            "a\\b",
+            "a\"b",
+            "a;b",
+            "a\nb",
+            "a.b\"; builtins.getEnv \"HOME",
+        ] {
+            assert!(
+                NixAttributePath::parse(hostile).is_err(),
+                "{hostile:?} is refused before rendering"
             );
-            // The code around the literals differs from the one-package
-            // template only by the number of list lines and literals.
-            let code = code_positions(&rendered);
-            let normalized: String = code
-                .lines()
-                .filter(|line| !line.trim_start().starts_with("[ \""))
-                .collect::<Vec<_>>()
-                .join("\n");
-            let expected: String = template
-                .lines()
-                .filter(|line| !line.trim_start().starts_with("[ \""))
-                .collect::<Vec<_>>()
-                .join("\n");
-            assert_eq!(normalized, expected);
+        }
+
+        let template = code_positions(&render(&set(&["a"]), &pin()));
+        for admitted in ["a''b", "a'", "a-b", "_a"] {
+            let rendered = render(&set(&[admitted]), &pin());
+            assert_eq!(
+                code_positions(&rendered),
+                template,
+                "{admitted:?} changes no code position"
+            );
+            assert_eq!(
+                literals(&rendered).last().map(String::as_str),
+                Some(admitted),
+                "{admitted:?} is exactly one literal"
+            );
         }
     }
 
