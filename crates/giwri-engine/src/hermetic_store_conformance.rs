@@ -71,13 +71,14 @@ const INSTALLABLE: &str = "./runtime#offline";
 
 /// A provider composing `nix`, over the store that fixture realizes into,
 /// holding its roots in the fixture's own engine-private storage.
-fn provider(nix: &Arc<ScriptedNix>) -> NixRuntimeProvider {
+fn provider(nix: &Arc<ScriptedNix>) -> NixRuntimeProvider<'static> {
     NixRuntimeProvider::composing(
         Box::new(Arc::clone(nix)),
         nix.store().to_path_buf(),
         EnginePrivateLocation::named(nix.roots()),
         nix.configuration().to_path_buf(),
         nix.project().to_path_buf(),
+        crate::provider_history::ProviderHistory::detached(),
     )
 }
 
@@ -301,13 +302,13 @@ fn the_realization_asks_exactly_the_frozen_command_surface() {
         asked,
         vec![
             format!(
-                "nix build --out-link {} --print-out-paths --no-write-lock-file --option sandbox true \
-                 -- {INSTALLABLE}",
+                "nix --extra-experimental-features nix-command flakes build --out-link {} \
+                 --print-out-paths --no-write-lock-file --option sandbox true -- {INSTALLABLE}",
                 held_root.display()
             ),
             format!("nix-store --query --requisites {}", output.display()),
-            "nix config show system".to_owned(),
-            "nix --version".to_owned(),
+            "nix --extra-experimental-features nix-command config show system".to_owned(),
+            "nix --extra-experimental-features nix-command --version".to_owned(),
         ]
     );
     // The provider modes N0 enumerated and refused until characterized cannot
@@ -490,17 +491,24 @@ fn every_provider_failure_records_a_failed_result_and_no_waking() {
             .map(ToString::to_string),
         Some(INSTALLABLE.to_owned())
     );
-    assert!(
+    let stated = |piece: &str| {
         refusal
             .provenance()
-            .get(&name("detail"))
-            .is_some_and(|detail| {
-                detail.as_str().contains("nix build --out-link")
-                    && detail.as_str().contains("exited 1")
-            }),
+            .get(&name(piece))
+            .map(ToString::to_string)
+    };
+    assert_eq!(stated("status").as_deref(), Some("exited 1"));
+    assert_eq!(stated("installable").as_deref(), Some(INSTALLABLE));
+    assert_eq!(
+        stated("invocation").as_deref(),
+        Some(
+            "nix --extra-experimental-features 'nix-command flakes' build --no-link \
+             --print-out-paths --no-write-lock-file --option sandbox true --"
+        ),
         "the durable failed result carries GIWRI's own rendering of what it asked and what it \
-         was told"
+         was told, with no held-root path in it"
     );
+    assert_eq!(stated("detail"), None, "the pieces replace the sentence");
 }
 
 /// A platform Nix will not state is a refusal, not a realization recorded
@@ -543,6 +551,7 @@ fn a_host_with_no_nix_refuses_and_names_what_it_probed() {
         EnginePrivateLocation::named(nowhere.path().join("held-roots")),
         nowhere.path().to_path_buf(),
         nowhere.path().to_path_buf(),
+        crate::provider_history::ProviderHistory::detached(),
     );
     let graph = graph();
 
@@ -572,7 +581,7 @@ fn a_host_with_no_nix_refuses_and_names_what_it_probed() {
         refusal
             .provenance()
             .get(&name("detail"))
-            .is_some_and(|detail| detail.as_str().contains("nix build")),
+            .is_some_and(|detail| detail.as_str().contains("build --out-link")),
         "the refusal names the invocation that could not be made"
     );
 
@@ -741,16 +750,18 @@ fn an_overdue_realization_is_provider_trouble_and_replays_ordinarily() {
     // the ceiling that invocation outlasted.
     let refusal = refusal_of(operations[0].state()).expect("the operation refused");
     assert_eq!(refusal.code(), &name(OVERDUE));
-    let detail = refusal
-        .provenance()
-        .get(&name("detail"))
-        .expect("a stated detail")
-        .to_string();
+    let stated = |piece: &str| {
+        refusal
+            .provenance()
+            .get(&name(piece))
+            .expect("a stated piece")
+            .to_string()
+    };
     assert!(
-        detail.contains("nix build --out-link")
-            && detail.contains(INSTALLABLE)
-            && detail.contains("still running after 3600 seconds"),
-        "a refusal names the invocation and the ceiling it outlasted: {detail}"
+        stated("invocation").contains("build --no-link")
+            && stated("installable") == INSTALLABLE
+            && stated("status").contains("still running after 3600 seconds"),
+        "a refusal names the invocation and the ceiling it outlasted: {refusal:?}"
     );
 
     // And the recovery: nothing about an overdue invocation needs
@@ -816,17 +827,19 @@ fn an_oversaid_realization_is_provider_trouble_and_names_its_ceiling() {
 
     let refusal = refusal_of(operations[0].state()).expect("the operation refused");
     assert_eq!(refusal.code(), &name(OVERSAID));
-    let detail = refusal
-        .provenance()
-        .get(&name("detail"))
-        .expect("a stated detail")
-        .to_string();
+    let stated = |piece: &str| {
+        refusal
+            .provenance()
+            .get(&name(piece))
+            .expect("a stated piece")
+            .to_string()
+    };
     assert!(
-        detail.contains("nix build --out-link")
-            && detail.contains(INSTALLABLE)
-            && detail.contains(&FIXTURE_SAID_CEILING.to_string())
-            && detail.contains("bytes"),
-        "a refusal names the invocation and the byte ceiling it exceeded: {detail}"
+        stated("invocation").contains("build --no-link")
+            && stated("installable") == INSTALLABLE
+            && stated("status").contains(&FIXTURE_SAID_CEILING.to_string())
+            && stated("status").contains("bytes"),
+        "a refusal names the invocation and the byte ceiling it exceeded: {refusal:?}"
     );
 }
 
@@ -997,6 +1010,7 @@ fn the_provider_neutral_seam_carries_a_nix_realization() {
         graph.runtime(&name("only")).expect("declared Summon"),
         &EnginePrivateLocation::named(nix.store()),
         nix.project(),
+        crate::provider_history::ProviderHistory::detached(),
     );
     assert_eq!(selected.provider(), &name("nix"));
 
@@ -1029,6 +1043,11 @@ fn the_provider_neutral_seam_carries_a_nix_realization() {
     );
     assert!(!realization.platform().is_empty());
     assert!(!realization.provenance().is_empty());
+    assert_eq!(
+        realization.provider_input(),
+        None,
+        "an authored installable is evaluated as written, with no input GIWRI rendered"
+    );
     assert!(output.is_dir());
 }
 
@@ -1702,6 +1721,7 @@ fn a_released_root_is_written_again_by_the_next_ordinary_realization() {
         EnginePrivateLocation::named(roots.clone()),
         nix.configuration().to_path_buf(),
         nix.project().to_path_buf(),
+        crate::provider_history::ProviderHistory::detached(),
     );
     let (content, records) = stores();
     let graph = graph();
@@ -1806,6 +1826,7 @@ fn separately_executed_nix(store: &Path, output: &Path) -> tempfile::TempDir {
     let output = output.display();
     let script = format!(
         "#!/bin/sh\n\
+         [ \"$1\" = --extra-experimental-features ] && shift 2\n\
          case \"$1\" in\n\
          build) [ \"$2\" = --out-link ] || exit 2; ln -s '{output}' \"$3\" || exit 1; \
          echo '{output}' ;;\n\
@@ -1855,6 +1876,7 @@ fn a_realization_beneath_a_held_project_names_an_out_link_nix_can_write() {
             .join(crate::hermetic_provider::HELD_ROOTS),
         configuration.path().to_path_buf(),
         cache.project_root().to_path_buf(),
+        crate::provider_history::ProviderHistory::detached(),
     );
     let (content, records) = stores();
     let graph = graph();

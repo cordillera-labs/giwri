@@ -536,10 +536,30 @@ fn runtime_source_record(source: &giwri_grammar::RuntimeSource) -> CanonicalJson
                 CanonicalJson::object_of_distinct_members(members),
             )])
         }
-        giwri_grammar::RuntimeSource::Nix(nix) => {
+        giwri_grammar::RuntimeSource::Nix(giwri_grammar::NixRuntimeSource::Installable(
+            installable,
+        )) => CanonicalJson::object_of_distinct_members(vec![member(
+            "nix",
+            CanonicalJson::string(installable.as_str()),
+        )]),
+        // The table form records the table: the pinned revision, and the
+        // packages as the set they are, so two spellings differing only in
+        // authored order are one definition.
+        giwri_grammar::RuntimeSource::Nix(giwri_grammar::NixRuntimeSource::PackageSet(set)) => {
             CanonicalJson::object_of_distinct_members(vec![member(
                 "nix",
-                CanonicalJson::string(nix.installable()),
+                CanonicalJson::object_of_distinct_members(vec![
+                    member("nixpkgs", CanonicalJson::string(set.nixpkgs().as_str())),
+                    member(
+                        "packages",
+                        CanonicalJson::array(canonical_set(
+                            set.packages()
+                                .iter()
+                                .map(|package| CanonicalJson::string(package.as_str()))
+                                .collect(),
+                        )),
+                    ),
+                ]),
             )])
         }
     }
@@ -1120,6 +1140,50 @@ mod tests {
             0,
             "a Runtime declaring no source records no member for one"
         );
+    }
+
+    /// The table form records the pinned revision and the package set, sorted.
+    /// The inline and standalone TOML spellings, and every authored order, are
+    /// one definition; the installable form beside it is unchanged.
+    #[test]
+    fn a_nix_package_set_records_its_revision_and_its_sorted_packages() {
+        const REVISION: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
+        let document = |runtime: &str| {
+            ritual_record(&format!(
+                concat!(
+                    giwri_grammar::schema_line!(),
+                    "[ritual]\n",
+                    "default-runtime = \"local\"\n",
+                    "name = \"minimal\"\n",
+                    "entries = [\"only\"]\n",
+                    "{runtime}",
+                    "[ritual.summon.only]\n",
+                    "command = [\"true\"]\n"
+                ),
+                runtime = runtime
+            ))
+        };
+        let inline = document(&format!(
+            "[ritual.runtime.local]\nsource = {{ nix = {{ nixpkgs = \"{REVISION}\", packages = \
+             [\"coreutils\", \"bashInteractive\", \"python3Packages.numpy\"] }} }}\n"
+        ));
+        assert!(
+            inline.contains(&format!(
+                r#""source":{{"nix":{{"nixpkgs":"{REVISION}","packages":["bashInteractive","coreutils","python3Packages.numpy"]}}}}"#
+            )),
+            "{inline}"
+        );
+        let standalone = document(&format!(
+            "[ritual.runtime.local.source.nix]\nnixpkgs = \"{REVISION}\"\npackages = \
+             [\"python3Packages.numpy\", \"coreutils\", \"bashInteractive\"]\n"
+        ));
+        assert_eq!(standalone, inline, "spelling and order are not identity");
+
+        let other = document(&format!(
+            "[ritual.runtime.local]\nsource = {{ nix = {{ nixpkgs = \"{REVISION}\", packages = \
+             [\"coreutils\"] }} }}\n"
+        ));
+        assert_ne!(other, inline, "a different set is a different definition");
     }
 
     /// `name_service` is recorded only when it departs from its default, so

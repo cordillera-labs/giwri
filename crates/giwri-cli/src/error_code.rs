@@ -113,6 +113,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::DuplicateTrackedPath { .. } => "duplicate_tracked_path",
         DefinitionErrorKind::InvalidOciReference(_) => "invalid_oci_reference",
         DefinitionErrorKind::InvalidNixInstallable(_) => "invalid_nix_installable",
+        DefinitionErrorKind::InvalidNixPackageSet(_) => "invalid_nix_package_set",
         DefinitionErrorKind::ConflictingRuntimeSources => "conflicting_runtime_sources",
         DefinitionErrorKind::MissingCommandSlotPath(_) => "missing_command_slot_path",
         DefinitionErrorKind::MissingSummonKind => "missing_summon_kind",
@@ -647,6 +648,12 @@ mod tests {
                     giwri_grammar::NixInstallableError::OptionLike,
                 ),
                 "invalid_nix_installable",
+            ),
+            (
+                DefinitionErrorKind::InvalidNixPackageSet(
+                    giwri_grammar::NixPackageSetError::RevisionNotExact,
+                ),
+                "invalid_nix_package_set",
             ),
             (
                 DefinitionErrorKind::ConflictingRuntimeSources,

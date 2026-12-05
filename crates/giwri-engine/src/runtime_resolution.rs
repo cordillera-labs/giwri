@@ -518,6 +518,17 @@ pub enum RuntimeResolutionError {
     Storage(StoreError),
 }
 
+#[cfg(test)]
+impl RuntimeResolutionError {
+    /// The provider's refusal, when this is one: how a specimen reads it.
+    pub(crate) const fn refusal(&self) -> Option<&ProviderRefusal> {
+        match self {
+            Self::Refused { refusal, .. } => Some(refusal),
+            Self::Storage(_) => None,
+        }
+    }
+}
+
 impl fmt::Display for RuntimeResolutionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1030,10 +1041,17 @@ where
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SurveyedOperation {
     resolution: RecordId,
+    provider: Name,
     authorized_at: ObservationTimestamp,
 }
 
 impl SurveyedOperation {
+    /// The provider the operation authorized.
+    #[must_use]
+    pub const fn provider(&self) -> &Name {
+        &self.provider
+    }
+
     /// The authoritative operation.
     #[must_use]
     pub const fn resolution(&self) -> RecordId {
@@ -1189,6 +1207,7 @@ where
         .iter()
         .map(|resolution| SurveyedOperation {
             resolution: resolution.id(),
+            provider: resolution.provider().clone(),
             authorized_at: resolution.authorized_at(),
         })
         .collect();
@@ -1532,6 +1551,71 @@ mod tests {
         );
     }
 
+    /// Both outcomes may name the exact input a provider was handed. A body
+    /// that names none is byte-identical to one written before the member
+    /// existed, and a named input survives a decode on either arm.
+    #[test]
+    fn a_provider_input_is_named_by_either_outcome_and_its_absence_is_unchanged() {
+        let resolution = RecordId::generate(RecordKind::RuntimeResolution);
+        let input = ContentDigest::compute(DigestDomain::FileContent, b"rendered");
+
+        let refused = RuntimeResolutionResult::failed(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            resolution,
+            refusal("unrealized").given(input),
+            observed(),
+        );
+        let rendered = encoded(refused.to_canonical_bytes());
+        assert!(
+            rendered.contains(&format!(r#""provider_input":"{input}""#)),
+            "{rendered}"
+        );
+        let decoded = RuntimeResolutionResult::decode(&refused.to_canonical_bytes())
+            .expect("a body it wrote");
+        assert_eq!(decoded, refused);
+        assert!(
+            matches!(decoded.outcome(), ResolutionOutcome::Failed(read_back)
+                if read_back.provider_input() == Some(input)),
+            "a refusal reads back as one, naming its input"
+        );
+
+        let resolved = RuntimeResolutionResult::resolved(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            resolution,
+            RealizationFacts::of(&WholeTreeRuntime::exactly("sha256:aaa", "/held").given(input)),
+            observed(),
+        );
+        let decoded = RuntimeResolutionResult::decode(&resolved.to_canonical_bytes())
+            .expect("a body it wrote");
+        assert_eq!(decoded, resolved);
+        assert_eq!(
+            decoded
+                .realization()
+                .and_then(RealizationFacts::provider_input),
+            Some(input)
+        );
+
+        // Absent on both arms when nothing was given, so every body written
+        // before the member existed is the body written now.
+        let plain = RuntimeResolutionResult::failed(
+            RecordId::generate(RecordKind::RuntimeResolutionResult),
+            resolution,
+            refusal("unrealized"),
+            observed(),
+        );
+        assert!(!encoded(plain.to_canonical_bytes()).contains("provider_input"));
+        assert_eq!(
+            RealizationFacts::of(&WholeTreeRuntime::exactly("sha256:aaa", "/held"))
+                .provider_input(),
+            None
+        );
+
+        // A member that is present must be an identity.
+        let malformed =
+            encoded(refused.to_canonical_bytes()).replace(&input.to_string(), "not-a-digest");
+        assert!(RuntimeResolutionResult::decode(malformed.as_bytes()).is_err());
+    }
+
     /// A body this build cannot read is refused rather than interpreted.
     #[test]
     fn a_body_that_does_not_decode_is_refused_by_the_member_it_failed_on() {
@@ -1720,6 +1804,10 @@ mod tests {
             )
             .expect_err("the resolution never became authoritative");
             assert!(matches!(interrupted, RuntimeResolutionError::Storage(_)));
+            assert!(
+                interrupted.refusal().is_none(),
+                "a storage failure is no refusal"
+            );
             assert_eq!(
                 provider.asked(),
                 0,
@@ -2536,6 +2624,7 @@ mod tests {
             ))
         );
         assert_eq!(survey.operations()[0].resolution(), resolution.id());
+        assert_eq!(survey.operations()[0].provider(), &name("held"));
         assert_eq!(survey.claimants(resolution.id()).count(), 2);
         assert!(
             survey

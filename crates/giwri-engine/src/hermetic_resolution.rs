@@ -158,6 +158,7 @@ pub(crate) const UNSUPPORTED_PLATFORM: &str = "oci_platform_unsupported";
 pub(crate) struct Unrealized {
     code: &'static str,
     detail: String,
+    pieces: Vec<(String, String)>,
 }
 
 impl Unrealized {
@@ -165,7 +166,24 @@ impl Unrealized {
         Self {
             code,
             detail: detail.to_string(),
+            pieces: Vec::new(),
         }
+    }
+
+    /// A refusal stated as separate named pieces rather than one detail, for
+    /// a caller that composes something from them — a rerunnable command, say
+    /// — and needs each bounded on its own rather than one sentence cut short.
+    pub(crate) fn stating(code: &'static str, pieces: Vec<(String, String)>) -> Self {
+        Self {
+            code,
+            detail: String::new(),
+            pieces,
+        }
+    }
+
+    /// The pieces this refusal is stated in, when it is stated in pieces.
+    pub(crate) fn pieces(&self) -> &[(String, String)] {
+        &self.pieces
     }
 
     pub(crate) const fn code(&self) -> &'static str {

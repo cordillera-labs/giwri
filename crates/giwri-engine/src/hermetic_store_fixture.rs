@@ -124,6 +124,12 @@ struct Script {
     states_closure: bool,
     states_system: bool,
     runs: bool,
+    /// What the next `nix-prefetch-url` answers: the line it prints, or a
+    /// refusal when absent.
+    prefetches: Option<String>,
+    /// The bytes of every `--file` a build was handed, read at the moment it
+    /// was handed them — which is what Nix would have evaluated.
+    evaluated: Vec<Vec<u8>>,
 }
 
 /// A Nix installation that exists only as a script and a temporary store.
@@ -320,6 +326,16 @@ impl ScriptedNix {
         self.locked().states_system = false;
     }
 
+    /// `nix-prefetch-url` prints `line` from now on.
+    pub(crate) fn prefetching(&self, line: &str) {
+        self.locked().prefetches = Some(format!("{line}\n"));
+    }
+
+    /// The bytes of every file a build was handed, as they stood when it was.
+    pub(crate) fn evaluated(&self) -> Vec<Vec<u8>> {
+        self.locked().evaluated.clone()
+    }
+
     /// Every invocation this fixture has been asked for, in order.
     pub(crate) fn invocations(&self) -> Vec<NixInvocation> {
         self.locked().invocations.clone()
@@ -380,8 +396,22 @@ impl ScriptedNix {
         }
         let arguments: Vec<&str> = invocation.arguments().iter().map(String::as_str).collect();
         match (invocation.tool(), arguments.as_slice()) {
-            (NixTool::Nix, ["build", "--out-link", root, ..]) => {
+            (
+                NixTool::Nix,
+                [
+                    "--extra-experimental-features",
+                    _,
+                    "build",
+                    "--out-link",
+                    root,
+                    rest @ ..,
+                ],
+            ) => {
                 let root = (*root).to_owned();
+                if let [.., "--file", file] = rest {
+                    let read = std::fs::read(file).expect("the adapter wrote the file it named");
+                    script.evaluated.push(read);
+                }
                 let realization = if script.queued.is_empty() {
                     script.last.clone()
                 } else {
@@ -423,15 +453,29 @@ impl ScriptedNix {
                     }),
                 ))
             }
-            (NixTool::Nix, ["config", "show", "system"]) => Ok(if script.states_system {
+            (NixTool::NixPrefetchUrl, ["--unpack", "--name", _, "--type", "sha256", _]) => {
+                Ok(match &script.prefetches {
+                    Some(line) => NixAnswer::new(NixStatus::Succeeded, line.clone()),
+                    None => NixAnswer::new(NixStatus::Failed(1), ""),
+                })
+            }
+            (
+                NixTool::Nix,
+                [
+                    "--extra-experimental-features",
+                    "nix-command",
+                    "config",
+                    "show",
+                    "system",
+                ],
+            ) => Ok(if script.states_system {
                 NixAnswer::new(NixStatus::Succeeded, format!("{FIXTURE_SYSTEM}\n"))
             } else {
                 NixAnswer::new(NixStatus::Failed(1), "")
             }),
-            (NixTool::Nix, ["--version"]) => Ok(NixAnswer::new(
-                NixStatus::Succeeded,
-                format!("{FIXTURE_VERSION}\n"),
-            )),
+            (NixTool::Nix, ["--extra-experimental-features", "nix-command", "--version"]) => Ok(
+                NixAnswer::new(NixStatus::Succeeded, format!("{FIXTURE_VERSION}\n")),
+            ),
             _ => Err(NixUnavailable::new(format!(
                 "the fixture was asked for `{invocation}`, which is not part of the V1 command \
                  surface"

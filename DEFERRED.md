@@ -10,6 +10,27 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending | Completed | Cancelled
 -->
 
+## Supply-chain cooldown for nixpkgs package-set revisions (2026-12-04)
+- **Deferred from:** `agent-plans/2026-12-04-nix-runtime-definitions.md` §2.6.
+- **What remains:** Moving a package-set Runtime's `nixpkgs` pin to a very fresh revision can pull in a compromised package. A cooldown would refuse or warn on revisions younger than N days, as the repository's pnpm minimum-release-age policy does for JavaScript dependencies. It can attach at either of two points without changing anything slice A records: a `giwri check` warning computed from the revision's date, or a pin-selection helper that proposes the newest revision older than N days.
+- **Why deferred:** Recorded, not designed. Slice A records the revision and its pin as provenance, which is everything either attachment point needs; choosing the policy, its default, and where the revision date comes from is a separate decision.
+- **Status:** Pending
+
+## Divergent nixpkgs pin recovery through an authored hash key (2026-12-04)
+- **Deferred from:** `agent-plans/2026-12-04-nix-runtime-definitions.md` §2.3 and owner decision O1.
+- **What remains:** When merged histories recorded different `nixpkgs-sha256` pins for one revision, a package-set resolution refuses with `nix_source_pin_divergent`, naming each pin and the result that recorded it, and the only recovery today is authoring another revision. An authored `nixpkgs_sha256` key in the `source.nix` table would let an author choose which pin is trusted, and would also make a pin portable to a project with no shared history.
+- **Why deferred:** The owner decided (O1, 2026-12-04) against an authored hash key now: slice A pins on first use and reads the pin back from history. The key is the later recovery path, and adding it is an authored-surface change with its own normalization and identity consequences.
+- **Status:** Pending
+
+## Package-set Nix review residuals left as they are (2026-12-05)
+- **Deferred from:** PR #183 review of `agent-plans/2026-12-04-nix-runtime-definitions.md` (slice A); the coordinator ruled all three "leave as is, record".
+- **What remains:**
+  - *`nix-inputs/` cleanup.* Each realization writes `.giwri/runtime/nix-inputs/<digest>.nix`, and nothing removes those files: `giwri reclaim runtime-cache` releases held roots, not inputs. They are cache (each is re-materialized from the CAS on demand and rewritten on every use), so deleting the directory is always safe, but it grows by one small file per distinct rendered expression until an operator does.
+  - *Older builds cannot decode what this slice records.* `BodyReader` refuses a member it does not know. So a GIWRI build from before PR #183 cannot decode a `RuntimeResolutionResult` that carries `provider_input`, nor a Runtime definition whose `source.nix` is an object (a package set) rather than a string. "Additive" holds only for newer readers: a store written by this build and read by an older one fails at decode, and a mixed-version store is not readable by the older build at all. No version gate or compatibility reader addresses that today.
+  - *Whole-history pin lookup.* Every package-set `realize` surveys every recorded provider operation to find recorded pins for its revision: O(recorded results) per realization, the same survey reclamation already runs. An index of pins by revision becomes worthwhile only if that survey shows up in realization cost.
+- **Why deferred:** None is a correctness defect at present scale, and each has a measurable trigger (cache size, a mixed-version history, survey cost) rather than a reason to act now.
+- **Status:** Pending
+
 ## Fail-fast group execution in the 0.6 runtime (2026-11-25)
 - **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 6.4; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (the two 2026-11-25 entries).
 - **What remains:**

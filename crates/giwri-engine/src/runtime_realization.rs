@@ -68,7 +68,7 @@
 
 use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use giwri_domain::CanonicalJson;
-use giwri_domain::RecordId;
+use giwri_domain::{ContentDigest, RecordId};
 use giwri_grammar::Name;
 use giwri_ritual::EffectiveRuntime;
 use giwri_store::Finalized;
@@ -470,6 +470,57 @@ pub trait RuntimeRealization {
 
     /// Non-secret provider provenance explaining what was obtained.
     fn provenance(&self) -> &ProviderFacts;
+
+    /// The exact input this provider handed its ecosystem's tooling, preserved
+    /// in the content store, when the provider wrote one rather than passing
+    /// an authored value through.
+    ///
+    /// Distinct from both other identities a result carries: the Runtime
+    /// definition says what was *requested*, the realization identity says
+    /// what was *obtained*, and this says what the provider was *given* — the
+    /// bytes a later operator can hand the same tooling to reproduce the
+    /// answer from history alone. Most providers pass the authored value
+    /// through and preserve nothing, which is what the default says.
+    fn provider_input(&self) -> Option<ContentDigest> {
+        None
+    }
+}
+
+/// Reads the optional `provider_input` member both outcomes may carry.
+///
+/// Absent is an answer rather than a failure: every body written before the
+/// member existed, and every body from a provider that preserves no input,
+/// states nothing here and decodes exactly as it always did. The digest may be
+/// in any domain — a rendered file today, a captured tree for another
+/// provider — because what it names is the provider's own business; what it
+/// must be is a well-formed identity.
+fn optional_provider_input(
+    reader: &BodyReader<'_>,
+) -> Result<Option<ContentDigest>, RecordDecodeError> {
+    if reader.optional_member(PROVIDER_INPUT).is_none() {
+        return Ok(None);
+    }
+    reader
+        .named(PROVIDER_INPUT, |digest| {
+            digest.parse::<ContentDigest>().ok()
+        })
+        .map(Some)
+}
+
+/// The member both outcomes name a preserved provider input under.
+const PROVIDER_INPUT: &str = "provider_input";
+
+/// Appends the `provider_input` member when there is one to state.
+fn push_provider_input(
+    members: &mut Vec<(String, CanonicalJson)>,
+    provider_input: Option<ContentDigest>,
+) {
+    if let Some(digest) = provider_input {
+        members.push(member(
+            PROVIDER_INPUT,
+            CanonicalJson::string(digest.to_string()),
+        ));
+    }
 }
 
 /// The durable, non-secret facts a successful result records about one
@@ -485,6 +536,7 @@ pub struct RealizationFacts {
     identity: RealizationIdentity,
     platform: ProviderFacts,
     provenance: ProviderFacts,
+    provider_input: Option<ContentDigest>,
 }
 
 impl RealizationFacts {
@@ -495,7 +547,14 @@ impl RealizationFacts {
             identity: realization.identity().clone(),
             platform: realization.platform().clone(),
             provenance: realization.provenance().clone(),
+            provider_input: realization.provider_input(),
         }
+    }
+
+    /// The exact input the provider was handed, when it preserved one.
+    #[must_use]
+    pub const fn provider_input(&self) -> Option<ContentDigest> {
+        self.provider_input
     }
 
     #[must_use]
@@ -519,12 +578,14 @@ impl RealizationFacts {
     }
 
     pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
-        CanonicalJson::object_of_distinct_members(vec![
+        let mut members = vec![
             member("class", CanonicalJson::string(self.class.as_str())),
             member("identity", self.identity.to_canonical_value()),
             member("platform", self.platform.to_canonical_value()),
             member("provenance", self.provenance.to_canonical_value()),
-        ])
+        ];
+        push_provider_input(&mut members, self.provider_input);
+        CanonicalJson::object_of_distinct_members(members)
     }
 
     pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
@@ -541,6 +602,7 @@ impl RealizationFacts {
             identity,
             platform,
             provenance,
+            provider_input: optional_provider_input(reader)?,
         })
     }
 }
@@ -554,13 +616,33 @@ impl RealizationFacts {
 pub struct ProviderRefusal {
     code: Name,
     provenance: ProviderFacts,
+    provider_input: Option<ContentDigest>,
 }
 
 impl ProviderRefusal {
     /// The refusal `code`, explained by `provenance`.
     #[must_use]
     pub const fn new(code: Name, provenance: ProviderFacts) -> Self {
-        Self { code, provenance }
+        Self {
+            code,
+            provenance,
+            provider_input: None,
+        }
+    }
+
+    /// The same refusal, naming the exact input the provider had handed its
+    /// tooling when it refused — so a failure can be reproduced from history
+    /// exactly as a success can.
+    #[must_use]
+    pub const fn given(mut self, provider_input: ContentDigest) -> Self {
+        self.provider_input = Some(provider_input);
+        self
+    }
+
+    /// The exact input the provider was handed, when it preserved one.
+    #[must_use]
+    pub const fn provider_input(&self) -> Option<ContentDigest> {
+        self.provider_input
     }
 
     #[must_use]
@@ -574,10 +656,12 @@ impl ProviderRefusal {
     }
 
     pub(crate) fn to_canonical_value(&self) -> CanonicalJson {
-        CanonicalJson::object_of_distinct_members(vec![
+        let mut members = vec![
             member("code", CanonicalJson::string(self.code.as_str())),
             member("provenance", self.provenance.to_canonical_value()),
-        ])
+        ];
+        push_provider_input(&mut members, self.provider_input);
+        CanonicalJson::object_of_distinct_members(members)
     }
 
     pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
@@ -585,7 +669,11 @@ impl ProviderRefusal {
         let provenance = reader.object("provenance", |nested| {
             ProviderFacts::decode("provenance", nested)
         })?;
-        Ok(Self { code, provenance })
+        Ok(Self {
+            code,
+            provenance,
+            provider_input: optional_provider_input(reader)?,
+        })
     }
 }
 
@@ -1161,7 +1249,7 @@ mod tests {
     /// provider because an operator releasing a Nix garbage-collection root
     /// and an operator releasing a materialized image tree are doing
     /// physically different things.
-    const PROVIDER_ADAPTER_FILES: [(&str, &[&str]); 13] = [
+    const PROVIDER_ADAPTER_FILES: [(&str, &[&str]); 15] = [
         ("hermetic_blob_cache.rs", &["oci"]),
         ("hermetic_conformance.rs", &["oci"]),
         ("hermetic_least_authority_conformance.rs", &["oci"]),
@@ -1169,6 +1257,8 @@ mod tests {
         ("hermetic_registry_fixture.rs", &["oci"]),
         ("hermetic_resolution.rs", &["oci"]),
         ("hermetic_store_conformance.rs", &["nix"]),
+        ("hermetic_store_expression.rs", &["nix"]),
+        ("hermetic_store_package_set_conformance.rs", &["nix"]),
         ("hermetic_store_fixture.rs", &["nix"]),
         ("hermetic_store_least_authority_conformance.rs", &["nix"]),
         ("hermetic_store_resolution.rs", &["nix"]),

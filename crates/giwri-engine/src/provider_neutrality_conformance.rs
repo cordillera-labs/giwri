@@ -251,7 +251,7 @@ fn nix_workload(
     ground: &Path,
 ) -> (
     Arc<ScriptedNix>,
-    NixRuntimeProvider,
+    NixRuntimeProvider<'static>,
     ValidatedConsumerRitual,
 ) {
     let nix = Arc::new(ScriptedNix::stored_beneath(ground));
@@ -263,6 +263,7 @@ fn nix_workload(
         EnginePrivateLocation::named(nix.roots()),
         nix.configuration().to_path_buf(),
         nix.project().to_path_buf(),
+        crate::provider_history::ProviderHistory::detached(),
     );
     (nix, provider, graph)
 }

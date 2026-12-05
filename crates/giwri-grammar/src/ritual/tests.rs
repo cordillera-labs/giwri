@@ -913,6 +913,157 @@ fn a_malformed_oci_reference_is_a_located_rejection() {
 /// The `source` table is a closed tagged union: `oci` and `nix` are both
 /// admitted, exactly one at a time, and a tag that is neither — or none at
 /// all — is a located rejection rather than a silently ignored key.
+/// The authored package set behind `source.nix = { … }`, or the refusal it
+/// is, for one `packages` and `nixpkgs` spelling.
+fn package_set(nixpkgs: &str, packages: &str, extra: &str) -> Result<ConsumerRitual> {
+    bare_ritual(&format!(
+        concat!(
+            "name = \"r\"\n",
+            "entries = [\"only\"]\n",
+            "default-runtime = \"agent\"\n",
+            "[ritual.runtime.agent]\n",
+            "source = {{ nix = {{ nixpkgs = \"{nixpkgs}\", packages = {packages}{extra} }} }}\n",
+            "[ritual.summon.only]\n",
+            "command = [\"true\"]\n",
+        ),
+        nixpkgs = nixpkgs,
+        packages = packages,
+        extra = extra,
+    ))
+}
+
+const NIXPKGS_REVISION: &str = "478c8314389ef60a6286b825d8ab363ab62f73bd";
+
+/// The table form of `source.nix` names a pinned revision and a package set,
+/// and the set it parses to does not remember the order it was authored in.
+#[test]
+fn a_nix_source_table_declares_a_package_set() {
+    let parsed = package_set(
+        NIXPKGS_REVISION,
+        "[\"coreutils\", \"python3Packages.numpy\", \"bashInteractive\"]",
+        "",
+    )
+    .expect("a package set parses");
+    let Some(RuntimeSource::Nix(NixRuntimeSource::PackageSet(set))) =
+        parsed.runtimes[&name("agent")].source.clone()
+    else {
+        panic!("the table form is the package-set arm");
+    };
+    assert_eq!(set.nixpkgs().as_str(), NIXPKGS_REVISION);
+    assert_eq!(
+        set.packages()
+            .iter()
+            .map(crate::runtime_source::NixAttributePath::as_str)
+            .collect::<Vec<_>>(),
+        ["bashInteractive", "coreutils", "python3Packages.numpy"]
+    );
+
+    let reordered = package_set(
+        NIXPKGS_REVISION,
+        "[\"python3Packages.numpy\", \"bashInteractive\", \"coreutils\"]",
+        "",
+    )
+    .expect("a package set parses");
+    assert_eq!(
+        reordered.runtimes[&name("agent")].source,
+        parsed.runtimes[&name("agent")].source,
+        "authored order is not identity"
+    );
+}
+
+/// Every refusal is located at the authored value it is about.
+#[test]
+fn a_nix_package_set_refuses_what_it_cannot_render_at_the_authored_value() {
+    use crate::runtime_source::NixPackageSetError;
+    let base = "ritual.runtime.agent.source.nix";
+    let refused = |nixpkgs: &str, packages: &str, extra: &str| {
+        package_set(nixpkgs, packages, extra).expect_err("the fixture is refused")
+    };
+
+    for revision in [
+        "nixos-unstable",
+        "478c831",
+        &NIXPKGS_REVISION.to_uppercase(),
+    ] {
+        let error = refused(revision, "[\"coreutils\"]", "");
+        assert_eq!(error.location(), format!("{base}.nixpkgs"));
+        assert_eq!(
+            error.kind(),
+            &DefinitionErrorKind::InvalidNixPackageSet(NixPackageSetError::RevisionNotExact)
+        );
+    }
+
+    let empty = refused(NIXPKGS_REVISION, "[]", "");
+    assert_eq!(empty.location(), format!("{base}.packages"));
+    assert_eq!(empty.kind(), &DefinitionErrorKind::EmptyList);
+
+    let duplicate = refused(
+        NIXPKGS_REVISION,
+        "[\"coreutils\", \"git\", \"coreutils\"]",
+        "",
+    );
+    assert_eq!(duplicate.location(), format!("{base}.packages[2]"));
+    assert_eq!(
+        duplicate.kind(),
+        &DefinitionErrorKind::InvalidNixPackageSet(NixPackageSetError::DuplicatePackage(
+            "coreutils".to_owned()
+        ))
+    );
+
+    for component in ["a\\\"b", "a$b", "a\\\\b", "a b", "1password", "a..b"] {
+        let error = refused(NIXPKGS_REVISION, &format!("[\"git\", \"{component}\"]"), "");
+        assert_eq!(
+            error.location(),
+            format!("{base}.packages[1]"),
+            "{component}"
+        );
+        assert_eq!(
+            error.kind(),
+            &DefinitionErrorKind::InvalidNixPackageSet(NixPackageSetError::MalformedPackage),
+            "{component}"
+        );
+    }
+
+    let overlong = refused(NIXPKGS_REVISION, &format!("[\"{}\"]", "a".repeat(129)), "");
+    assert_eq!(overlong.location(), format!("{base}.packages[0]"));
+    assert_eq!(
+        overlong.kind(),
+        &DefinitionErrorKind::InvalidNixPackageSet(NixPackageSetError::OverlongPackage)
+    );
+
+    let many = (0..=256)
+        .map(|index| format!("\"p{index}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let too_many = refused(NIXPKGS_REVISION, &format!("[{many}]"), "");
+    assert_eq!(too_many.location(), format!("{base}.packages"));
+    assert_eq!(
+        too_many.kind(),
+        &DefinitionErrorKind::InvalidNixPackageSet(NixPackageSetError::TooManyPackages)
+    );
+    let at_bound = (0..256)
+        .map(|index| format!("\"p{index}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert!(package_set(NIXPKGS_REVISION, &format!("[{at_bound}]"), "").is_ok());
+
+    for unknown in ["allow_unfree", "overlays", "mirror"] {
+        let error = refused(
+            NIXPKGS_REVISION,
+            "[\"git\"]",
+            &format!(", {unknown} = true"),
+        );
+        assert_eq!(error.location(), format!("{base}.{unknown}"));
+        assert_eq!(
+            error.kind(),
+            &DefinitionErrorKind::UnknownKey(unknown.to_owned())
+        );
+    }
+
+    let not_a_string = refused(NIXPKGS_REVISION, "[1]", "");
+    assert_eq!(not_a_string.location(), format!("{base}.packages[0]"));
+}
+
 #[test]
 fn the_source_table_admits_exactly_one_known_provider_tag() {
     let missing = bare_ritual(concat!(
@@ -2599,6 +2750,28 @@ fn a_runtime_source_claims_exactly_its_declared_tags() {
         |entries| {
             document_kind(&format!(
                 "{CONSTRUCT_BASE}[ritual.runtime.probe]\ncapabilities = []\nsource = {{ {} }}\n",
+                inline(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn a_nix_package_set_claims_exactly_its_declared_keys() {
+    closed_table(
+        "nix package set",
+        nix_package_set::KEYS,
+        &[
+            (
+                nix_package_set::NIXPKGS,
+                "\"478c8314389ef60a6286b825d8ab363ab62f73bd\"",
+            ),
+            (nix_package_set::PACKAGES, "[\"coreutils\"]"),
+        ],
+        &[nix_package_set::NIXPKGS, nix_package_set::PACKAGES],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.runtime.probe]\ncapabilities = []\nsource = {{ nix = {{ {} }} }}\n",
                 inline(entries)
             ))
         },

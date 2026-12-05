@@ -259,13 +259,14 @@ fn spec_of<P: PhysicalObjectStore, R: RecordRegistry>(
 
 /// A provider composing `nix`, over the store that fixture realizes into,
 /// holding its roots in the fixture's own engine-private storage.
-fn provider(nix: &Arc<ScriptedNix>) -> NixRuntimeProvider {
+fn provider(nix: &Arc<ScriptedNix>) -> NixRuntimeProvider<'static> {
     NixRuntimeProvider::composing(
         Box::new(Arc::clone(nix)),
         nix.store().to_path_buf(),
         EnginePrivateLocation::named(nix.roots()),
         nix.configuration().to_path_buf(),
         nix.project().to_path_buf(),
+        crate::provider_history::ProviderHistory::detached(),
     )
 }
 
@@ -411,7 +412,7 @@ struct AuthenticatedHost {
     witness: PathBuf,
     /// The realized output path.
     output: PathBuf,
-    provider: NixRuntimeProvider,
+    provider: NixRuntimeProvider<'static>,
 }
 
 impl AuthenticatedHost {
@@ -450,6 +451,7 @@ impl AuthenticatedHost {
             EnginePrivateLocation::named(engine.path().join("held-roots")),
             engine.path().to_path_buf(),
             engine.path().to_path_buf(),
+            crate::provider_history::ProviderHistory::detached(),
         );
         Self {
             engine,
@@ -597,6 +599,7 @@ fn installation(root: &Path, witness: &Path, output: &Path, member: &Path) -> Pa
     std::fs::create_dir_all(root).expect("a tool directory");
     let script = format!(
         "#!/bin/sh\n\
+         [ \"$1\" = --extra-experimental-features ] && shift 2\n\
          case \"$1\" in\n\
          build)\n\
            if [ -r \"$HOME/.config/nix/netrc\" ]\n\
@@ -682,6 +685,7 @@ fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_re
         EnginePrivateLocation::named(engine.path().join("held-roots")),
         engine.path().to_path_buf(),
         engine.path().to_path_buf(),
+        crate::provider_history::ProviderHistory::detached(),
     );
     let graph = separated_graph();
     let summon_name = name("agent");
@@ -723,10 +727,10 @@ fn a_cache_url_nix_echoes_while_refusing_reaches_no_refusal_detail_or_durable_re
     // scanned below.
     let refused = format!("{failure:?}");
     assert!(
-        refused.contains("nix build --out-link ")
-            && refused
-                .contains(" --print-out-paths --no-write-lock-file --option sandbox true -- ")
-            && refused.contains(INSTALLABLE)
+        refused.contains(
+            "nix --extra-experimental-features 'nix-command flakes' build --no-link \
+             --print-out-paths --no-write-lock-file --option sandbox true --"
+        ) && refused.contains(INSTALLABLE)
             && refused.contains("exited 1"),
         "a refusal states the invocation GIWRI built and the status it read: {refused}"
     );

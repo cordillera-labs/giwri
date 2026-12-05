@@ -169,6 +169,8 @@ pub enum DefinitionErrorKind {
     InvalidOciReference(crate::runtime_source::OciReferenceError),
     /// A Runtime's `source.nix` cannot name one bounded Nix installable.
     InvalidNixInstallable(crate::runtime_source::NixInstallableError),
+    /// A Runtime's `source.nix` table is not a package set GIWRI can render.
+    InvalidNixPackageSet(crate::runtime_source::NixPackageSetError),
     /// More than one provider tag was authored for one Runtime source.
     ConflictingRuntimeSources,
 }
@@ -342,6 +344,7 @@ impl fmt::Display for DefinitionErrorKind {
             ),
             Self::InvalidOciReference(error) => write!(f, "{error}"),
             Self::InvalidNixInstallable(error) => write!(f, "{error}"),
+            Self::InvalidNixPackageSet(error) => write!(f, "{error}"),
             Self::ConflictingRuntimeSources => f.write_str(
                 "a Runtime source declares more than one provider tag; exactly one provider realizes one Runtime",
             ),
@@ -678,6 +681,12 @@ mod tests {
                     crate::runtime_source::NixInstallableError::Empty,
                 ),
                 "a Nix Runtime source must name one installable".to_owned(),
+            ),
+            (
+                DefinitionErrorKind::InvalidNixPackageSet(
+                    crate::runtime_source::NixPackageSetError::Empty,
+                ),
+                "a Nix package set must name at least one package".to_owned(),
             ),
             (
                 DefinitionErrorKind::ConflictingRuntimeSources,
