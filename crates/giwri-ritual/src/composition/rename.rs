@@ -495,6 +495,10 @@ struct FillRename<'r> {
     sources: &'r BTreeMap<Name, AdmissionValuePath>,
 }
 
+// clone-accepted: each Mapper states, in one exhaustive match, how it rewrites
+// every admission source; the shared tail (unnamed sources kept, fields
+// carried) is the trivial half of that statement, and folding it into a
+// helper would hide which sources a mapper leaves alone.
 impl Mapper for FillRename<'_> {
     type Error = Infallible;
 

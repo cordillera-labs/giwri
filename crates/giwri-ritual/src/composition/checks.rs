@@ -304,6 +304,10 @@ impl ParentAlias<'_> {
     }
 }
 
+// clone-accepted: each Mapper states, in one exhaustive match, how it rewrites
+// every admission source; the shared tail (unnamed sources kept, fields
+// carried) is the trivial half of that statement, and folding it into a
+// helper would hide which sources a mapper leaves alone.
 impl Mapper for ParentAlias<'_> {
     type Error = Fault;
 
