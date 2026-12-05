@@ -6,6 +6,7 @@
 //!
 //! - a payload that writes past the bound is stopped by the engine and
 //!   terminalizes `execution_failed` / `scratch_limit_exceeded`;
+//! - a Summon's authored `scratch` moves the byte bound the watchdog holds;
 //! - `/tmp` and `$HOME` are writable, on one disk-backed directory rather than
 //!   a tmpfs;
 //! - the directory is gone once the Waking has ended;
@@ -90,11 +91,22 @@ fn attempt(
     busybox: &[u8],
     script: &str,
 ) -> Attempt {
+    attempt_declaring(scratch, sandbox, busybox, script, "")
+}
+
+/// The same attempt, its Summon declaring `keys` beside its command.
+fn attempt_declaring(
+    scratch: &Path,
+    sandbox: &LinuxNamespaceSandbox,
+    busybox: &[u8],
+    script: &str,
+    keys: &str,
+) -> Attempt {
     let document = format!(
         "{}[ritual]\nruntime.local.capabilities = []\n\
          default-runtime = \"local\"\nname = \"r\"\nentries = [\"work\"]\n\
          [ritual.summon.work]\n\
-         command = [\"/bin/busybox\", \"sh\", \"-c\", {script:?}]\n",
+         command = [\"/bin/busybox\", \"sh\", \"-c\", {script:?}]\n{keys}",
         giwri_grammar::schema_line!()
     );
     let ritual =
@@ -276,6 +288,64 @@ fn tmp_and_home_are_one_writable_disk_directory_removed_after_the_waking() {
     assert!(
         scratch_entries(scratch.path()).is_empty(),
         "and this Waking's own is gone: {:?}",
+        scratch_entries(scratch.path())
+    );
+}
+
+/// A Summon's authored `scratch` is the byte bound the watchdog holds: the
+/// same 1.5 GiB written to `/tmp` resolves under `scratch = "2GiB"` and is
+/// stopped under the 1 GiB default. The payload lingers after writing so the
+/// default's stop cannot be outrun by a writer that finishes between polls.
+#[test]
+fn an_authored_scratch_ceiling_is_the_bound_the_watchdog_holds() {
+    const PAYLOAD: &str = "/bin/busybox dd if=/dev/zero of=/tmp/payload bs=1048576 count=1536 \
+                           2>/dev/null || exit 11; /bin/busybox sleep 3";
+    let scratch = tempfile::tempdir().unwrap();
+    let Some(sandbox) = sandbox(scratch.path()) else {
+        return;
+    };
+    let Some(busybox) = busybox() else {
+        return;
+    };
+
+    let widened = attempt_declaring(
+        scratch.path(),
+        &sandbox,
+        &busybox,
+        PAYLOAD,
+        "scratch = \"2GiB\"\n",
+    );
+    assert_eq!(
+        widened.result().classification().disposition(),
+        Disposition::Resolved,
+        "1.5 GiB fits an authored 2 GiB scratch: {:?}",
+        widened.result().outcome()
+    );
+    assert_eq!(widened.result().cleanup(), &CleanupOutcome::Removed);
+    assert_eq!(
+        widened.waking().envelope().ceilings().scratch().bytes(),
+        2 << 30,
+        "the authored bound is the one the Waking records"
+    );
+
+    let defaulted = attempt(scratch.path(), &sandbox, &busybox, PAYLOAD);
+    let classification = defaulted.result().classification();
+    assert_eq!(classification.disposition(), Disposition::ExecutionFailed);
+    assert_eq!(
+        classification
+            .detail()
+            .map(giwri_engine::DispositionDetail::code),
+        Some(DetailCode::ScratchLimitExceeded),
+        "the same payload under the default is stopped: {:?}",
+        defaulted.result().outcome()
+    );
+    assert_eq!(
+        defaulted.waking().envelope().ceilings().scratch().bytes(),
+        giwri_engine::DEFAULT_SCRATCH_BYTES
+    );
+    assert!(
+        scratch_entries(scratch.path()).is_empty(),
+        "both Wakings' directories are gone: {:?}",
         scratch_entries(scratch.path())
     );
 }

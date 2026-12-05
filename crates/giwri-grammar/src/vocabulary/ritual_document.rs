@@ -127,6 +127,8 @@ pub mod summon {
     pub const RUNTIME: &str = "runtime";
     /// The bounded-work timeout.
     pub const TIMEOUT: &str = "timeout";
+    /// The authored byte ceiling of the Waking's engine-provided scratch.
+    pub const SCRATCH: &str = "scratch";
     /// The standard-input declaration.
     pub const STDIN: &str = "stdin";
     /// The per-Summon diagnostic-capture setting: the same reserved word the
@@ -164,6 +166,7 @@ pub mod summon {
         AMBIGUOUS_RETRY,
         RUNTIME,
         TIMEOUT,
+        SCRATCH,
         STDIN,
         DIAGNOSTIC_CAPTURE,
         CAPABILITIES,

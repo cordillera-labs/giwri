@@ -1128,6 +1128,10 @@ pub struct ConsumerSummon {
     pub ambiguous_retry: Option<AmbiguousRetry>,
     pub runtime: Option<Name>,
     pub timeout: Option<AuthoredDuration>,
+    /// The authored byte half of the scratch footprint, absent when the
+    /// engine's default applies. The entry half is never authored: it also
+    /// bounds what one watchdog poll costs.
+    pub scratch: Option<crate::byte_limit::ByteLimit>,
     pub diagnostic_capture: Option<DiagnosticCapture>,
     pub control: crate::ConsumerControl,
     pub bindings: Vec<Binding>,
@@ -1200,6 +1204,15 @@ impl ConsumerSummon {
                     .map_err(|source| entry.error(DefinitionErrorKind::InvalidTimeout(source)))
             })
             .transpose()?;
+        // The slot `limit`'s own grammar: one attempt's bound, settled here
+        // for the reason `timeout` is, rather than by an executor.
+        let scratch = reader
+            .optional(summon::SCRATCH)
+            .map(|entry| {
+                crate::byte_limit::ByteLimit::parse(entry.string()?)
+                    .map_err(|source| entry.error(DefinitionErrorKind::InvalidByteLimit(source)))
+            })
+            .transpose()?;
         let diagnostic_capture = reader
             .optional(summon::DIAGNOSTIC_CAPTURE)
             .map(|entry| entry.keyword())
@@ -1233,6 +1246,7 @@ impl ConsumerSummon {
             || ambiguous_retry.is_some()
             || runtime.is_some()
             || timeout.is_some()
+            || scratch.is_some()
             || diagnostic_capture.is_some()
             || control.stdin.is_some()
             || !control.inputs.is_empty()
@@ -1251,6 +1265,7 @@ impl ConsumerSummon {
             ambiguous_retry,
             runtime,
             timeout,
+            scratch,
             diagnostic_capture,
             control,
             bindings,

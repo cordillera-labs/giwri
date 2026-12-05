@@ -49,10 +49,17 @@ pub fn host_warnings(warnings: &[HostWarning]) -> Vec<MachineWarning> {
             HostWarning::UnmappedRoot { path } => MachineWarning::new(
                 CAPTURE_UNMAPPED_CODE,
                 path,
+                // Owner, 2026-12-04: say why GIWRI will not decide this
+                // itself — a dot-name or `.gitignore` is not a universal
+                // statement of "outside source control" — and steer toward
+                // exclusion for local state, since persisting build output
+                // into the CAS is usually a mistake.
                 format!(
-                    "'{path}' is neither included nor excluded by this project's Capture grant, \
-                     so it was not captured or inspected; name it in \
-                     capture.include or capture.exclude to say which it is"
+                    "'{path}' is not named by this project's [capture] grant, so it was \
+                     neither captured nor inspected. GIWRI does not infer this from \
+                     dot-names or .gitignore. Add it to capture.include if a Ritual reads \
+                     it, or to capture.exclude if it is local state or build output that \
+                     should not be persisted."
                 ),
             ),
             HostWarning::UnmatchedPattern { entry } => {
@@ -134,6 +141,31 @@ mod tests {
                 "exclude 'docs/' and removes nothing further"
             )
         );
+    }
+
+    /// The unmapped warning asks for an explicit decision and says why GIWRI
+    /// will not guess one; its code and location are the machine contract
+    /// and do not move.
+    #[test]
+    fn an_unmapped_root_asks_for_an_explicit_decision_at_its_own_path() {
+        let warnings = host_warnings(&[HostWarning::UnmappedRoot {
+            path: ".cache".to_owned(),
+        }]);
+        assert_eq!(
+            warnings,
+            vec![MachineWarning::new(
+                CAPTURE_UNMAPPED_CODE,
+                ".cache",
+                concat!(
+                    "'.cache' is not named by this project's [capture] grant, so it was ",
+                    "neither captured nor inspected. GIWRI does not infer this from ",
+                    "dot-names or .gitignore. Add it to capture.include if a Ritual reads ",
+                    "it, or to capture.exclude if it is local state or build output that ",
+                    "should not be persisted."
+                ),
+            )]
+        );
+        assert_eq!(CAPTURE_UNMAPPED_CODE, "capture_unmapped");
     }
 
     #[test]

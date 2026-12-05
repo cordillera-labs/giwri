@@ -1352,7 +1352,8 @@ fn separated_graph() -> ValidatedConsumerRitual {
 }
 
 /// §9, for a store-shaped realization: the provider states `PATH` into the
-/// realized output's own `bin`, and states nothing else at all.
+/// realized output's own `bin`, and — for an output carrying no CA bundle
+/// (see the test after this one) — states nothing else at all.
 ///
 /// This is the environment half of the N0 restriction that made the Nix
 /// contract tractable. A Nix Runtime source names an *executable environment*,
@@ -1421,6 +1422,74 @@ fn the_realized_outputs_bin_is_the_whole_provider_environment_and_authored_env_w
     assert!(
         !recorded(&RealizationFacts::of(&realization)).contains(&executables),
         "the environment contribution reached a durable record"
+    );
+}
+
+/// A realized output carrying nixpkgs' `cacert` bundle at
+/// `etc/ssl/certs/ca-bundle.crt` exports it as both `SSL_CERT_FILE` and
+/// `NIX_SSL_CERT_FILE`, beside `PATH` and beneath the authored `env`.
+///
+/// It reads the output's own path, as `PATH` reads its `bin`, so it names no
+/// other closure member and no host trust state; an author who states either
+/// variable wins, exactly as one who states `PATH` does.
+#[test]
+fn a_realized_ca_bundle_is_exported_beneath_the_authored_env() {
+    let nix = Arc::new(ScriptedNix::start());
+    let output = nix.realizing("aaa-env", 1);
+    let certs = output.join("etc").join("ssl").join("certs");
+    std::fs::create_dir_all(&certs).expect("a writable fixture output");
+    std::fs::write(
+        certs.join("ca-bundle.crt"),
+        b"a realization's own trust store",
+    )
+    .expect("a writable fixture output");
+    let graph = graph();
+    let provider = provider(&nix);
+
+    let realization = provider
+        .realize(&authority(&provider, &graph))
+        .expect("the installable realizes");
+
+    let executables = output.join("bin").display().to_string();
+    let bundle = certs.join("ca-bundle.crt").display().to_string();
+    let contributed: Vec<(&str, &str)> = realization
+        .environment()
+        .iter()
+        .map(|contribution| (contribution.name().as_str(), contribution.value().as_str()))
+        .collect();
+    assert_eq!(
+        contributed,
+        [
+            ("PATH", executables.as_str()),
+            ("NIX_SSL_CERT_FILE", bundle.as_str()),
+            ("SSL_CERT_FILE", bundle.as_str()),
+        ],
+        "the output's own bundle, under both names nixpkgs' tools read"
+    );
+
+    let default = provider_default(&realization);
+    let alone = EffectiveEnvironment::compose(&default, &BTreeMap::new());
+    assert_eq!(alone.as_process_environment()["SSL_CERT_FILE"], bundle);
+    assert_eq!(
+        alone.source_of("NIX_SSL_CERT_FILE"),
+        Some(EnvironmentVariableSource::ProviderDefault)
+    );
+
+    let authored = BTreeMap::from([("SSL_CERT_FILE".to_owned(), "/authored/ca.pem".to_owned())]);
+    let composed = EffectiveEnvironment::compose(&default, &authored);
+    assert_eq!(
+        composed.as_process_environment()["SSL_CERT_FILE"],
+        "/authored/ca.pem",
+        "an author who states the variable wins"
+    );
+    assert_eq!(
+        composed.source_of("SSL_CERT_FILE"),
+        Some(EnvironmentVariableSource::Authored)
+    );
+    assert_eq!(
+        composed.as_process_environment()["NIX_SSL_CERT_FILE"],
+        bundle,
+        "and the name the author did not state keeps the realization's own"
     );
 }
 
