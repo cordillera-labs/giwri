@@ -360,7 +360,7 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
 - [x] 4.3 The exhaustive renaming visitor: namespacing; command-only Runtime and effective diagnostic-capture push-down; aliasing; substitution with the tree-contract check (`alcove_binding_mismatch`); entry `when`/`after` push-down; and the qualifier rewrite.
 - [x] 4.4 Acknowledgements: origin map, drop of result-producer fill entries, union merge, the abstract parent checks, and `validate_composed` with the claimant-based exemption for `<alcove>` keys and the aliased-qualifier exemption.
 - [x] 4.5 Standalone mode (fill-local checks first), refusal relocation (including `unanchored_imported_summon`), the flattened-definition identity, and `component_of`.
-- [ ] 4.6 The parent-local check entry point for `ritual record` without a fill (N6): Alcove references resolved against the contract as an abstract producer, and `alcove_binding_mismatch` included (N10).
+- [x] 4.6 The parent-local check entry point for `ritual record` without a fill (N6): Alcove references resolved against the contract as an abstract producer, and `alcove_binding_mismatch` included (N10).
 
 ### Step 5 — Engine
 

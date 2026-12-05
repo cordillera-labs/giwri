@@ -15,6 +15,7 @@
 
 mod acknowledgements;
 mod checks;
+mod parent_local;
 mod rename;
 
 use crate::consumer_normalization::normalized_consumer_ritual_record;
