@@ -143,6 +143,7 @@ mod tests {
             path: LogicalPath::new(path).expect("the fixture path is portable"),
             grimoire: RecordId::generate(RecordKind::Grimoire),
             default_bloodline: None,
+            fill: std::collections::BTreeMap::new(),
         }
     }
 

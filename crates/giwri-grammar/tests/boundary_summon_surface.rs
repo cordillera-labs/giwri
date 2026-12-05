@@ -36,7 +36,7 @@ fn boundary_summon_kinds_are_exactly_three_and_mutually_exclusive() {
     let only = only();
     let command = ConsumerRitualDocument::parse(&document("command = [\"true\"]"))
         .expect("command remains an authored Summon kind");
-    assert!(command.ritual.summons[&only].boundary.is_none());
+    assert!(command.ritual().summons[&only].boundary.is_none());
 
     let capture = ConsumerRitualDocument::parse(&document(concat!(
         "capture = { source = \"external-results/\" }\n",
@@ -44,7 +44,7 @@ fn boundary_summon_kinds_are_exactly_three_and_mutually_exclusive() {
     )))
     .expect("Capture is an authored Summon kind");
     assert!(matches!(
-        capture.ritual.summons[&only].boundary,
+        capture.ritual().summons[&only].boundary,
         Some(BoundarySummon::Capture(_))
     ));
 
@@ -53,7 +53,7 @@ fn boundary_summon_kinds_are_exactly_three_and_mutually_exclusive() {
     ))
     .expect("Publish is an authored Summon kind");
     assert!(matches!(
-        publish.ritual.summons[&only].boundary,
+        publish.ritual().summons[&only].boundary,
         Some(BoundarySummon::Publish(_))
     ));
 
@@ -91,7 +91,7 @@ fn boundary_summon_fields_parse_into_the_exact_typed_contract() {
         "slots.snapshot = { kind = \"tree\" }"
     )))
     .expect("Capture fields form one typed boundary declaration");
-    let Some(BoundarySummon::Capture(capture)) = capture.ritual.summons[&only].boundary.as_ref()
+    let Some(BoundarySummon::Capture(capture)) = capture.ritual().summons[&only].boundary.as_ref()
     else {
         panic!("Capture declaration must remain a Capture boundary")
     };
@@ -117,7 +117,7 @@ fn boundary_summon_fields_parse_into_the_exact_typed_contract() {
         "publish = { from = \"build.artifacts\", destination = \"dist/\" }",
     ))
     .expect("Publish fields form one typed boundary declaration");
-    let Some(BoundarySummon::Publish(publish)) = publish.ritual.summons[&only].boundary.as_ref()
+    let Some(BoundarySummon::Publish(publish)) = publish.ritual().summons[&only].boundary.as_ref()
     else {
         panic!("Publish declaration must remain a Publish boundary")
     };
@@ -209,7 +209,7 @@ fn capture_slot_shape_and_publish_sink_shape_are_closed() {
     )))
     .expect("Capture may produce a file");
     assert_eq!(
-        file.ritual.summons[&only].slots[&snapshot].kind,
+        file.ritual().summons[&only].slots[&snapshot].kind,
         SlotKind::File
     );
 

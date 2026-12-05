@@ -65,7 +65,7 @@ use giwri_grammar::{
 pub fn normalized_consumer_ritual_record(
     document: &ConsumerRitualDocument,
 ) -> Result<CanonicalJson, NormalizationError> {
-    let ritual = &document.ritual;
+    let ritual = document.ritual();
     let mut members = ritual_head_members(&RitualHead {
         schemas: &document.schemas,
         name: &ritual.name,

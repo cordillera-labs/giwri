@@ -402,7 +402,7 @@ mod tests {
             "input = [{ from = \"invocation.rounds\", target = \"/rounds.json\", access = \"read\" }]\n",
         ))
         .expect("the bounded resume test Ritual parses");
-        giwri_ritual::ValidatedConsumerRitual::validate(document.ritual)
+        giwri_ritual::ValidatedConsumerRitual::validate(document.into_plain().unwrap())
             .expect("the bounded resume test Ritual is valid")
     }
 

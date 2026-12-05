@@ -481,7 +481,8 @@ fn a_lower_layer_error_keeps_its_location() {
 fn recorded_facts_outside_the_pinned_plan_or_lineage_are_refused() {
     use giwri_engine::consumer_admission::{ConsumerFact, FactFamily};
     let document = giwri_grammar::ConsumerRitualDocument::parse(VALUES).unwrap();
-    let validated = giwri_ritual::ValidatedConsumerRitual::validate(document.ritual).unwrap();
+    let validated =
+        giwri_ritual::ValidatedConsumerRitual::validate(document.into_plain().unwrap()).unwrap();
     let record = giwri_domain::RecordId::generate(RecordKind::Activation);
     let missing = giwri_grammar::Name::new("missing").unwrap();
     assert!(
@@ -1185,7 +1186,8 @@ fn a_recorded_visit_path_must_stay_inside_the_pinned_plan() {
     )
     .unwrap();
     let document = giwri_grammar::ConsumerRitualDocument::parse(VALUES).unwrap();
-    let validated = giwri_ritual::ValidatedConsumerRitual::validate(document.ritual).unwrap();
+    let validated =
+        giwri_ritual::ValidatedConsumerRitual::validate(document.into_plain().unwrap()).unwrap();
     let plan = validated.execution_plan();
     let visits = std::collections::HashMap::from([(visit.id(), &visit)]);
     assert!(

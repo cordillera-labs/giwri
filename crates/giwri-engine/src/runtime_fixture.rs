@@ -46,7 +46,8 @@ pub(crate) fn shared_graph() -> &'static ValidatedConsumerRitual {
         );
         let ritual = ConsumerRitualDocument::parse(document)
             .expect("the fixture parses")
-            .ritual;
+            .into_plain()
+            .unwrap();
         ValidatedConsumerRitual::validate(ritual).expect("the fixture validates")
     })
 }

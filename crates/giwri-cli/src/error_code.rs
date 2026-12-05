@@ -130,6 +130,13 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::StreamSlotKind => "stream_slot_kind",
         DefinitionErrorKind::InvalidByteLimit(_) => "invalid_byte_limit",
         DefinitionErrorKind::StdinEvidenceSource => "stdin_evidence_source",
+        DefinitionErrorKind::ConflictingComposition => "conflicting_composition",
+        DefinitionErrorKind::CompositionRequiresFills => "composition_requires_fills",
+        DefinitionErrorKind::NonTreeContractInput(_) => "non_tree_contract_input",
+        DefinitionErrorKind::InvalidStandaloneSource(_) => "invalid_standalone_source",
+        DefinitionErrorKind::InvalidAlcoveSource(_) => "invalid_alcove_source",
+        DefinitionErrorKind::SlashInComposingName(_) => "slash_in_composing_name",
+        DefinitionErrorKind::InvalidFill(_) => "invalid_fill",
     }
 }
 
@@ -403,6 +410,34 @@ mod tests {
             (
                 DefinitionErrorKind::StdinEvidenceSource,
                 "stdin_evidence_source",
+            ),
+            (
+                DefinitionErrorKind::ConflictingComposition,
+                "conflicting_composition",
+            ),
+            (
+                DefinitionErrorKind::CompositionRequiresFills,
+                "composition_requires_fills",
+            ),
+            (
+                DefinitionErrorKind::NonTreeContractInput(giwri_grammar::SlotKind::File),
+                "non_tree_contract_input",
+            ),
+            (
+                DefinitionErrorKind::InvalidStandaloneSource(String::new()),
+                "invalid_standalone_source",
+            ),
+            (
+                DefinitionErrorKind::InvalidAlcoveSource(String::new()),
+                "invalid_alcove_source",
+            ),
+            (
+                DefinitionErrorKind::SlashInComposingName(giwri_grammar::Name::new("a/b").unwrap()),
+                "slash_in_composing_name",
+            ),
+            (
+                DefinitionErrorKind::InvalidFill(String::new()),
+                "invalid_fill",
             ),
         ];
         for (kind, expected) in cases {

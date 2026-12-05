@@ -45,7 +45,7 @@ pub fn load(path: &Path) -> Result<Loaded, GiwriError> {
 /// validation failure in the pinned document.
 pub(crate) fn load_text(text: String) -> Result<Loaded, GiwriError> {
     let (identity, document) = DocumentIdentity::compute(&text)?;
-    let ritual = ValidatedConsumerRitual::validate(document.ritual)?;
+    let ritual = ValidatedConsumerRitual::validate(document.into_plain()?)?;
     Ok(Loaded {
         ritual,
         identity,

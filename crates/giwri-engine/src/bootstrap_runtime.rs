@@ -248,7 +248,8 @@ mod tests {
         );
         let ritual = ConsumerRitualDocument::parse(document)
             .expect("the fixture parses")
-            .ritual;
+            .into_plain()
+            .unwrap();
         ValidatedConsumerRitual::validate(ritual).expect("the fixture validates")
     }
 

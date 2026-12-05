@@ -35,6 +35,12 @@ const CLOSED_TABLES: &[(&str, &[&str])] = &[
         ritual_document::expansion::KEYS,
     ),
     ("[ritual.gather.<name>]", ritual_document::gather::KEYS),
+    ("[ritual.alcove.<name>]", ritual_document::alcove::KEYS),
+    ("alcove input", ritual_document::alcove_input::KEYS),
+    ("alcove output", ritual_document::alcove_output::KEYS),
+    ("[ritual.contract]", ritual_document::contract::KEYS),
+    ("contract input", ritual_document::contract_input::KEYS),
+    ("contract output", ritual_document::contract_output::KEYS),
     ("[fault_overlay]", fault_overlay::overlay::KEYS),
     ("fault rule", fault_overlay::rule::KEYS),
 ];

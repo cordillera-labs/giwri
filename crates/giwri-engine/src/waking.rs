@@ -2926,7 +2926,8 @@ mod tests {
         );
         let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")
-            .ritual;
+            .into_plain()
+            .unwrap();
         ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph")
     }
 
@@ -2995,7 +2996,8 @@ mod tests {
         );
         let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")
-            .ritual;
+            .into_plain()
+            .unwrap();
         ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph")
     }
 
@@ -3145,7 +3147,8 @@ mod tests {
         );
         let ritual = ConsumerRitualDocument::parse(document)
             .expect("the document parses")
-            .ritual;
+            .into_plain()
+            .unwrap();
         let graph =
             ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph");
         let runtime = giwri_ritual::effective_runtime(graph.ritual(), &name("only"))
@@ -3870,7 +3873,8 @@ mod tests {
         );
         let ritual = ConsumerRitualDocument::parse(document)
             .expect("the document parses")
-            .ritual;
+            .into_plain()
+            .unwrap();
         let graph =
             ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph");
         let summon = graph.ritual().summons[&name("build")].clone();
@@ -4611,7 +4615,8 @@ mod tests {
         );
         let ritual = ConsumerRitualDocument::parse(document)
             .expect("the document parses")
-            .ritual;
+            .into_plain()
+            .unwrap();
         let graph =
             ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph");
         let summon = graph.ritual().summons[&name("build")].clone();

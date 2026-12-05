@@ -279,7 +279,8 @@ mod tests {
         );
         let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")
-            .ritual;
+            .into_plain()
+            .unwrap();
         ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph")
     }
 

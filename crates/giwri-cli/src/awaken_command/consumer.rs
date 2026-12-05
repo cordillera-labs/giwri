@@ -2435,7 +2435,7 @@ pub(crate) fn pinned_definition(
 ) -> Result<(DocumentIdentity, ValidatedConsumerRitual), GiwriError> {
     let refuse = |detail: String| graph_instance_admission_error(project_root, detail);
     let (identity, document) = pinned_document(content, digest).map_err(&refuse)?;
-    let validated = ValidatedConsumerRitual::validate(document.ritual)
+    let validated = ValidatedConsumerRitual::validate(document.into_plain()?)
         .text()
         .map_err(&refuse)?;
     Ok((identity, validated))

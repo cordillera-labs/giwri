@@ -1,7 +1,7 @@
 # Plan: Ritual composition, first slice — Alcoves, fills, static flattening
 
 **Date:** 2026-12-05
-**Status:** Not Started
+**Status:** In Progress
 **Scope:**
 - **What it adds.** A shared parent Ritual declares typed empty places (Alcoves). Project-owned Rituals restate the contract and fill them through a `fill` map in `giwri.toml`.
 - **How it composes.** Each fill must first be valid on its own. Then one pure composer in `giwri-ritual` flattens the parent and its fills into one ordinary `ConsumerRitual`, and the existing validator validates it. Refusals are located in the file whose text is wrong.
@@ -256,7 +256,7 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
 
 ### Step 1 — Tests first (red)
 
-- [ ] 1.1 **Grammar.**
+- [x] 1.1 **Grammar.**
   - Parsed: Alcove and contract declarations into `CompositionDeclarations`.
   - Refused at their keys:
     - a document declaring both;
@@ -271,7 +271,7 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
     - a construct named `contract` in a fill.
   - Unchanged: a plain document, including one with a Summon named `contract` and one with `/` in names.
   - `into_plain()` refuses a composing document with `composition_requires_fills`, and returns a plain one's Ritual.
-- [ ] 1.2 **`giwri.toml` `fill`.** It parses. `invalid_fill` for an unbound alias, the stanza's own alias, and a non-`Name` key. Bindings without `fill` are unchanged.
+- [x] 1.2 **`giwri.toml` `fill`.** It parses. `invalid_fill` for an unbound alias, the stanza's own alias, and a non-`Name` key. Bindings without `fill` are unchanged.
 - [ ] 1.3 **Identity invariants.**
   - Every shipped example's and fixture's normalized identities are byte-identical. Pin today's digests first.
   - An added Alcove or a changed `standalone` changes the identity.
@@ -344,10 +344,10 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
 
 ### Step 2 — Grammar
 
-- [ ] 2.1 Vocabulary constants for `alcove`, `contract`, their keys and `fill`.
-- [ ] 2.2 `AlcoveContract`, `Alcove` (with `when` and `after`), `ImportedContract`, `CompositionDeclarations`, and the reader returning them beside `ConsumerRitual` into `ConsumerRitualDocument.composition`. Make `ritual` private, add `ritual()`, `composition()` and `into_plain()`, and update call sites mechanically.
-- [ ] 2.3 Name claims, the `/` refusal, and reserved member names in composing documents.
-- [ ] 2.4 `RitualBinding.fill` and `invalid_fill`.
+- [x] 2.1 Vocabulary constants for `alcove`, `contract`, their keys and `fill`.
+- [x] 2.2 `AlcoveContract`, `Alcove` (with `when` and `after`), `ImportedContract`, `CompositionDeclarations`, and the reader returning them beside `ConsumerRitual` into `ConsumerRitualDocument.composition`. Make `ritual` private, add `ritual()`, `composition()` and `into_plain()`, and update call sites mechanically.
+- [x] 2.3 Name claims, the `/` refusal, and reserved member names in composing documents.
+- [x] 2.4 `RitualBinding.fill` and `invalid_fill`.
 
 ### Step 3 — Normalization
 

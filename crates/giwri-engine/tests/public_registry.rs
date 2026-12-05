@@ -56,7 +56,8 @@ fn graph(source: &str) -> ValidatedConsumerRitual {
         giwri_schema_version = giwri_grammar::SCHEMA_VERSION
     ))
     .expect("the fixture parses")
-    .ritual;
+    .into_plain()
+    .unwrap();
     ValidatedConsumerRitual::validate(document).expect("the fixture validates")
 }
 

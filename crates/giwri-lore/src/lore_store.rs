@@ -1430,6 +1430,7 @@ mod tests {
             path: giwri_domain::LogicalPath::new("ci.toml").expect("portable binding path"),
             grimoire: grimoire.as_record_id(),
             default_bloodline: Some(bloodline.as_record_id()),
+            fill: std::collections::BTreeMap::new(),
         };
 
         let mut replicas: Vec<LoreStore> = directories[..3]

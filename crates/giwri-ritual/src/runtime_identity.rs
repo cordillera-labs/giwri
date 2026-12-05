@@ -185,7 +185,8 @@ when = { producer = "a", disposition = "resolved" }
 "#
         ))
         .unwrap()
-        .ritual;
+        .into_plain()
+        .unwrap();
         let runtime = |name: &str| {
             effective_runtime(&ritual, &Name::new(name).unwrap())
                 .map(|runtime| runtime.name().to_string())
@@ -197,9 +198,9 @@ when = { producer = "a", disposition = "resolved" }
     fn graph(text: &str) -> giwri_grammar::ConsumerRitual {
         let document =
             giwri_grammar::ConsumerRitualDocument::parse(text).expect("fixture must parse");
-        crate::ValidatedConsumerRitual::validate(document.ritual.clone())
+        crate::ValidatedConsumerRitual::validate(document.ritual().clone())
             .expect("fixture must validate");
-        document.ritual
+        document.into_plain().unwrap()
     }
 
     fn name(text: &str) -> Name {

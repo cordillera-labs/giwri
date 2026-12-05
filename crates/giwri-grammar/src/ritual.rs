@@ -14,6 +14,7 @@
 use crate::argument::ArgumentDefinition;
 use crate::authored_duration::AuthoredDuration;
 use crate::byte_limit::ByteLimit;
+use crate::composition::CompositionDeclarations;
 use crate::error::DefinitionErrorKind;
 use crate::json_shape::JsonShape;
 use crate::name::{Name, SlotRef};
@@ -1451,6 +1452,29 @@ impl ConsumerRitual {
     ///
     /// Returns a located error for malformed or unknown declarations.
     pub fn from_authored(value: &toml::Value, location: &str) -> Result<Self> {
+        let (ritual, composition) = Self::from_authored_composing(value, location)?;
+        match composition {
+            None => Ok(ritual),
+            Some(composition) => Err(crate::DefinitionError::new(
+                composition.location(),
+                DefinitionErrorKind::CompositionRequiresFills,
+            )),
+        }
+    }
+
+    /// Parse a whole authored Ritual and, beside it, the composition
+    /// declarations it carries: Alcoves, or a restated contract.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_authored`], and for a malformed composition
+    /// declaration, a document declaring both roles, or a composing document
+    /// whose names collide with what composition writes.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn from_authored_composing(
+        value: &toml::Value,
+        location: &str,
+    ) -> Result<(Self, Option<CompositionDeclarations>)> {
         let value = ValueReader::new(location, value);
         let mut reader = value.table()?;
         let name = reader.required(ritual::NAME)?.name()?;
@@ -1516,8 +1540,30 @@ impl ConsumerRitual {
             .map(|entry| crate::report_acknowledgement::parse_acknowledgements(&entry))
             .transpose()?
             .unwrap_or_default();
+        let mut alcoves = BTreeMap::new();
+        if let Some(entry) = reader.optional(ritual::ALCOVE) {
+            for (name, declared) in entry.table()?.entries() {
+                let name = declared_key(name, &declared)?;
+                claim_producer_name(&declared, &name, &mut claimed)?;
+                alcoves.insert(name, crate::composition::Alcove::parse(&declared)?);
+            }
+        }
+        let contract = reader
+            .optional(ritual::CONTRACT)
+            .map(|entry| {
+                if !alcoves.is_empty() {
+                    return Err(entry.error(DefinitionErrorKind::ConflictingComposition));
+                }
+                crate::composition::ImportedContract::parse(&entry)
+            })
+            .transpose()?;
         reader.finish()?;
-        Ok(Self {
+        let composition = match contract {
+            Some(contract) => Some(CompositionDeclarations::Contract(contract)),
+            None if alcoves.is_empty() => None,
+            None => Some(CompositionDeclarations::Alcoves(alcoves)),
+        };
+        let ritual = Self {
             name,
             entries,
             default_runtime,
@@ -1529,8 +1575,71 @@ impl ConsumerRitual {
             gathers,
             groups,
             acknowledge,
-        })
+        };
+        if let Some(composition) = &composition {
+            ritual.check_composing_names(value.location(), composition)?;
+        }
+        Ok((ritual, composition))
     }
+
+    /// Composition writes `<alcove>/<name>`, so in a composing document every
+    /// construct, Runtime and Alcove name is free of `/`: namespaced names
+    /// are then unique by construction. A fill also claims `contract`, the
+    /// producer its contract inputs are read through.
+    fn check_composing_names(
+        &self,
+        location: &str,
+        composition: &CompositionDeclarations,
+    ) -> Result<()> {
+        let alcoves: Vec<&Name> = match composition {
+            CompositionDeclarations::Alcoves(alcoves) => alcoves.keys().collect(),
+            CompositionDeclarations::Contract(_) => Vec::new(),
+        };
+        let declared = [
+            (ritual::RUNTIME, self.runtimes.keys().collect::<Vec<_>>()),
+            (ritual::SUMMON, self.summons.keys().collect()),
+            (ritual::EXPANSION, self.expansions.keys().collect()),
+            (ritual::GATHER, self.gathers.keys().collect()),
+            (ritual::GROUP, self.groups.keys().collect()),
+            (ritual::ALCOVE, alcoves),
+        ];
+        for (key, names) in declared {
+            for name in names {
+                let at = || format!("{location}.{key}.{name}");
+                if name.as_str().contains('/') {
+                    return Err(crate::DefinitionError::new(
+                        at(),
+                        DefinitionErrorKind::SlashInComposingName(name.clone()),
+                    ));
+                }
+                if key != ritual::RUNTIME
+                    && name.as_str() == ritual::CONTRACT
+                    && matches!(composition, CompositionDeclarations::Contract(_))
+                {
+                    return Err(crate::DefinitionError::new(
+                        at(),
+                        DefinitionErrorKind::ReservedConsumerName(name.clone()),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Claims `name` as a producer: refused when reserved or already claimed.
+fn claim_producer_name(
+    construct: &ValueReader<'_>,
+    name: &Name,
+    claimed: &mut BTreeSet<Name>,
+) -> Result<()> {
+    if matches!(name.as_str(), "project" | "invocation" | "expansion") {
+        return Err(construct.error(DefinitionErrorKind::ReservedConsumerName(name.clone())));
+    }
+    if !claimed.insert(name.clone()) {
+        return Err(construct.error(DefinitionErrorKind::DuplicateProducerName));
+    }
+    Ok(())
 }
 
 fn read_consumer_constructs<T>(
@@ -1545,12 +1654,7 @@ fn read_consumer_constructs<T>(
     };
     for (name, construct) in entry.table()?.entries() {
         let name = declared_key(name, &construct)?;
-        if matches!(name.as_str(), "project" | "invocation" | "expansion") {
-            return Err(construct.error(DefinitionErrorKind::ReservedConsumerName(name)));
-        }
-        if !claimed.insert(name.clone()) {
-            return Err(construct.error(DefinitionErrorKind::DuplicateProducerName));
-        }
+        claim_producer_name(&construct, &name, claimed)?;
         constructs.insert(name, parse(&construct)?);
     }
     Ok(constructs)

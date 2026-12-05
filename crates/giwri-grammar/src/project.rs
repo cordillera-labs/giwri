@@ -40,6 +40,7 @@
 use crate::capture_disposition::{ExcludeIndex, NodeDisposition, disposition};
 use crate::document::{DomainSchemas, SchemaVersion, read_schema_version};
 use crate::error::{DefinitionError, DefinitionErrorKind};
+use crate::name::Name;
 use crate::path_overlap::{Containment, capture_containment};
 use crate::reader::{Keyword, Result, TableReader, ValueReader, parse_document};
 use crate::scope::CapturePattern;
@@ -375,6 +376,11 @@ pub struct RitualBinding {
     /// The Bloodline ordinary operations select through, when the project
     /// maintains one.
     pub default_bloodline: Option<RecordId>,
+    /// Which other bound alias fills each Alcove of the bound parent, by
+    /// Alcove. Empty for a Ritual that declares no Alcoves. A fill is a
+    /// binding, never a definition: a run pins the texts it resolved to, not
+    /// these aliases.
+    pub fill: BTreeMap<Name, String>,
 }
 
 impl RitualBinding {
@@ -395,12 +401,24 @@ impl RitualBinding {
             .optional(ritual_binding::DEFAULT_BLOODLINE)
             .map(|entry| entry.record_reference(RecordKind::Bloodline))
             .transpose()?;
+        let mut fill = BTreeMap::new();
+        if let Some(entry) = reader.optional(ritual_binding::FILL) {
+            for (alcove, alias) in entry.table()?.entries() {
+                let alcove = Name::new(alcove).map_err(|error| {
+                    alias.error(DefinitionErrorKind::InvalidFill(format!(
+                        "an Alcove is named by a Ritual name: {error}"
+                    )))
+                })?;
+                fill.insert(alcove, alias.string()?.to_owned());
+            }
+        }
         reader.finish()?;
         Ok(ParsedBinding {
             binding: Self {
                 path,
                 grimoire,
                 default_bloodline,
+                fill,
             },
             scope,
         })
@@ -548,6 +566,30 @@ fn read_bindings(value: &ValueReader<'_>) -> Result<BTreeMap<String, ParsedBindi
             }));
         }
         bindings.insert(alias.to_owned(), parsed);
+    }
+    // What a fill names is local to this file: another bound alias. Whether
+    // the parent declares that Alcove, and whether the alias fills it, is the
+    // composer's to say, against the Ritual texts.
+    for (alias, parsed) in &bindings {
+        for (alcove, filler) in &parsed.binding.fill {
+            let refusal = if filler == alias {
+                Some("an Alcove cannot be filled by the Ritual that declares it")
+            } else if !bindings.contains_key(filler) {
+                Some("it names no alias bound in this file")
+            } else {
+                None
+            };
+            if let Some(refusal) = refusal {
+                return Err(DefinitionError::new(
+                    format!(
+                        "{}.{alias}.{}.{alcove}",
+                        value.location(),
+                        ritual_binding::FILL
+                    ),
+                    DefinitionErrorKind::InvalidFill(format!("'{filler}': {refusal}")),
+                ));
+            }
+        }
     }
     Ok(bindings)
 }
@@ -989,6 +1031,7 @@ exclude = [
                     (ritual_binding::PATH, "\"rituals/ci.toml\""),
                     (ritual_binding::GRIMOIRE, GRIMOIRE_PLACEHOLDER),
                     (ritual_binding::DEFAULT_BLOODLINE, BLOODLINE_PLACEHOLDER),
+                    (ritual_binding::FILL, "{}"),
                 ],
             ),
         )
@@ -1705,3 +1748,6 @@ exclude = [
         );
     }
 }
+
+#[cfg(test)]
+mod fill_tests;

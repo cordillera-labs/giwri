@@ -1311,7 +1311,8 @@ mod tests {
             giwri_schema_version = giwri_grammar::SCHEMA_VERSION
         );
         let document = ConsumerRitualDocument::parse(&text).expect("the fixture must parse");
-        ValidatedConsumerRitual::validate(document.ritual).expect("the fixture must validate")
+        ValidatedConsumerRitual::validate(document.into_plain().unwrap())
+            .expect("the fixture must validate")
     }
 
     fn request(graph: &ValidatedConsumerRitual) -> ResolutionRequest<'_> {

@@ -634,7 +634,7 @@ fn read_text(path: &Path) -> Result<String, GiwriError> {
 fn read_and_validate(path: &Path) -> Result<String, GiwriError> {
     let text = read_text(path)?;
     let (_, document) = DocumentIdentity::compute(&text)?;
-    ValidatedConsumerRitual::validate(document.ritual)?;
+    ValidatedConsumerRitual::validate(document.into_plain()?)?;
     Ok(text)
 }
 

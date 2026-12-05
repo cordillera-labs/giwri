@@ -96,9 +96,13 @@ fn a_running_sandboxed_member_whose_stop_wins_is_cancelled_and_publishes_nothing
         while : ; do /bin/busybox sleep 0.05 ; done\"]\n\
         slots.report = { path = \"/dist/report.txt\", kind = \"file\" }\n"
     );
-    let ritual =
-        ValidatedConsumerRitual::validate(ConsumerRitualDocument::parse(document).unwrap().ritual)
-            .unwrap();
+    let ritual = ValidatedConsumerRitual::validate(
+        ConsumerRitualDocument::parse(document)
+            .unwrap()
+            .into_plain()
+            .unwrap(),
+    )
+    .unwrap();
     let summon = ritual.ritual().summons[&name("slow")].clone();
     let definition = effective_runtime(ritual.ritual(), &name("slow"))
         .unwrap()
