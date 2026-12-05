@@ -460,21 +460,8 @@ impl NixRealization {
             // engine-owned skeleton so the members' paths resolve, and grants
             // no write authority over it.
             userspace: projected(&realized.closure),
-            // N4, and the whole of what this provider contributes to a
-            // payload's environment: `PATH` into the realized output's own
-            // `bin`. N0's V1 source restriction is what makes that statable
-            // rather than a guess — a Nix Runtime source names an *executable
-            // environment*, so `bin` is Nix's own answer to where this
-            // realization's executables are. Every dependency stays at the
-            // native store path its neighbours were built to find it at and is
-            // reached by the loader, never by a search path GIWRI assembled;
-            // manufacturing an FHS tree, or naming any other member here,
-            // would be the guessing §9 forbids. It composes *beneath* the
-            // Runtime's authored `env`, so an author who states `PATH` wins.
-            environment: vec![EnvironmentContribution::new(
-                "PATH",
-                realized.output.join("bin").display().to_string(),
-            )],
+            // N4: what this provider contributes to a payload's environment.
+            environment: contributed_environment(&realized.output),
             // Settled decision 3: Nix's own statement, verbatim. Not `uname`,
             // not a target triple this engine assembled, and never absent —
             // a realization whose platform nothing states is one nothing can
@@ -494,6 +481,52 @@ impl NixRealization {
     pub(crate) fn closure(&self) -> &[PathBuf] {
         &self.closure
     }
+}
+
+/// Where nixpkgs' `cacert` puts its bundle, relative to an output.
+const CA_BUNDLE: &str = "etc/ssl/certs/ca-bundle.crt";
+
+/// The whole of what a Nix realization contributes to a payload's
+/// environment, read off the realized output's own tree.
+///
+/// N4: `PATH` into the output's own `bin`. N0's V1 source restriction is what
+/// makes that statable rather than a guess — a Nix Runtime source names an
+/// *executable environment*, so `bin` is Nix's own answer to where this
+/// realization's executables are. Every dependency stays at the native store
+/// path its neighbours were built to find it at and is reached by the loader,
+/// never by a search path GIWRI assembled; manufacturing an FHS tree, or
+/// naming any other member here, would be the guessing §9 forbids.
+///
+/// And, when the output carries [`CA_BUNDLE`] — nixpkgs' own `cacert`
+/// convention, which `NIX_SSL_CERT_FILE` exists to point at — both
+/// `NIX_SSL_CERT_FILE` and `SSL_CERT_FILE` at that path (owner decision
+/// 2026-12-04: a missing trust store fails as a mysterious network error,
+/// not as the configuration gap it is). It is the output's own path, as
+/// `bin` is: a package set's `buildEnv` links the output's `etc` into the
+/// `cacert` member, which is projected at its own path, so the output's path
+/// resolves inside the sandbox without this naming that member. It is the
+/// realization's trust store, never the host's. An output without the bundle
+/// contributes `PATH` alone.
+///
+/// Everything here composes *beneath* the Runtime's authored `env`, so an
+/// author who states any of these names wins.
+fn contributed_environment(output: &Path) -> Vec<EnvironmentContribution> {
+    let mut environment = vec![EnvironmentContribution::new(
+        "PATH",
+        output.join("bin").display().to_string(),
+    )];
+    let bundle = output.join(CA_BUNDLE);
+    // Followed through links on purpose: `buildEnv` makes the bundle a link
+    // into the `cacert` member, and a link that resolves to no file is no
+    // bundle a payload could read.
+    if bundle.is_file() {
+        let bundle = bundle.display().to_string();
+        environment.extend([
+            EnvironmentContribution::new("NIX_SSL_CERT_FILE", bundle.clone()),
+            EnvironmentContribution::new("SSL_CERT_FILE", bundle),
+        ]);
+    }
+    environment
 }
 
 /// One read-only projection per distinct closure member, at its own path.

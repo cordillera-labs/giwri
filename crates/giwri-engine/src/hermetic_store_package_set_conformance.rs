@@ -24,6 +24,7 @@ use crate::provider_history::ProviderHistory;
 use crate::runtime_fixture::{WholeTreeRuntime, name};
 use crate::runtime_realization::{
     PROVIDER_TEXT_LIMIT, ProviderRefusal, ProviderText, RealizationFacts, RuntimeProvider,
+    RuntimeRealization,
 };
 use crate::runtime_resolution::{
     ResolutionRequest, RuntimeResolutionResult, record_runtime_resolution,
@@ -122,6 +123,64 @@ fn rendered(packages: &[&str], pin: &str) -> String {
         .expect("a bounded set"),
         &NixpkgsPin::parse(pin).expect("a pin"),
     )
+}
+
+/// A package set naming `cacert` exports the bundle its realized output
+/// carries, through the shape `buildEnv` gives that output.
+///
+/// Measured 2026-12-04 with a real Nix: `buildEnv` over `cacert` and
+/// `coreutils` links the output's whole `etc` to the one package providing
+/// it, so `<output>/etc/ssl/certs/ca-bundle.crt` is reached through a
+/// symbolic link into the `cacert` closure member. That member is projected
+/// at its own path, so the output's path resolves inside the sandbox too, and
+/// it is the output's path that is exported, never the member's.
+#[test]
+fn a_package_set_carrying_cacert_exports_the_bundle_its_output_links() {
+    let nix = Arc::new(ScriptedNix::start());
+    nix.prefetching(PIN);
+    let output = nix.realizing("aaa-env", 1);
+    let cacert = nix.store().join("aaa-env-dependency-0");
+    let certs = cacert.join("etc").join("ssl").join("certs");
+    std::fs::create_dir_all(&certs).expect("a writable fixture store");
+    std::fs::write(certs.join("ca-bundle.crt"), b"cacert's trust store")
+        .expect("a writable fixture store");
+    std::os::unix::fs::symlink(cacert.join("etc"), output.join("etc"))
+        .expect("buildEnv's linked etc");
+    let (content, registry) = stores();
+    let graph = package_set_graph(&["cacert", "coreutils"]);
+    let provider = provider(&nix, ProviderHistory::of(&content, &registry));
+
+    let realization = provider
+        .realize(&crate::hermetic_provider::tests::authority(
+            &provider, &graph,
+        ))
+        .expect("the package set realizes");
+
+    let bundle = output
+        .join("etc")
+        .join("ssl")
+        .join("certs")
+        .join("ca-bundle.crt")
+        .display()
+        .to_string();
+    let contributed: Vec<(String, String)> = realization
+        .environment()
+        .iter()
+        .map(|contribution| {
+            (
+                contribution.name().as_str().to_owned(),
+                contribution.value().as_str().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        contributed,
+        [
+            ("PATH".to_owned(), output.join("bin").display().to_string()),
+            ("NIX_SSL_CERT_FILE".to_owned(), bundle.clone()),
+            ("SSL_CERT_FILE".to_owned(), bundle),
+        ]
+    );
 }
 
 /// The first resolution of a revision asks for its pin — first, of the
