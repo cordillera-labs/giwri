@@ -453,7 +453,7 @@ impl ScriptedNix {
                     }),
                 ))
             }
-            (NixTool::NixPrefetchUrl, ["--unpack", "--name", "source", "--type", "sha256", _]) => {
+            (NixTool::NixPrefetchUrl, ["--unpack", "--name", _, "--type", "sha256", _]) => {
                 Ok(match &script.prefetches {
                     Some(line) => NixAnswer::new(NixStatus::Succeeded, line.clone()),
                     None => NixAnswer::new(NixStatus::Failed(1), ""),

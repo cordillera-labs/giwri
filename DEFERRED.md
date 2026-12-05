@@ -22,6 +22,15 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** The owner decided (O1, 2026-12-04) against an authored hash key now: slice A pins on first use and reads the pin back from history. The key is the later recovery path, and adding it is an authored-surface change with its own normalization and identity consequences.
 - **Status:** Pending
 
+## Package-set Nix review residuals left as they are (2026-12-05)
+- **Deferred from:** PR #183 review of `agent-plans/2026-12-04-nix-runtime-definitions.md` (slice A); the coordinator ruled all three "leave as is, record".
+- **What remains:**
+  - *`nix-inputs/` cleanup.* Each realization writes `.giwri/runtime/nix-inputs/<digest>.nix`, and nothing removes those files: `giwri reclaim runtime-cache` releases held roots, not inputs. They are cache (each is re-materialized from the CAS on demand and rewritten on every use), so deleting the directory is always safe, but it grows by one small file per distinct rendered expression until an operator does.
+  - *Older builds reading the new member.* `provider_input` is an optional member on `RealizationFacts` and `ProviderRefusal`. A history recorded by this build and read by a build that predates the member is outside what that older build was written to decode, and an older reclamation would not see the reference that keeps the input. Mixed-version histories are not a contracted case today.
+  - *Whole-history pin lookup.* Every package-set `realize` surveys every recorded provider operation to find recorded pins for its revision: O(recorded results) per realization, the same survey reclamation already runs. An index of pins by revision becomes worthwhile only if that survey shows up in realization cost.
+- **Why deferred:** None is a correctness defect at present scale, and each has a measurable trigger (cache size, a mixed-version history, survey cost) rather than a reason to act now.
+- **Status:** Pending
+
 ## Fail-fast group execution in the 0.6 runtime (2026-11-25)
 - **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 6.4; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (the two 2026-11-25 entries).
 - **What remains:**

@@ -124,12 +124,12 @@ fn rendered(packages: &[&str], pin: &str) -> String {
     )
 }
 
-/// The first resolution of a revision asks for its pin — after the durable
-/// authority, of the located installation, with the frozen argv — and records
-/// that it fetched it. The build that follows evaluates a file GIWRI wrote,
+/// The first resolution of a revision asks for its pin — first, of the
+/// located installation, with the frozen argv and the revision's own store
+/// name — and records that it fetched it. The build that follows evaluates a file GIWRI wrote,
 /// named by `--file`, and the result names those exact bytes.
 #[test]
-fn a_first_resolution_prefetches_after_authority_and_records_fetched() {
+fn a_first_resolution_prefetches_its_pin_and_records_fetched() {
     let nix = Arc::new(ScriptedNix::start());
     nix.prefetching(PIN);
     let output = nix.realizing("aaa-env", 2);
@@ -143,10 +143,10 @@ fn a_first_resolution_prefetches_after_authority_and_records_fetched() {
     assert_eq!(
         asked[0],
         format!(
-            "nix-prefetch-url --unpack --name source --type sha256 \
+            "nix-prefetch-url --unpack --name nixpkgs-{NIXPKGS_REVISION} --type sha256 \
              https://github.com/NixOS/nixpkgs/archive/{NIXPKGS_REVISION}.tar.gz"
         ),
-        "the pin is asked for first, and only once the operation is authorized"
+        "the pin is asked for first, under the revision's own store name"
     );
     let build = &nix.invocations()[1];
     assert_eq!(build.tool(), NixTool::Nix);
@@ -212,8 +212,8 @@ fn a_first_resolution_prefetches_after_authority_and_records_fetched() {
 
 /// A pin any authorized, successful result of this provider recorded for the
 /// revision — under another definition entirely — is reused without asking, and
-/// the result says so. Reproducing from the merged history renders identical
-/// bytes and yields the same output path.
+/// the result says so: the expression rendered from the reused pin is the
+/// same bytes a fresh fetch of that pin would have rendered.
 #[test]
 fn a_pin_recorded_under_another_definition_is_reused_and_records_recorded() {
     let nix = Arc::new(ScriptedNix::start());
@@ -429,6 +429,46 @@ fn divergent_recorded_pins_refuse_naming_both_and_build_nothing() {
     assert_eq!(nix.invoked(), 0, "no build runs");
 }
 
+/// However many histories disagree, the refusal stays bounded: the first
+/// pins are each named with the result that recorded them, and the rest are
+/// counted rather than listed.
+#[test]
+fn divergent_pins_beyond_the_stated_bound_are_counted_not_listed() {
+    let nix = Arc::new(ScriptedNix::start());
+    let (content, registry) = stores();
+    let pins: Vec<String> = "abcdfg"
+        .chars()
+        .map(|last| format!("0{}{last}", "z".repeat(50)))
+        .collect();
+    for pin in &pins {
+        record_result(
+            &content,
+            &registry,
+            "nix",
+            true,
+            &[("nixpkgs-rev", NIXPKGS_REVISION), ("nixpkgs-sha256", pin)],
+        );
+    }
+    let refusal = resolve(&nix, &content, &registry, &package_set_graph(&PACKAGES))
+        .expect_err("divergent pins are refused");
+    assert_eq!(refusal.code(), &name(PIN_DIVERGENT));
+    let stated_pins: Vec<String> = (1..=pins.len())
+        .filter_map(|ordinal| stated(refusal.provenance(), &format!("divergent-pin-{ordinal}")))
+        .collect();
+    assert_eq!(
+        stated_pins.len(),
+        crate::hermetic_provider::DIVERGENT_PINS_STATED
+    );
+    for (stated_pin, pin) in stated_pins.iter().zip(&pins) {
+        assert!(stated_pin.starts_with(pin.as_str()), "{stated_pin}");
+    }
+    assert_eq!(
+        stated(refusal.provenance(), "divergent-pins-unstated").as_deref(),
+        Some("2 more pins, each recorded by results this refusal does not name"),
+    );
+    assert_eq!(nix.invoked(), 0);
+}
+
 /// A prefetch that refuses, or that prints anything but one valid pin, is
 /// refused rather than parsed — and nothing is built on it.
 #[test]
@@ -470,7 +510,7 @@ fn a_prefetch_tool_that_will_not_run_refuses_as_unavailable() {
         &name(crate::hermetic_store_resolution::TOOLING_UNAVAILABLE)
     );
     assert_eq!(refusal.provider_input(), None);
-    assert!(nix.evaluated().is_empty());
+    assert_eq!(nix.evaluated(), Vec::<Vec<u8>>::new());
 }
 
 /// A package set whose realization cannot be rooted is refused before a pin
@@ -778,6 +818,16 @@ fn an_input_that_cannot_be_written_is_refused_naming_it() {
     let refusal =
         resolve(&nix, &content, &registry, &package_set_graph(&PACKAGES)).expect_err("refused");
     assert_eq!(refusal.code(), &name(INPUT_UNWRITABLE));
+    let detail = stated(refusal.provenance(), "detail").expect("a detail");
+    assert!(
+        detail.starts_with(".giwri/runtime/nix-inputs is not a place"),
+        "the refusal names GIWRI's logical location: {detail}"
+    );
+    let host_root = nix.project().display().to_string();
+    assert!(
+        !detail.contains(&host_root),
+        "and no host or descriptor path: {detail}"
+    );
     let given = refusal
         .provider_input()
         .expect("the preserved input is named");
@@ -785,16 +835,17 @@ fn an_input_that_cannot_be_written_is_refused_naming_it() {
         content.load(&given).expect("preserved"),
         rendered(&PACKAGES, PIN).as_bytes()
     );
-    assert!(nix.evaluated().is_empty(), "nothing was built");
+    assert_eq!(nix.evaluated(), Vec::<Vec<u8>>::new(), "nothing was built");
 }
 
 /// The rerun an operator is shown re-materializes the input from the content
 /// store when the cache file is gone, and — run against a separately executed
-/// `nix` from the project root — asks exactly what GIWRI asked, minus the held
-/// root: the same options, `--no-link` where the root was, and the same bytes
-/// behind `--file`.
+/// `nix` from the project root — passes GIWRI's own options minus the held
+/// root: `--no-link` where the root was, and the same bytes behind `--file`.
+/// It is not GIWRI's exact invocation: the operator's shell finds `nix` on
+/// `PATH` and passes its own environment.
 #[test]
-fn the_rerun_rematerializes_the_input_and_asks_what_giwri_asked_minus_the_root() {
+fn the_rerun_rematerializes_the_input_and_passes_giwri_options_minus_the_root() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let nix = Arc::new(ScriptedNix::start());
@@ -811,7 +862,7 @@ fn the_rerun_rematerializes_the_input_and_asks_what_giwri_asked_minus_the_root()
     std::fs::remove_dir_all(&inputs).expect("the cache is removable");
 
     let anchored = crate::ProjectAnchor::open(nix.project()).expect("the project opens");
-    let rerun = crate::provider_rerun(&content, &anchored, &refusal)
+    let rerun = crate::provider_rerun(&content, &anchored, "nix", &refusal)
         .expect("the input re-materializes")
         .expect("a build refusal is rerunnable");
     let project = nix.project().display().to_string();
@@ -888,73 +939,108 @@ fn the_rerun_rematerializes_the_input_and_asks_what_giwri_asked_minus_the_root()
     );
 }
 
-/// A refusal that never reached the build has nothing to rerun, and one whose
-/// pieces and input disagree is not rerun as though they agreed. An input the
-/// store cannot give back, or that cannot be re-materialized, is said so.
+/// A rerun is offered only for what it can reproduce, and is always composed
+/// from GIWRI's own typed options rather than from recorded text: a refusal
+/// that never reached the build, one recorded by another provider, one whose
+/// recorded invocation is not the one GIWRI states, and one whose installable
+/// or input disagrees with its pieces are all offered nothing. An input the
+/// store cannot give back, or that cannot be re-materialized, is said so —
+/// naming GIWRI's logical location, never a descriptor path.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn a_rerun_is_offered_only_for_what_it_can_reproduce() {
+    use crate::hermetic_store_resolution::{Evaluated, rerun_options};
+
     let project = tempfile::tempdir().expect("a project");
     let anchored = crate::ProjectAnchor::open(project.path()).expect("the project opens");
     let (content, _) = stores();
     let code = name(UNREALIZED);
-    let facts = |pieces: &[(&str, &str)]| {
-        crate::runtime_realization::ProviderFacts::stating(
-            pieces
-                .iter()
-                .map(|(fact, value)| (name(fact), ProviderText::new(value).expect("statable"))),
-        )
+    let refusal =
+        |pieces: &[(&str, &str)]| {
+            ProviderRefusal::new(
+                code.clone(),
+                crate::runtime_realization::ProviderFacts::stating(pieces.iter().map(
+                    |(fact, value)| (name(fact), ProviderText::new(value).expect("statable")),
+                )),
+            )
+        };
+    let rerun = |provider: &str, refused: &ProviderRefusal| {
+        crate::provider_rerun(&content, &anchored, provider, refused)
     };
+    let installable_options = rerun_options(Evaluated::Installable("./runtime#offline"));
+    let file_options = rerun_options(Evaluated::File {
+        path: Path::new("unused"),
+        spelled: "unused",
+    });
 
-    let no_pieces = ProviderRefusal::new(code.clone(), facts(&[("detail", "nothing to rerun")]));
-    assert_eq!(
-        crate::provider_rerun(&content, &anchored, &no_pieces),
-        Ok(None)
-    );
+    let no_pieces = refusal(&[("detail", "nothing to rerun")]);
+    assert_eq!(rerun("nix", &no_pieces), Ok(None));
 
-    let installable = ProviderRefusal::new(
-        code.clone(),
-        facts(&[
-            ("invocation", "nix build --no-link --"),
-            ("installable", "./runtime#offline"),
-        ]),
-    );
+    let installable = refusal(&[
+        ("invocation", &installable_options),
+        ("installable", "./runtime#offline"),
+    ]);
     assert_eq!(
-        crate::provider_rerun(&content, &anchored, &installable),
+        rerun("nix", &installable),
         Ok(Some(format!(
-            "cd {} && nix build --no-link -- './runtime#offline'",
+            "cd {} && {installable_options} './runtime#offline'",
             project.path().display()
         ))),
         "an authored installable needs no input re-materialized"
     );
+    assert_eq!(
+        rerun("oci", &installable),
+        Ok(None),
+        "pieces another provider recorded are not Nix's to rerun"
+    );
+
+    // A recorded invocation that is not GIWRI's own is never printed, and is
+    // not a reason to print anything else either.
+    for forged in [
+        "nix build --no-link -- ; rm -rf ~",
+        "nix --extra-experimental-features 'nix-command flakes' build --impure --",
+        "nix",
+    ] {
+        let refused = refusal(&[("invocation", forged), ("installable", "./runtime#offline")]);
+        assert_eq!(rerun("nix", &refused), Ok(None), "{forged}");
+    }
+    // Nor is an installable GIWRI's grammar would have refused.
+    for hostile in ["--impure", "-f"] {
+        let refused = refusal(&[
+            ("invocation", &installable_options),
+            ("installable", hostile),
+        ]);
+        assert_eq!(rerun("nix", &refused), Ok(None), "{hostile}");
+    }
 
     let absent = ContentDigest::compute(giwri_domain::DigestDomain::FileContent, b"never kept");
     let spelled = format!(
         ".giwri/runtime/nix-inputs/{}.nix",
         render_bare_hex(absent.bytes())
     );
-    let elsewhere = ProviderRefusal::new(
-        code.clone(),
-        facts(&[
-            ("invocation", "nix build --no-link --file"),
-            ("installable", "other.nix"),
-        ]),
-    )
+    let elsewhere =
+        refusal(&[("invocation", &file_options), ("installable", "other.nix")]).given(absent);
+    assert_eq!(rerun("nix", &elsewhere), Ok(None));
+    let unnamed = refusal(&[("invocation", &file_options), ("installable", &spelled)]);
+    assert_eq!(
+        rerun("nix", &unnamed),
+        Ok(None),
+        "a rendered input the refusal does not name cannot be re-materialized"
+    );
+    let installable_named = refusal(&[
+        ("invocation", &installable_options),
+        ("installable", &spelled),
+    ])
     .given(absent);
     assert_eq!(
-        crate::provider_rerun(&content, &anchored, &elsewhere),
-        Ok(None)
+        rerun("nix", &installable_named),
+        Ok(None),
+        "an input evaluated as an installable is not an invocation GIWRI makes"
     );
 
-    let unkept = ProviderRefusal::new(
-        code.clone(),
-        facts(&[
-            ("invocation", "nix build --no-link --file"),
-            ("installable", &spelled),
-        ]),
-    )
-    .given(absent);
+    let unkept = refusal(&[("invocation", &file_options), ("installable", &spelled)]).given(absent);
     assert!(
-        crate::provider_rerun(&content, &anchored, &unkept)
+        rerun("nix", &unkept)
             .expect_err("the store cannot give it back")
             .contains("could not be read back")
     );
@@ -966,23 +1052,21 @@ fn a_rerun_is_offered_only_for_what_it_can_reproduce() {
     let blocked = project.path().join(".giwri/runtime");
     std::fs::create_dir_all(&blocked).expect("a writable project");
     std::fs::write(blocked.join(NIX_INPUTS), "not a directory").expect("a blocking file");
-    let unwritable = ProviderRefusal::new(
-        code,
-        facts(&[
-            ("invocation", "nix build --no-link --file"),
-            (
-                "installable",
-                &format!(
-                    ".giwri/runtime/nix-inputs/{}.nix",
-                    render_bare_hex(kept.bytes())
-                ),
+    let unwritable = refusal(&[
+        ("invocation", &file_options),
+        (
+            "installable",
+            &format!(
+                ".giwri/runtime/nix-inputs/{}.nix",
+                render_bare_hex(kept.bytes())
             ),
-        ]),
-    )
+        ),
+    ])
     .given(kept);
+    let refused = rerun("nix", &unwritable).expect_err("nowhere to put it");
     assert!(
-        crate::provider_rerun(&content, &anchored, &unwritable)
-            .expect_err("nowhere to put it")
-            .contains("could not be re-materialized")
+        refused.contains("could not be re-materialized beneath .giwri/runtime/nix-inputs"),
+        "{refused}"
     );
+    assert!(!refused.contains("/proc/"), "{refused}");
 }

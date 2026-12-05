@@ -1008,7 +1008,7 @@ mod tests {
     /// A revision is exactly 40 lowercase hex digits. A branch, a short SHA, and
     /// uppercase hex each name something a package set cannot be pinned by.
     #[test]
-    fn a_nixpkgs_revision_is_a_full_lowercase_revision() {
+    fn a_nixpkgs_revision_is_forty_lowercase_hex_digits() {
         let revision = NixpkgsRevision::parse(REVISION).expect("a full revision");
         assert_eq!(revision.as_str(), REVISION);
         for refused in [

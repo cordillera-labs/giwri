@@ -47,6 +47,17 @@ pub(crate) fn archive_url(revision: &NixpkgsRevision) -> String {
     format!("{ARCHIVE_PREFIX}{}.tar.gz", revision.as_str())
 }
 
+/// The store name a revision's source is fetched under, by `nix-prefetch-url`
+/// and by the rendered `fetchTarball` alike.
+///
+/// It names the revision rather than being Nix's default `source`, so a
+/// recorded hash can only be satisfied by that revision's archive: two
+/// revisions' sources never share a store path, and a pin copied from one
+/// revision to another names a path no fetch of the other can produce.
+pub(crate) fn source_name(revision: &NixpkgsRevision) -> String {
+    format!("nixpkgs-{}", revision.as_str())
+}
+
 /// The characters Nix's base-32 encoding of a hash uses.
 const BASE32_ALPHABET: &[u8] = b"0123456789abcdfghijklmnpqrsvwxyz";
 
@@ -97,6 +108,7 @@ pub(crate) fn render(set: &NixPackageSet, pin: &NixpkgsPin) -> String {
         "# GIWRI Nix package set, expression layout {EXPRESSION_LAYOUT}.\n\
          let\n  \
            pkgs = import (builtins.fetchTarball {{\n    \
+             name = \"{name}\";\n    \
              url = \"{url}\";\n    \
              sha256 = \"{pin}\";\n  \
            }}) {{\n    \
@@ -110,6 +122,7 @@ pub(crate) fn render(set: &NixPackageSet, pin: &NixpkgsPin) -> String {
            paths = map (path: pkgs.lib.getAttrFromPath path pkgs) [\n\
          {paths}  ];\n\
          }}\n",
+        name = source_name(set.nixpkgs()),
         url = archive_url(set.nixpkgs()),
         pin = pin.as_str(),
     )
@@ -151,6 +164,7 @@ mod tests {
             "# GIWRI Nix package set, expression layout 1.\n\
              let\n\
              \x20 pkgs = import (builtins.fetchTarball {\n\
+             \x20   name = \"nixpkgs-478c8314389ef60a6286b825d8ab363ab62f73bd\";\n\
              \x20   url = \"https://github.com/NixOS/nixpkgs/archive/\
              478c8314389ef60a6286b825d8ab363ab62f73bd.tar.gz\";\n\
              \x20   sha256 = \"0bbh1j40p71hp1z3n9857zy0hdf5m4q2xnlml139xc7kks5xrjp6\";\n\
@@ -333,6 +347,18 @@ mod tests {
         ] {
             assert_eq!(NixpkgsPin::parse(refused), None, "{refused}");
         }
+    }
+
+    /// The store name a revision's source is fetched under names that
+    /// revision, so a pin recorded for one revision can only ever be satisfied
+    /// by that revision's archive: two revisions never share a store path, even
+    /// if a pin were copied from one to the other.
+    #[test]
+    fn the_source_store_name_names_its_revision() {
+        let revision = NixpkgsRevision::parse(REVISION).expect("a revision");
+        assert_eq!(source_name(&revision), format!("nixpkgs-{REVISION}"));
+        let other = NixpkgsRevision::parse(&"0".repeat(40)).expect("a revision");
+        assert_ne!(source_name(&revision), source_name(&other));
     }
 
     #[test]

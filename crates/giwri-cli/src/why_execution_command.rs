@@ -1378,17 +1378,25 @@ pub fn explain_runtime_resolution(
 ///
 /// Separate because composing a rerun is the one part of this answer that
 /// writes: the input a refusal names is re-materialized from the content store
-/// into the engine's own cache, so the command shown is one that runs. The
-/// write is beneath `.giwri`, never in the author's checkout.
+/// into the engine's own cache, so the command shown has its input to
+/// evaluate. The write is beneath `.giwri`, never in the author's checkout.
+/// The command runs the operator's own `PATH` `nix` under the operator's
+/// environment, so it is offered as a way to read Nix's explanation, not as
+/// GIWRI's exact invocation.
 fn explain_runtime_resolution_anchored(
     recorded: &Recorded,
     value: &str,
     anchored: &ProjectAnchor,
 ) -> Result<WhyRuntimeResolution, GiwriError> {
     let mut answer = explain_runtime_resolution(recorded, value)?;
-    let (_, result) = resolve_runtime_resolution(recorded, value)?;
+    let (resolution, result) = resolve_runtime_resolution(recorded, value)?;
     if let Some(ResolutionOutcome::Failed(refusal)) = result.map(RuntimeResolutionResult::outcome) {
-        match giwri_engine::provider_rerun(recorded.content.as_ref(), anchored, refusal) {
+        match giwri_engine::provider_rerun(
+            recorded.content.as_ref(),
+            anchored,
+            resolution.provider().as_str(),
+            refusal,
+        ) {
             Ok(rerun) => answer.rerun = rerun,
             Err(reason) => answer.rerun_unavailable = Some(reason),
         }
@@ -5690,10 +5698,10 @@ mod tests {
         refusals_render_useful_explanations(NIX_SOURCED, "build", "nix", codes);
     }
 
-    /// A Nix refusal stated in pieces answers with the command that reruns
-    /// it from the project root. The input it names is re-materialized from
-    /// the content store first — the engine's cache of it may be long gone —
-    /// so the command shown is one that runs, and it carries no held root.
+    /// A Nix refusal stated in pieces answers with a rerun command from the
+    /// project root. The input it names is re-materialized from the content
+    /// store first — the engine's cache of it may be long gone — and the
+    /// command carries no held root.
     #[test]
     #[allow(clippy::too_many_lines)]
     fn a_rerunnable_nix_refusal_answers_with_its_rerun_and_restores_its_input() {

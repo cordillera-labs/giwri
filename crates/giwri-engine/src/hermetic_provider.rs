@@ -80,9 +80,10 @@ use crate::hermetic_store_expression::{EXPRESSION_LAYOUT, NixpkgsPin, archive_ur
 use crate::hermetic_store_resolution::{
     Evaluated, INPUT_UNWRITABLE, NIX_CONFIGURATION_DIRECTORY, NIX_STORE_DIRECTORY, PIN_DIVERGENT,
     PIN_MALFORMED, RealizedEnvironment, Realizing, SOURCELESS as NIX_SOURCELESS, UNFETCHABLE,
-    UNRECORDABLE, begin as begin_realizing, shell_word,
+    UNRECORDABLE, begin as begin_realizing, rerun_options, shell_word,
 };
 use crate::hermetic_store_tooling::{HostNix, NixTooling};
+use crate::name_acquisition::{HostMutations, Mutations, acquire, vacate};
 use crate::provider_history::ProviderHistory;
 use crate::runtime_realization::{
     EnvironmentContribution, PROVIDER_TEXT_LIMIT, ProviderAuthority, ProviderFacts,
@@ -91,8 +92,8 @@ use crate::runtime_realization::{
 };
 use giwri_domain::{ContentDigest, render_bare_hex};
 use giwri_grammar::{
-    Name, NixPackageSet, NixRuntimeSource, NixpkgsRevision, OciDigest, OciReference,
-    RuntimeDefinition, RuntimeSource,
+    Name, NixInstallable, NixPackageSet, NixRuntimeSource, NixpkgsRevision, OciDigest,
+    OciReference, RuntimeDefinition, RuntimeSource,
 };
 use oci_client::Client;
 use oci_client::client::{ClientConfig, ClientProtocol};
@@ -652,7 +653,7 @@ impl<'h> NixRuntimeProvider<'h> {
         history: ProviderHistory<'h>,
     ) -> Self {
         Self {
-            provider: canonical("nix"),
+            provider: canonical(NIX_PROVIDER),
             tooling,
             store,
             inputs: roots.enclosing().join(NIX_INPUTS),
@@ -797,8 +798,9 @@ impl<'h> NixRuntimeProvider<'h> {
                     .to_owned(),
             )];
             // One fact per pin, each naming the first result that recorded it
-            // and how many more agree: bounded however many results there are.
-            for (ordinal, (pin, results)) in pins.iter().enumerate() {
+            // and how many more agree, for the first few pins; the rest are
+            // counted. Bounded however many results, and however many pins.
+            for (ordinal, (pin, results)) in pins.iter().take(DIVERGENT_PINS_STATED).enumerate() {
                 let others = match results.len() - 1 {
                     0 => String::new(),
                     more => format!(" and {more} more"),
@@ -806,6 +808,18 @@ impl<'h> NixRuntimeProvider<'h> {
                 pieces.push((
                     format!("divergent-pin-{}", ordinal + 1),
                     format!("{} recorded by {}{others}", pin.as_str(), results[0]),
+                ));
+            }
+            if let Some(unstated) = pins
+                .len()
+                .checked_sub(DIVERGENT_PINS_STATED)
+                .filter(|n| *n > 0)
+            {
+                pieces.push((
+                    "divergent-pins-unstated".to_owned(),
+                    format!(
+                        "{unstated} more pins, each recorded by results this refusal does not name"
+                    ),
                 ));
             }
             return Err(Unrealized::stating(PIN_DIVERGENT, pieces));
@@ -825,24 +839,26 @@ impl<'h> NixRuntimeProvider<'h> {
         given: ContentDigest,
         bytes: &[u8],
     ) -> Result<(PathBuf, String), Unrealized> {
+        // The location as the project root names it, never the descriptor
+        // path the engine reached it through, which means nothing to anyone
+        // reading the refusal later.
+        let lexical = self.inputs.path();
+        let logical = lexical
+            .strip_prefix(&self.project_root)
+            .unwrap_or_else(|_| Path::new(NIX_INPUTS));
         let unwritable = |error: &dyn fmt::Display| {
             Unrealized::new(
                 INPUT_UNWRITABLE,
                 format!(
                     "{} is not a place this engine can write a rendered expression: {error}",
-                    self.inputs.path().display()
+                    logical.display()
                 ),
             )
         };
         let name = input_name(given);
-        let path = place(&self.inputs, &name, bytes).map_err(|error| unwritable(&error))?;
-        let lexical = self.inputs.path().join(&name);
-        let spelled = lexical
-            .strip_prefix(&self.project_root)
-            .unwrap_or(&lexical)
-            .display()
-            .to_string();
-        Ok((path, spelled))
+        let path = place(&self.inputs, &name, bytes, &HostMutations)
+            .map_err(|error| unwritable(&error))?;
+        Ok((path, logical.join(&name).display().to_string()))
     }
 }
 
@@ -854,48 +870,78 @@ fn input_name(given: ContentDigest) -> String {
 /// Writes `bytes` as `name` beneath `location`, replacing whatever stood
 /// there, and says how a separately executed program names the file.
 ///
-/// A temporary name and an atomic exchange rather than a write in place, so
-/// a reader never sees a half-written file and nothing already at the name is
-/// trusted, whatever it holds.
-fn place(location: &EnginePrivateLocation, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+/// The bytes are staged under a private name first, so a reader never sees a
+/// half-written file. A free name is then taken with one no-replace rename. A
+/// taken one is acquired through [`crate::name_acquisition`] — exchanged aside
+/// atomically where the filesystem can, moved aside where it cannot — and the
+/// staged file is renamed into the freed name before the displaced one is
+/// removed. Nothing already at the name is trusted, whatever it holds, and no
+/// filesystem lets it survive.
+fn place(
+    location: &EnginePrivateLocation,
+    name: &str,
+    bytes: &[u8],
+    ops: &dyn Mutations,
+) -> std::io::Result<PathBuf> {
     let anchored = location.create()?;
     let directory = anchored.proven()?;
-    let staged = format!(
-        "{name}.{}.{}.staged",
-        std::process::id(),
-        STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    let private = |suffix: &str| {
+        format!(
+            "{name}.{}.{}.{suffix}",
+            std::process::id(),
+            STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        )
+    };
+    let (staged, displaced) = (private("staged"), private("displaced"));
+    let (staged, displaced, contested) = (
+        OsStr::new(&staged),
+        OsStr::new(&displaced),
+        OsStr::new(name),
     );
     directory
-        .create_file(OsStr::new(&staged), bytes, 0o644)
+        .create_file(staged, bytes, 0o644)
         .map_err(std::io::Error::other)?;
-    // Exclusive first, so the ordinary case is one rename; a name already
-    // taken is exchanged atomically, and what stood there is then removed.
-    let renamed = directory.rename_within(OsStr::new(&staged), OsStr::new(name));
+    let renamed = ops.rename(directory, staged, contested);
     if renamed
         .as_ref()
         .is_err_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists)
     {
-        directory.exchange_within(OsStr::new(&staged), OsStr::new(name))?;
-        directory.remove(OsStr::new(&staged), false)?;
+        let acquired = acquire(directory, contested, displaced, ops)?;
+        vacate(directory, contested, acquired, ops)?;
+        ops.rename(directory, staged, contested)?;
+        ops.remove(directory, displaced, false)?;
     } else {
         renamed?;
     }
     Ok(anchored.exported_path()?.join(name))
 }
 
-/// The command an operator runs, from the project root, to put a Nix refusal
-/// back in front of Nix exactly as GIWRI did — and, first, the input that
-/// refusal names, re-materialized from the content store where GIWRI wrote it.
+/// How many divergent pins a refusal names one by one before counting the
+/// rest, so the refusal stays bounded however many histories disagree.
+pub(crate) const DIVERGENT_PINS_STATED: usize = 4;
+
+/// The Nix provider's name, as every result of it records.
+const NIX_PROVIDER: &str = "nix";
+
+/// A command an operator can run, from the project root, to put a Nix
+/// refusal back in front of Nix — and, first, the input that refusal names,
+/// re-materialized from the content store where GIWRI wrote it.
 ///
-/// `None` when the refusal is not one stated in rerunnable pieces: a provider
-/// other than Nix, or a refusal that never reached the build. Also `None` when
-/// the pieces and the named input disagree about where the input lives,
-/// because a rerun that evaluated some other file would reproduce nothing.
+/// It is not GIWRI's exact invocation: the operator's shell finds `nix` on
+/// `PATH` and passes its own environment, and `--no-link` stands where the
+/// engine's held root was. What it does carry is GIWRI's own options and the
+/// same evaluated thing.
+///
+/// The command is composed from GIWRI's own typed options, never from the
+/// recorded text, which is history a merge may have brought in. The recorded
+/// pieces are only checked against it: `None` when `provider` is not the Nix
+/// provider, when the refusal is not one stated in rerunnable pieces, when
+/// the recorded invocation is not the one GIWRI states for that evaluated
+/// thing, when an installable is one GIWRI's grammar refuses, or when the
+/// pieces and the named input disagree about where the input lives.
 ///
 /// The input is rewritten even when a file already stands at its name, for
-/// the reason the provider rewrites it: nothing there is trusted. The command
-/// carries no held-root path — the refusal's own invocation has `--no-link`
-/// where the engine's root was.
+/// the reason the provider rewrites it: nothing there is trusted.
 ///
 /// # Errors
 ///
@@ -905,38 +951,48 @@ fn place(location: &EnginePrivateLocation, name: &str, bytes: &[u8]) -> std::io:
 pub fn provider_rerun<P: giwri_store::PhysicalObjectStore>(
     content: &giwri_store::ContentStore<P>,
     anchored: &crate::ProjectAnchor,
+    provider: &str,
     refusal: &ProviderRefusal,
 ) -> Result<Option<String>, String> {
     let stated = |piece: &str| refusal.provenance().get(&canonical(piece));
-    let (Some(invocation), Some(installable)) = (stated("invocation"), stated("installable"))
-    else {
+    let (Some(recorded), Some(installable)) = (stated("invocation"), stated("installable")) else {
         return Ok(None);
     };
-    if let Some(given) = refusal.provider_input() {
-        let name = input_name(given);
-        let spelled = crate::runtime_cache_reclamation::provider_cache_root(Path::new(""))
-            .join(NIX_INPUTS)
-            .path()
-            .join(&name);
-        if Path::new(installable.as_str()) != spelled {
-            return Ok(None);
+    let installable = installable.as_str();
+    let logical = crate::runtime_cache_reclamation::provider_cache_root(Path::new(""))
+        .join(NIX_INPUTS)
+        .path();
+    let evaluated = match refusal.provider_input() {
+        Some(given) if Path::new(installable) == logical.join(input_name(given)) => {
+            Evaluated::File {
+                path: Path::new(installable),
+                spelled: installable,
+            }
         }
+        None if NixInstallable::parse(installable).is_ok() => Evaluated::Installable(installable),
+        Some(_) | None => return Ok(None),
+    };
+    let invocation = rerun_options(evaluated);
+    if provider != NIX_PROVIDER || recorded.as_str() != invocation {
+        return Ok(None);
+    }
+    if let Some(given) = refusal.provider_input() {
         let bytes = content
             .load(&given)
             .map_err(|error| format!("the input {given} could not be read back: {error}"))?;
         let location = crate::runtime_cache_reclamation::provider_cache_root_anchored(anchored)
             .join(NIX_INPUTS);
-        place(&location, &name, &bytes).map_err(|error| {
+        place(&location, &input_name(given), &bytes, &HostMutations).map_err(|error| {
             format!(
                 "the input could not be re-materialized beneath {}: {error}",
-                location.path().display()
+                logical.display()
             )
         })?;
     }
     Ok(Some(format!(
         "cd {} && {invocation} {}",
         shell_word(&anchored.path().display().to_string()),
-        shell_word(installable.as_str())
+        shell_word(installable)
     )))
 }
 
@@ -948,14 +1004,14 @@ fn fetched_pin(
     realizing: &Realizing<'_>,
     revision: &NixpkgsRevision,
 ) -> Result<NixpkgsPin, Unrealized> {
-    let url = archive_url(revision);
-    let line = realizing.prefetched(&url)?;
+    let line = realizing.prefetched(revision)?;
     NixpkgsPin::parse(&line).ok_or_else(|| {
         Unrealized::new(
             UNFETCHABLE,
             format!(
-                "`nix-prefetch-url` printed one line for {url} that is not a sha256 GIWRI can \
-                 render, and it is refused rather than parsed"
+                "`nix-prefetch-url` printed one line for {} that is not a sha256 GIWRI can \
+                 render, and it is refused rather than parsed",
+                archive_url(revision)
             ),
         )
     })
@@ -1254,6 +1310,47 @@ pub(crate) mod tests {
     use giwri_ritual::{ValidatedConsumerRitual, effective_runtime};
     use giwri_store::AssumedDurable;
     use giwri_store::{ContentStore, MemoryObjectStore, MemoryRecordRegistry};
+
+    /// A filesystem with no atomic exchange.
+    struct NoExchange;
+
+    impl crate::name_acquisition::Mutations for NoExchange {
+        fn exchange(
+            &self,
+            _directory: &giwri_threshold::anchored_walk::Directory,
+            _a: &OsStr,
+            _b: &OsStr,
+        ) -> std::io::Result<giwri_threshold::anchored_walk::Exchanged> {
+            Ok(giwri_threshold::anchored_walk::Exchanged::Unsupported)
+        }
+    }
+
+    /// Whatever stands at an input's name is replaced, on a filesystem with
+    /// an atomic exchange and on one without: a stale file never survives to
+    /// be evaluated, and no staged or displaced name is left behind.
+    #[test]
+    fn a_stale_input_is_replaced_with_or_without_an_atomic_exchange() {
+        let mutations: [&dyn crate::name_acquisition::Mutations; 2] =
+            [&crate::name_acquisition::HostMutations, &NoExchange];
+        for ops in mutations {
+            let root = tempfile::tempdir().expect("a root");
+            let location = EnginePrivateLocation::beneath(root.path(), "inputs");
+            std::fs::create_dir_all(location.path()).expect("a directory");
+            std::fs::write(location.path().join("x.nix"), "stale").expect("a stale file");
+
+            let placed = place(&location, "x.nix", b"fresh", ops).expect("placed");
+            assert_eq!(std::fs::read(&placed).expect("readable"), b"fresh");
+            assert_eq!(
+                std::fs::read(location.path().join("x.nix")).expect("readable"),
+                b"fresh"
+            );
+            let left: Vec<_> = std::fs::read_dir(location.path())
+                .expect("listable")
+                .map(|entry| entry.expect("an entry").file_name())
+                .collect();
+            assert_eq!(left, [std::ffi::OsString::from("x.nix")]);
+        }
+    }
 
     pub(crate) fn graph(text: &str) -> ValidatedConsumerRitual {
         let document = ConsumerRitualDocument::parse(text)

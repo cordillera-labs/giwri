@@ -16,7 +16,7 @@
 //! by exactly what a package-set source needs. [`Realizing`] composes it:
 //!
 //! ```text
-//! nix-prefetch-url --unpack --name source --type sha256 <archive url>     (package set, first use)
+//! nix-prefetch-url --unpack --name nixpkgs-<rev> --type sha256 <archive url>   (package set, first use)
 //! nix --extra-experimental-features 'nix-command flakes' build --out-link <root> \
 //!     --print-out-paths --no-write-lock-file --option sandbox true -- <installable>
 //! nix --extra-experimental-features nix-command build --out-link <root> \
@@ -163,7 +163,9 @@
 
 use crate::engine_private_location::EnginePrivateLocation;
 use crate::hermetic_resolution::Unrealized;
+use crate::hermetic_store_expression::{archive_url, source_name};
 use crate::hermetic_store_tooling::{LocatedNix, NixInvocation, NixStatus, NixTool, NixTooling};
+use giwri_grammar::NixpkgsRevision;
 use giwri_threshold::anchored_walk::{Directory, NodeState};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -498,15 +500,15 @@ impl Realizing<'_> {
     /// Returns [`UNFETCHABLE`] when the tool refused or printed anything other
     /// than one line, and the shared codes when it could not run or decided
     /// nothing.
-    pub(crate) fn prefetched(&self, url: &str) -> Result<String, Unrealized> {
-        let said = ask(self.nix.as_ref(), &prefetch(url), UNFETCHABLE)?;
+    pub(crate) fn prefetched(&self, revision: &NixpkgsRevision) -> Result<String, Unrealized> {
+        let said = ask(self.nix.as_ref(), &prefetch(revision), UNFETCHABLE)?;
         match lines(&said.0).as_slice() {
             [only] => Ok((*only).to_owned()),
             printed => Err(Unrealized::new(
                 UNFETCHABLE,
                 format!(
                     "`{}` printed {} lines, and a nixpkgs pin is exactly one",
-                    prefetch(url),
+                    prefetch(revision),
                     printed.len()
                 ),
             )),
@@ -933,7 +935,7 @@ fn build_arguments(root: Option<&Path>, evaluated: Evaluated<'_>) -> Vec<String>
 ///
 /// Bounded by construction: every word is this module's own, so the text is
 /// far below what a durable provider fact carries whatever was authored.
-fn rerun_options(evaluated: Evaluated<'_>) -> String {
+pub(crate) fn rerun_options(evaluated: Evaluated<'_>) -> String {
     let mut arguments = build_arguments(None, evaluated);
     arguments.pop();
     std::iter::once(NixTool::Nix.file_name().to_owned())
@@ -962,10 +964,17 @@ pub(crate) fn shell_word(word: &str) -> String {
 
 /// The one question a package set asks before its first realization: the
 /// content hash of a pinned nixpkgs archive, in the form `fetchTarball` takes.
-fn prefetch(url: &str) -> NixInvocation {
+fn prefetch(revision: &NixpkgsRevision) -> NixInvocation {
     NixInvocation::of(
         NixTool::NixPrefetchUrl,
-        &["--unpack", "--name", "source", "--type", "sha256", url],
+        &[
+            "--unpack",
+            "--name",
+            source_name(revision).as_str(),
+            "--type",
+            "sha256",
+            archive_url(revision).as_str(),
+        ],
     )
 }
 
@@ -1420,10 +1429,15 @@ mod tests {
             version().to_string(),
             "nix --extra-experimental-features nix-command --version"
         );
+        let revision = NixpkgsRevision::parse(&"a".repeat(40)).expect("a revision");
         assert_eq!(
-            prefetch("https://github.com/NixOS/nixpkgs/archive/r.tar.gz").to_string(),
-            "nix-prefetch-url --unpack --name source --type sha256 \
-             https://github.com/NixOS/nixpkgs/archive/r.tar.gz"
+            prefetch(&revision).to_string(),
+            format!(
+                "nix-prefetch-url --unpack --name nixpkgs-{rev} --type sha256 \
+                 https://github.com/NixOS/nixpkgs/archive/{rev}.tar.gz",
+                rev = "a".repeat(40)
+            ),
+            "the prefetch names the store path the rendered expression fetches"
         );
     }
 

@@ -61,10 +61,10 @@ packages = ["bashInteractive", "coreutils", "python3Packages.numpy"]
 ### 2.3 The nixpkgs pin: recorded on first use
 
 1. **Lookup, on every `realize`.** Survey **authorized, successful** results of provider `nix` whose `nixpkgs-rev` fact matches, under any definition. Each recorded `nixpkgs-sha256` must pass the same 52-character base-32 check as fresh prefetch output, because merged-in history is untrusted input that is about to be rendered into code. A malformed pin is refused with `nix_source_pin_malformed`. There is no in-memory cache, and re-realization only happens on an executor-local miss.
-2. **No pin.** After the `RuntimeResolution` is durable, run `nix-prefetch-url --unpack --name source --type sha256 <url>`, taken from the located installation's directory. Accept one validated line and nothing else. Record `nixpkgs-rev`, `nixpkgs-sha256`, and `nixpkgs-sha256-origin = fetched`.
+2. **No pin.** After the `RuntimeResolution` is durable, run `nix-prefetch-url --unpack --name nixpkgs-<rev> --type sha256 <url>` *(revised 2026-12-05, owner ruling on PR #183 review: the revision-specific store name, shared with the rendered `fetchTarball`, so a recorded hash can only be satisfied by that revision's archive; Step 0 measured the default name `source`)*, taken from the located installation's directory. Accept one validated line and nothing else. Record `nixpkgs-rev`, `nixpkgs-sha256`, and `nixpkgs-sha256-origin = fetched`.
 3. **One pin.** Use it without prefetching and record `origin = recorded`. If upstream content has changed, Nix's fixed-output check fails truthfully.
 4. **Two or more pins** (only possible after merging independently pinned histories): refuse with `nix_source_pin_divergent`, never choosing by recency.
-   - The refusal names each pin and the result that recorded it.
+   - The refusal names each pin and the result that recorded it, for the first four pins; any more are counted in `divergent-pins-unstated` *(revised 2026-12-05, so the refusal stays bounded)*.
    - It states the recovery: change `nixpkgs` to another commit, or a future authored hash key (O1).
    - The revision stays refused until then. That is accepted, because the case needs GitHub to have served two trees for one commit.
 
@@ -97,7 +97,7 @@ packages = ["bashInteractive", "coreutils", "python3Packages.numpy"]
   - `installable`: the project-relative `nix-inputs` path, or the authored string, which the grammar bounds at 256.
 
   Each fits `PROVIDER_TEXT_LIMIT` by construction. `nix_tooling_unavailable` keeps its existing detail unchanged; its probe paths come from `HOME`/`GIWRI_NIX` and are not bounded by construction, so they are out of scope.
-- **Rerun command:** the CLI re-materializes the refusal's `provider_input` from the CAS, then shows `cd <project root> && nix …`.
+- **Rerun command:** the CLI re-materializes the refusal's `provider_input` from the CAS, then shows `cd <project root> && nix …`, composed from GIWRI's own typed options (never the recorded text) and offered only when the recorded provider and pieces match what GIWRI states. It uses the operator's `PATH` `nix` and environment, so it is not GIWRI's exact invocation *(revised 2026-12-05, PR #183 review)*.
 - **Credential law:** unchanged. The transport discards stderr (`Stdio::null`), and that now includes the prefetch tool.
 
 ### 2.6 Supply-chain cooldown (recorded, not designed)
@@ -220,6 +220,6 @@ Each check runs with an **empty temporary `HOME`** passed through the tooling's 
 - [x] 5.2 End-to-end probe on the Nix host, with an empty temporary `HOME` for the Nix child: *(2026-12-04, packaged helper, rev `478c8314…`: first run 60 s, `fetched`; second `recorded`, same output `/nix/store/dnrm3bay…-giwri-runtime`, 32-path closure with no checkout copy; committed checkout, no dirty-tree warning; `coreutilz` → `nix_installable_unrealized`, and the `why` rerun — run after deleting `nix-inputs/` — reproduced `cannot find attribute 'coreutilz'`. TLS: the dogfood-prerequisites CA default has not landed, and `curl https://…` fails with `unable to get local issuer certificate`, as expected without it; plain-HTTP egress under `network` succeeds)*
   - **Setup:** a fresh `git init` checkout with a committed `giwri.toml` and Ritual and no flake, using `source.nix = { nixpkgs = <rev>, packages = ["bashInteractive","coreutils","cacert","curl"] }` with `network`.
   - **Expect:** a sandboxed `giwri awaken` succeeds and records `fetched`. A rerun records `recorded` with the same output path. There is no dirty-tree warning and no repository copy in the closure.
-  - **Misspelled package:** it yields `nix_installable_unrealized`, whose rendered rerun reproduces the failure from the project root.
+  - **Misspelled package:** it yields `nix_installable_unrealized`, whose rendered rerun, run from the project root with `nix` on `PATH`, shows Nix's own error for it.
   - **TLS:** if the dogfood-prerequisites plan has landed, `curl https://…` validates TLS with no authored `env`.
 - [x] 5.3 Record the revision, set **Status: Complete**, and run `cargo clean`. *(gate passed at `3fe50aa5`: portable-check, dylint and `scripts/check.sh` with `GIWRI_REQUIRE_SANDBOX=1`; coverage 100% functions, lcov lines clean, regions 99.09%)*
