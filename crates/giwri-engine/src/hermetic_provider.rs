@@ -845,7 +845,7 @@ impl<'h> NixRuntimeProvider<'h> {
         let lexical = self.inputs.path();
         let logical = lexical
             .strip_prefix(&self.project_root)
-            .unwrap_or_else(|_| Path::new(NIX_INPUTS));
+            .unwrap_or(Path::new(NIX_INPUTS));
         let unwritable = |error: &dyn fmt::Display| {
             Unrealized::new(
                 INPUT_UNWRITABLE,
