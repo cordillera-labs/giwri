@@ -272,11 +272,11 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
   - Unchanged: a plain document, including one with a Summon named `contract` and one with `/` in names.
   - `into_plain()` refuses a composing document with `composition_requires_fills`, and returns a plain one's Ritual.
 - [x] 1.2 **`giwri.toml` `fill`.** It parses. `invalid_fill` for an unbound alias, the stanza's own alias, and a non-`Name` key. Bindings without `fill` are unchanged.
-- [ ] 1.3 **Identity invariants.**
+- [x] 1.3 **Identity invariants.**
   - Every shipped example's and fixture's normalized identities are byte-identical. Pin today's digests first.
   - An added Alcove or a changed `standalone` changes the identity.
   - A plain `compose` yields flattened = parse, and identity = normalized definition.
-- [ ] 1.4 **Composer, happy path.**
+- [x] 1.4 **Composer, happy path.**
   - Namespacing of every construct kind, Runtimes and acknowledgement keys.
   - The `timing_dependent_input` qualifier rewrite.
   - Default push-down onto command Summons only, with a boundary Summon untouched.
@@ -290,7 +290,7 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
   - A tree state source (`implement.state.work`) bound to a contract input is accepted.
   - Two Alcoves filled by one alias yield disjoint node sets.
   - The flattened Ritual validates.
-- [ ] 1.5 **Composer refusals.** Each asserts code, component and location.
+- [x] 1.5 **Composer refusals.** Each asserts code, component and location.
   - `missing_fill` at `giwri.toml`; at the parent with the `--project` hint when there is no project; at the parent with the binding hint when the project leaves it unbound. Also `unknown_alcove`.
   - `contract_mismatch` (in the fill): input kind, output added, outcome label.
   - `alcove_binding_mismatch` (in the parent): an Alcove input bound to a disposition source, and to an `invocation.*` (JSON) source.
@@ -301,7 +301,7 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
   - `unsupported_composition`: a nested Alcove, fill arguments, a fill fault overlay, fill metadata.
   - A fill that is invalid standalone is refused with its own code, in the fill. This includes a fill with no `default-runtime` whose command Summon selects none, so the parent's default does not leak.
   - A validator refusal inside a fill is mapped to the fill file.
-- [ ] 1.6 **Acknowledgements (B2; review 2 N1–N3).**
+- [x] 1.6 **Acknowledgements (B2; review 2 N1–N3).**
   - **N1.** A parent with no `build: fail` handler, composed with the example `build` fill (which acknowledges `compile: unhandled_outcome = ["fail"]`), still reports `unhandled_outcome` at `build/compile`. With the parent's handler, the composition validates, and the dropped fill entry is not refused as stale.
   - **Other fill entries.** A fill entry on an internal node that composition leaves reported still marks it. One left stale is refused, located in the fill.
   - **N2/N9.** These cases are for a parent `build: unhandled_outcome = ["fail"]` (or `unhandled_failure` naming a disposition):
@@ -313,11 +313,11 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
   - **N3.** A fill with a side-branch Summon (`upload_log` reading `compile.log`), in an Alcove inside a parent loop, composes and validates. `check --strict` then fails on its `side_branch_per_visit` report, which nothing can acknowledge; that limitation is pinned here.
   - A stale plain-parent acknowledgement is still refused.
   - An acknowledgement refusal is located in the file that wrote it, parent or fill.
-- [ ] 1.7 **Standalone fill.**
+- [x] 1.7 **Standalone fill.**
   - `contract.*` becomes `project.capture`, and the result validates with the fill's own entries.
   - A standalone fill whose capture-reading root is not an entry is refused (`invalid_entry`).
   - **N4:** standalone `check`, `ritual record` and `awaken` refuse a `result` naming nothing, an output `from` that is not a slot, `contract.*` outside an input `from`, optional `contract.*`, and a direct `project.capture` read (`read_beyond_contract`), each located in the fill.
-- [ ] 1.8 **DB-04 regression oracle.** The flattened `examples/composed-feature-loop` equals the parse of `inline.ritual.toml`.
+- [x] 1.8 **DB-04 regression oracle.** The flattened `examples/composed-feature-loop` equals the parse of `inline.ritual.toml`.
 - [ ] 1.9 **Engine.**
   - A schema 3 snapshot round-trips, and non-canonical spellings are refused.
   - Schema 2 bytes are unchanged without a composition.
@@ -351,15 +351,15 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
 
 ### Step 3 — Normalization
 
-- [ ] 3.1 `normalized_consumer_ritual_record` over `&ConsumerRitual` plus `&DomainSchemas`, with the document entry point adding the composition members. Members are absent when empty, and the 1.3 digests are unchanged.
+- [x] 3.1 `normalized_consumer_ritual_record` over `&ConsumerRitual` plus `&DomainSchemas`, with the document entry point adding the composition members. Members are absent when empty, and the 1.3 digests are unchanged.
 
 ### Step 4 — Composer
 
-- [ ] 4.1 `composition` module: `Composition`, `Component`, `CompositionRefusal` and its codes. Add the codes to the CLI error-code table.
-- [ ] 4.2 Preconditions, including standalone validation of each fill; fill resolution; contract equality and well-formedness; parent Alcove-reference refusals; reads beyond the contract. The fill-local checks are shared with standalone mode.
-- [ ] 4.3 The exhaustive renaming visitor: namespacing; command-only Runtime and effective diagnostic-capture push-down; aliasing; substitution with the tree-contract check (`alcove_binding_mismatch`); entry `when`/`after` push-down; and the qualifier rewrite.
-- [ ] 4.4 Acknowledgements: origin map, drop of result-producer fill entries, union merge, the abstract parent checks, and `validate_composed` with the claimant-based exemption for `<alcove>` keys and the aliased-qualifier exemption.
-- [ ] 4.5 Standalone mode (fill-local checks first), refusal relocation (including `unanchored_imported_summon`), the flattened-definition identity, and `component_of`.
+- [x] 4.1 `composition` module: `Composition`, `Component`, `CompositionRefusal` and its codes. Add the codes to the CLI error-code table.
+- [x] 4.2 Preconditions, including standalone validation of each fill; fill resolution; contract equality and well-formedness; parent Alcove-reference refusals; reads beyond the contract. The fill-local checks are shared with standalone mode.
+- [x] 4.3 The exhaustive renaming visitor: namespacing; command-only Runtime and effective diagnostic-capture push-down; aliasing; substitution with the tree-contract check (`alcove_binding_mismatch`); entry `when`/`after` push-down; and the qualifier rewrite.
+- [x] 4.4 Acknowledgements: origin map, drop of result-producer fill entries, union merge, the abstract parent checks, and `validate_composed` with the claimant-based exemption for `<alcove>` keys and the aliased-qualifier exemption.
+- [x] 4.5 Standalone mode (fill-local checks first), refusal relocation (including `unanchored_imported_summon`), the flattened-definition identity, and `component_of`.
 - [ ] 4.6 The parent-local check entry point for `ritual record` without a fill (N6): Alcove references resolved against the contract as an abstract producer, and `alcove_binding_mismatch` included (N10).
 
 ### Step 5 — Engine

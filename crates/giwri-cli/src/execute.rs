@@ -900,7 +900,7 @@ fn report_error(
 ) -> ExitCode {
     if json {
         let envelope = MachineErrorEnvelope::with_warnings(
-            MachineError::new(error_code::code(error), error.to_string()),
+            MachineError::new(error_code::code(error), error.to_string()).in_file(error.file()),
             warnings,
         );
         let rendered = serde_json::to_string_pretty(&envelope)

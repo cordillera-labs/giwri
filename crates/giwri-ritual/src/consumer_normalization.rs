@@ -54,8 +54,14 @@ use giwri_grammar::{
     ConsumerRitualDocument, ConsumerSummon, Criterion, CriterionAtom, GateOutcome, GateSelector,
     InputDelivery, ReportQualifier, StateDeclaration,
 };
+use giwri_grammar::{
+    Alcove, AlcoveContract, CompositionDeclarations, ConsumerRitual, DomainSchemas,
+    ImportedContract, Name, ValueContract,
+};
 
-/// The canonical record of a consumer-declared document's `[ritual]` domain.
+/// The canonical record of one consumer-declared `[ritual]` domain under the
+/// surface versions `schemas` names: the record of a plain document, and of a
+/// flattened composition, which has no document of its own.
 ///
 /// # Errors
 ///
@@ -63,11 +69,150 @@ use giwri_grammar::{
 /// the exactly representable integer range, the one authored value of this
 /// surface with no canonical JSON form.
 pub fn normalized_consumer_ritual_record(
+    ritual: &ConsumerRitual,
+    schemas: &DomainSchemas,
+) -> Result<CanonicalJson, NormalizationError> {
+    Ok(CanonicalJson::object_of_distinct_members(ritual_members(
+        ritual, schemas,
+    )?))
+}
+
+/// The canonical record of a document's `[ritual]` domain: its Ritual, plus
+/// the Alcoves or the contract it declares. A document declaring neither adds
+/// no member, so its record is exactly
+/// [`normalized_consumer_ritual_record`]'s.
+///
+/// # Errors
+///
+/// As [`normalized_consumer_ritual_record`].
+pub(crate) fn normalized_document_record(
     document: &ConsumerRitualDocument,
 ) -> Result<CanonicalJson, NormalizationError> {
-    let ritual = document.ritual();
+    let mut members = ritual_members(document.ritual(), &document.schemas)?;
+    match document.composition() {
+        None => {}
+        Some(CompositionDeclarations::Alcoves(alcoves)) => {
+            push_keyed_constructs(&mut members, "alcove", alcoves, alcove_record);
+        }
+        Some(CompositionDeclarations::Contract(contract)) => {
+            members.push(member("contract", contract_record(contract)));
+        }
+    }
+    Ok(CanonicalJson::object_of_distinct_members(members))
+}
+
+fn alcove_record(alcove: &Alcove) -> CanonicalJson {
+    let inputs = alcove
+        .contract
+        .inputs
+        .iter()
+        .map(|(name, contract)| {
+            let mut members = value_contract_members(contract);
+            if let Some(source) = alcove.sources.get(name) {
+                members.push(member("from", CanonicalJson::string(source.to_string())));
+            }
+            member(
+                name.as_str(),
+                CanonicalJson::object_of_distinct_members(members),
+            )
+        })
+        .collect();
+    let mut members = contract_members(&alcove.contract, inputs, |_| Vec::new());
+    if let Some(when) = &alcove.when {
+        members.push(member("when", predicate_record(when)));
+    }
+    push_unless_empty(&mut members, "after", names(&alcove.after));
+    CanonicalJson::object_of_distinct_members(members)
+}
+
+fn contract_record(contract: &ImportedContract) -> CanonicalJson {
+    let inputs = contract
+        .contract
+        .inputs
+        .iter()
+        .map(|(name, value)| {
+            let mut members = value_contract_members(value);
+            if let Some(source) = contract.standalone.get(name) {
+                members.push(member(
+                    "standalone",
+                    CanonicalJson::string(source.keyword()),
+                ));
+            }
+            member(
+                name.as_str(),
+                CanonicalJson::object_of_distinct_members(members),
+            )
+        })
+        .collect();
+    let mut members = contract_members(&contract.contract, inputs, |name| {
+        contract
+            .output_from
+            .get(name)
+            .map(|from| vec![member("from", CanonicalJson::string(from.to_string()))])
+            .unwrap_or_default()
+    });
+    members.push(member(
+        "result",
+        CanonicalJson::string(contract.result.as_str()),
+    ));
+    CanonicalJson::object_of_distinct_members(members)
+}
+
+/// The members both sides of an Alcove state alike: inputs as given, each
+/// output's value contract plus what `output` adds, and the outcome set.
+fn contract_members(
+    contract: &AlcoveContract,
+    inputs: Vec<(String, CanonicalJson)>,
+    output: impl Fn(&Name) -> Vec<(String, CanonicalJson)>,
+) -> Vec<(String, CanonicalJson)> {
+    let mut members = Vec::new();
+    push_object_unless_empty(&mut members, "input", inputs);
+    push_object_unless_empty(
+        &mut members,
+        "output",
+        contract
+            .outputs
+            .iter()
+            .map(|(name, value)| {
+                let mut members = value_contract_members(value);
+                members.extend(output(name));
+                member(
+                    name.as_str(),
+                    CanonicalJson::object_of_distinct_members(members),
+                )
+            })
+            .collect(),
+    );
+    members.push(member(
+        "outcomes",
+        CanonicalJson::array(canonical_set(
+            contract
+                .outcomes
+                .iter()
+                .map(|label| CanonicalJson::string(label.as_str()))
+                .collect(),
+        )),
+    ));
+    members
+}
+
+fn value_contract_members(contract: &ValueContract) -> Vec<(String, CanonicalJson)> {
+    let mut members = vec![member(
+        "kind",
+        CanonicalJson::string(contract.kind.keyword()),
+    )];
+    if let Some(shape) = &contract.shape {
+        members.push(member("shape", shape.to_canonical_json()));
+    }
+    members
+}
+
+fn ritual_members(
+    ritual: &ConsumerRitual,
+    schemas: &DomainSchemas,
+) -> Result<Vec<(String, CanonicalJson)>, NormalizationError> {
     let mut members = ritual_head_members(&RitualHead {
-        schemas: &document.schemas,
+        schemas,
         name: &ritual.name,
         entries: &ritual.entries,
         diagnostic_capture: ritual.diagnostic_capture,
@@ -105,7 +250,7 @@ pub fn normalized_consumer_ritual_record(
         &ritual.acknowledge,
         acknowledged_record,
     );
-    Ok(CanonicalJson::object_of_distinct_members(members))
+    Ok(members)
 }
 
 fn push_object_unless_empty(

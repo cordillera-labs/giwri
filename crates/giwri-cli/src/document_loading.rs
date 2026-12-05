@@ -184,6 +184,7 @@ mod tests {
     /// below is exercised across this module's fixtures.
     fn layer(error: &GiwriError) -> &'static str {
         match error {
+            GiwriError::Composition(_) => "composition",
             GiwriError::Definition(_) => "definition",
             GiwriError::Admission(_) => "admission",
             GiwriError::Normalization(_) => "normalization",

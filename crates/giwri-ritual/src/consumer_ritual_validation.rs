@@ -17,6 +17,16 @@ use crate::{
 use giwri_grammar::{ConsumerRitual, Name};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Whether an acknowledgement entry that matches no report is exempt from
+/// the staleness refusal, given the producers' cases.
+pub(crate) type Exemption<'e> = dyn Fn(
+        &Name,
+        giwri_grammar::ReportKind,
+        &giwri_grammar::ReportQualifier,
+        &[crate::TopologyProducer],
+    ) -> bool
+    + 'e;
+
 /// A consumer-declared Ritual that passed every static check.
 ///
 /// It can only be constructed by [`ValidatedConsumerRitual::validate`]. It
@@ -42,7 +52,17 @@ impl ValidatedConsumerRitual {
     /// Returns the first located refusal. A construct the analysis cannot
     /// model, or a space it cannot explore within its limits, is a refusal.
     pub fn validate(ritual: ConsumerRitual) -> Result<Self, ConsumerRefusal> {
-        Self::validate_with(ritual, derive_result_alphabets)
+        Self::validate_with(ritual, derive_result_alphabets, &|_, _, _, _| false)
+    }
+
+    /// Validate a flattened composition. It differs from [`Self::validate`]
+    /// only in which stale acknowledgements it refuses: an entry that matches
+    /// no report is refused unless `exempt` says composition explains it.
+    pub(crate) fn validate_composed(
+        ritual: ConsumerRitual,
+        exempt: &Exemption<'_>,
+    ) -> Result<Self, ConsumerRefusal> {
+        Self::validate_with(ritual, derive_result_alphabets, exempt)
     }
 
     /// Validate against the result alphabets `alphabets` gives, which must
@@ -50,6 +70,7 @@ impl ValidatedConsumerRitual {
     pub(crate) fn validate_with(
         ritual: ConsumerRitual,
         alphabets: impl FnOnce(&ConsumerRitual) -> Result<ResultAlphabets, ResultAlphabetError>,
+        exempt: &Exemption<'_>,
     ) -> Result<Self, ConsumerRefusal> {
         let (graph, analysis) = analyzed(&ritual, alphabets)?;
         if let Some(refusal) = analysis.refusals(&ritual, &graph).into_iter().next() {
@@ -67,7 +88,12 @@ impl ValidatedConsumerRitual {
             side_branches: &scopes,
             work: &work,
         });
-        acknowledge(&ritual, &mut topology.diagnostics)?;
+        acknowledge(
+            &ritual,
+            &topology.producers,
+            &mut topology.diagnostics,
+            exempt,
+        )?;
         Ok(Self {
             plan: ConsumerExecutionPlan::of_model(&analysis.model, &analysis.alphabets),
             topology,

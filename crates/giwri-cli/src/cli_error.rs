@@ -185,12 +185,82 @@ impl fmt::Display for CliError {
 
 impl std::error::Error for CliError {}
 
+/// A refusal of a composed definition, and the file it is located in: a
+/// fill's bound path, `giwri.toml`, or a pinned fill text. A refusal in the
+/// root document names no file, exactly as a plain document's refusal does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComposedError {
+    file: Option<String>,
+    refusal: giwri_ritual::CompositionRefusal,
+}
+
+impl ComposedError {
+    /// The file the refusal is located in, when it is not the root document.
+    #[must_use]
+    pub fn file(&self) -> Option<&str> {
+        self.file.as_deref()
+    }
+
+    /// The composer's refusal.
+    #[must_use]
+    pub const fn refusal(&self) -> &giwri_ritual::CompositionRefusal {
+        &self.refusal
+    }
+}
+
+impl fmt::Display for ComposedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(file) = &self.file {
+            write!(f, "{file}: ")?;
+        }
+        write!(f, "{}", self.refusal)
+    }
+}
+
+impl GiwriError {
+    /// A composer refusal, with `file` naming where a non-root component's
+    /// text lives. A refusal of the root's own parse, identity or validation
+    /// is reported exactly as a plain document's is.
+    #[must_use]
+    pub fn composed(refusal: giwri_ritual::CompositionRefusal, file: Option<String>) -> Self {
+        use giwri_ritual::{Component, CompositionError};
+        match (refusal.component(), refusal.error()) {
+            (Component::Root, CompositionError::Definition(error)) => {
+                Self::Definition(error.clone())
+            }
+            (Component::Root, CompositionError::Normalization(error)) => {
+                Self::Normalization(error.clone())
+            }
+            (Component::Root, CompositionError::Admission(error)) => Self::Admission(error.clone()),
+            (Component::Root, CompositionError::Composition { .. }) => {
+                Self::Composition(ComposedError {
+                    file: None,
+                    refusal,
+                })
+            }
+            _ => Self::Composition(ComposedError { file, refusal }),
+        }
+    }
+
+    /// The file a composed refusal is located in, when that is not the root
+    /// document.
+    #[must_use]
+    pub fn file(&self) -> Option<&str> {
+        match self {
+            Self::Composition(error) => error.file(),
+            _ => None,
+        }
+    }
+}
+
 /// Every located rejection this binary can report, whichever layer detected
 /// it: reading the file, parsing the document, validating its graph,
 /// resolving a `why` question against the validated graph, or the
 /// definition-revision store rejecting a `ritual` operation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GiwriError {
+    /// A composition refusal, located in the file whose text is wrong.
+    Composition(ComposedError),
     Definition(DefinitionError),
     /// A consumer-declared Ritual broke a validation rule.
     Admission(ConsumerRefusal),
@@ -206,6 +276,7 @@ impl GiwriError {
     #[must_use]
     pub fn location(&self) -> &str {
         match self {
+            Self::Composition(error) => error.refusal.location(),
             Self::Definition(error) => error.location(),
             Self::Admission(error) => error.location(),
             Self::Normalization(error) => error.location(),
@@ -219,6 +290,7 @@ impl GiwriError {
 impl fmt::Display for GiwriError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Composition(error) => write!(f, "{error}"),
             Self::Definition(error) => write!(f, "{error}"),
             Self::Admission(error) => write!(f, "{error}"),
             Self::Normalization(error) => write!(f, "{error}"),

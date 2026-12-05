@@ -14,13 +14,14 @@ use crate::exec_error::ExecErrorKind;
 use giwri_domain::CanonicalJsonError;
 use giwri_grammar::{CaptureWarningKind, DefinitionErrorKind};
 use giwri_lore::LoreErrorKind;
-use giwri_ritual::{ConsumerRefusalCode, NormalizationErrorKind, TopologyReport};
+use giwri_ritual::{CompositionError, ConsumerRefusalCode, NormalizationErrorKind, TopologyReport};
 
 /// The stable machine code for one [`GiwriError`], whichever layer produced
 /// it.
 #[must_use]
 pub fn code(error: &GiwriError) -> &'static str {
     match error {
+        GiwriError::Composition(error) => composition_code(error.refusal().error()),
         GiwriError::Definition(error) => definition_code(error.kind()),
         GiwriError::Admission(error) => admission_code(error.code()),
         GiwriError::Normalization(error) => normalization_code(error.kind()),
@@ -56,6 +57,15 @@ pub const CAPTURE_UNMAPPED_CODE: &str = "capture_unmapped";
 /// Stable machine code for one reachable authored grant entry with no host
 /// node equal to it.
 pub const CAPTURE_PATTERN_UNMATCHED_CODE: &str = "capture_pattern_unmatched";
+
+fn composition_code(error: &CompositionError) -> &'static str {
+    match error {
+        CompositionError::Definition(error) => definition_code(error.kind()),
+        CompositionError::Normalization(error) => normalization_code(error.kind()),
+        CompositionError::Admission(error) => admission_code(error.code()),
+        CompositionError::Composition { code, .. } => code.keyword(),
+    }
+}
 
 fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
     match kind {

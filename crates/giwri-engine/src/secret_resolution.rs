@@ -1774,7 +1774,7 @@ mod tests {
         // The authored surface and everything digested from it.
         scan(
             "the normalized Ritual record",
-            &normalized_consumer_ritual_record(&document)
+            &normalized_consumer_ritual_record(document.ritual(), &document.schemas)
                 .expect("the fixture has a canonical record")
                 .to_canonical_bytes(),
         );

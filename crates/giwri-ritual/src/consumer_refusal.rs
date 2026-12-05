@@ -106,6 +106,13 @@ impl ConsumerRefusal {
     }
 
     /// Which rule was broken.
+    /// The same refusal, located at `location`: composition relocates a
+    /// refusal about its flattened graph into the file that wrote it.
+    #[must_use]
+    pub(crate) fn with_location(self, location: String) -> Self {
+        Self { location, ..self }
+    }
+
     #[must_use]
     pub const fn code(&self) -> ConsumerRefusalCode {
         self.code

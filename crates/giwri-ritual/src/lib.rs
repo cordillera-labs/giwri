@@ -29,6 +29,7 @@ mod admission_reachability;
 mod admission_results;
 mod admission_scopes;
 mod cohort_validation;
+mod composition;
 mod condition_normalization;
 mod consumer_budget;
 mod consumer_cohort;
@@ -78,6 +79,9 @@ pub use admission_results::{
 pub use cohort_validation::{
     CohortAnalysis, CohortGap, MemberResult, analyze_cohort_outcomes, fail_fast_fires,
     matches_stop_on, settle_cohort,
+};
+pub use composition::{
+    Component, Composition, CompositionCode, CompositionError, CompositionMode, CompositionRefusal,
 };
 pub use condition_normalization::exact_comparison_record;
 pub use consumer_budget::{

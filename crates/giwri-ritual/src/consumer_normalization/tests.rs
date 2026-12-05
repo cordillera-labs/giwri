@@ -152,7 +152,7 @@ fn replaced(text: &str, from: &str, to: &str) -> String {
 #[test]
 fn the_kitchen_fixture_parses_and_records_every_declared_construct() {
     let document = ConsumerRitualDocument::parse(KITCHEN).unwrap();
-    let record = normalized_consumer_ritual_record(&document).unwrap();
+    let record = normalized_consumer_ritual_record(document.ritual(), &document.schemas).unwrap();
     let rendered = String::from_utf8(record.to_canonical_bytes()).unwrap();
     for key in [
         "\"schema\":1",
@@ -417,7 +417,8 @@ fn an_unrepresentable_count_threshold_is_refused_and_located() {
     ] {
         let text = replaced(KITCHEN, from, to);
         let document = ConsumerRitualDocument::parse(&text).unwrap();
-        let refused = normalized_consumer_ritual_record(&document).unwrap_err();
+        let refused =
+            normalized_consumer_ritual_record(document.ritual(), &document.schemas).unwrap_err();
         assert_eq!(refused.location(), location);
         assert!(matches!(
             DocumentIdentity::compute(&text),
@@ -431,7 +432,7 @@ fn an_unrepresentable_count_threshold_is_refused_and_located() {
     );
     let document = ConsumerRitualDocument::parse(&gathered).unwrap();
     assert_eq!(
-        normalized_consumer_ritual_record(&document)
+        normalized_consumer_ritual_record(document.ritual(), &document.schemas)
             .unwrap_err()
             .location(),
         "ritual.gather.results.outcomes.approved.at-least"
