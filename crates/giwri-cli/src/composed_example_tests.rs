@@ -6,6 +6,7 @@
 use crate::execute;
 use giwri_domain::{ContentDigest, DigestDomain, RecordKind};
 use giwri_engine::{EffectiveConfigurationSnapshot, GraphInstanceRecord};
+use giwri_grammar::vocabulary::documents::PROJECT_MANIFEST;
 use giwri_store::{ContentStore, DurableRecordRegistry, LocalObjectStore};
 use serde_json::Value;
 use std::fs;
@@ -59,11 +60,11 @@ fn project() -> TempDir {
         let path = format!("rituals/{file}.ritual.toml");
         fs::write(root.join(&path), shipped(&path).replace(SOURCE, "")).unwrap();
     }
-    let manifest = shipped("giwri.toml");
+    let manifest = shipped(PROJECT_MANIFEST);
     let (unbound, bindings) = manifest
         .split_once("# The parent names its Alcoves")
         .unwrap();
-    fs::write(root.join("giwri.toml"), unbound).unwrap();
+    fs::write(root.join(PROJECT_MANIFEST), unbound).unwrap();
     let mut bindings = format!("# The parent names its Alcoves{bindings}");
     for (alias, placeholder) in [
         ("sdlc", "grimoire:0192b000-0000-7000-8000-0000000000a1"),
@@ -90,14 +91,14 @@ fn project() -> TempDir {
             );
         }
     }
-    fs::write(root.join("giwri.toml"), format!("{unbound}{bindings}")).unwrap();
+    fs::write(root.join(PROJECT_MANIFEST), format!("{unbound}{bindings}")).unwrap();
     project
 }
 
 fn rebind(root: &Path, from: &str, to: &str) {
-    let manifest = fs::read_to_string(root.join("giwri.toml")).unwrap();
+    let manifest = fs::read_to_string(root.join(PROJECT_MANIFEST)).unwrap();
     assert!(manifest.contains(from));
-    fs::write(root.join("giwri.toml"), manifest.replace(from, to)).unwrap();
+    fs::write(root.join(PROJECT_MANIFEST), manifest.replace(from, to)).unwrap();
 }
 
 const FILL: &str = "fill = { build = \"build\", test = \"test\" }";
@@ -106,7 +107,7 @@ const FILL: &str = "fill = { build = \"build\", test = \"test\" }";
 fn static_commands_compose_through_the_project_binding() {
     let project = project();
     let root = project.path();
-    let manifest = at(root, "giwri.toml");
+    let manifest = at(root, PROJECT_MANIFEST);
     let parent = at(root, "rituals/sdlc.ritual.toml");
     let (ok, view, _) = run(&["--project", &manifest, "graph", &parent]);
     assert!(ok && view.contains("build/compile"), "{view}");
@@ -131,7 +132,7 @@ fn static_commands_compose_through_the_project_binding() {
         rebind(root, FILL, fill);
         let refused = json(&["--project", &manifest, "validate", &parent]);
         assert_eq!(refused["error"]["code"], code, "{refused}");
-        assert_eq!(refused["error"]["file"], "giwri.toml");
+        assert_eq!(refused["error"]["file"], PROJECT_MANIFEST);
         assert!(
             refused["error"]["message"]
                 .as_str()
