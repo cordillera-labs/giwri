@@ -20,11 +20,15 @@
 //!
 //! # Why the engine-policy dimensions carry a status
 //!
-//! Core-file bytes and the scratch footprint are engine policy: no author sets
-//! them. Choice 13 of the ceilings plan — owner direction, 2026-09-05 — gives
-//! the explicitly selected unsandboxed backend a third legitimate outcome
-//! beside enforce and refuse for those two, which is to record them as **not
-//! established**. That is a recorded fact rather than a best-effort claim, and
+//! Core-file bytes and the scratch footprint are engine-established: the
+//! engine, not the payload's own process group, is what holds them. No author
+//! sets core-file bytes or the scratch entry bound; a Summon may author the
+//! scratch byte half (`scratch`, owner decision 2026-12-04), whose default is
+//! still engine policy. Choice 13 of the ceilings plan — owner direction,
+//! 2026-09-05 — gives the explicitly selected unsandboxed backend a third
+//! legitimate outcome beside enforce and refuse for those two, which is to
+//! record them as **not established**, authored byte half included: the
+//! development path has no scratch surface to watch, and says so. That is a recorded fact rather than a best-effort claim, and
 //! it is required to sit inside this value rather than beside it by the reuse
 //! key's own law: `RLIMIT_CORE = 0` and a bounded scratch filesystem are
 //! `getrlimit`-visible and write-visible respectively, `crate::ReuseKeyBody`
@@ -65,7 +69,7 @@ pub const DEFAULT_CEILING: Duration = Duration::from_secs(3_600);
 pub const DEFAULT_CAPTURE_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// The byte footprint the engine-provided writable scratch surface is bounded
-/// at, which no V1 Summon may author.
+/// at when its Summon authors no `scratch`.
 ///
 /// One gibibyte is generous for the surface it governs — a payload's `/tmp`
 /// and home, which hold intermediate work rather than results, and whose
@@ -236,7 +240,8 @@ pub enum ResourceDimension {
     StderrBytes,
     /// Core-file bytes, engine policy, fixed at zero.
     CoreFileBytes,
-    /// The scratch surface's byte footprint, engine policy.
+    /// The scratch surface's byte footprint, authored as `scratch`, else
+    /// engine policy.
     ScratchBytes,
     /// The scratch surface's entry count, engine policy.
     ScratchEntries,
@@ -278,8 +283,10 @@ impl ResourceDimension {
         }
     }
 
-    /// Whether this dimension is engine policy rather than an authored
-    /// contract, and therefore carries an enforcement status.
+    /// Whether this dimension is engine-established rather than bounded on
+    /// the payload's own process group, and therefore carries an enforcement
+    /// status. The scratch byte half is one even when authored: what holds it
+    /// is the engine's watchdog, which the development path does not run.
     #[must_use]
     pub const fn engine_policy(self) -> bool {
         match self {
@@ -323,6 +330,27 @@ impl EffectiveResourceCeilings {
     #[must_use]
     pub fn stream_bytes_of(authored: Option<ByteLimit>) -> u64 {
         authored.map_or(DEFAULT_CAPTURE_LIMIT, ByteLimit::bytes)
+    }
+
+    /// The scratch byte half `authored` resolves to.
+    ///
+    /// The same seam for the one authored half of the footprint. The entry
+    /// half has no resolver because it has no authored branch: it also bounds
+    /// what one watchdog walk costs (§8), so it stays engine policy.
+    #[must_use]
+    pub fn scratch_bytes_of(authored: Option<ByteLimit>) -> u64 {
+        authored.map_or(DEFAULT_SCRATCH_BYTES, ByteLimit::bytes)
+    }
+
+    /// The same ceilings, with the scratch footprint's byte half `bytes`.
+    ///
+    /// The status and poll interval are untouched: they are the backend's
+    /// answer, and an authored bound changes what is watched for, not whether
+    /// anything watches.
+    #[must_use]
+    pub const fn with_scratch_bytes(mut self, bytes: u64) -> Self {
+        self.scratch = ScratchBound::new(bytes, self.scratch.entries());
+        self
     }
 
     /// The ceilings a Waking of `sandbox` runs under, whose streams are
@@ -651,13 +679,41 @@ mod tests {
             EffectiveResourceCeilings::stream_bytes_of(None),
             DEFAULT_CAPTURE_LIMIT
         );
+        assert_eq!(
+            EffectiveResourceCeilings::scratch_bytes_of(Some(
+                ByteLimit::parse("4GiB").expect("a byte limit")
+            )),
+            4 << 30
+        );
+        assert_eq!(
+            EffectiveResourceCeilings::scratch_bytes_of(None),
+            DEFAULT_SCRATCH_BYTES
+        );
+    }
+
+    /// An authored byte half replaces the default and leaves the entry half,
+    /// the status, and the poll interval exactly as the backend decided them.
+    #[test]
+    fn an_authored_scratch_moves_only_the_byte_half() {
+        for sandbox in [SandboxKind::LinuxNamespaces, SandboxKind::Unsandboxed] {
+            let default = EffectiveResourceCeilings::resolved(DEFAULT_CEILING, None, None, sandbox);
+            let authored = default.with_scratch_bytes(2 << 30);
+            assert_eq!(
+                authored.scratch(),
+                ScratchBound::new(2 << 30, DEFAULT_SCRATCH_ENTRIES)
+            );
+            assert_eq!(authored.scratch_status(), default.scratch_status());
+            assert_eq!(authored.scratch_poll(), default.scratch_poll());
+            assert_eq!(authored.wall_clock(), default.wall_clock());
+            assert_eq!(round_trip(&authored), authored);
+            assert_ne!(authored, default);
+        }
     }
 
     #[test]
     fn the_footprint_default_is_finite_and_nonzero_in_both_halves() {
-        // A pin rather than a resolver test: V1 admits no authored branch for
-        // this dimension (R3), so what there is to hold is that the pinned
-        // policy is a real bound in both halves. Bytes alone would leave the
+        // What there is to hold of the default is that the pinned policy is a
+        // real bound in both halves. Bytes alone would leave the
         // inode exhaustion R0 measured wide open.
         let resolved = EffectiveResourceCeilings::sandboxed(DEFAULT_CEILING);
         assert_eq!(resolved.scratch().bytes(), DEFAULT_SCRATCH_BYTES);

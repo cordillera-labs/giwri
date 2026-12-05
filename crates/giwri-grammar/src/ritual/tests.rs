@@ -189,6 +189,7 @@ fn both_boundary_kinds_refuse_every_command_only_field() {
         "ambiguous_retry = \"safe\"\n",
         "runtime = \"local\"\n",
         "timeout = \"90s\"\n",
+        "scratch = \"2GiB\"\n",
         "input = [{ from = \"a.b\", target = \"/in\", access = \"read\" }]\n",
         "binding = [{ kind = \"create\", path = \"/out\" }]\n",
     ];
@@ -362,6 +363,7 @@ fn a_summon_declaring_only_a_command_takes_every_settled_default() {
         "an unselected Runtime is the Ritual default, resolved during graph validation"
     );
     assert_eq!(parsed.timeout, None);
+    assert_eq!(parsed.scratch, None);
     assert_eq!(parsed.control.inputs, Vec::new());
     assert_eq!(parsed.bindings, [] as [crate::ritual::Binding; 0]);
     assert!(parsed.slots.is_empty());
@@ -574,17 +576,18 @@ fn a_ritual_declares_named_runtimes_that_summons_select_by_name() {
 }
 
 /// The V1 resource vocabulary is closed on measurement, and the authored
-/// surface carries exactly the two spellings it already had.
+/// surface carries exactly three spellings of it.
 ///
 /// `docs/waking-resource-ceiling-semantics.md` §8 admits five dimensions.
 /// Wall clock is `timeout`; the two stream capture ceilings are the claiming
-/// slot's `limit`; core-file bytes and the writable-scratch footprint are
-/// engine policy an author cannot usefully vary. So V1 adds no key, and this
-/// pins the absence rather than leaving it to be noticed: a later plan that
-/// admits an authored footprint, or a cgroup-backed dimension, has to add the
-/// key deliberately and move this test to say so.
+/// slot's `limit`; the writable-scratch byte footprint is the Summon's
+/// `scratch` (owner decision 2026-12-04); core-file bytes and the scratch
+/// entry bound stay engine policy. This pins the rest of the absence rather
+/// than leaving it to be noticed: a later plan that admits an authored entry
+/// bound, or a cgroup-backed dimension, has to add the key deliberately and
+/// move this test to say so.
 #[test]
-fn the_authored_surface_admits_no_resource_table_beyond_timeout_and_the_slot_limit() {
+fn the_authored_surface_admits_no_resource_table_beyond_timeout_the_slot_limit_and_scratch() {
     assert_eq!(
         summon("timeout = \"15m\"\n").unwrap().timeout,
         Some(AuthoredDuration::parse("15m").unwrap())
@@ -599,18 +602,84 @@ fn the_authored_surface_admits_no_resource_table_beyond_timeout_and_the_slot_lim
             .map(crate::byte_limit::ByteLimit::bytes),
         Some(4_096)
     );
+    assert_eq!(
+        summon("scratch = \"1GiB\"\n")
+            .unwrap()
+            .scratch
+            .map(crate::byte_limit::ByteLimit::bytes),
+        Some(1 << 30)
+    );
 
     for authored in [
         "resources = { memory = \"1GiB\" }\n",
         "ceilings = { scratch_bytes = 1 }\n",
         "resource_ceilings = { cpu = \"30s\" }\n",
-        "scratch = \"1GiB\"\n",
+        "scratch_entries = 1024\n",
         "memory = \"1GiB\"\n",
         "cpu = \"30s\"\n",
     ] {
         assert!(
             matches!(kind_of(authored), DefinitionErrorKind::UnknownKey(_)),
             "{authored} is not a resource spelling this surface admits"
+        );
+    }
+}
+
+/// A Summon may author its scratch byte ceiling, in the slot `limit`'s own
+/// grammar: one attempt's bound, parsed and located here rather than
+/// interpreted by an executor.
+#[test]
+fn scratch_is_an_authored_byte_ceiling_on_the_summon() {
+    let parsed = summon("scratch = \"4GiB\"\n").unwrap();
+    assert_eq!(
+        parsed.scratch,
+        Some(crate::byte_limit::ByteLimit::parse("4GiB").unwrap())
+    );
+    assert_eq!(
+        parsed.scratch.map(crate::byte_limit::ByteLimit::bytes),
+        Some(4 << 30)
+    );
+    assert_eq!(
+        summon("").unwrap().scratch,
+        None,
+        "an omitted ceiling is absent, and the engine's default applies later"
+    );
+
+    for (authored, expected) in [
+        (
+            "scratch = \"4GB\"\n",
+            DefinitionErrorKind::InvalidByteLimit(crate::byte_limit::ByteLimitError::UnknownUnit(
+                "GB".to_owned(),
+            )),
+        ),
+        (
+            "scratch = \"0MiB\"\n",
+            DefinitionErrorKind::InvalidByteLimit(crate::byte_limit::ByteLimitError::ZeroCount),
+        ),
+        (
+            "scratch = \"1.5GiB\"\n",
+            DefinitionErrorKind::InvalidByteLimit(crate::byte_limit::ByteLimitError::UnknownUnit(
+                ".5GiB".to_owned(),
+            )),
+        ),
+        (
+            "scratch = \"4\"\n",
+            DefinitionErrorKind::InvalidByteLimit(crate::byte_limit::ByteLimitError::MissingUnit),
+        ),
+        (
+            "scratch = 4\n",
+            DefinitionErrorKind::UnexpectedType {
+                expected: "a string",
+                found: "integer",
+            },
+        ),
+    ] {
+        let refused = summon(authored).err().unwrap();
+        assert_eq!(refused.kind(), &expected, "for {authored}");
+        assert_eq!(
+            refused.location(),
+            "ritual.summon.only.scratch",
+            "the refusal names the authored key, for {authored}"
         );
     }
 }
@@ -2794,6 +2863,7 @@ fn a_summon_claims_exactly_its_declared_keys() {
             (summon::AMBIGUOUS_RETRY, "\"never\""),
             (summon::RUNTIME, "\"local\""),
             (summon::TIMEOUT, "\"30s\""),
+            (summon::SCRATCH, "\"1GiB\""),
             (summon::STDIN, "{ from = \"only.out\" }"),
             (summon::DIAGNOSTIC_CAPTURE, "\"never\""),
             (summon::CAPABILITIES, "[]"),

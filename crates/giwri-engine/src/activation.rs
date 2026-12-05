@@ -46,8 +46,9 @@ use giwri_domain::{
     WakingId,
 };
 use giwri_grammar::{
-    AmbiguousRetry, AuthoredDuration, Capability, ConsumerSummon, DiagnosticCapture, GateSelector,
-    Name, NameService, ReusePolicy, RuntimeDefinition, SecretRequirement, StreamName, SummonSlot,
+    AmbiguousRetry, AuthoredDuration, ByteLimit, Capability, ConsumerSummon, DiagnosticCapture,
+    GateSelector, Name, NameService, ReusePolicy, RuntimeDefinition, SecretRequirement, StreamName,
+    SummonSlot,
 };
 use giwri_sandbox::{CaptureMode, SandboxKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -251,6 +252,7 @@ pub struct ActivationPlan {
     stdin_value: Option<ContentDigest>,
     reuse: ReusePolicy,
     ceiling: Option<AuthoredDuration>,
+    scratch: Option<ByteLimit>,
     coordinates: AttemptCoordinates,
     authority: AttemptAuthority,
     outcome_contract: Option<OutcomeContract>,
@@ -433,6 +435,7 @@ impl ActivationPlan {
             stdin_value: None,
             reuse: summon.reuse.unwrap_or_default(),
             ceiling: summon.timeout,
+            scratch: summon.scratch,
             coordinates: AttemptCoordinates::first(),
             authority: AttemptAuthority::Final,
             outcome_contract: None,
@@ -594,6 +597,7 @@ impl ActivationPlan {
             capture_ceiling(self.capture_mode(StreamName::Stderr)),
             sandbox,
         )
+        .with_scratch_bytes(EffectiveResourceCeilings::scratch_bytes_of(self.scratch))
     }
 
     /// The effective retention policy for this Waking's unclaimed streams,
@@ -805,6 +809,74 @@ mod tests {
             "private execution is replayable by construction"
         );
         assert!(bare.slots().is_empty());
+    }
+
+    /// An authored `scratch` replaces the byte half of the footprint for this
+    /// Summon's Wakings and nothing else: the entry half stays engine policy,
+    /// an omitted key resolves to the build's default exactly as before, and
+    /// the effective value reaches the reuse key through the envelope that
+    /// records it.
+    #[test]
+    fn an_authored_scratch_is_the_wakings_effective_scratch_bytes() {
+        use crate::exec_records::{EnvelopeScope, EnvelopeSummary};
+        use crate::resource_ceilings::{
+            DEFAULT_SCRATCH_BYTES, DEFAULT_SCRATCH_ENTRIES, EnforcementStatus, ResourceDimension,
+        };
+
+        let authored = plan("scratch = \"4GiB\"\n");
+        let bare = plan("");
+        for sandbox in [SandboxKind::LinuxNamespaces, SandboxKind::Unsandboxed] {
+            let ceilings = authored.effective_ceilings(sandbox);
+            assert_eq!(ceilings.scratch().bytes(), 4 << 30);
+            assert_eq!(
+                ceilings.scratch().entries(),
+                DEFAULT_SCRATCH_ENTRIES,
+                "the entry bound also caps the watchdog's walk, so it stays engine policy"
+            );
+            assert_eq!(
+                ceilings.value(ResourceDimension::ScratchBytes),
+                Some(4 << 30)
+            );
+            assert_eq!(
+                bare.effective_ceilings(sandbox).scratch().bytes(),
+                DEFAULT_SCRATCH_BYTES
+            );
+        }
+        assert_eq!(
+            authored
+                .effective_ceilings(SandboxKind::Unsandboxed)
+                .scratch_status(),
+            EnforcementStatus::NotEstablished,
+            "an authored value is recorded, and the development path still watches nothing"
+        );
+
+        let key = |plan: &ActivationPlan| {
+            crate::reuse_key::ReuseKeyBody::new(
+                plan.command().to_vec(),
+                plan.environment().clone(),
+                Vec::new(),
+                Vec::new(),
+                None,
+                plan.slots().clone(),
+                plan.secrets().to_vec(),
+                EnvelopeSummary::new(
+                    vec![EnvelopeScope::new(
+                        ViewPath::new("/dist").unwrap(),
+                        BindingKind::Create,
+                    )],
+                    giwri_sandbox::NetworkAuthority::Denied,
+                    plan.effective_ceilings(SandboxKind::LinuxNamespaces),
+                ),
+                "sha256:abcdef",
+            )
+            .key()
+        };
+        assert_ne!(
+            key(&authored),
+            key(&bare),
+            "two Summons differing only in scratch are two contracts"
+        );
+        assert_eq!(key(&plan("")), key(&bare));
     }
 
     #[test]

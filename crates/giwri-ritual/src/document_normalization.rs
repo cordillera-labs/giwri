@@ -34,7 +34,7 @@
 //!
 //! Record keys mirror the authored key vocabulary (`ritual_schema`,
 //! `fault_overlay_schema`, `default-runtime`, `runtime`, `command`, `reuse`,
-//! `ambiguous_retry`, `timeout`, `input`, `binding`,
+//! `ambiguous_retry`, `timeout`, `scratch`, `input`, `binding`,
 //! `slots`, `after`, `summon`, `expansion`, `gather`, `root_seed`,
 //! `derivation`, `rule`), so a record can be read against the surface it came
 //! from. A Summon's `runtime` is the name it selects, not a restatement of what
@@ -65,8 +65,9 @@
 //!
 //! ## Absence
 //!
-//! An omitted `reuse`, `ambiguous_retry`, `runtime`, `timeout`, or `policy` is
-//! absent from the record, so an explicitly authored default and an omitted field have
+//! An omitted `reuse`, `ambiguous_retry`, `runtime`, `timeout`, `scratch`, or
+//! `policy` is absent from the record, so an explicitly authored default and an
+//! omitted field have
 //! distinct normalized identities, exactly as the settled contract requires.
 //! For `ambiguous_retry` that distinction carries a further obligation: AR-03
 //! and AR-04 require provenance to record that an explicit declaration
@@ -383,6 +384,7 @@ pub(crate) struct ProcessContract<'a> {
     pub(crate) ambiguous_retry: Option<giwri_grammar::AmbiguousRetry>,
     pub(crate) runtime: Option<&'a Name>,
     pub(crate) timeout: Option<&'a giwri_grammar::AuthoredDuration>,
+    pub(crate) scratch: Option<giwri_grammar::ByteLimit>,
     pub(crate) diagnostic_capture: Option<giwri_grammar::DiagnosticCapture>,
     pub(crate) bindings: &'a [Binding],
     pub(crate) slots: &'a std::collections::BTreeMap<Name, SummonSlot>,
@@ -425,6 +427,14 @@ pub(crate) fn process_contract_members(
         members.push(member(
             record_members::TIMEOUT,
             CanonicalJson::string(timeout.to_string()),
+        ));
+    }
+    if let Some(scratch) = contract.scratch {
+        // Stated as authored for the reason `timeout` is: `ByteLimit`
+        // renders byte-identically to the accepted text.
+        members.push(member(
+            record_members::SCRATCH,
+            CanonicalJson::string(scratch.to_string()),
         ));
     }
     if let Some(capture) = contract.diagnostic_capture {
@@ -945,6 +955,21 @@ mod tests {
         assert!(
             timeout.contains(r#""timeout":"90s""#),
             "the authored ceiling is a plain Summon-level key: {timeout}"
+        );
+
+        // `scratch` joins the record only when authored, so every Ritual that
+        // omits it keeps the bytes the minimal-record pin above states.
+        let scratch = ritual_record(&MINIMAL.replace(
+            "command = [\"true\"]\n",
+            "command = [\"true\"]\nscratch = \"4GiB\"\n",
+        ));
+        assert!(
+            scratch.contains(r#""only":{"command":["true"],"scratch":"4GiB"}"#),
+            "the authored scratch ceiling is stated exactly as written: {scratch}"
+        );
+        assert!(
+            !ritual_record(MINIMAL).contains("scratch"),
+            "an omitted scratch ceiling is absent from the authored document's identity"
         );
 
         let empty_list = ritual_record(&MINIMAL.replace(
