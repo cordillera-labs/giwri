@@ -251,10 +251,10 @@ The owner approved every recommendation below, together with the first-class pri
 10. **A Ritual that fills an Alcove, run on its own:** it is an ordinary Ritual (§1), so it is awakened the normal way. What its contract reads (`contract.<name>`) resolve to when it runs standalone is a first-slice design question. The first slice must at least validate such a Ritual on its own against its restated contract, and should make standalone invocation work if that stays small.
 11. **Modular validation:** validation of the composed graph is authoritative. Checking a parent against abstract Alcoves is an early check, and its guarantee is not claimed until proven.
 12. **First slice:** the scope listed below, joining the surface as optional additive fields under the pre-1.0 policy (no `giwri_schema` bump). If the plan grows large, the `giwri graph`/`why` display becomes a second plan.
-    - Alcoves with `file`/`tree`/`json` inputs, outputs, outcomes and an optional `when`; imported Rituals with a restated contract, `contract.<name>` reads, and one result producer.
+    - Alcoves with `tree` inputs, `file`/`tree`/`json` outputs, outcomes and an optional `when`; imported Rituals with a restated contract, `contract.<name>` reads, and one result producer. `file` and `json` contract inputs were narrowed out of the first slice (owner, 2026-12-05): a required `standalone` source has no `file` or `json` form yet (see `DEFERRED.md`).
     - `fill` in `giwri.toml`.
     - Static flattening (namespacing, aliasing, input substitution, admission push-down), followed by the existing validator, with diagnostics located per file.
     - GraphInstance pinning of every component text and the fill; component origin in `giwri graph` and `why`.
     - The conformance example: `examples/feature-loop`'s implement loop split into a parent plus `build` and `test` imported Rituals, whose flattened topology equals the equivalent inline Ritual's (DB-04).
-    - Excluded: ceilings; imported-Ritual arguments and loops; invocation-time fills; parent defaults; Alcoves in expansions; contract variance.
+    - Excluded: `file` and `json` contract inputs; ceilings; imported-Ritual arguments and loops; invocation-time fills; parent defaults; Alcoves in expansions; contract variance.
 13. **V1 boundary (§10.2):** the first slice moves into V1, because the dogfood SDLC loop needs it. `roadmap.md` and `technical-spec.md` are amended accordingly, and all broader composition stays in Milestone 11.
