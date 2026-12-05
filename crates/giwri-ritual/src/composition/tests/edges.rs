@@ -100,6 +100,23 @@ fn an_alcove_admission_may_not_reach_into_a_fill() {
 }
 
 #[test]
+fn an_alcove_input_may_not_reach_into_a_fill() {
+    let text = two_alcoves().replace(
+        "input.artifacts = { kind = \"tree\", from = \"build.artifacts\" }",
+        "input.artifacts = { kind = \"tree\", from = \"build/compile.dist\" }",
+    );
+    let refusal = refused(&text, &[("build", BUILD), ("test", TEST)]);
+    assert_eq!(
+        located(&refusal),
+        (
+            "invalid_alcove_reference".to_owned(),
+            Component::Root,
+            "ritual.alcove.test.input.artifacts.from".to_owned()
+        )
+    );
+}
+
+#[test]
 fn a_shape_mismatch_names_the_shapes() {
     let shaped = PARENT.replace(
         "output.log = { kind = \"file\" }",
@@ -116,7 +133,11 @@ fn an_alcove_input_must_be_bound_to_a_tree() {
         "slots.work = { path = \"/out/work\", kind = \"tree\" }\n",
         "slots.work = { path = \"/out/work\", kind = \"tree\" }\nslots.log = { path = \"/out/log\", kind = \"file\" }\n",
     );
-    for source in ["implement.log", "implement.disposition"] {
+    for source in [
+        "implement.log",
+        "implement.disposition",
+        "nowhere.disposition",
+    ] {
         let text = with_log.replace(
             "input.source = { kind = \"tree\", from = \"implement.work\" }",
             &format!("input.source = {{ kind = \"tree\", from = \"{source}\" }}"),

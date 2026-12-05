@@ -712,10 +712,17 @@ fn flattened_fill(
         }
         if fill.ritual.entries.contains(name) {
             let control = &mut flattened.control;
-            control.when = match (control.when.take(), when.clone()) {
-                (own, None) => own,
-                (None, pushed) => pushed,
-                (Some(own), Some(pushed)) => Some(AdmissionPredicate::All(vec![own, pushed])),
+            // An entry's own guard, if it has one, is conjoined with the
+            // Alcove's.
+            let guards: Vec<_> = control
+                .when
+                .take()
+                .into_iter()
+                .chain(when.clone())
+                .collect();
+            control.when = match <[AdmissionPredicate; 1]>::try_from(guards) {
+                Ok([only]) => Some(only),
+                Err(guards) => (!guards.is_empty()).then_some(AdmissionPredicate::All(guards)),
             };
             control.after.extend(after.iter().cloned());
         }

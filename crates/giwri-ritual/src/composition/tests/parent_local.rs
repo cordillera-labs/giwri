@@ -106,6 +106,20 @@ fn an_alcove_admission_naming_nothing_is_located_at_the_alcove() {
 }
 
 #[test]
+fn a_stand_in_refusal_is_located_at_its_alcove() {
+    let text = PARENT.replace(
+        "[ritual.alcove.build]\n",
+        "[ritual.alcove.build]\nwhen = { producer = \"implement\", outcome = \"nope\" }\n",
+    );
+    let refusal = checked(&text).unwrap_err();
+    assert_eq!(refusal.component(), &Component::Root);
+    assert!(
+        refusal.location().starts_with("ritual.alcove.build"),
+        "{refusal}"
+    );
+}
+
+#[test]
 fn a_parent_unparsable_or_with_no_runtime_is_refused_in_the_root() {
     let unparsable = PARENT.replace("[ritual]", "[ritual]\ncolour = 1");
     assert!(code(&checked(&unparsable).unwrap_err()).starts_with("definition:"));

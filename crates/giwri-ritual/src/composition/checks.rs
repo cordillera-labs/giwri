@@ -161,8 +161,8 @@ fn declared_labels(ritual: &ConsumerRitual, producer: &Name) -> Option<BTreeSet<
         gather
             .outcomes
             .iter()
-            .flatten()
-            .map(|(label, _)| label.clone())
+            .flat_map(BTreeMap::keys)
+            .cloned()
             .collect()
     })
 }

@@ -200,6 +200,18 @@ fn a_contract_input_other_than_a_tree_is_refused_at_its_kind() {
 }
 
 #[test]
+fn a_member_key_that_is_no_name_is_refused() {
+    let text = PARENT.replace(
+        "output.artifacts = { kind = \"tree\" }",
+        "output.\"no name\" = { kind = \"tree\" }",
+    );
+    assert!(matches!(
+        refused(&text).kind(),
+        DefinitionErrorKind::InvalidName(_)
+    ));
+}
+
+#[test]
 fn an_unknown_member_kind_is_refused_at_its_kind() {
     let text = PARENT.replace(
         "output.artifacts = { kind = \"tree\" }",
