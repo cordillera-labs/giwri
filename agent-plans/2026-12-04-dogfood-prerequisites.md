@@ -1,7 +1,7 @@
 # Plan: Dogfood prerequisites: authored scratch, Nix CA default, a clearer unmapped warning
 
 **Date:** 2026-12-04
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Three small, independent changes that step 0 of `2026-12-02-review-fix-loop-dogfood.md` found a real workload needs. Each is an owner decision of 2026-12-04:
 1. A Summon may author its scratch byte ceiling.
 2. A Nix Runtime whose output carries a CA bundle exports it by default.
@@ -56,21 +56,21 @@ The code and location are unchanged. Only the text changes, so the machine contr
 
 ### Step 1: tests first (red)
 
-- [ ] 1.1 Grammar: `scratch = "4GiB"` parses to 4 GiB on a Summon; an invalid spelling (`"4GB"`, `"0MiB"`, `"1.5GiB"`, a bare number) is a located error at `ritual.summon.<name>.scratch`; an omitted key leaves normalized-Ritual bytes unchanged (identity pin); the absence-pin test now admits exactly `timeout`, the slot `limit` and `scratch`.
-- [ ] 1.2 Engine: an authored `scratch` becomes the Waking's effective `scratch_bytes` on the envelope with entries still the default; two Summons differing only in `scratch` have different reuse keys; an omitted key resolves to `DEFAULT_SCRATCH_BYTES`.
-- [ ] 1.3 Real sandbox (`GIWRI_REQUIRE_SANDBOX`): a Summon authored `scratch = "2GiB"` writes 1.5 GiB to `/tmp` and resolves; the same payload under the default is stopped `scratch_limit_exceeded`.
-- [ ] 1.4 Nix provider: an output carrying `etc/ssl/certs/ca-bundle.crt` contributes `SSL_CERT_FILE` and `NIX_SSL_CERT_FILE` to that path; one without it contributes `PATH` alone; an authored `SSL_CERT_FILE` wins.
-- [ ] 1.5 CLI: the `capture_unmapped` warning carries the new text, with code and location unchanged.
-- [ ] 1.6 Confirm each new test fails for the stated reason before implementing.
+- [x] 1.1 Grammar: `scratch = "4GiB"` parses to 4 GiB on a Summon; an invalid spelling (`"4GB"`, `"0MiB"`, `"1.5GiB"`, a bare number) is a located error at `ritual.summon.<name>.scratch`; an omitted key leaves normalized-Ritual bytes unchanged (identity pin); the absence-pin test now admits exactly `timeout`, the slot `limit` and `scratch`.
+- [x] 1.2 Engine: an authored `scratch` becomes the Waking's effective `scratch_bytes` on the envelope with entries still the default; two Summons differing only in `scratch` have different reuse keys; an omitted key resolves to `DEFAULT_SCRATCH_BYTES`.
+- [x] 1.3 Real sandbox (`GIWRI_REQUIRE_SANDBOX`): a Summon authored `scratch = "2GiB"` writes 1.5 GiB to `/tmp` and resolves; the same payload under the default is stopped `scratch_limit_exceeded`.
+- [x] 1.4 Nix provider: an output carrying `etc/ssl/certs/ca-bundle.crt` contributes `SSL_CERT_FILE` and `NIX_SSL_CERT_FILE` to that path; one without it contributes `PATH` alone; an authored `SSL_CERT_FILE` wins.
+- [x] 1.5 CLI: the `capture_unmapped` warning carries the new text, with code and location unchanged.
+- [x] 1.6 Confirm each new test fails for the stated reason before implementing.
 
 ### Step 2: implement (green)
 
-- [ ] 2.1 Grammar and normalization for `scratch`; resolution in `resource_ceilings.rs`.
-- [ ] 2.2 The Nix CA contribution and its comment and doc amendments.
-- [ ] 2.3 The warning text.
-- [ ] 2.4 Docs: `authored-surface-schema.md` (the `scratch` key), `waking-resource-ceiling-semantics.md` §8 and §9, `runtime-environment-and-secret-semantics.md` (Nix environment contribution), and any doc quoting the old warning text.
+- [x] 2.1 Grammar and normalization for `scratch`; resolution in `resource_ceilings.rs`.
+- [x] 2.2 The Nix CA contribution and its comment and doc amendments.
+- [x] 2.3 The warning text.
+- [x] 2.4 Docs: `authored-surface-schema.md` (the `scratch` key), `waking-resource-ceiling-semantics.md` §8 and §9, `runtime-environment-and-secret-semantics.md` (Nix environment contribution), and any doc quoting the old warning text.
 
 ### Step 3: validation
 
-- [ ] 3.1 Re-run the dogfood step 0.3 probe without the `SSL_CERT_FILE` workaround. Record both in the dogfood plan.
-- [ ] 3.2 `GIWRI_REQUIRE_SANDBOX=1 scripts/check.sh`, plus `scripts/dylint.sh` and `scripts/portable-check.sh` (which `check.sh` does not run), all passing. Run `cargo clean` after.
+- [ ] 3.1 Re-run the dogfood step 0.3 probe without the `SSL_CERT_FILE` workaround. Record both in the dogfood plan. _Needs owner: an installed build of this branch plus the API key; not a deferral._
+- [x] 3.2 `GIWRI_REQUIRE_SANDBOX=1 scripts/check.sh`, plus `scripts/dylint.sh` and `scripts/portable-check.sh` (which `check.sh` does not run), all passing. Run `cargo clean` after.
