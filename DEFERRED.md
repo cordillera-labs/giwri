@@ -838,3 +838,9 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **What remains:** `ritual status` would show a contract digest for each Alcove and each fill's restated contract, so that a parent revision that changed a contract is legible before anything is composed.
 - **Why deferred:** The first slice already refuses a mismatch at composition (`contract_mismatch`, located in the fill and naming the differing member). No contract has evolved yet, so the digest display waits until one does.
 - **Status:** Pending
+
+## Composition-only reports at Alcove fill nodes cannot be acknowledged (2026-12-05)
+- **Deferred from:** `agent-plans/2026-12-05-alcove-first-slice.md` (review 2, N3); `docs/ritual-composition-and-alcoves.md` §8.
+- **What remains:** Placing an Alcove inside a parent loop can produce `side_branch_per_visit` and `continuation_only_on_final_visit` reports at fill nodes, for example a fill Summon that reads a loop member and feeds nothing back. Nobody can acknowledge these reports today, so a composed graph with such fill shapes fails `giwri check --strict` while still validating and running. Fixing it needs an acknowledgement form, such as a parent key `<alcove>` that accepts these report kinds for the whole fill. A test in the first slice pins the current behaviour.
+- **Why deferred:** The owner's rule is YAGNI with refusal preferred, and the dogfood SDLC fills have no side branches. The other report kind that only composition creates, `timing_dependent_input` at fill nodes, is prevented in the first slice by refusing optional `contract.*` reads.
+- **Status:** Pending

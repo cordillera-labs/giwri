@@ -18,11 +18,17 @@ Nothing is executed or recorded differently.
    - **Document member.** A composed document gains `composition = { flattened_definition, fills: [{ alcove, normalized_definition }] }`.
    - **`normalized_definition`** stays the parent's, which is what the GraphInstance records and what RitualRevision association uses.
    - **Identity (owner Q1 condition).** A composed document is identified by `normalized_definition` *and* `composition` together, never by `flattened_definition` alone. A composed parent and its inline twin share a flattened-definition identity, but they differ in component labels.
-   - **Standalone fill.** Its document is the plain document of the fill's own text: `normalized_definition` is the fill's, and there is no `composition` member and no component labels. Its topology is a pure function of that text.
+   - **Standalone fill.** Its document is the topology of the *standalone-flattened* Ritual (the fill with `contract.*` replaced by `project.capture` and no contract). `normalized_definition` is the fill text's own, which is what its GraphInstance records, and there is no `composition` member and no component labels. The flattening is a pure function of that text, so the key identifies the document.
    - **Plain Ritual.** Its document is byte-identical to today's apart from the schema version.
    - **Text view.** Each Alcove's nodes are listed under an `alcove <name>:` heading.
    - **Carriers.** `giwri-protocol`'s topology type carries the new members.
-2. **Overlay.** A composed instance's overlay carries the same `composition` member, so a renderer pairs it with the right static document. `graph <instance>` renders the composed document. `graph <definition-text>` of an Alcove-bearing text stays refused, as the first plan leaves it.
+2. **Fetch path and overlay (review 2, N5).**
+   - **Fetch path.** `giwri graph <instance> --static` renders the static document of the instance's pinned definition: the plain, standalone or composed document, through the pinned loader. For every run this is the canonical way to fetch the document an overlay pairs with. `graph <definition-text>` keeps working for plain and standalone texts, and stays refused for Alcove-bearing texts, as the first plan leaves it.
+   - **Overlay.** A composed instance's overlay carries the same `composition` member. `RUNTIME_OVERLAY_SCHEMA` goes from 1 to 2, because the overlay's shape changes.
+   - **Protocol doc comments** (`giwri-protocol/src/overlay.rs:34-40`) change to say:
+     - the static document is `giwri graph <graph_instance> --static`, or `giwri graph <definition_text>` when the overlay has no `composition`;
+     - a renderer's document matches when its `normalized_definition` *and* its `composition` (both absent, or equal) match the overlay's.
+   - **Lifting the first plan's refusal.** The `--json` refusal of composed static and overlay documents is removed here.
 3. **`check` reports.** Each non-refusal report line is prefixed with the file of the component its subject belongs to (`component_of`), as refusals already are. In JSON that is a `file` member.
 4. **`why summon <alcove>/<name>`** adds `defined_by = { alcove, definition_text, normalized_definition }` from the pinned snapshot and text. `why ritual-revision` on a parent already lists its runs whatever their fills, because runs link the parent; a test pins it.
 
@@ -34,16 +40,20 @@ Nothing is executed or recorded differently.
   - fill nodes carry the right `component`, and parent nodes omit it;
   - `composition` is correct, and `normalized_definition` is the parent's;
   - the text view groups nodes by Alcove.
-- [ ] 1.2 A plain Ritual's document is byte-identical apart from the schema version. A standalone fill's is its plain document.
+- [ ] 1.2 A plain Ritual's document is byte-identical apart from the schema version. A standalone fill's document is the topology of its standalone-flattened Ritual, under the fill text's `normalized_definition`, with no `composition` and no `component`.
 - [ ] 1.3 The composed document and the inline twin's document differ, although their flattened-definition identities are equal.
-- [ ] 1.4 A composed instance's overlay carries `composition`, and `graph <instance>` renders the composed document.
+- [ ] 1.4 Fetch path and overlay:
+  - a composed instance's overlay carries `composition` and `overlay_schema = 2`;
+  - `graph <instance> --static --json` renders the composed document, which pairs with that overlay under the amended rule;
+  - for a plain run, `--static` equals `graph <definition_text>`;
+  - the first plan's `--json` refusal is gone.
 - [ ] 1.5 `check` of the composed example prefixes each report with the right file, in text and JSON.
 - [ ] 1.6 `why summon build/compile` reports `defined_by`, a plain run's `why summon` has none, and `why ritual-revision <parent>` lists composed runs under two different fills.
 
 ### Step 2 — Topology document, overlay and `check`
 
 - [ ] 2.1 Bump `STATIC_TOPOLOGY_SCHEMA`; add `component` and `composition` in `graph_command` and `giwri-protocol`; group the text view.
-- [ ] 2.2 Carry `composition` in the overlay.
+- [ ] 2.2 Carry `composition` in the overlay; bump `RUNTIME_OVERLAY_SCHEMA` to 2; add `graph <instance> --static`; amend the `giwri-protocol` overlay doc comments; lift the first plan's `--json` refusal.
 - [ ] 2.3 Prefix `check` reports with their file.
 
 ### Step 3 — `why`
@@ -68,3 +78,10 @@ Nothing is executed or recorded differently.
 | I3 alias | `defined_by` uses only pinned values; revision matching is in *Does not implement* |
 | I10 report mapping | Design 3, moved here from the first plan; 1.5 |
 | Scope | The Scope line says this plan is not needed by the SDLC loop |
+
+## Revision 3 changes
+
+| Finding | Addressed in |
+| --- | --- |
+| Review 2 N5 (pairing contract) | Design 2: `graph <instance> --static` fetch path, `RUNTIME_OVERLAY_SCHEMA` 1 → 2, protocol doc comments amended, the first plan's refusal lifted; 1.4; 2.2 |
+| Review 2 nit 8 (1.2 ambiguity) | Design 1 *Standalone fill*: the standalone-flattened topology under the fill text's `normalized_definition`; 1.2 |
