@@ -1041,7 +1041,8 @@ mod tests {
         use giwri_ritual::{Component, Composition, CompositionCode, CompositionRefusal};
         let fill = Component::Fill(giwri_grammar::Name::new("build").unwrap());
         let refused = |root: &str| {
-            let refusal = Composition::compose(root, &Default::default()).unwrap_err();
+            let refusal =
+                Composition::compose(root, &std::collections::BTreeMap::default()).unwrap_err();
             let location = refusal.location().to_owned();
             code(&GiwriError::composed(
                 refusal.relocated(fill.clone(), location),

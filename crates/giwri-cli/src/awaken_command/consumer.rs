@@ -203,7 +203,7 @@ pub(super) fn run(
         invocation.anchored.path(),
         invocation.ritual_path,
         invocation.config,
-        &identity,
+        identity,
         invocation.association,
         invocation.choose_association,
     )?;

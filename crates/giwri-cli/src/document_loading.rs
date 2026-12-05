@@ -115,25 +115,25 @@ pub(crate) fn load_live_text(
         return composed(text, BTreeMap::new(), |_| None);
     };
     let mut texts = BTreeMap::new();
-    let mut files = BTreeMap::new();
+    let mut bound_paths = BTreeMap::new();
     for (alcove, (file, location)) in fills {
         texts.insert(alcove.clone(), read(&location)?);
-        files.insert(alcove, file);
+        bound_paths.insert(alcove, file);
     }
     composed(text, texts, |refusal| match refusal.component() {
-        Component::Fill(alcove) => files.get(alcove).cloned(),
+        Component::Fill(alcove) => bound_paths.get(alcove).cloned(),
         _ => None,
     })
     .map_err(|error| bound_refusal(error, &alias))
 }
 
-/// The alias bound to `path` and each fill its binding names: the fill's
-/// bound path as written, and where it is on disk. `None` when nothing
-/// binds `path`, or its binding fills nothing.
-fn bound_fills(
-    project: LiveProject<'_>,
-    path: &Path,
-) -> Option<(String, BTreeMap<Name, (String, PathBuf)>)> {
+/// Each fill a binding names, by Alcove: the fill's bound path as written,
+/// and where it is on disk.
+type BoundFills = BTreeMap<Name, (String, PathBuf)>;
+
+/// The alias bound to `path` and each fill its binding names. `None` when
+/// nothing binds `path`, or its binding fills nothing.
+fn bound_fills(project: LiveProject<'_>, path: &Path) -> Option<(String, BoundFills)> {
     let (alias, binding) =
         crate::history_association::binding_for_path(project.root, path, project.config)?;
     if binding.fill.is_empty() {
@@ -203,7 +203,7 @@ fn composed(
             texts: fills,
         }
     });
-    let identity = composition.root_identity().clone();
+    let identity = *composition.root_identity();
     Ok(Loaded {
         ritual: composition.into_ritual(),
         identity,

@@ -337,7 +337,7 @@ impl Composition {
 
     /// The flattened-definition identity: the `normalized-definition` digest
     /// of the flattened Ritual. It answers "would these execute
-    /// identically?", and is never a RitualRevision association.
+    /// identically?", and is never a `RitualRevision` association.
     #[must_use]
     pub const fn flattened_definition(&self) -> ContentDigest {
         self.flattened_definition

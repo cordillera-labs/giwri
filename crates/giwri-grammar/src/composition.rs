@@ -62,6 +62,10 @@ impl StandaloneSource {
 /// The contract an imported Ritual restates, and how it maps the contract
 /// onto its own graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::zero_sized_map_values,
+    reason = "a standalone source is a closed vocabulary with one keyword today; the map keeps each input's choice, as more sources join it"
+)]
 pub struct ImportedContract {
     pub contract: AlcoveContract,
     /// The standalone source of each input, by input.
@@ -210,6 +214,10 @@ impl Alcove {
 }
 
 impl ImportedContract {
+    #[expect(
+        clippy::zero_sized_map_values,
+        reason = "a standalone source is a closed vocabulary with one keyword today; the map keeps each input's choice, as more sources join it"
+    )]
     pub(crate) fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
         let mut inputs = BTreeMap::new();

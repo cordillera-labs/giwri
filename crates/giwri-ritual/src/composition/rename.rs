@@ -107,6 +107,10 @@ pub(super) trait Mapper {
 }
 
 /// The Ritual `mapper` makes of `ritual`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive destructuring of the Ritual, so a construct added to it cannot escape the walk"
+)]
 pub(super) fn map_ritual<M: Mapper>(
     ritual: &ConsumerRitual,
     mapper: &mut M,
@@ -268,6 +272,10 @@ fn map_summon<M: Mapper>(
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive destructuring of a Summon's control, so a reference added to it cannot escape the walk"
+)]
 fn map_control<M: Mapper>(
     control: &ConsumerControl,
     location: &str,
@@ -436,11 +444,11 @@ fn map_acknowledgements<M: Mapper>(
     acknowledge: &Acknowledgements,
     mapper: &mut M,
 ) -> Result<Acknowledgements, M::Error> {
-    let mut mapped: Acknowledgements = BTreeMap::new();
+    let mut acknowledged: Acknowledgements = BTreeMap::new();
     for (node, kinds) in acknowledge {
         let at = format!("ritual.acknowledge.{node}");
         let key = mapper.producer(node, &Site::new(at.clone(), Role::AcknowledgementKey))?;
-        let entry = mapped.entry(key).or_default();
+        let entry = acknowledged.entry(key).or_default();
         for (kind, qualifiers) in kinds {
             let site = Site::new(format!("{at}.{}", kind.keyword()), Role::Qualifier);
             let set = entry.entry(*kind).or_default();
@@ -449,7 +457,7 @@ fn map_acknowledgements<M: Mapper>(
             }
         }
     }
-    Ok(mapped)
+    Ok(acknowledged)
 }
 
 /// A `timing_dependent_input` qualifier names the reference read, so it is

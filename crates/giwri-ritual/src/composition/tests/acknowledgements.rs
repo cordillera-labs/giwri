@@ -93,12 +93,9 @@ fn a_fill_entry_on_an_internal_node_still_marks_its_report() {
 
 #[test]
 fn a_stale_fill_entry_is_refused_in_the_fill() {
-    let stale = format!(
-        "{}",
-        SHARDED.replace(
-            "summary = { timing_dependent_input = [\"unit.report\"] }",
-            "summary = { timing_dependent_input = [\"unit.report\"], side_branch_per_visit = true }",
-        )
+    let stale = SHARDED.replace(
+        "summary = { timing_dependent_input = [\"unit.report\"] }",
+        "summary = { timing_dependent_input = [\"unit.report\"], side_branch_per_visit = true }",
     );
     let refusal = refused(&two_alcoves(), &[("build", BUILD), ("test", &stale)]);
     assert_eq!(

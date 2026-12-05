@@ -122,8 +122,7 @@ fn a_non_canonical_schema_three_spelling_is_refused() {
         None,
     );
     let plain = String::from_utf8(without.canonical_bytes().to_vec()).unwrap();
-    let grafted = text.replace("\"schema\":3", "\"schema\":3");
-    assert_ne!(plain, grafted);
+    assert_ne!(plain, text);
     assert!(
         EffectiveConfigurationSnapshot::decode(
             plain.replace("\"schema\":2", "\"schema\":3").as_bytes()

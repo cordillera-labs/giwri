@@ -209,7 +209,9 @@ impl std::error::Error for CliError {}
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComposedError {
     file: Option<String>,
-    refusal: giwri_ritual::CompositionRefusal,
+    /// Boxed: every command's error is a `GiwriError`, and a refusal carries
+    /// a whole nested refusal of its own.
+    refusal: Box<giwri_ritual::CompositionRefusal>,
 }
 
 impl ComposedError {
@@ -253,10 +255,13 @@ impl GiwriError {
             (Component::Root, CompositionError::Composition { .. }) => {
                 Self::Composition(ComposedError {
                     file: None,
-                    refusal,
+                    refusal: Box::new(refusal),
                 })
             }
-            _ => Self::Composition(ComposedError { file, refusal }),
+            _ => Self::Composition(ComposedError {
+                file,
+                refusal: Box::new(refusal),
+            }),
         }
     }
 
@@ -405,7 +410,9 @@ mod tests {
     #[test]
     fn a_composed_refusal_is_reported_by_its_component() {
         use giwri_ritual::{Component, Composition, CompositionCode, CompositionRefusal};
-        let refused = |root: &str| Composition::compose(root, &Default::default()).unwrap_err();
+        let refused = |root: &str| {
+            Composition::compose(root, &std::collections::BTreeMap::default()).unwrap_err()
+        };
         let plain = concat!(
             giwri_grammar::schema_line!(),
             "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
