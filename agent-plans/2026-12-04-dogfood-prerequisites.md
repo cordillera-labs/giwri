@@ -17,7 +17,7 @@
 - recording Nix's stderr anywhere: the credential law stands;
 - any CA defaulting for OCI or sourceless Runtimes;
 - any change to which paths Capture admits;
-- the truncated `nix_installable_unrealized` detail found in dogfood step 0.4: it is superseded by the GIWRI-managed flake source plan (owner, 2026-12-04: GIWRI uses Nix as a tool and evaluates its own snapshot of a flake, so a refusal names GIWRI's copy, not a working-tree path).
+- the truncated `nix_installable_unrealized` detail found in dogfood step 0.4: #183 (package-list Nix sources) superseded it, because GIWRI now renders and builds its own expression and a refusal carries recorded pieces and a rerun command, not Nix's stderr.
 
 ## 1. Design
 
