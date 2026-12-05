@@ -318,7 +318,7 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
   - A standalone fill whose capture-reading root is not an entry is refused (`invalid_entry`).
   - **N4:** standalone `check`, `ritual record` and `awaken` refuse a `result` naming nothing, an output `from` that is not a slot, `contract.*` outside an input `from`, optional `contract.*`, and a direct `project.capture` read (`read_beyond_contract`), each located in the fill.
 - [x] 1.8 **DB-04 regression oracle.** The flattened `examples/composed-feature-loop` equals the parse of `inline.ritual.toml`.
-- [ ] 1.9 **Engine.**
+- [x] 1.9 **Engine.**
   - A schema 3 snapshot round-trips, and non-canonical spellings are refused.
   - Schema 2 bytes are unchanged without a composition.
   - Root admission of a schema 3 snapshot succeeds through the rebuild (I2), and refuses a fill text whose digest disagrees.
@@ -364,9 +364,9 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
 
 ### Step 5 — Engine
 
-- [ ] 5.1 Snapshot schema 3 through the one constructor, its decoder, and `content_references()`.
-- [ ] 5.2 Admission rebuilds through the constructor, verifies the fill texts and the recomputed flattened-definition identity, and preserves the texts.
-- [ ] 5.3 The reclaim walk uses `content_references()`.
+- [x] 5.1 Snapshot schema 3 through the one constructor, its decoder, and `content_references()`.
+- [x] 5.2 Admission rebuilds through the constructor, verifies the fill texts and the recomputed flattened-definition identity, and preserves the texts.
+- [x] 5.3 The reclaim walk uses `content_references()`.
 
 ### Step 6 — CLI
 

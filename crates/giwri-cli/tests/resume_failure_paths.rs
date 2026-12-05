@@ -64,6 +64,7 @@ fn pending_root() -> (TempDir, ExecutionContinuationId) {
         &[name],
         EntrySelectionSource::AutomaticSoleEntry,
         &values,
+        None,
     );
 
     let objects = LocalObjectStore::create(project_root).expect("the object store opens");
@@ -140,6 +141,7 @@ fn pending_root() -> (TempDir, ExecutionContinuationId) {
         &effective,
         &values,
         &invocation,
+        &std::collections::BTreeMap::new(),
     )
     .expect("the GraphInstance and root continuation are admitted atomically");
 

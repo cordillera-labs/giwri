@@ -84,6 +84,7 @@ fn v2_configuration_keeps_its_typed_invocation_value_reachable() {
         &[],
         EntrySelectionSource::AutomaticSoleEntry,
         &values,
+        None,
     );
     let instance = graph_instance_with_configuration(tree, source_text, configuration.digest());
     let continuation = ExecutionContinuationRecord::root(
@@ -107,6 +108,7 @@ fn v2_configuration_keeps_its_typed_invocation_value_reachable() {
         &configuration,
         &values,
         &invocation,
+        &std::collections::BTreeMap::new(),
     )
     .unwrap();
 
@@ -123,6 +125,61 @@ fn v2_configuration_keeps_its_typed_invocation_value_reachable() {
     assert_eq!(
         values.values()[0].digest().domain(),
         DigestDomain::JsonValue
+    );
+}
+
+/// Review 1 B1: a reclaim keeps every fill text a composed run pins, which
+/// only its effective configuration names.
+#[test]
+fn a_composed_configuration_keeps_its_pinned_fill_texts_reachable() {
+    use crate::provenance::composition_tests::{BUILD, PARENT, pinned};
+    let (_root, content) = project();
+    let registry = MemoryRecordRegistry::new();
+    let (tree, _) = tree_with_nested_files(&content);
+    let values = crate::InvocationValues::resolve(
+        &std::collections::BTreeMap::new(),
+        &std::collections::BTreeMap::new(),
+    )
+    .unwrap();
+    let configuration = EffectiveConfigurationSnapshot::with_invocation_values(
+        &[],
+        EntrySelectionSource::AutomaticSoleEntry,
+        &values,
+        Some(pinned()),
+    );
+    let instance =
+        graph_instance_with_configuration(tree, PARENT.as_bytes(), configuration.digest());
+    let continuation = ExecutionContinuationRecord::root(
+        RecordId::generate(RecordKind::ExecutionContinuation),
+        instance.id(),
+    )
+    .unwrap();
+    let invocation = crate::InvocationValuesRecord::new(
+        RecordId::generate(RecordKind::InvocationValues),
+        &instance,
+        &continuation,
+        &configuration,
+    )
+    .unwrap();
+    crate::admit_execution_root_with_invocation(
+        &content,
+        &registry,
+        &instance,
+        &continuation,
+        PARENT.as_bytes(),
+        &configuration,
+        &values,
+        &invocation,
+        &std::collections::BTreeMap::from([(giwri_grammar::Name::new("build").unwrap(), BUILD)]),
+    )
+    .unwrap();
+    let fill = digest(DigestDomain::DefinitionText, BUILD.as_bytes());
+    assert_eq!(content.load(&fill).unwrap(), BUILD.as_bytes());
+    let plan = plan_local_cas_reclamation(&content, &registry).unwrap();
+    assert_eq!(
+        plan.candidates(),
+        [],
+        "the fill text is reachable, so it is no reclamation candidate"
     );
 }
 

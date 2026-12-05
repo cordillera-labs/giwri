@@ -248,6 +248,7 @@ pub(super) fn run(
             giwri_engine::EntrySelectionSource::Explicit
         },
         &invocation_values,
+        None,
     );
     let source = graph_instance_source(
         invocation.ritual_path,
@@ -301,6 +302,7 @@ pub(super) fn run(
         &configuration,
         &invocation_values,
         &invocation_record,
+        &std::collections::BTreeMap::new(),
     )
     .admitted_at(invocation.ritual_path)?;
 
