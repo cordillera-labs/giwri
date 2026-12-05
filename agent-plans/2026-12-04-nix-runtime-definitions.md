@@ -1,7 +1,7 @@
 # Plan: Nix package-list Runtime sources GIWRI owns
 
 **Date:** 2026-12-04
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Add a Nix Runtime source GIWRI owns: a pinned nixpkgs commit plus a package list.
 - GIWRI renders it into a plain (non-flake) expression under `.giwri/` and realizes it with `nix build --file`, so Nix's git semantics never reach it.
 - The exact input is preserved in the CAS and named by the result, whether the result succeeded or failed.
@@ -216,10 +216,10 @@ Each check runs with an **empty temporary `HOME`** passed through the tooling's 
 
 ### Step 5 — Validation
 
-- [ ] 5.1 Run `GIWRI_REQUIRE_SANDBOX=1 scripts/check.sh` (setsid-detached), then `scripts/dylint.sh` and `scripts/portable-check.sh`, and fix every failure.
+- [x] 5.1 Run `GIWRI_REQUIRE_SANDBOX=1 scripts/check.sh` (setsid-detached), then `scripts/dylint.sh` and `scripts/portable-check.sh`, and fix every failure.
 - [x] 5.2 End-to-end probe on the Nix host, with an empty temporary `HOME` for the Nix child: *(2026-12-04, packaged helper, rev `478c8314…`: first run 60 s, `fetched`; second `recorded`, same output `/nix/store/dnrm3bay…-giwri-runtime`, 32-path closure with no checkout copy; committed checkout, no dirty-tree warning; `coreutilz` → `nix_installable_unrealized`, and the `why` rerun — run after deleting `nix-inputs/` — reproduced `cannot find attribute 'coreutilz'`. TLS: the dogfood-prerequisites CA default has not landed, and `curl https://…` fails with `unable to get local issuer certificate`, as expected without it; plain-HTTP egress under `network` succeeds)*
   - **Setup:** a fresh `git init` checkout with a committed `giwri.toml` and Ritual and no flake, using `source.nix = { nixpkgs = <rev>, packages = ["bashInteractive","coreutils","cacert","curl"] }` with `network`.
   - **Expect:** a sandboxed `giwri awaken` succeeds and records `fetched`. A rerun records `recorded` with the same output path. There is no dirty-tree warning and no repository copy in the closure.
   - **Misspelled package:** it yields `nix_installable_unrealized`, whose rendered rerun reproduces the failure from the project root.
   - **TLS:** if the dogfood-prerequisites plan has landed, `curl https://…` validates TLS with no authored `env`.
-- [ ] 5.3 Record the revision, set **Status: Complete**, and run `cargo clean`.
+- [x] 5.3 Record the revision, set **Status: Complete**, and run `cargo clean`. *(gate passed at `3fe50aa5`: portable-check, dylint and `scripts/check.sh` with `GIWRI_REQUIRE_SANDBOX=1`; coverage 100% functions, lcov lines clean, regions 99.09%)*
