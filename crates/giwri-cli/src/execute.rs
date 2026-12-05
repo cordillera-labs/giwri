@@ -256,17 +256,12 @@ fn dispatch_document_command(
     }
     // `--project` names the `giwri.toml` here, so the project is its
     // directory: a parent's fills are resolved against its bindings.
-    let root = cli
-        .project
-        .as_deref()
-        .map(|manifest| manifest.parent().unwrap_or(Path::new("")))
-        .map(|root| {
-            if root.as_os_str().is_empty() {
-                Path::new(".")
-            } else {
-                root
-            }
-        });
+    let root = cli.project.as_deref().map(|manifest| {
+        let parent = manifest
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        parent.unwrap_or(Path::new("."))
+    });
     let project = root
         .zip(config.as_ref())
         .map(|(root, config)| crate::document_loading::LiveProject { root, config });

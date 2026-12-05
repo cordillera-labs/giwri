@@ -200,6 +200,22 @@ fn a_contract_input_other_than_a_tree_is_refused_at_its_kind() {
 }
 
 #[test]
+fn an_unknown_member_kind_is_refused_at_its_kind() {
+    let text = PARENT.replace(
+        "output.artifacts = { kind = \"tree\" }",
+        "output.artifacts = { kind = \"blob\" }",
+    );
+    assert_refused(
+        &text,
+        "ritual.alcove.build.output.artifacts.kind",
+        &DefinitionErrorKind::UnknownValue {
+            value: "blob".to_owned(),
+            expected: "\"file\", \"tree\", \"collection\", \"json\"",
+        },
+    );
+}
+
+#[test]
 fn a_shape_on_a_non_json_output_is_refused() {
     let text = PARENT.replace(
         "output.artifacts = { kind = \"tree\" }",

@@ -427,6 +427,13 @@ mod tests {
     }
 
     #[test]
+    fn a_composition_refusal_is_its_own_layer() {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/composed-feature-loop/rituals/sdlc.ritual.toml");
+        assert_eq!(layer(&load(&parent).unwrap_err()), "composition");
+    }
+
+    #[test]
     fn a_lore_rejection_is_its_own_layer() {
         let error = GiwriError::Lore(giwri_lore::LoreError::new(
             "x",
@@ -656,14 +663,11 @@ mod tests {
             };
             for binding in config.rituals.values() {
                 let path = example.join(binding.path.as_str());
-                let loaded = load_live(&path, Some(project))
-                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-                assert_eq!(
-                    loaded.composed.is_some(),
-                    !binding.fill.is_empty(),
-                    "{}",
-                    path.display()
-                );
+                let shown = path.display().to_string();
+                let loaded = load_live(&path, Some(project));
+                assert!(loaded.is_ok(), "{shown}: {loaded:?}");
+                let composes = loaded.is_ok_and(|loaded| loaded.composed.is_some());
+                assert_eq!(composes, !binding.fill.is_empty(), "{shown}");
                 composed += usize::from(!binding.fill.is_empty());
                 load(&path).map_or_else(
                     |error| assert_eq!(crate::error_code::code(&error), "missing_fill"),
@@ -758,21 +762,20 @@ mod tests {
 
         let broken = build.replace("result = \"compile\"", "result = \"nothing\"");
         let spoiled = pin(&content, &broken, &test, flattened);
-        let Err(PinnedLoadError::Refused(error)) = load_pinned(&content, root, Some(&spoiled))
-        else {
-            panic!("a broken pinned fill is refused");
-        };
-        assert_eq!(
-            error.file(),
-            Some(
-                format!(
-                    "fill build (pinned {})",
-                    spoiled.fills()[0].definition_text()
-                )
-                .as_str()
-            )
+        let label = format!(
+            "fill build (pinned {})",
+            spoiled.fills()[0].definition_text()
         );
-        assert!(error.to_string().starts_with("fill build (pinned "));
+        assert!(matches!(
+            load_pinned(&content, root, Some(&spoiled)),
+            Err(PinnedLoadError::Refused(error))
+                if error.file() == Some(label.as_str()) && error.to_string().starts_with(&label)
+        ));
+        let partial = PinnedComposition::new(flattened, pinned.fills()[..1].to_vec()).unwrap();
+        assert!(matches!(
+            load_pinned(&content, root, Some(&partial)),
+            Err(PinnedLoadError::Refused(error)) if error.file().is_none()
+        ));
 
         let absent = PinnedComposition::new(
             flattened,

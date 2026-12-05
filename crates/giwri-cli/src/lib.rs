@@ -103,6 +103,8 @@ mod capture_command;
 mod capture_warning_report;
 mod cli;
 mod cli_error;
+#[cfg(test)]
+mod composed_example_tests;
 mod content_substrate;
 mod document_loading;
 mod error_code;

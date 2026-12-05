@@ -332,12 +332,6 @@ impl From<DefinitionError> for GiwriError {
     }
 }
 
-impl From<ConsumerRefusal> for GiwriError {
-    fn from(error: ConsumerRefusal) -> Self {
-        Self::Admission(error)
-    }
-}
-
 impl From<LoreError> for GiwriError {
     fn from(error: LoreError) -> Self {
         Self::Lore(error)
@@ -455,13 +449,14 @@ mod tests {
             reported.to_string(),
             "rituals/build.ritual.toml: ritual.contract.result: no result"
         );
-        let GiwriError::Composition(composed) = &reported else {
-            panic!("a fill's refusal is a composition error");
-        };
-        assert_eq!(
-            composed.refusal().component(),
-            &Component::Fill(giwri_grammar::Name::new("build").unwrap())
+        let build = Component::Fill(giwri_grammar::Name::new("build").unwrap());
+        assert!(
+            matches!(&reported, GiwriError::Composition(composed) if composed.refusal().component() == &build)
         );
+        let unparsable: GiwriError = giwri_ritual::DocumentIdentity::compute("not toml =")
+            .unwrap_err()
+            .into();
+        assert!(matches!(unparsable, GiwriError::Definition(_)));
     }
 
     #[test]
@@ -485,6 +480,14 @@ mod tests {
             (
                 CliErrorKind::MissingFileArgument,
                 "no Ritual document was named; pass it positionally or with --file".to_owned(),
+            ),
+            (
+                CliErrorKind::ComposedStaticDocument,
+                CliErrorKind::ComposedStaticDocument.to_string(),
+            ),
+            (
+                CliErrorKind::ComposedDefinitionText,
+                CliErrorKind::ComposedDefinitionText.to_string(),
             ),
             (
                 CliErrorKind::UnreadableFile("not found".to_owned()),

@@ -6,10 +6,12 @@ use giwri_grammar::{ConsumerRitual, ConsumerRitualDocument, DiagnosticCapture};
 use std::collections::BTreeMap;
 
 mod acknowledgements;
+mod edges;
 mod happy;
 mod parent_local;
 mod refusals;
 mod standalone;
+mod visitor;
 
 pub(super) fn name(value: &str) -> Name {
     Name::new(value).unwrap()

@@ -2504,12 +2504,8 @@ impl PinnedRun {
             .text()
             .and_then(|bytes| EffectiveConfigurationSnapshot::decode(&bytes).text())
             .map_err(&refuse)?;
-        let loaded = pinned_definition(
-            content,
-            instance.definition_text(),
-            effective.composition(),
-            project_root,
-        )?;
+        let (text, pins) = (instance.definition_text(), effective.composition());
+        let loaded = pinned_definition(content, text, pins, project_root)?;
         let composed = loaded.composed.is_some();
         let (identity, validated) = (loaded.identity, loaded.ritual);
         if identity.normalized_definition() != instance.normalized_ritual()

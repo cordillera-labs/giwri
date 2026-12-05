@@ -282,10 +282,11 @@ impl Composition {
                 (CompositionMode::Composed, flattened, ritual, fills)
             }
         };
-        let record =
-            normalized_consumer_ritual_record(&flattened, &document.schemas).map_err(|error| {
-                CompositionRefusal::of(Component::Root, CompositionError::Normalization(error))
-            })?;
+        // Every component normalized on its own, and flattening only
+        // renames and moves what they declared, so the flattened Ritual
+        // normalizes too.
+        let record = normalized_consumer_ritual_record(&flattened, &document.schemas)
+            .expect("a Ritual flattened from normalizable components is normalizable");
         Ok(Self {
             mode,
             root: identity,
