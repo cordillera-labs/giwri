@@ -139,7 +139,9 @@ A root with no composition declarations is *plain*: the flattened Ritual is the 
    - **Namespacing.** Every fill construct, Runtime and acknowledgement key becomes `<alcove>/<name>`.
    - **Default push-down.** This applies to each fill **command** Summon; boundary Summons get neither default (I8).
      - **Runtime.** A Summon with no `runtime` gets its fill's `default-runtime` explicitly. Standalone validity guarantees the fill declares one, so the parent's default can never leak in.
-     - **Diagnostic capture.** A Summon with no `diagnostic-capture` gets the fill's *effective* value explicitly: its Ritual-level declaration, or else the system default, spelled explicitly (review 2, N7). A fill that declares none behaves the same standalone and composed, and the parent's Ritual-level value never reaches it.
+     - **Diagnostic capture.** A Summon with no `diagnostic-capture` gets, explicitly, `summon.effective_diagnostic_capture(fill.diagnostic_capture, fill_runtime)`. That is computed per Summon with the fill's resolved Runtime, through the one canonical derivation (`giwri-grammar/src/ritual.rs:1338-1348`) (review 2 N7; review 3 N8).
+       - **Why not the fill's Ritual-level value.** Writing that value (or `retain`) as the explicit Summon value would put it in the derivation's first arm and skip the second, in which a secret-bearing Runtime discards. A composed fill Summon on a credential-bearing Runtime would then durably retain stderr.
+       - **Result.** Pushing down the already-derived effective value keeps the secret rule. A fill behaves the same standalone and composed, and the parent's Ritual-level value never reaches it.
    - **Aliasing**, as in step 4.
    - **Input substitution.** `contract.<name>` becomes the parent's bound source, itself already aliased. The bound source's contract, from the existing `input_contract`, must be `Some` and `tree`; otherwise the result is `alcove_binding_mismatch`, in the parent at the Alcove input (I6).
      - **Refused:** a disposition source (`input_contract` gives `None`), and JSON sources. Invocation arguments are JSON only (`argument.rs:38`), so no `invocation.*` binding passes.
@@ -155,7 +157,9 @@ A root with no composition declarations is *plain*: the flattened Ritual is the 
 7. **Acknowledgements (B2, note §8; review 2 N1–N3).** The visitor records each flattened acknowledgement entry's origin: component, authored key and whether it was aliased. Entries are merged by union. Then the validator runs through a crate-private `validate_composed(flattened, exempt)`, which differs from `validate` only in which stale acknowledgements it refuses.
    - **Fill entries on the result producer are dropped.** A fill's `unhandled_outcome` and `unhandled_failure` entries keyed on its result producer exist only to keep it strict-clean standalone. Composed, the result's outcomes and dispositions are the Alcove's, and only the parent may acknowledge them (note §8). Without this drop, a fill's acknowledgement would hide a parent's genuinely unhandled `build: fail`, and the parent's strictness would depend on the fill (N1).
    - **Other fill entries keep strict staleness.** They are about internal reports that composition cannot remove: the parent cannot name or claim internals, and fills have no loops. They are fresh by the standalone precondition, so there is no fill exemption.
-   - **Parent entries keyed `<alcove>`** are checked abstractly against the contract when parsed: only contract outcome labels and dispositions. Composed, such an entry is exempt from staleness *only* when its report is missing because a fill-internal node claims that case. That is, the result producer's case has a claimant whose `component_of` is the fill. Otherwise it is stale and refused, exactly as inline (N2). An acknowledgement left behind after the parent added its own handler is still caught.
+   - **Parent entries keyed `<alcove>`** are checked abstractly against the contract when parsed: only contract outcome labels and dispositions. Composed, such an entry that matches no report is refused as stale **only when the parent's own claimants alone cover the case**: the result producer's case has claimants whose `component_of` is the parent, and they cover it without any fill-component claimant (N2; review 3 N9).
+     - **Exempt** (marks nothing): the case is claimed only by fill-internal nodes, or the case is absent under this fill. Which cases exist depends on the kind of the fill's result producer, for example whether a disposition case exists for a group, so refusing on absence would make one parent stale under one fill and fresh under another.
+     - **Still caught:** an acknowledgement left behind after the parent added its own handler. When both the parent and the fill claim the case, the parent's claimants alone cover it, so the entry is stale.
    - **Parent `timing_dependent_input` qualifiers naming `<alcove>.<output>`** are checked abstractly: the output is in the contract, and the keyed parent node reads it optionally. They stay exempt from composed staleness. Whether such a read is timing-dependent depends on whether the output's producer is a fail-fast member, which the contract hides. So the same parent must validate under a fail-fast fill and under a single-Summon fill.
    - **Plain parent entries** about parent nodes keep today's strict rule.
    - **Reports only composition creates** at fill nodes (`side_branch_per_visit`, `continuation_only_on_final_visit` when an Alcove sits in a parent loop) have no acknowledger in this slice. No new acknowledgement form is added (N3; DEFERRED.md). `timing_dependent_input` at fill nodes cannot arise, because optional `contract.*` reads are refused (step 3).
@@ -194,7 +198,14 @@ It preserves the texts in the same admission as the parent text.
   - **`validate`, `graph` and `check`** use `--project` when it is given.
   - **`ritual record`** (review 2, N6) records a fill after standalone validation. A parent is recorded two ways:
     - **Fill bound** in the recording project: after validating the composition.
-    - **No fill bound,** as in the shared parent's own repository: after parse plus the parent-local checks. Those are the grammar rules, the step-4 Alcove-reference refusals, the abstract acknowledgement checks of step 7, and the plain validator's reference checks over the parent's own nodes.
+    - **No fill bound,** as in the shared parent's own repository: after parse plus the parent-local checks (review 3 N10):
+      - the grammar rules;
+      - the step-4 Alcove-reference refusals;
+      - the abstract acknowledgement checks of step 7;
+      - `alcove_binding_mismatch`, checking each Alcove input's bound source against its tree contract with the same `input_contract` derivation;
+      - the plain validator's reference checks over the parent's own nodes.
+
+      In those reference checks, parent references to an Alcove resolve against its contract as an *abstract producer*: `build.<output>` against the contract outputs (kind and shape), and `{ producer = "build", … }`, `build.disposition` and `after = ["build"]` against its outcome labels and dispositions. They therefore succeed, or are refused, without a fill.
 
     Graph-level validity of a parent always needs a fill, so `awaken`, `validate`, `graph` and `check` keep `missing_fill`. A recorded parent revision claims only what was checked, and `definition-revision-store.md` says so.
 - **Pinned.** Branches on the snapshot.
@@ -269,7 +280,10 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
   - Namespacing of every construct kind, Runtimes and acknowledgement keys.
   - The `timing_dependent_input` qualifier rewrite.
   - Default push-down onto command Summons only, with a boundary Summon untouched.
-  - `diagnostic-capture` push-down from a fill that declares one, and from a fill that declares none under a parent that does: the fill's Summons get the system default, not the parent's value.
+  - `diagnostic-capture` push-down:
+    - from a fill that declares one;
+    - from a fill that declares none, under a parent that does: the fill's Summons get the derived default, not the parent's value;
+    - **(N8)** for a fill Summon on a Runtime with secrets, in a fill whose Ritual-level value is `retain`: it stays `discard` composed, as it is standalone.
   - Aliasing of outputs, outcome, disposition, `after` and acknowledgement keys.
   - Substitution, including a contract input bound to another Alcove's output.
   - `when` and `after` push-down onto exactly the entries: an entry with an optional-only fill dependency; a Capture Summon entry under an Alcove with `when`, and under one with only `after`. A non-entry fill Summon receives nothing and is still admitted only after an entry.
@@ -290,7 +304,11 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
 - [ ] 1.6 **Acknowledgements (B2; review 2 N1–N3).**
   - **N1.** A parent with no `build: fail` handler, composed with the example `build` fill (which acknowledges `compile: unhandled_outcome = ["fail"]`), still reports `unhandled_outcome` at `build/compile`. With the parent's handler, the composition validates, and the dropped fill entry is not refused as stale.
   - **Other fill entries.** A fill entry on an internal node that composition leaves reported still marks it. One left stale is refused, located in the fill.
-  - **N2.** A parent `build: unhandled_outcome = ["fail"]` beside the parent's own `again` on `build: fail` is refused as stale, as it would be inline. The same acknowledgement is exempt when a fill-internal node claims `fail`.
+  - **N2/N9.** These cases are for a parent `build: unhandled_outcome = ["fail"]` (or `unhandled_failure` naming a disposition):
+    - **Stale, refused as inline:** beside the parent's own `again` on `build: fail`.
+    - **Stale:** when both the parent and a fill-internal node claim `fail`.
+    - **Exempt:** when only a fill-internal node claims `fail`.
+    - **Exempt:** a disposition acknowledgement whose disposition case is absent under this fill's result-producer kind.
   - **The abstract check.** A parent acknowledgement naming a label outside the contract is refused. A `timing_dependent_input` qualifier is refused when it names a non-contract output, or an output the keyed node does not read optionally. A valid one validates under a fail-fast test fill and under a single-Summon test fill.
   - **N3.** A fill with a side-branch Summon (`upload_log` reading `compile.log`), in an Alcove inside a parent loop, composes and validates. `check --strict` then fails on its `side_branch_per_visit` report, which nothing can acknowledge; that limitation is pinned here.
   - A stale plain-parent acknowledgement is still refused.
@@ -317,6 +335,10 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
   - `awaken build.ritual.toml` runs standalone.
   - `ritual record` of the parent validates under the fill, and of a fill validates standalone.
   - **N6:** `ritual record` of the parent in a project with no fill bound records it after the parent-local checks. A parent-local error, such as `build.state.x`, is refused there. `awaken` of the same unbound parent is `missing_fill`.
+  - **N10:** with no fill bound:
+    - an Alcove input bound to a JSON source (`invocation.x`) is refused as `alcove_binding_mismatch`;
+    - a parent reading an undeclared Alcove output (`build.nope`), or routing on an outcome outside the contract, is refused;
+    - valid `build.artifacts`, `{ producer = "build", outcome = "fail" }` and `after = ["build"]` references are accepted.
   - A resume of a plain run and of a standalone fill run loads through the pinned loader's schema 2 branch.
   - `graph <instance>` of a composed run loads. `graph <definition-text>` of the parent text is refused with the pointer.
 
@@ -338,7 +360,7 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
 - [ ] 4.3 The exhaustive renaming visitor: namespacing; command-only Runtime and effective diagnostic-capture push-down; aliasing; substitution with the tree-contract check (`alcove_binding_mismatch`); entry `when`/`after` push-down; and the qualifier rewrite.
 - [ ] 4.4 Acknowledgements: origin map, drop of result-producer fill entries, union merge, the abstract parent checks, and `validate_composed` with the claimant-based exemption for `<alcove>` keys and the aliased-qualifier exemption.
 - [ ] 4.5 Standalone mode (fill-local checks first), refusal relocation (including `unanchored_imported_summon`), the flattened-definition identity, and `component_of`.
-- [ ] 4.6 The parent-local check entry point for `ritual record` without a fill (N6).
+- [ ] 4.6 The parent-local check entry point for `ritual record` without a fill (N6): Alcove references resolved against the contract as an abstract producer, and `alcove_binding_mismatch` included (N10).
 
 ### Step 5 — Engine
 
@@ -425,3 +447,11 @@ The findings are review 2's (`alcove-plan-review-2.md`). § is this plan, and P2
 **Not taken as written:**
 - **N2, aliased `timing_dependent_input` qualifiers.** The claimant rule cannot apply, because timing reports have no claimants. Whether such a read is timing-dependent depends on whether the hidden output producer is a fail-fast member. So these parent qualifiers stay exempt after the abstract check, which keeps note §8's "valid for every fill". Alcove-keyed entries follow N2 as directed.
 - **Nit 3, "a tree `invocation.*` binding leaves entries unanchored".** It cannot occur: invocation arguments are JSON only (`argument.rs:38`), so the tree check refuses the binding as `alcove_binding_mismatch`.
+
+## Revision 3 changes, review 3 addendum
+
+| Finding | Addressed in |
+| --- | --- |
+| N8 (blocker) diagnostic-capture push-down bypassed the secret rule | §3 step 6 *Diagnostic capture*: push down `summon.effective_diagnostic_capture(fill.diagnostic_capture, fill_runtime)` per Summon; 1.4 (a secret-bearing Runtime stays `discard` composed) |
+| N9 claimant-based exemption | §3 step 7: stale only when the parent-component claimants alone cover the case; exempt when the case is absent or fill-claimed; 1.6 (absent disposition case; case claimed by both) |
+| N10 parent-local checks | §5 `ritual record` without a fill: Alcove references as an abstract producer, plus `alcove_binding_mismatch`; 4.6; 1.10 (JSON-bound input with no fill) |
