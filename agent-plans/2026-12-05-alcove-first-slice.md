@@ -325,7 +325,7 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
   - `content_references()` lists arguments and fill texts, and not the `flattened_definition` digest.
   - Admission refuses a schema 3 snapshot whose `flattened_definition` disagrees with the recomputed composition.
   - **Reclamation (B1):** a reclaim of a store holding a composed run keeps every fill text, and the run still resumes afterwards.
-- [ ] 1.10 **CLI.**
+- [x] 1.10 **CLI.**
   - `check --project` of the parent passes. A broken fill reports `<fill path>: <location>`, in text and JSON.
   - A pinned refusal renders as `fill <alcove> (pinned <digest>)`.
   - `graph --json` of a composed definition, and the JSON overlay of a composed run, are refused with a pointer to the second plan's form. Text mode renders.
@@ -370,19 +370,19 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
 
 ### Step 6 — CLI
 
-- [ ] 6.1 The live loader in `validate`, `graph`, `check` and `awaken`; `awaken` writes schema 3 and hands the fill texts to admission.
-- [ ] 6.2 The pinned loader replacing `pinned_definition` (`PinnedRun::load`, overlay `definition_document`), with its schema 2 and schema 3 branches; the `graph <definition-text>` refusal; and the `--json` static and overlay refusal for composed definitions.
-- [ ] 6.3 `ritual record` through the loader, including the unbound-parent path, and per-file rendering of refusals in text and JSON.
+- [x] 6.1 The live loader in `validate`, `graph`, `check` and `awaken`; `awaken` writes schema 3 and hands the fill texts to admission.
+- [x] 6.2 The pinned loader replacing `pinned_definition` (`PinnedRun::load`, overlay `definition_document`), with its schema 2 and schema 3 branches; the `graph <definition-text>` refusal; and the `--json` static and overlay refusal for composed definitions.
+- [x] 6.3 `ritual record` through the loader, including the unbound-parent path, and per-file rendering of refusals in text and JSON.
 
 ### Step 7 — Conformance example
 
-- [ ] 7.1 Author `inline.ritual.toml` and pass `check --strict`. Then split it into the three files, `giwri.toml` and the README (Design §6).
-- [ ] 7.2 The execution test beside `feature_loop_execution.rs`, using the per-file `shipped_example` form. Extend `every_shipped_example_loads…` and `graph_command` `EXAMPLES`.
+- [x] 7.1 Author `inline.ritual.toml` and pass `check --strict`. Then split it into the three files, `giwri.toml` and the README (Design §6).
+- [x] 7.2 The execution test beside `feature_loop_execution.rs`, using the per-file `shipped_example` form. Extend `every_shipped_example_loads…` and `graph_command` `EXAMPLES`.
 
 ### Step 8 — Docs and deferrals
 
-- [ ] 8.1 Every amendment in Design §7, including narrowing note §11.12 to tree inputs.
-- [ ] 8.2 Confirm the DEFERRED.md entries already in the branch: file/json contract inputs, the `ritual status` contract digest, and composition-only reports at fill nodes (added in revision 3).
+- [x] 8.1 Every amendment in Design §7, including narrowing note §11.12 to tree inputs.
+- [x] 8.2 Confirm the DEFERRED.md entries already in the branch: file/json contract inputs, the `ritual status` contract digest, and composition-only reports at fill nodes (added in revision 3).
 
 ### Step 9 — Validation
 

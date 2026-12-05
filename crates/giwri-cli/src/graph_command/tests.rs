@@ -790,7 +790,7 @@ fn the_text_view_shows_an_attempt_condition() {
 }
 
 /// Every shipped example, by name.
-const EXAMPLES: [(&str, &str); 6] = [
+const EXAMPLES: [(&str, &str); 7] = [
     (
         "boundary-summons",
         include_str!("../../../../examples/boundary-summons/ritual.toml"),
@@ -802,6 +802,11 @@ const EXAMPLES: [(&str, &str); 6] = [
     (
         "feature-loop",
         include_str!("../../../../examples/feature-loop/ritual.toml"),
+    ),
+    // The composed example's inline twin: what its parent composes to.
+    (
+        "composed-feature-loop",
+        include_str!("../../../../examples/composed-feature-loop/rituals/inline.ritual.toml"),
     ),
     (
         "hermetic-hello",
@@ -909,6 +914,9 @@ fn check_reports_each_shipped_example_by_code() {
                 "unhandled_exhaustion",
                 "unhandled_failure",
             ],
+            // Its test suites run as a fail-fast group, read optionally
+            // through the `test` Alcove.
+            "composed-feature-loop" => &["timing_dependent_input", "unhandled_failure"],
             _ => &["unhandled_failure"],
         };
         assert_eq!(

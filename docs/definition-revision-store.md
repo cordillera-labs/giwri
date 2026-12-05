@@ -196,6 +196,26 @@ defaults to the current directory and must already exist).
 | `import <path> [--new-root --name <name>] [--note <text>]` | take in a definition of incomplete provenance | no — creates one |
 | `verify` | verify everything the project holds | yes |
 
+What `track` and `record` validate depends on the document
+([`ritual-composition-and-alcoves.md`](ritual-composition-and-alcoves.md)):
+
+- A **plain Ritual**, and an imported Ritual that **fills an Alcove**, are
+  validated on their own; a fill runs standalone with its contract inputs
+  read from its `standalone` sources.
+- A **parent whose binding fills its Alcoves** (`fill` in `giwri.toml`) is
+  validated composed with those fills, read from their bound paths.
+- A **parent with no fill bound**, as in a shared parent's own repository,
+  passes only its parent-local checks: the grammar, its Alcove references,
+  its acknowledgements and Alcove input bindings against each contract, and
+  the validator's reference checks over its own nodes, with each Alcove
+  standing in as an abstract producer of its contract. The recorded revision
+  claims no graph-level validity; that needs a fill, which is why `awaken`,
+  `validate`, `graph` and `check` refuse such a parent with `missing_fill`.
+
+Composition is a reference across Grimoires, never ancestry: a parent's
+revision records nothing of its fills, and a fill's revision nothing of its
+parents.
+
 The three read-only workflow-history questions use typed record IDs and no
 document positional:
 

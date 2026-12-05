@@ -245,6 +245,8 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::ConflictingFileArguments => "conflicting_file_arguments",
         CliErrorKind::MissingFileArgument => "missing_file_argument",
         CliErrorKind::UnreadableFile(_) => "unreadable_file",
+        CliErrorKind::ComposedStaticDocument => "composed_static_document_unsupported",
+        CliErrorKind::ComposedDefinitionText => "composed_definition_text",
         CliErrorKind::NonUtf8Argument => "non_utf8_argument",
         CliErrorKind::ProjectRootMissing => "project_root_missing",
         CliErrorKind::ProjectRootUnreadable(_) => "project_root_unreadable",
@@ -1032,6 +1034,46 @@ mod tests {
         }
     }
 
+    /// A composed refusal's code: a composition code's keyword, or the code
+    /// of the definition, normalization or admission refusal it carries.
+    #[test]
+    fn every_composition_refusal_has_a_stable_code() {
+        use giwri_ritual::{Component, Composition, CompositionCode, CompositionRefusal};
+        let fill = Component::Fill(giwri_grammar::Name::new("build").unwrap());
+        let refused = |root: &str| {
+            let refusal = Composition::compose(root, &Default::default()).unwrap_err();
+            let location = refusal.location().to_owned();
+            code(&GiwriError::composed(
+                refusal.relocated(fill.clone(), location),
+                Some("f".to_owned()),
+            ))
+            .to_owned()
+        };
+        let plain = concat!(
+            giwri_grammar::schema_line!(),
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        );
+        assert_eq!(refused("not toml ="), "syntax");
+        assert_eq!(
+            refused(&plain.replace("entries = [\"only\"]", "entries = [\"x\"]")),
+            "invalid_entry"
+        );
+        assert_eq!(
+            refused(&format!(
+                "{plain}[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n"
+            )),
+            "unsupported_datetime"
+        );
+        for (code_, keyword) in [
+            (CompositionCode::MissingFill, "missing_fill"),
+            (CompositionCode::InvalidContract, "invalid_contract"),
+        ] {
+            let refusal = CompositionRefusal::new(fill.clone(), code_, "ritual", "m");
+            assert_eq!(code(&GiwriError::composed(refusal, None)), keyword);
+        }
+    }
+
     #[test]
     fn every_cli_error_kind_has_a_stable_code() {
         let cases: &[(CliErrorKind, &str)] = &[
@@ -1043,6 +1085,14 @@ mod tests {
             (
                 CliErrorKind::UnreadableFile(String::new()),
                 "unreadable_file",
+            ),
+            (
+                CliErrorKind::ComposedStaticDocument,
+                "composed_static_document_unsupported",
+            ),
+            (
+                CliErrorKind::ComposedDefinitionText,
+                "composed_definition_text",
             ),
             (CliErrorKind::NonUtf8Argument, "non_utf8_argument"),
             (CliErrorKind::ProjectRootMissing, "project_root_missing"),

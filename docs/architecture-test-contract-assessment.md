@@ -605,6 +605,27 @@ reference, and a rename that orphans an entry here is a documentation defect.
   "representable / planned" label, which predated the boundary execution work landing.
 - **Cadence:** every PR.
 
+### 5.18 Composition is flattening (DB-04, DB-INV-05)
+
+- **Owner:** `definition-bundling-and-continuation-semantics.md` (DB-INV-05,
+  DB-04); `ritual-composition-and-alcoves.md`.
+- **Evidence:** `crates/giwri-ritual/src/composition/tests.rs` —
+  `the_composed_example_flattens_to_its_inline_twin` (the regression oracle);
+  `crates/giwri-cli/tests/composed_feature_loop_execution.rs` —
+  `the_composed_run_records_schema_three_and_the_inline_twins_trace` (the
+  independent evidence: the composed parent and its hand-written inline twin
+  record the same visits) and the `a_resume_continues_under_the_pinned_texts_*`
+  family; `crates/giwri-engine/src/local_cas_reclamation/tests.rs` —
+  `a_composed_configuration_keeps_its_pinned_fill_texts_reachable`.
+- **Class:** behavioral execution fixture + restart/recovery fixture.
+- **Layer:** direct.
+- **Environment:** Linux, the local Runtime, unsandboxed.
+- **Challenge:** resume after the fill file is edited, deleted, or rebound.
+- **Gap:** the oracle encodes the composer's spelling choices; only the trace
+  equivalence is independent of them.
+- **Status:** executable-conforming.
+- **Cadence:** every PR.
+
 ---
 
 ## 6. Reference Ritual fixture reconciliation

@@ -141,7 +141,10 @@ Therefore generic enumeration primitives must propagate entry-level enumeration 
 It begins with every admitted record, keeps each record body itself, decodes
 each body with its owning family validator, and follows only typed references
 to stored CAS values. Tree references continue through the canonical
-`ContentStore::load_tree` path. A rebuildable content-index entry is never a
+`ContentStore::load_tree` path. An effective configuration's typed references
+(`EffectiveConfigurationSnapshot::content_references`) are its argument values
+and, for a composed run, its pinned fill texts; its flattened-definition
+identity is an identity, not an object. A rebuildable content-index entry is never a
 root or evidence of reachability.
 
 The local object namespace and the record registry must both enumerate

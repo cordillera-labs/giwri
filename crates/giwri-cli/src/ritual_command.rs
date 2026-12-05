@@ -57,7 +57,6 @@ use giwri_lore::{
     ImportPlan, LoreError, LoreErrorKind, LoreStore, RecordIntent, RitualRegistration,
     RitualStatus, RivalPolicy, StoreAudit,
 };
-use giwri_ritual::{DocumentIdentity, ValidatedConsumerRitual};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::fs;
@@ -630,11 +629,29 @@ fn read_text(path: &Path) -> Result<String, GiwriError> {
 }
 
 /// Reads `path` and validates it, so history records only Rituals that
-/// would run.
-fn read_and_validate(path: &Path) -> Result<String, GiwriError> {
+/// would run (review 2 N6). A Ritual whose binding fills its Alcoves is
+/// validated composed with those fills, through the live loader; anything
+/// else is checked as the composer checks it with no fill: a plain Ritual
+/// and a fill validate on their own, and a parent passes its parent-local
+/// checks, which claim no graph-level validity.
+fn read_and_validate(
+    project_root: &Path,
+    config: &ProjectConfig,
+    path: &Path,
+) -> Result<String, GiwriError> {
     let text = read_text(path)?;
-    let (_, document) = DocumentIdentity::compute(&text)?;
-    ValidatedConsumerRitual::validate(document.into_plain()?)?;
+    let project = crate::document_loading::LiveProject {
+        root: project_root,
+        config,
+    };
+    let bound = crate::history_association::binding_for_path(project_root, path, config)
+        .is_some_and(|(_, binding)| !binding.fill.is_empty());
+    if bound {
+        crate::document_loading::load_live_text(text.clone(), path, Some(project))?;
+    } else {
+        giwri_ritual::Composition::check_parent(&text)
+            .map_err(|refusal| GiwriError::composed(refusal, None))?;
+    }
     Ok(text)
 }
 
@@ -806,8 +823,9 @@ fn run_track(
 ) -> Result<RitualReport, GiwriError> {
     let tracked_path = tracked_path_of(project_root, path)?;
     let name = parse_name("--name", name)?;
-    let text = read_and_validate(path)?;
-    let authority = invocation_authority(note, project_bindings(project_root)?.project.id)?;
+    let config = project_bindings(project_root)?;
+    let text = read_and_validate(project_root, &config, path)?;
+    let authority = invocation_authority(note, config.project.id)?;
     let mut store = LoreStore::initialize(project_root)?;
     let registration = store.track(&authority, &name, tracked_path.as_str(), &text)?;
     let payload = track_payload(name.as_str(), &tracked_path, &registration);
@@ -849,9 +867,9 @@ fn run_record(
     note: Option<&str>,
 ) -> Result<RitualReport, GiwriError> {
     let tracked_path = tracked_path_of(project_root, path)?;
-    let text = read_and_validate(path)?;
-    let expected = expect_head.map(parse_revision_id).transpose()?;
     let config = project_bindings(project_root)?;
+    let text = read_and_validate(project_root, &config, path)?;
+    let expected = expect_head.map(parse_revision_id).transpose()?;
     let authority = invocation_authority(note, config.project.id)?;
     let mut store = LoreStore::open(project_root)?;
     let bound = require_bound(&store, Some(&config), &tracked_path)?;

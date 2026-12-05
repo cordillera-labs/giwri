@@ -122,6 +122,8 @@ A higher-level research system may maintain its own immutable study or campaign 
 
 ## 4. Multi-file authoring is deferred, not forbidden
 
+The first multi-file form is a parent Ritual with Alcoves composed with the imported Rituals that fill them ([`ritual-composition-and-alcoves.md`](ritual-composition-and-alcoves.md); [`authored-surface-schema.md`](authored-surface-schema.md) § *Alcoves and imported Rituals*). Each component stays its own document with its own identity; the rest of this section remains deferred.
+
 Complex workflows may eventually benefit from physically separate files such as:
 
 ```text
@@ -396,6 +398,8 @@ Changing only fault configuration must not imply that the maintained functional 
 
 Future import resolution may change source organization but must resolve to the same normalized execution bundle as equivalent inline authoring.
 
+For Alcove composition this holds at the **flattened-definition identity**, the normalized-definition digest of the flattened Ritual, not at the parent's RitualRevision: the parent's normalized identity deliberately excludes its fills.
+
 ### CT-INV-01 — Every GraphInstance has continuation ancestry
 
 Physical execution observations below a GraphInstance must be attributable to a root or descendant ExecutionContinuation.
@@ -480,6 +484,8 @@ When imports are eventually supported, compare one self-contained document with 
 **Requirement**
 
 The normalized semantic object identities are equal despite different physical source layout. Exact source provenance may remain different and inspectable.
+
+**Exercised by** `examples/composed-feature-loop`: composing its parent with its two fills yields exactly the parse of its hand-written inline twin, so both have one flattened-definition identity, and awakening either records the same visits (`crates/giwri-cli/tests/composed_feature_loop_execution.rs`).
 
 ---
 

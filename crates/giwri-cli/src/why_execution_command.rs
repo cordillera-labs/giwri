@@ -2244,7 +2244,7 @@ mod overlay;
 mod pins;
 pub(crate) mod typed_id;
 mod understanding;
-pub(crate) use overlay::run_graph_overlay_anchored;
+pub(crate) use overlay::{composed_document_refusal, run_graph_overlay_anchored};
 pub use understanding::ExplainedQuestion;
 pub(crate) use understanding::run_explained_anchored;
 

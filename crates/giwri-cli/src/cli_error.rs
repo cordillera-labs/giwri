@@ -26,6 +26,12 @@ pub enum CliErrorKind {
     MissingFileArgument,
     /// The named file could not be read from disk.
     UnreadableFile(String),
+    /// `--json` of a composed definition's static or overlay document: keyed
+    /// by the parent's definition alone, it cannot name a composition yet.
+    ComposedStaticDocument,
+    /// `graph <definition-text>` of a text that declares Alcoves: what it
+    /// composes to depends on the fills a run pinned.
+    ComposedDefinitionText,
     /// An OS-level process argument is not valid UTF-8.
     NonUtf8Argument,
     /// `ritual --project`: the named project root is not an existing
@@ -89,6 +95,18 @@ impl fmt::Display for CliErrorKind {
                 f.write_str("no Ritual document was named; pass it positionally or with --file")
             }
             Self::UnreadableFile(message) => write!(f, "could not read the file: {message}"),
+            Self::ComposedStaticDocument => write!(
+                f,
+                "a composed definition has no JSON topology document yet: the document is keyed by \
+                 the parent's definition alone, which two fills would compose differently; use the \
+                 text view, until the composition-aware documents of \
+                 agent-plans/2026-12-05-alcove-graph-why-origin.md"
+            ),
+            Self::ComposedDefinitionText => write!(
+                f,
+                "this definition text declares Alcoves, so what it composes to depends on the \
+                 fills a run pinned; name the run's GraphInstance instead: giwri graph <graph-instance>"
+            ),
             Self::NonUtf8Argument => f.write_str("the argument is not valid UTF-8"),
             Self::ProjectRootMissing => {
                 f.write_str("the project root is not an existing directory")
@@ -379,6 +397,64 @@ mod tests {
         giwri_ritual::DocumentIdentity::compute(text)
             .unwrap_err()
             .into()
+    }
+
+    /// A composition refusal: the root's own parse, identity and
+    /// validation refusals are reported exactly as a plain document's; any
+    /// other carries the file its component lives in.
+    #[test]
+    fn a_composed_refusal_is_reported_by_its_component() {
+        use giwri_ritual::{Component, Composition, CompositionCode, CompositionRefusal};
+        let refused = |root: &str| Composition::compose(root, &Default::default()).unwrap_err();
+        let plain = concat!(
+            giwri_grammar::schema_line!(),
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        );
+        let unparsable = GiwriError::composed(refused("not toml ="), Some("f".to_owned()));
+        assert!(matches!(unparsable, GiwriError::Definition(_)));
+        assert_eq!(unparsable.file(), None);
+        let invalid = refused(&plain.replace("entries = [\"only\"]", "entries = [\"x\"]"));
+        assert!(matches!(
+            GiwriError::composed(invalid, None),
+            GiwriError::Admission(_)
+        ));
+        let identity = refused(&format!(
+            "{plain}[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n"
+        ));
+        assert!(matches!(
+            GiwriError::composed(identity, None),
+            GiwriError::Normalization(_)
+        ));
+        let root = CompositionRefusal::new(
+            Component::Root,
+            CompositionCode::MissingFill,
+            "ritual.alcove.build",
+            "no fill",
+        );
+        let reported = GiwriError::composed(root, Some("ignored".to_owned()));
+        assert_eq!(reported.file(), None);
+        assert_eq!(reported.location(), "ritual.alcove.build");
+        assert_eq!(reported.to_string(), "ritual.alcove.build: no fill");
+        let fill = CompositionRefusal::new(
+            Component::Fill(giwri_grammar::Name::new("build").unwrap()),
+            CompositionCode::InvalidContract,
+            "ritual.contract.result",
+            "no result",
+        );
+        let reported = GiwriError::composed(fill, Some("rituals/build.ritual.toml".to_owned()));
+        assert_eq!(reported.file(), Some("rituals/build.ritual.toml"));
+        assert_eq!(
+            reported.to_string(),
+            "rituals/build.ritual.toml: ritual.contract.result: no result"
+        );
+        let GiwriError::Composition(composed) = &reported else {
+            panic!("a fill's refusal is a composition error");
+        };
+        assert_eq!(
+            composed.refusal().component(),
+            &Component::Fill(giwri_grammar::Name::new("build").unwrap())
+        );
     }
 
     #[test]

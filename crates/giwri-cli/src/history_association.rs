@@ -272,7 +272,7 @@ fn validate_association_answer(
     }
 }
 
-fn binding_for_path<'a>(
+pub(crate) fn binding_for_path<'a>(
     project_root: &Path,
     ritual_path: &Path,
     config: &'a ProjectConfig,

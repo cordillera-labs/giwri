@@ -19,10 +19,21 @@ const SHIPPED_SOURCE: &str = "source = { oci = \"docker.io/library/busybox:lates
 /// so a change to the example's Runtime cannot leave these tests running
 /// something other than what they say.
 pub fn on_the_local_runtime(shipped: &str) -> String {
+    on_the_local_runtimes(shipped, 1)
+}
+
+/// `shipped` with its image source removed from each of its `runtimes`
+/// Runtimes: a composed example's inline twin carries one per file.
+///
+/// # Panics
+///
+/// Panics when the shipped Ritual does not declare that source exactly
+/// `runtimes` times.
+pub fn on_the_local_runtimes(shipped: &str, runtimes: usize) -> String {
     assert_eq!(
         shipped.matches(SHIPPED_SOURCE).count(),
-        1,
-        "the shipped example declares its busybox source exactly once"
+        runtimes,
+        "the shipped example declares its busybox source once per Runtime"
     );
     shipped.replace(SHIPPED_SOURCE, "")
 }

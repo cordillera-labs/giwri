@@ -1,39 +1,219 @@
-//! Reads, parses, and validates one Ritual root document from disk.
+//! Reads, parses, composes and validates one Ritual root document.
 //!
 //! Every `giwri` subcommand needs the same pipeline first: read the file,
-//! parse it, validate it, and derive its content identities. This module is
-//! that pipeline, so each command only adds what it reports on top of an
-//! already-[`Loaded`] document.
+//! parse it, compose it with whatever fills its Alcoves, validate it, and
+//! derive its content identities. This module is that pipeline, live from
+//! the project's files or pinned from a run's recorded texts, so each
+//! command only adds what it reports on top of an already-[`Loaded`]
+//! document. [`giwri_ritual::Composition::compose`] is the one composer: a
+//! plain Ritual and a fill on its own pass through it with no fills.
 
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use giwri_grammar::ProjectConfig;
-use giwri_ritual::{DocumentIdentity, ValidatedConsumerRitual};
+use giwri_domain::{ContentDigest, DigestDomain};
+use giwri_engine::{PinnedComposition, PinnedFill};
+use giwri_grammar::{Name, ProjectConfig};
+use giwri_ritual::{
+    Component, Composition, CompositionCode, CompositionError, CompositionMode, CompositionRefusal,
+    DocumentIdentity, ValidatedConsumerRitual,
+};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A Ritual root document read from disk, parsed, validated, and resolved
-/// into the identities every command reports on.
+/// A Ritual root document read from disk, parsed, composed, validated, and
+/// resolved into the identities every command reports on.
 #[derive(Debug)]
 pub struct Loaded {
+    /// The validated Ritual: the flattened graph of a composed definition.
     pub ritual: ValidatedConsumerRitual,
+    /// The identities of the root document's own text.
     pub identity: DocumentIdentity,
     /// The exact source text read for this invocation, retained so execution
     /// provenance can preserve it only after project admission succeeds.
     pub source_text: String,
+    /// The fills of a composed definition, and what a run of it pins; `None`
+    /// for a plain Ritual or a fill run on its own.
+    pub composed: Option<ComposedFills>,
 }
 
-/// Reads `path`, parses it, and validates it.
+/// The fill texts a composed definition was composed from, and the
+/// composition a run of it pins.
+#[derive(Debug)]
+pub struct ComposedFills {
+    /// Each fill's exact text, by Alcove.
+    pub texts: BTreeMap<Name, String>,
+    /// The fill texts' identities and the flattened-definition identity.
+    pub pinned: PinnedComposition,
+}
+
+impl Loaded {
+    /// Each fill's text by Alcove, for admission: empty unless composed.
+    #[must_use]
+    pub fn fill_texts(&self) -> BTreeMap<Name, &str> {
+        self.composed
+            .iter()
+            .flat_map(|composed| &composed.texts)
+            .map(|(alcove, text)| (alcove.clone(), text.as_str()))
+            .collect()
+    }
+
+    /// What a run of this definition pins beside its root text.
+    #[must_use]
+    pub fn pinned_composition(&self) -> Option<PinnedComposition> {
+        self.composed
+            .as_ref()
+            .map(|composed| composed.pinned.clone())
+    }
+}
+
+/// The project a live load resolves a parent's fills against: its root
+/// directory and its parsed `giwri.toml`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LiveProject<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) config: &'a ProjectConfig,
+}
+
+/// Reads `path`, parses it, and validates it, with no project: a parent's
+/// Alcoves have no fill.
 ///
 /// # Errors
 ///
 /// Returns [`GiwriError`] locating the first failure: the file could not be
 /// read, the document does not parse, one of its domains has no canonical
-/// identity, or the Ritual does not validate.
+/// identity, it does not compose, or the Ritual does not validate.
 pub fn load(path: &Path) -> Result<Loaded, GiwriError> {
     load_text(read(path)?)
 }
 
-/// Parses and validates a Ritual document from already-pinned source text.
+/// The live loader: reads `path` and composes it with the fills `project`
+/// binds to it, each read from its own bound path.
+///
+/// # Errors
+///
+/// As [`load`], with a fill's refusal located in that fill's bound path and
+/// a binding's in `giwri.toml`.
+pub(crate) fn load_live(
+    path: &Path,
+    project: Option<LiveProject<'_>>,
+) -> Result<Loaded, GiwriError> {
+    let text = read(path)?;
+    load_live_text(text, path, project)
+}
+
+/// [`load_live`] of `text`, already read from `path`.
+///
+/// # Errors
+///
+/// As [`load_live`].
+pub(crate) fn load_live_text(
+    text: String,
+    path: &Path,
+    project: Option<LiveProject<'_>>,
+) -> Result<Loaded, GiwriError> {
+    let Some((alias, fills)) = project.and_then(|project| bound_fills(project, path)) else {
+        return composed(text, BTreeMap::new(), |_| None);
+    };
+    let mut texts = BTreeMap::new();
+    let mut files = BTreeMap::new();
+    for (alcove, (file, location)) in fills {
+        texts.insert(alcove.clone(), read(&location)?);
+        files.insert(alcove, file);
+    }
+    composed(text, texts, |refusal| match refusal.component() {
+        Component::Fill(alcove) => files.get(alcove).cloned(),
+        _ => None,
+    })
+    .map_err(|error| bound_refusal(error, &alias))
+}
+
+/// The alias bound to `path` and each fill its binding names: the fill's
+/// bound path as written, and where it is on disk. `None` when nothing
+/// binds `path`, or its binding fills nothing.
+fn bound_fills(
+    project: LiveProject<'_>,
+    path: &Path,
+) -> Option<(String, BTreeMap<Name, (String, PathBuf)>)> {
+    let (alias, binding) =
+        crate::history_association::binding_for_path(project.root, path, project.config)?;
+    if binding.fill.is_empty() {
+        return None;
+    }
+    let fills = binding
+        .fill
+        .iter()
+        .map(|(alcove, fill_alias)| {
+            let bound = project.config.rituals[fill_alias].path.as_str().to_owned();
+            let location = project.root.join(&bound);
+            (alcove.clone(), (bound, location))
+        })
+        .collect();
+    Some((alias.to_owned(), fills))
+}
+
+/// A binding that fills too little or too much is the project's to fix:
+/// relocate those refusals into `giwri.toml`.
+fn bound_refusal(error: GiwriError, alias: &str) -> GiwriError {
+    let GiwriError::Composition(composed) = &error else {
+        return error;
+    };
+    match composed.refusal().error() {
+        CompositionError::Composition {
+            code: CompositionCode::MissingFill | CompositionCode::UnknownAlcove,
+            ..
+        } => GiwriError::composed(
+            composed
+                .refusal()
+                .clone()
+                .relocated(Component::Project, format!("ritual.{alias}.fill")),
+            Some(giwri_grammar::vocabulary::documents::PROJECT_MANIFEST.to_owned()),
+        ),
+        _ => error,
+    }
+}
+
+/// Composes `text` with `fills`, naming the file of a refusal located in a
+/// fill by `file_of`.
+fn composed(
+    text: String,
+    fills: BTreeMap<Name, String>,
+    file_of: impl Fn(&CompositionRefusal) -> Option<String>,
+) -> Result<Loaded, GiwriError> {
+    let borrowed: BTreeMap<Name, &str> = fills
+        .iter()
+        .map(|(alcove, fill)| (alcove.clone(), fill.as_str()))
+        .collect();
+    let composition = Composition::compose(&text, &borrowed).map_err(|refusal| {
+        let file = file_of(&refusal);
+        GiwriError::composed(refusal, file)
+    })?;
+    let composed = (composition.mode() == CompositionMode::Composed).then(|| {
+        let pinned = fills
+            .iter()
+            .map(|(alcove, fill)| {
+                PinnedFill::new(
+                    alcove.clone(),
+                    ContentDigest::compute(DigestDomain::DefinitionText, fill.as_bytes()),
+                )
+            })
+            .collect();
+        ComposedFills {
+            pinned: PinnedComposition::new(composition.flattened_definition(), pinned)
+                .expect("a composed definition has fills, ordered by Alcove"),
+            texts: fills,
+        }
+    });
+    let identity = composition.root_identity().clone();
+    Ok(Loaded {
+        ritual: composition.into_ritual(),
+        identity,
+        source_text: text,
+        composed,
+    })
+}
+
+/// Parses and validates a Ritual document from already-pinned source text,
+/// with no fill: a plain Ritual, or a fill run on its own.
 ///
 /// This is the disk-independent half of [`load`], used when an execution
 /// resumes from the exact `DefinitionText` preserved in its `GraphInstance`.
@@ -44,13 +224,65 @@ pub fn load(path: &Path) -> Result<Loaded, GiwriError> {
 /// Returns [`GiwriError`] locating the first parse, normalization, or
 /// validation failure in the pinned document.
 pub(crate) fn load_text(text: String) -> Result<Loaded, GiwriError> {
-    let (identity, document) = DocumentIdentity::compute(&text)?;
-    let ritual = ValidatedConsumerRitual::validate(document.into_plain()?)?;
-    Ok(Loaded {
-        ritual,
-        identity,
-        source_text: text,
+    composed(text, BTreeMap::new(), |_| None)
+}
+
+/// The pinned loader: the root text and the fill texts a run pinned, read
+/// from the store by digest and never from the project's files, composed,
+/// and refused unless they reproduce the pinned flattened-definition
+/// identity. `composition` is the run's pinned composition (schema 3), or
+/// `None` for a plain or standalone run (schema 1 or 2).
+///
+/// # Errors
+///
+/// Returns the reason as text when a text is missing, damaged, or does not
+/// reproduce the pin; a fill's composition refusal is located in
+/// `fill <alcove> (pinned <digest>)`.
+pub(crate) fn load_pinned(
+    content: &giwri_store::ContentStore<giwri_store::LocalObjectStore>,
+    root: ContentDigest,
+    composition: Option<&PinnedComposition>,
+) -> Result<Loaded, PinnedLoadError> {
+    let text = |digest: &ContentDigest| -> Result<String, PinnedLoadError> {
+        let bytes = content
+            .load(digest)
+            .map_err(|error| PinnedLoadError::Text(error.to_string()))?;
+        String::from_utf8(bytes).map_err(|error| PinnedLoadError::Text(error.to_string()))
+    };
+    let root_text = text(&root)?;
+    let Some(composition) = composition else {
+        return composed(root_text, BTreeMap::new(), |_| None).map_err(PinnedLoadError::Refused);
+    };
+    let mut fills = BTreeMap::new();
+    let mut labels = BTreeMap::new();
+    for fill in composition.fills() {
+        fills.insert(fill.alcove().clone(), text(&fill.definition_text())?);
+        labels.insert(
+            fill.alcove().clone(),
+            format!("fill {} (pinned {})", fill.alcove(), fill.definition_text()),
+        );
+    }
+    let loaded = composed(root_text, fills, |refusal| match refusal.component() {
+        Component::Fill(alcove) => labels.get(alcove).cloned(),
+        _ => None,
     })
+    .map_err(PinnedLoadError::Refused)?;
+    if loaded.pinned_composition().as_ref() != Some(composition) {
+        return Err(PinnedLoadError::Text(
+            "the pinned fill texts do not compose to the run's flattened-definition identity"
+                .to_owned(),
+        ));
+    }
+    Ok(loaded)
+}
+
+/// Why a pinned definition did not load.
+#[derive(Debug)]
+pub(crate) enum PinnedLoadError {
+    /// A text is missing, damaged, or does not reproduce its pin.
+    Text(String),
+    /// The pinned texts were refused, located in the component at fault.
+    Refused(GiwriError),
 }
 
 /// The exact source text of `path`, before any surface is chosen.
@@ -403,5 +635,181 @@ mod tests {
             loaded >= 6,
             "the shipped examples were found and loaded, not silently skipped: {loaded}"
         );
+    }
+
+    /// A composed example has no `ritual.toml`: its parent loads through
+    /// the live loader under every fill its `giwri.toml` binds, each fill
+    /// loads on its own, and so does the inline twin (review 2, nit 6).
+    #[test]
+    fn every_shipped_composed_example_loads_with_its_fills() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let mut composed = 0;
+        for entry in fs::read_dir(&examples).expect("the examples directory ships with the repo") {
+            let example = entry.expect("a readable directory entry").path();
+            let Ok(text) = fs::read_to_string(example.join("giwri.toml")) else {
+                continue;
+            };
+            let config = giwri_grammar::ProjectConfig::parse(&text).expect("a shipped manifest");
+            let project = LiveProject {
+                root: &example,
+                config: &config,
+            };
+            for binding in config.rituals.values() {
+                let path = example.join(binding.path.as_str());
+                let loaded = load_live(&path, Some(project))
+                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                assert_eq!(
+                    loaded.composed.is_some(),
+                    !binding.fill.is_empty(),
+                    "{}",
+                    path.display()
+                );
+                composed += usize::from(!binding.fill.is_empty());
+                load(&path).map_or_else(
+                    |error| assert_eq!(crate::error_code::code(&error), "missing_fill"),
+                    |standalone| assert!(standalone.composed.is_none()),
+                );
+            }
+            if let Ok(inline) = fs::read_to_string(example.join("rituals/inline.ritual.toml")) {
+                load_text(inline).expect("the inline twin loads");
+            }
+        }
+        assert!(composed >= 1, "the composed example was found: {composed}");
+    }
+
+    fn pinned_store() -> (
+        tempfile::TempDir,
+        giwri_store::ContentStore<giwri_store::LocalObjectStore>,
+    ) {
+        let directory = tempfile::TempDir::new().unwrap();
+        let objects = giwri_store::LocalObjectStore::create(directory.path()).unwrap();
+        (directory, giwri_store::ContentStore::new(objects))
+    }
+
+    fn example(file: &str) -> String {
+        fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../examples/composed-feature-loop/rituals")
+                .join(file),
+        )
+        .unwrap()
+    }
+
+    fn preserved(
+        content: &giwri_store::ContentStore<giwri_store::LocalObjectStore>,
+        text: &str,
+    ) -> ContentDigest {
+        content
+            .preserve(DigestDomain::DefinitionText, text.as_bytes())
+            .unwrap()
+            .digest()
+    }
+
+    fn pin(
+        content: &giwri_store::ContentStore<giwri_store::LocalObjectStore>,
+        build: &str,
+        test: &str,
+        flattened: ContentDigest,
+    ) -> PinnedComposition {
+        let name = |value: &str| Name::new(value).unwrap();
+        PinnedComposition::new(
+            flattened,
+            vec![
+                PinnedFill::new(name("build"), preserved(content, build)),
+                PinnedFill::new(name("test"), preserved(content, test)),
+            ],
+        )
+        .unwrap()
+    }
+
+    /// The pinned loader composes exactly the texts a run pinned, refuses
+    /// a flattened identity they do not reproduce, and locates a pinned
+    /// fill's refusal at `fill <alcove> (pinned <digest>)`.
+    #[test]
+    fn the_pinned_loader_composes_only_what_the_run_pinned() {
+        let (_directory, content) = pinned_store();
+        let (parent, build, test) = (
+            example("sdlc.ritual.toml"),
+            example("build.ritual.toml"),
+            example("test.ritual.toml"),
+        );
+        let root = preserved(&content, &parent);
+        let fills = BTreeMap::from([
+            (Name::new("build").unwrap(), build.as_str()),
+            (Name::new("test").unwrap(), test.as_str()),
+        ]);
+        let flattened = Composition::compose(&parent, &fills)
+            .unwrap()
+            .flattened_definition();
+        let pinned = pin(&content, &build, &test, flattened);
+        let loaded = load_pinned(&content, root, Some(&pinned)).unwrap();
+        assert_eq!(loaded.pinned_composition(), Some(pinned.clone()));
+        assert_eq!(loaded.fill_texts().len(), 2);
+
+        let wrong = PinnedComposition::new(
+            ContentDigest::compute(DigestDomain::NormalizedDefinition, b"another"),
+            pinned.fills().to_vec(),
+        )
+        .unwrap();
+        assert!(matches!(
+            load_pinned(&content, root, Some(&wrong)),
+            Err(PinnedLoadError::Text(reason)) if reason.contains("flattened-definition")
+        ));
+
+        let broken = build.replace("result = \"compile\"", "result = \"nothing\"");
+        let spoiled = pin(&content, &broken, &test, flattened);
+        let Err(PinnedLoadError::Refused(error)) = load_pinned(&content, root, Some(&spoiled))
+        else {
+            panic!("a broken pinned fill is refused");
+        };
+        assert_eq!(
+            error.file(),
+            Some(
+                format!(
+                    "fill build (pinned {})",
+                    spoiled.fills()[0].definition_text()
+                )
+                .as_str()
+            )
+        );
+        assert!(error.to_string().starts_with("fill build (pinned "));
+
+        let absent = PinnedComposition::new(
+            flattened,
+            vec![PinnedFill::new(
+                Name::new("build").unwrap(),
+                ContentDigest::compute(DigestDomain::DefinitionText, b"never preserved"),
+            )],
+        )
+        .unwrap();
+        assert!(matches!(
+            load_pinned(&content, root, Some(&absent)),
+            Err(PinnedLoadError::Text(_))
+        ));
+    }
+
+    /// Schema 1 and 2 runs, plain and standalone, load through the pinned
+    /// loader with no fill.
+    #[test]
+    fn the_pinned_loader_loads_plain_and_standalone_runs_with_no_fill() {
+        let (_directory, content) = pinned_store();
+        let build = example("build.ritual.toml");
+        let standalone = load_pinned(&content, preserved(&content, &build), None).unwrap();
+        assert!(standalone.composed.is_none());
+        let plain = load_pinned(&content, preserved(&content, MINIMAL), None).unwrap();
+        assert!(plain.fill_texts().is_empty());
+        let parent = preserved(&content, &example("sdlc.ritual.toml"));
+        assert!(matches!(
+            load_pinned(&content, parent, None),
+            Err(PinnedLoadError::Refused(_))
+        ));
+        let binary = content
+            .preserve(DigestDomain::DefinitionText, &[0xff, 0xfe])
+            .unwrap()
+            .digest();
+        assert!(matches!(
+            load_pinned(&content, binary, None),
+            Err(PinnedLoadError::Text(_))
+        ));
     }
 }

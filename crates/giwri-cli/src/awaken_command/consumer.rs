@@ -169,11 +169,20 @@ pub(super) fn run(
     // The canonical loader, so a document that does not parse or validate
     // is refused with its own definition or graph code, before anything is
     // captured.
+    let loaded = crate::document_loading::load_live_text(
+        invocation.text.clone(),
+        invocation.ritual_path,
+        Some(crate::document_loading::LiveProject {
+            root: invocation.anchored.path(),
+            config: invocation.config,
+        }),
+    )?;
+    let fills = loaded.fill_texts();
     let crate::document_loading::Loaded {
         ritual: validated,
         identity,
         ..
-    } = crate::document_loading::load_text(invocation.text.clone())?;
+    } = &loaded;
     let ritual = validated.ritual();
     let plan = validated.execution_plan();
     refuse_unsupported(ritual)?;
@@ -248,7 +257,7 @@ pub(super) fn run(
             giwri_engine::EntrySelectionSource::Explicit
         },
         &invocation_values,
-        None,
+        loaded.pinned_composition(),
     );
     let source = graph_instance_source(
         invocation.ritual_path,
@@ -302,7 +311,7 @@ pub(super) fn run(
         &configuration,
         &invocation_values,
         &invocation_record,
-        &std::collections::BTreeMap::new(),
+        &fills,
     )
     .admitted_at(invocation.ritual_path)?;
 
@@ -2426,21 +2435,28 @@ fn is_publish(ritual: &ConsumerRitual, summon: &Name) -> bool {
     )
 }
 
-/// The validated Ritual whose exact text the store holds under `digest`, a
-/// `DefinitionText` digest, with its document identity. The store verifies
-/// the bytes against the digest, so the text is the one that was pinned,
-/// whatever the file on disk now says. `project_root` locates a refusal.
+/// The validated Ritual a run pinned: its root text, which the store holds
+/// under `digest`, a `DefinitionText` digest, composed with the fill texts
+/// `composition` pins (schema 3), or with none for a plain or standalone run.
+/// The store verifies the bytes against their digests, so the texts are the
+/// ones that were pinned, whatever the project's files now say.
+/// `project_root` locates a refusal.
 pub(crate) fn pinned_definition(
     content: &ContentStore<LocalObjectStore>,
     digest: ContentDigest,
+    composition: Option<&giwri_engine::PinnedComposition>,
     project_root: &Path,
-) -> Result<(DocumentIdentity, ValidatedConsumerRitual), GiwriError> {
-    let refuse = |detail: String| graph_instance_admission_error(project_root, detail);
-    let (identity, document) = pinned_document(content, digest).map_err(&refuse)?;
-    let validated = ValidatedConsumerRitual::validate(document.into_plain()?)
-        .text()
-        .map_err(&refuse)?;
-    Ok((identity, validated))
+) -> Result<crate::document_loading::Loaded, GiwriError> {
+    use crate::document_loading::PinnedLoadError;
+    crate::document_loading::load_pinned(content, digest, composition).map_err(
+        |error| match error {
+            PinnedLoadError::Refused(refused) if refused.file().is_some() => refused,
+            PinnedLoadError::Refused(refused) => {
+                graph_instance_admission_error(project_root, refused.to_string())
+            }
+            PinnedLoadError::Text(detail) => graph_instance_admission_error(project_root, detail),
+        },
+    )
 }
 
 /// The consumer-declared document whose exact text the store holds under
@@ -2463,6 +2479,9 @@ pub(crate) struct PinnedRun {
     validated: ValidatedConsumerRitual,
     /// The definition digest of the pinned text (schema-scoped).
     normalized_definition: ContentDigest,
+    /// Whether the run pinned fills: its static document, keyed by the
+    /// parent's definition alone, cannot name it yet.
+    composed: bool,
     invocation_values: InvocationValues,
     invocation_record: InvocationValuesRecord,
     selected: BTreeSet<Name>,
@@ -2478,8 +2497,21 @@ impl PinnedRun {
     ) -> Result<Self, GiwriError> {
         let refuse = |detail: String| graph_instance_admission_error(project_root, detail);
         let instance = branch.graph_instance_record();
-        let (identity, validated) =
-            pinned_definition(content, instance.definition_text(), project_root)?;
+        // The pinned configuration: its digest is the instance's, verified
+        // by the load, and its decoder re-derives it.
+        let effective = content
+            .load(&instance.effective_configuration())
+            .text()
+            .and_then(|bytes| EffectiveConfigurationSnapshot::decode(&bytes).text())
+            .map_err(&refuse)?;
+        let loaded = pinned_definition(
+            content,
+            instance.definition_text(),
+            effective.composition(),
+            project_root,
+        )?;
+        let composed = loaded.composed.is_some();
+        let (identity, validated) = (loaded.identity, loaded.ritual);
         if identity.normalized_definition() != instance.normalized_ritual()
             || identity.normalized_fault_overlay() != instance.normalized_fault_overlay()
             || identity.normalized_run_metadata() != instance.normalized_run_metadata()
@@ -2489,13 +2521,6 @@ impl PinnedRun {
                     .to_owned(),
             ));
         }
-        // The pinned configuration: its digest is the instance's, verified
-        // by the load, and its decoder re-derives it.
-        let effective = content
-            .load(&instance.effective_configuration())
-            .text()
-            .and_then(|bytes| EffectiveConfigurationSnapshot::decode(&bytes).text())
-            .map_err(&refuse)?;
         let pinned = super::resume::load_pinned_invocation_facts(
             content,
             branch.invocation_values_record(),
@@ -2506,6 +2531,7 @@ impl PinnedRun {
         let (invocation_values, invocation_record) = pinned?;
         Ok(Self {
             normalized_definition: identity.normalized_definition(),
+            composed,
             validated,
             invocation_values,
             invocation_record,
@@ -2516,6 +2542,11 @@ impl PinnedRun {
     /// The validated Ritual the run pinned.
     pub(crate) const fn validated(&self) -> &ValidatedConsumerRitual {
         &self.validated
+    }
+
+    /// Whether the run pinned a composition (schema 3).
+    pub(crate) const fn is_composed(&self) -> bool {
+        self.composed
     }
 
     /// The scheduler of the pinned plan, budgets and entry selection.

@@ -298,6 +298,8 @@ This separation allows tethering to serve both ordinary continuation recovery an
 
 ---
 
+A composed run ([`ritual-composition-and-alcoves.md`](ritual-composition-and-alcoves.md)) links only its parent's revision. Its fills are pinned by exact text in its effective configuration, not linked: composition is a reference to another Grimoire's Ritual, never ancestry, and nothing here changes for it.
+
 ## 11. Schema boundary
 
 The following semantics are accepted:
