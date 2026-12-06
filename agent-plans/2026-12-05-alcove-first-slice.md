@@ -1,7 +1,7 @@
 # Plan: Ritual composition, first slice — Alcoves, fills, static flattening
 
 **Date:** 2026-12-05
-**Status:** In Progress
+**Status:** Complete
 **Scope:**
 - **What it adds.** A shared parent Ritual declares typed empty places (Alcoves). Project-owned Rituals restate the contract and fill them through a `fill` map in `giwri.toml`.
 - **How it composes.** Each fill must first be valid on its own. Then one pure composer in `giwri-ritual` flattens the parent and its fills into one ordinary `ConsumerRitual`, and the existing validator validates it. Refusals are located in the file whose text is wrong.
@@ -386,9 +386,9 @@ This is a new Ritual in feature-loop's shape, not a mechanical split, and its RE
 
 ### Step 9 — Validation
 
-- [ ] 9.1 `GIWRI_REQUIRE_SANDBOX=1 scripts/check.sh`. It runs `pre-commit.sh --all` (rules and architecture checks, duplication, `cargo fmt --check`), Clippy with warnings denied under the workspace's `pedantic = "deny"`, the full workspace tests, and `scripts/coverage.sh` (100% lines and functions, plus the documented region gate). Fix all failures.
-- [ ] 9.2 `scripts/dylint.sh` and `scripts/portable-check.sh`, which `check.sh` does not run. Fix all failures.
-- [ ] 9.3 Set **Status:** Complete only after 9.1–9.2 pass. Run `cargo clean` afterwards.
+- [x] 9.1 `GIWRI_REQUIRE_SANDBOX=1 scripts/check.sh`. It runs `pre-commit.sh --all` (rules and architecture checks, duplication, `cargo fmt --check`), Clippy with warnings denied under the workspace's `pedantic = "deny"`, the full workspace tests, and `scripts/coverage.sh` (100% lines and functions, plus the documented region gate). Fix all failures.
+- [x] 9.2 `scripts/dylint.sh` and `scripts/portable-check.sh`, which `check.sh` does not run. Fix all failures.
+- [x] 9.3 Set **Status:** Complete only after 9.1–9.2 pass. Run `cargo clean` afterwards.
 
 ## Owner decisions recorded
 
