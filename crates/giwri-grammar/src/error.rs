@@ -182,6 +182,9 @@ pub enum DefinitionErrorKind {
     CompositionRequiresFills,
     /// A contract input declares a kind other than `tree`.
     NonTreeContractInput(crate::ritual::SlotKind),
+    /// A contract output declares `collection`, which this slice does not
+    /// carry across a composition boundary.
+    CollectionContractOutput,
     /// A contract input's `standalone` names a source the surface does not
     /// define.
     InvalidStandaloneSource(String),
@@ -380,6 +383,9 @@ impl fmt::Display for DefinitionErrorKind {
             Self::NonTreeContractInput(kind) => write!(
                 f,
                 "a contract input is a 'tree' in this slice, and this one declares '{kind}'"
+            ),
+            Self::CollectionContractOutput => f.write_str(
+                "a contract output is a 'file', 'tree' or 'json' in this slice, and this one declares 'collection'",
             ),
             Self::InvalidStandaloneSource(source) => write!(
                 f,

@@ -147,6 +147,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::ConflictingComposition => "conflicting_composition",
         DefinitionErrorKind::CompositionRequiresFills => "composition_requires_fills",
         DefinitionErrorKind::NonTreeContractInput(_) => "non_tree_contract_input",
+        DefinitionErrorKind::CollectionContractOutput => "collection_contract_output",
         DefinitionErrorKind::InvalidStandaloneSource(_) => "invalid_standalone_source",
         DefinitionErrorKind::InvalidAlcoveSource(_) => "invalid_alcove_source",
         DefinitionErrorKind::SlashInComposingName(_) => "slash_in_composing_name",
@@ -439,6 +440,10 @@ mod tests {
             (
                 DefinitionErrorKind::NonTreeContractInput(giwri_grammar::SlotKind::File),
                 "non_tree_contract_input",
+            ),
+            (
+                DefinitionErrorKind::CollectionContractOutput,
+                "collection_contract_output",
             ),
             (
                 DefinitionErrorKind::InvalidStandaloneSource(String::new()),

@@ -200,6 +200,28 @@ fn a_contract_input_other_than_a_tree_is_refused_at_its_kind() {
 }
 
 #[test]
+fn a_collection_contract_output_is_refused_at_its_kind() {
+    let text = FILL.replace(
+        "output.artifacts = { kind = \"tree\", from",
+        "output.artifacts = { kind = \"collection\", from",
+    );
+    assert_refused(
+        &text,
+        "ritual.contract.output.artifacts.kind",
+        &DefinitionErrorKind::CollectionContractOutput,
+    );
+    let text = PARENT.replace(
+        "output.artifacts = { kind = \"tree\" }",
+        "output.artifacts = { kind = \"collection\" }",
+    );
+    assert_refused(
+        &text,
+        "ritual.alcove.build.output.artifacts.kind",
+        &DefinitionErrorKind::CollectionContractOutput,
+    );
+}
+
+#[test]
 fn a_member_key_that_is_no_name_is_refused() {
     let text = PARENT.replace(
         "output.artifacts = { kind = \"tree\" }",
@@ -385,6 +407,7 @@ fn a_conflict_error_renders_a_message_for_every_new_kind() {
         DefinitionErrorKind::ConflictingComposition,
         DefinitionErrorKind::CompositionRequiresFills,
         DefinitionErrorKind::NonTreeContractInput(SlotKind::File),
+        DefinitionErrorKind::CollectionContractOutput,
         DefinitionErrorKind::InvalidStandaloneSource("x.y".to_owned()),
         DefinitionErrorKind::InvalidAlcoveSource("bad".to_owned()),
         DefinitionErrorKind::SlashInComposingName(name("a/b")),

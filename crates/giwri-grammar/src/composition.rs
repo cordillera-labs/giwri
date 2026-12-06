@@ -132,7 +132,12 @@ fn output_contract(
     kind: &ValueReader<'_>,
     shape: Option<ValueReader<'_>>,
 ) -> Result<ValueContract> {
-    let kind = kind_of(kind)?;
+    let kind = match kind_of(kind)? {
+        SlotKind::Collection => {
+            return Err(kind.error(DefinitionErrorKind::CollectionContractOutput));
+        }
+        kind => kind,
+    };
     let shape = match shape {
         Some(entry) if kind == SlotKind::Json => Some(JsonShape::parse(&entry)?),
         Some(entry) => return Err(entry.error(DefinitionErrorKind::ShapeOnNonJsonSlot)),
