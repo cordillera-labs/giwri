@@ -53,7 +53,7 @@ pub use lore_error::{LoreError, LoreErrorKind, LoreResult};
 pub use lore_store::{
     AdvanceOutcome, Continuation, DEFAULT_BLOODLINE_NAME, IdenticalContentPolicy, ImportOutcome,
     ImportPlan, LoreStore, RecordIntent, RecordOutcome, RitualRegistration, RivalPolicy,
-    StoreAudit,
+    StoreAudit, tracked_grimoire,
 };
 
 /// The maxim this crate exists to make true of workflow definitions.

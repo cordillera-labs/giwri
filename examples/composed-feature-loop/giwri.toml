@@ -13,19 +13,15 @@ include = ["rituals", "src"]
 # each fill by its exact text, so editing or rebinding a fill here changes
 # only later runs.
 #
-# Each Grimoire below stands for the one `giwri ritual track` reports for
-# that file in your project: track the three Rituals first and put each
-# reported Grimoire here (see README.md). Checking does not read history,
-# so `giwri check` works as shipped.
+# No binding names a Grimoire, so the example runs as shipped, unlinked, with
+# no history. To keep history, run `giwri ritual track` on a Ritual and add
+# the `grimoire` it reports to that binding (see README.md).
 [ritual.sdlc]
 path = "rituals/sdlc.ritual.toml"
-grimoire = "grimoire:0192b000-0000-7000-8000-0000000000a1"
 fill = { build = "build", test = "test" }
 
 [ritual.build]
 path = "rituals/build.ritual.toml"
-grimoire = "grimoire:0192b000-0000-7000-8000-0000000000a2"
 
 [ritual.test]
 path = "rituals/test.ritual.toml"
-grimoire = "grimoire:0192b000-0000-7000-8000-0000000000a3"

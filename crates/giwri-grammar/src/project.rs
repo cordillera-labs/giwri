@@ -367,12 +367,20 @@ fn read_optional_patterns(
 /// the name of any Bloodline are display affordances that carry no identity.
 /// `default_bloodline` is optional because a Grimoire may be consumed for
 /// inspection without the project maintaining a continuation through it.
+///
+/// `grimoire` is optional too (owner, 2026-12-05). A binding without one is
+/// *untracked*: it only says that this alias names this file. Its runs are
+/// unlinked, and nothing creates its history implicitly. `giwri ritual track`
+/// starts the history and reports the Grimoire to add. A shipped example or a
+/// new project has no history store, so a mandatory Grimoire could not be
+/// satisfied there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RitualBinding {
     /// The tracked document's project-root-relative path.
     pub path: LogicalPath,
-    /// The authoritative Grimoire this alias consumes.
-    pub grimoire: RecordId,
+    /// The authoritative Grimoire this alias consumes, or `None` for an
+    /// untracked binding.
+    pub grimoire: Option<RecordId>,
     /// The Bloodline ordinary operations select through, when the project
     /// maintains one.
     pub default_bloodline: Option<RecordId>,
@@ -395,12 +403,19 @@ impl RitualBinding {
         let scope = tracked_scope(&path)
             .map_err(|error| declared.error(DefinitionErrorKind::InvalidCapturePattern(error)))?;
         let grimoire = reader
-            .required(ritual_binding::GRIMOIRE)?
-            .record_reference(RecordKind::Grimoire)?;
-        let default_bloodline = reader
-            .optional(ritual_binding::DEFAULT_BLOODLINE)
-            .map(|entry| entry.record_reference(RecordKind::Bloodline))
+            .optional(ritual_binding::GRIMOIRE)
+            .map(|entry| entry.record_reference(RecordKind::Grimoire))
             .transpose()?;
+        let default_bloodline = match reader.optional(ritual_binding::DEFAULT_BLOODLINE) {
+            // A Bloodline is a continuation through one Grimoire, so it is
+            // meaningless on a binding that names none.
+            Some(entry) if grimoire.is_none() => {
+                return Err(entry.error(DefinitionErrorKind::BloodlineWithoutGrimoire));
+            }
+            entry => entry
+                .map(|entry| entry.record_reference(RecordKind::Bloodline))
+                .transpose()?,
+        };
         let mut fill = BTreeMap::new();
         if let Some(entry) = reader.optional(ritual_binding::FILL) {
             for (alcove, alias) in entry.table()?.entries() {
@@ -1136,7 +1151,7 @@ exclude = [
 
         let binding = &config.rituals["review"];
         assert_eq!(binding.path.as_str(), "rituals/review.toml");
-        assert_eq!(binding.grimoire.to_string(), grimoire);
+        assert_eq!(binding.grimoire.map(|id| id.to_string()), Some(grimoire));
         assert_eq!(
             binding.default_bloodline.map(|id| id.to_string()),
             Some(bloodline)
@@ -1211,17 +1226,43 @@ exclude = [
     }
 
     #[test]
-    fn a_binding_requires_the_path_and_the_grimoire_it_consumes() {
+    fn a_binding_requires_the_path_it_names() {
         let grimoire = generated(RecordKind::Grimoire);
-        for (body, missing) in [
-            (format!("grimoire = \"{grimoire}\"\n"), "ritual.review.path"),
-            ("path = \"r.toml\"\n".to_owned(), "ritual.review.grimoire"),
-        ] {
-            let error =
-                ProjectConfig::parse(&bound(&format!("[ritual.review]\n{body}"))).unwrap_err();
-            assert_eq!(error.location(), missing);
-            assert_eq!(error.kind(), &DefinitionErrorKind::MissingKey);
-        }
+        let error = ProjectConfig::parse(&bound(&format!(
+            "[ritual.review]\ngrimoire = \"{grimoire}\"\n"
+        )))
+        .unwrap_err();
+        assert_eq!(error.location(), "ritual.review.path");
+        assert_eq!(error.kind(), &DefinitionErrorKind::MissingKey);
+    }
+
+    /// A binding without a Grimoire only names a file: it is *untracked*, and
+    /// nothing creates history for it implicitly (owner, 2026-12-05).
+    #[test]
+    fn an_untracked_binding_names_a_file_and_no_history() {
+        let config = ProjectConfig::parse(&bound(
+            "[ritual.review]\npath = \"r.toml\"\nfill = { build = \"build\" }\n\n[ritual.build]\npath = \"a.toml\"\n",
+        ))
+        .unwrap();
+        let binding = &config.rituals["review"];
+        assert_eq!(binding.path.as_str(), "r.toml");
+        assert_eq!(binding.grimoire, None);
+        assert_eq!(binding.default_bloodline, None);
+        assert_eq!(config.rituals["build"].grimoire, None);
+    }
+
+    /// A Bloodline is a continuation through one Grimoire, so naming one
+    /// without the Grimoire is refused where it is written.
+    #[test]
+    fn a_default_bloodline_without_a_grimoire_is_refused_at_its_key() {
+        let bloodline = generated(RecordKind::Bloodline);
+        let error = ProjectConfig::parse(&bound(&format!(
+            "[ritual.review]\npath = \"r.toml\"\ndefault_bloodline = \"{bloodline}\"\n"
+        )))
+        .unwrap_err();
+        assert_eq!(error.location(), "ritual.review.default_bloodline");
+        assert_eq!(error.kind(), &DefinitionErrorKind::BloodlineWithoutGrimoire);
+        assert!(error.to_string().contains("grimoire"), "{error}");
     }
 
     /// A binding reference is durable authority, so the record family it names

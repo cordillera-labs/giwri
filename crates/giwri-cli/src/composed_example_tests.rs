@@ -48,9 +48,9 @@ fn at(root: &Path, file: &str) -> String {
     root.join(file).to_str().unwrap().to_owned()
 }
 
-/// The example on the local Runtime, each Ritual tracked and bound with the
-/// shipped bindings.
-fn project() -> TempDir {
+/// The example on the local Runtime, with `giwri.toml` exactly as shipped:
+/// every binding untracked.
+fn shipped_project() -> TempDir {
     let project = TempDir::new().unwrap();
     let root = project.path();
     fs::create_dir_all(root.join("rituals")).unwrap();
@@ -60,17 +60,17 @@ fn project() -> TempDir {
         let path = format!("rituals/{file}.ritual.toml");
         fs::write(root.join(&path), shipped(&path).replace(SOURCE, "")).unwrap();
     }
-    let manifest = shipped(PROJECT_MANIFEST);
-    let (unbound, bindings) = manifest
-        .split_once("# The parent names its Alcoves")
-        .unwrap();
-    fs::write(root.join(PROJECT_MANIFEST), unbound).unwrap();
-    let mut bindings = format!("# The parent names its Alcoves{bindings}");
-    for (alias, placeholder) in [
-        ("sdlc", "grimoire:0192b000-0000-7000-8000-0000000000a1"),
-        ("build", "grimoire:0192b000-0000-7000-8000-0000000000a2"),
-        ("test", "grimoire:0192b000-0000-7000-8000-0000000000a3"),
-    ] {
+    fs::write(root.join(PROJECT_MANIFEST), shipped(PROJECT_MANIFEST)).unwrap();
+    project
+}
+
+/// The example with each Ritual tracked, and the Grimoires (and the
+/// parent's Bloodline) `track` reported added to the shipped bindings.
+fn project() -> TempDir {
+    let project = shipped_project();
+    let root = project.path();
+    let mut manifest = shipped(PROJECT_MANIFEST);
+    for alias in ["sdlc", "build", "test"] {
         let path = at(root, &format!("rituals/{alias}.ritual.toml"));
         let tracked = json(&[
             "--project",
@@ -82,16 +82,18 @@ fn project() -> TempDir {
             alias,
         ]);
         let grimoire = tracked["payload"]["grimoire"].as_str().unwrap();
-        bindings = bindings.replace(placeholder, grimoire);
+        let bound = format!("path = \"rituals/{alias}.ritual.toml\"\n");
+        assert!(manifest.contains(&bound), "the shipped {alias} binding");
+        manifest = manifest.replace(&bound, &format!("{bound}grimoire = \"{grimoire}\"\n"));
         if alias == "sdlc" {
             let bloodline = tracked["payload"]["bloodline"].as_str().unwrap();
-            bindings = bindings.replace(
+            manifest = manifest.replace(
                 FILL,
                 &format!("{FILL}\ndefault_bloodline = \"{bloodline}\""),
             );
         }
     }
-    fs::write(root.join(PROJECT_MANIFEST), format!("{unbound}{bindings}")).unwrap();
+    fs::write(root.join(PROJECT_MANIFEST), manifest).unwrap();
     project
 }
 
@@ -269,4 +271,80 @@ fn pinned_definition_refusals_are_located_or_explained() {
     let absent = ContentDigest::compute(DigestDomain::DefinitionText, b"never preserved");
     let missing = pinned_definition(&content, absent, None, directory.path());
     assert!(matches!(missing, Err(error) if error.file().is_none()));
+}
+
+/// The example as shipped binds its three Rituals without Grimoires: it is
+/// checked and run with no history, and each says once that it is untracked.
+#[test]
+fn the_shipped_example_checks_and_awakens_with_its_bindings_untracked() {
+    let project = shipped_project();
+    let root = project.path();
+    let manifest = at(root, PROJECT_MANIFEST);
+    let (ok, _, stderr) = run(&[
+        "--project",
+        &manifest,
+        "check",
+        "--strict",
+        &at(root, "rituals/sdlc.ritual.toml"),
+    ]);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stderr
+            .matches("untracked; `giwri ritual track` starts its history")
+            .count(),
+        1,
+        "{stderr}"
+    );
+    assert!(stderr.contains("warning: ritual.sdlc: "), "{stderr}");
+    let checked = json(&[
+        "--project",
+        &manifest,
+        "check",
+        "--strict",
+        &at(root, "rituals/build.ritual.toml"),
+    ]);
+    let codes = |envelope: &Value| -> Vec<(String, String)> {
+        envelope["warnings"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{envelope}"))
+            .iter()
+            .map(|warning| {
+                (
+                    warning["code"].as_str().unwrap().to_owned(),
+                    warning["location"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        codes(&checked),
+        [("binding_untracked".to_owned(), "ritual.build".to_owned())]
+    );
+
+    let awakened = json(&[
+        "--project",
+        root.to_str().unwrap(),
+        "awaken",
+        &at(root, "rituals/sdlc.ritual.toml"),
+        "--unlinked",
+        "--unsandboxed",
+    ]);
+    assert_eq!(
+        awakened["payload"]["outcome"]["leaves"][0]["node"], "deliver",
+        "{awakened}"
+    );
+    assert_eq!(
+        codes(&awakened),
+        [("binding_untracked".to_owned(), "ritual.sdlc".to_owned())]
+    );
+    for kind in [RecordKind::Grimoire, RecordKind::RitualRevision] {
+        assert!(
+            family(root, kind, |_| Ok::<_, giwri_engine::RecordDecodeError>(())).is_empty(),
+            "no history is created implicitly"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join(PROJECT_MANIFEST)).unwrap(),
+        shipped(PROJECT_MANIFEST)
+    );
 }

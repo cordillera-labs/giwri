@@ -734,13 +734,17 @@ fn require_binding<'a>(
     })
 }
 
-fn require_bound(
-    store: &LoreStore,
-    config: Option<&ProjectConfig>,
+/// The binding of `tracked_path`, refused unless it names a Grimoire.
+///
+/// It is asked before any store is opened, so an untracked binding is refused
+/// with the command that starts its history even where no store exists yet.
+fn require_tracked<'a>(
+    config: Option<&'a ProjectConfig>,
     tracked_path: &LogicalPath,
-) -> Result<BoundRitual, GiwriError> {
+) -> Result<(&'a str, &'a RitualBinding), GiwriError> {
     let (alias, binding) = require_binding(config, tracked_path)?;
-    Ok(store.resolve(alias, binding)?)
+    giwri_lore::tracked_grimoire(alias, binding)?;
+    Ok((alias, binding))
 }
 
 /// One `ritual` action's already-rendered report.
@@ -842,12 +846,12 @@ fn run_status(json: bool, project_root: &Path, path: &Path) -> Result<RitualRepo
     let tracked_path = tracked_path_of(project_root, path)?;
     let text = read_text(path)?;
     let config = project_bindings(project_root)?;
+    let binding = binding_for(Some(&config), &tracked_path);
+    if let Some((alias, binding)) = binding {
+        giwri_lore::tracked_grimoire(alias, binding)?;
+    }
     let store = LoreStore::open(project_root)?;
-    let status = store.status(
-        binding_for(Some(&config), &tracked_path),
-        tracked_path.as_str(),
-        &text,
-    )?;
+    let status = store.status(binding, tracked_path.as_str(), &text)?;
     let payload = status_payload(&status);
     Ok(RitualReport::sound(render_success(
         json,
@@ -871,8 +875,9 @@ fn run_record(
     let text = read_and_validate(project_root, &config, path)?;
     let expected = expect_head.map(parse_revision_id).transpose()?;
     let authority = invocation_authority(note, config.project.id)?;
+    let (alias, binding) = require_tracked(Some(&config), &tracked_path)?;
     let mut store = LoreStore::open(project_root)?;
-    let bound = require_bound(&store, Some(&config), &tracked_path)?;
+    let bound = store.resolve(alias, binding)?;
     let outcome = store.record(
         &authority,
         &bound,
@@ -912,8 +917,8 @@ fn run_snapshot(
     let text = read_text(path)?;
     let config = project_bindings(project_root)?;
     let authority = invocation_authority(note, config.project.id)?;
+    let (alias, binding) = require_tracked(Some(&config), &tracked_path)?;
     let mut store = LoreStore::open(project_root)?;
-    let (alias, binding) = require_binding(Some(&config), &tracked_path)?;
     let grimoire = store.resolve_grimoire(alias, binding)?;
     let revision = store.snapshot_unresolved(&authority, grimoire, tracked_path.as_str(), &text)?;
     let payload = snapshot_payload(&revision);
@@ -1412,6 +1417,47 @@ mod tests {
                 "ritual_not_tracked"
             );
         }
+    }
+
+    /// An untracked binding names a file and no history. The commands that
+    /// need its Grimoire refuse it, before or after a store exists, with the
+    /// command that starts one; `track` starts one and only reports the
+    /// stanza, leaving `giwri.toml` byte-identical.
+    #[test]
+    fn an_untracked_binding_is_refused_by_history_commands_and_tracked_by_track() {
+        let project = Project::new();
+        let file = project.file();
+        project.declare("[ritual.ci]\npath = \"ci.toml\"\n");
+        let manifest = project.directory.path().join("giwri.toml");
+        let declared = fs::read(&manifest).unwrap();
+        let refused = |project: &Project| {
+            for action in [
+                vec!["status", file.as_str()],
+                vec!["record", file.as_str()],
+                vec!["snapshot", file.as_str()],
+            ] {
+                let error = &project.ritual_json(&action)["error"];
+                assert_eq!(error["code"], "binding_untracked", "{action:?}: {error}");
+                assert!(
+                    error["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("giwri ritual track"),
+                    "{error}"
+                );
+            }
+        };
+        refused(&project);
+        let tracked = project.ritual_json(&["track", &file, "--name", "ci"]);
+        assert!(
+            tracked["payload"]["binding"]["toml"]
+                .as_str()
+                .unwrap()
+                .contains("grimoire = \"grimoire:"),
+            "{tracked}"
+        );
+        assert_eq!(fs::read(&manifest).unwrap(), declared);
+        refused(&project);
     }
 
     /// A raw edit is preserved with its placement unresolved, and nothing is

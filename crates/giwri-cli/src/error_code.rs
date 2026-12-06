@@ -57,6 +57,10 @@ pub const CAPTURE_UNMAPPED_CODE: &str = "capture_unmapped";
 /// Stable machine code for one reachable authored grant entry with no host
 /// node equal to it.
 pub const CAPTURE_PATTERN_UNMATCHED_CODE: &str = "capture_pattern_unmatched";
+/// Stable machine code for the hint that a document's `[ritual.<alias>]`
+/// binding names no Grimoire. It shares the name of the refusal a history
+/// command gives the same binding, because it reports the same fact.
+pub const BINDING_UNTRACKED_CODE: &str = "binding_untracked";
 
 fn composition_code(error: &CompositionError) -> &'static str {
     match error {
@@ -147,6 +151,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::InvalidAlcoveSource(_) => "invalid_alcove_source",
         DefinitionErrorKind::SlashInComposingName(_) => "slash_in_composing_name",
         DefinitionErrorKind::InvalidFill(_) => "invalid_fill",
+        DefinitionErrorKind::BloodlineWithoutGrimoire => "bloodline_without_grimoire",
     }
 }
 
@@ -450,6 +455,10 @@ mod tests {
             (
                 DefinitionErrorKind::InvalidFill(String::new()),
                 "invalid_fill",
+            ),
+            (
+                DefinitionErrorKind::BloodlineWithoutGrimoire,
+                "bloodline_without_grimoire",
             ),
         ];
         for (kind, expected) in cases {
@@ -1191,6 +1200,10 @@ mod tests {
             (
                 LoreErrorKind::NoDefaultBloodline(String::new()),
                 "no_default_bloodline",
+            ),
+            (
+                LoreErrorKind::BindingUntracked(String::new()),
+                "binding_untracked",
             ),
             (LoreErrorKind::BloodlineUnselected, "bloodline_unselected"),
             (

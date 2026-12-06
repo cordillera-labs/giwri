@@ -85,6 +85,21 @@ may consume a Grimoire for inspection without maintaining a continuation through
 it, in which case `snapshot` still works and `record` and `status` say plainly
 that there is no continuation to use.
 
+`grimoire` is optional too (owner, 2026-12-05). A binding with only a `path` is
+**untracked**: the alias names the file and nothing else. A shipped example or a
+new project has no history store, so a mandatory Grimoire could not be satisfied
+there. Runs of an untracked binding are unlinked, exactly as for an unbound
+path: `awaken` never opens the history store for one. `status`, `record` and
+`snapshot` need a Grimoire, so they refuse an untracked binding with
+`binding_untracked` and a hint to run `track`. `track` works on it as on any
+path, and still only reports the stanza. A `default_bloodline` without a
+`grimoire` is refused (`bloodline_without_grimoire`).
+
+Nothing provisions a Grimoire lazily. A locally minted ID would fork history
+per clone, because `track` never rewrites the configuration. A Grimoire ID
+chosen in the configuration would raise the question of how independently
+created Roots converge. Both are deliberately left open.
+
 One document is bound at most once — two aliases claiming one file would make
 every path-addressed command ambiguous, and the parser refuses it.
 
@@ -190,9 +205,9 @@ defaults to the current directory and must already exist).
 | Subcommand | What it does | Needs an existing substrate |
 | --- | --- | --- |
 | `track <path> --name <name>` | establish a Grimoire, its Root, a Bloodline, and its first selection; report the binding | no — creates one |
-| `status <path>` | report divergence against the Scion, or content correspondence | yes |
-| `record <path> [--expect-head <id>] [--allow-identical] [--accept-rival]` | record a RitualRevision and, separately, advance the Bloodline | yes |
-| `snapshot <path> [--note <text>]` | preserve the exact working definition with ancestry unresolved | yes |
+| `status <path>` | report divergence against the Scion, or content correspondence for an unbound path; refuses an untracked binding | yes |
+| `record <path> [--expect-head <id>] [--allow-identical] [--accept-rival]` | record a RitualRevision and, separately, advance the Bloodline; refuses an untracked binding | yes |
+| `snapshot <path> [--note <text>]` | preserve the exact working definition with ancestry unresolved; refuses an untracked binding | yes |
 | `import <path> [--new-root --name <name>] [--note <text>]` | take in a definition of incomplete provenance | no — creates one |
 | `verify` | verify everything the project holds | yes |
 

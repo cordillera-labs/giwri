@@ -966,6 +966,11 @@ fn run_observed_with_local_config(
     // resolution they all share, and it is held for the lifetime of the engine.
     let config = crate::project_resolution::read_anchored_project(anchored)?;
     warnings.extend(crate::capture_warning_report::capture_warnings(&config));
+    warnings.extend(crate::history_association::untracked_hint(
+        anchored.path(),
+        ritual_path,
+        &config,
+    ));
     secret_source(secret)?;
     // Read once per invocation, beside the configuration it is combined with.
     let local = crate::local_config::LocalConfig::read(local_config_search)?;

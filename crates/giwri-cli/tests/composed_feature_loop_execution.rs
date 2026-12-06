@@ -99,24 +99,22 @@ fn unbound_project(deliver_prefix: &str) -> TempDir {
     project
 }
 
-/// The example as the README sets it up: each Ritual tracked, and the
-/// shipped bindings written with the Grimoires tracking reported.
+/// The example as the README sets up tracking: each Ritual tracked, and the
+/// Grimoire `track` reported added to its shipped binding.
 fn project(deliver_prefix: &str) -> TempDir {
     let project = unbound_project(deliver_prefix);
     let root = project.path();
-    let mut bindings = PROJECT[unbound_manifest().len()..].to_owned();
-    for (alias, placeholder) in [
-        ("sdlc", "grimoire:0192b000-0000-7000-8000-0000000000a1"),
-        ("build", "grimoire:0192b000-0000-7000-8000-0000000000a2"),
-        ("test", "grimoire:0192b000-0000-7000-8000-0000000000a3"),
-    ] {
+    let mut manifest = PROJECT.to_owned();
+    for alias in ["sdlc", "build", "test"] {
         let tracked = track(root, &format!("rituals/{alias}.ritual.toml"), alias);
         let grimoire = tracked["payload"]["grimoire"]
             .as_str()
             .unwrap_or_else(|| panic!("{alias} is tracked: {tracked}"));
-        bindings = bindings.replace(placeholder, grimoire);
+        let bound = format!("path = \"rituals/{alias}.ritual.toml\"\n");
+        assert!(manifest.contains(&bound), "the shipped {alias} binding");
+        manifest = manifest.replace(&bound, &format!("{bound}grimoire = \"{grimoire}\"\n"));
     }
-    fs::write(root.join("giwri.toml"), unbound_manifest() + &bindings).unwrap();
+    fs::write(root.join("giwri.toml"), manifest).unwrap();
     project
 }
 
@@ -257,6 +255,45 @@ fn the_static_json_documents_of_a_composed_definition_are_refused() {
     let (code, stdout, _) = giwri_text(&["--project", &manifest, "graph", &parent]);
     assert_eq!(code, Some(0));
     assert!(stdout.contains("build/compile"), "{stdout}");
+}
+
+/// The example as shipped: its bindings name no Grimoire, so it checks and
+/// runs, unlinked, before anything is tracked.
+#[test]
+fn the_shipped_example_awakens_untracked() {
+    let project = unbound_project("");
+    let root = project.path();
+    fs::write(root.join("giwri.toml"), PROJECT).unwrap();
+    let parent = path(root, "rituals/sdlc.ritual.toml");
+    let (code, stdout, stderr) = giwri_text(&[
+        "--project",
+        &path(root, "giwri.toml"),
+        "check",
+        "--strict",
+        &parent,
+    ]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("untracked; `giwri ritual track`"),
+        "{stderr}"
+    );
+    let (code, envelope, stderr) = giwri(
+        root,
+        &[
+            "awaken",
+            &parent,
+            "--unlinked",
+            "--unsandboxed",
+            "--max-in-flight",
+            "1",
+        ],
+    );
+    assert_eq!(code, Some(0), "{envelope}{stderr}");
+    assert_eq!(leaves(&envelope), ["deliver"]);
+    assert_eq!(
+        envelope["warnings"][0]["code"], "binding_untracked",
+        "{envelope}"
+    );
 }
 
 /// DB-04's independent evidence: the composed parent and its inline twin

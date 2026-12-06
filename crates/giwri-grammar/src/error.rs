@@ -193,6 +193,9 @@ pub enum DefinitionErrorKind {
     /// A `giwri.toml` `fill` entry does not name an Alcove and another bound
     /// alias.
     InvalidFill(String),
+    /// A `[ritual.<alias>]` binding names a `default_bloodline` but no
+    /// `grimoire`: a Bloodline is a continuation through one Grimoire.
+    BloodlineWithoutGrimoire,
 }
 
 impl fmt::Display for DefinitionErrorKind {
@@ -388,6 +391,9 @@ impl fmt::Display for DefinitionErrorKind {
                 "'{name}' contains '/', which composition writes between an Alcove and the names it imports; a composing document's names may not use it"
             ),
             Self::InvalidFill(message) => write!(f, "invalid fill: {message}"),
+            Self::BloodlineWithoutGrimoire => f.write_str(
+                "a default_bloodline continues one Grimoire, and this binding names no grimoire; `giwri ritual track` reports both",
+            ),
         }
     }
 }

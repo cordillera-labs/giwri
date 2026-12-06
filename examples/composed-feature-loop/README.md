@@ -47,27 +47,18 @@ evidence; the first pins the composer's spelling.
 
 ## Running it
 
-A run's history is associated with each bound Ritual's Grimoire, so track the
-three Rituals first. Each `track` reports the stanza to add to `giwri.toml`;
-put the reported Grimoires into the shipped stanzas, keeping the parent's
-`fill`.
-
-```sh
-giwri ritual track rituals/build.ritual.toml --name build
-giwri ritual track rituals/test.ritual.toml --name test
-giwri ritual track rituals/sdlc.ritual.toml --name sdlc
-```
-
-A parent is tracked and recorded where nothing fills it: it passes only the
-checks it can pass alone, against each Alcove's contract. It can be checked
-as a whole, run, or graphed only with its fills bound.
-
-Then, with the installed `giwri` and the normal sandbox:
+The shipped `giwri.toml` binds each Ritual to its path and names no
+Grimoire, so nothing needs tracking first. With the installed `giwri` and the
+normal sandbox:
 
 ```sh
 giwri check --strict --project giwri.toml rituals/sdlc.ritual.toml
-giwri --json awaken rituals/sdlc.ritual.toml
+giwri --json awaken rituals/sdlc.ritual.toml --unlinked
 ```
+
+Each untracked binding gets one warning that `giwri ritual track` starts its
+history. The run is unlinked, like any run of a Ritual that has no history,
+and no history is created for it.
 
 With the defaults:
 
@@ -81,8 +72,30 @@ A fill also runs on its own. Its contract inputs then read the captured
 project:
 
 ```sh
-giwri --json awaken rituals/build.ritual.toml
+giwri --json awaken rituals/build.ritual.toml --unlinked
 ```
+
+## Keeping history
+
+Tracking is optional. To link runs to recorded revisions, track a Ritual and
+add the `grimoire` (and, if you want a maintained continuation,
+`default_bloodline`) that `track` reports to its existing binding. `track`
+prints the stanza and never edits `giwri.toml`. Keep the parent's `fill`
+when you add them.
+
+```sh
+giwri ritual track rituals/build.ritual.toml --name build
+giwri ritual track rituals/test.ritual.toml --name test
+giwri ritual track rituals/sdlc.ritual.toml --name sdlc
+```
+
+A tracked Ritual's run is associated with its one matching revision, so
+`--unlinked` is no longer needed. `ritual status`, `record` and `snapshot`
+refuse an untracked binding and tell you to run `track`.
+
+A parent is tracked and recorded where nothing fills it: it passes only the
+checks it can pass alone, against each Alcove's contract. It can be checked
+as a whole, run, or graphed only with its fills bound.
 
 ## Pinned texts
 

@@ -265,6 +265,18 @@ fn dispatch_document_command(
     let project = root
         .zip(config.as_ref())
         .map(|(root, config)| crate::document_loading::LiveProject { root, config });
+    let hint = match (command, &project) {
+        (DocumentCommand::Check { .. }, Some(project)) => {
+            crate::history_association::untracked_hint(project.root, &path, project.config)
+        }
+        _ => None,
+    };
+    if let Some(hint) = hint {
+        if !cli.json {
+            let _ = writeln!(err, "{}", warning_line(&hint));
+        }
+        warnings.push(hint);
+    }
 
     match run_command(command, cli.json, &path, project, warnings.clone()) {
         Ok((report, sound)) => {
