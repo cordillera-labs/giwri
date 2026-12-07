@@ -463,9 +463,9 @@ pub use settlement_staging::{STAGING_DIRECTORY, SettlementStaging};
 
 pub use provenance::{
     ActivationRecord, EffectiveArgumentReference, EffectiveConfigurationSnapshot,
-    ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource,
-    admit_execution_continuation, admit_execution_root, admit_execution_root_with_invocation,
-    source_path_spelling,
+    ExecutionContinuationRecord, GraphInstanceRecord, GraphInstanceSource, PinnedComposition,
+    PinnedFill, admit_execution_continuation, admit_execution_root,
+    admit_execution_root_with_invocation, source_path_spelling,
 };
 
 pub use record_encoding::RecordDecodeError;

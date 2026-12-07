@@ -22,7 +22,7 @@
 //! A domain that is absent from the document has no record and therefore no
 //! identity in its domain — absence is not an empty record.
 
-use crate::consumer_normalization::normalized_consumer_ritual_record;
+use crate::consumer_normalization::normalized_document_record;
 use crate::document_normalization::{
     NormalizationError, normalized_fault_overlay_record, normalized_run_metadata_record,
 };
@@ -171,7 +171,7 @@ fn normalized_identities(
         )?,
         definition: digest_of(
             DigestDomain::NormalizedDefinition,
-            &normalized_consumer_ritual_record(document)?,
+            &normalized_document_record(document)?,
         ),
     })
 }
@@ -509,3 +509,6 @@ mod tests {
         assert!(format!("{identity:?}").contains("definition_text"));
     }
 }
+
+#[cfg(test)]
+mod pinned_tests;

@@ -14,13 +14,14 @@ use crate::exec_error::ExecErrorKind;
 use giwri_domain::CanonicalJsonError;
 use giwri_grammar::{CaptureWarningKind, DefinitionErrorKind};
 use giwri_lore::LoreErrorKind;
-use giwri_ritual::{ConsumerRefusalCode, NormalizationErrorKind, TopologyReport};
+use giwri_ritual::{CompositionError, ConsumerRefusalCode, NormalizationErrorKind, TopologyReport};
 
 /// The stable machine code for one [`GiwriError`], whichever layer produced
 /// it.
 #[must_use]
 pub fn code(error: &GiwriError) -> &'static str {
     match error {
+        GiwriError::Composition(error) => composition_code(error.refusal().error()),
         GiwriError::Definition(error) => definition_code(error.kind()),
         GiwriError::Admission(error) => admission_code(error.code()),
         GiwriError::Normalization(error) => normalization_code(error.kind()),
@@ -56,6 +57,19 @@ pub const CAPTURE_UNMAPPED_CODE: &str = "capture_unmapped";
 /// Stable machine code for one reachable authored grant entry with no host
 /// node equal to it.
 pub const CAPTURE_PATTERN_UNMATCHED_CODE: &str = "capture_pattern_unmatched";
+/// Stable machine code for the hint that a document's `[ritual.<alias>]`
+/// binding names no Grimoire. It shares the name of the refusal a history
+/// command gives the same binding, because it reports the same fact.
+pub const BINDING_UNTRACKED_CODE: &str = "binding_untracked";
+
+fn composition_code(error: &CompositionError) -> &'static str {
+    match error {
+        CompositionError::Definition(error) => definition_code(error.kind()),
+        CompositionError::Normalization(error) => normalization_code(error.kind()),
+        CompositionError::Admission(error) => admission_code(error.code()),
+        CompositionError::Composition { code, .. } => code.keyword(),
+    }
+}
 
 fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
     match kind {
@@ -130,6 +144,15 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::StreamSlotKind => "stream_slot_kind",
         DefinitionErrorKind::InvalidByteLimit(_) => "invalid_byte_limit",
         DefinitionErrorKind::StdinEvidenceSource => "stdin_evidence_source",
+        DefinitionErrorKind::ConflictingComposition => "conflicting_composition",
+        DefinitionErrorKind::CompositionRequiresFills => "composition_requires_fills",
+        DefinitionErrorKind::NonTreeContractInput(_) => "non_tree_contract_input",
+        DefinitionErrorKind::CollectionContractOutput => "collection_contract_output",
+        DefinitionErrorKind::InvalidStandaloneSource(_) => "invalid_standalone_source",
+        DefinitionErrorKind::InvalidAlcoveSource(_) => "invalid_alcove_source",
+        DefinitionErrorKind::SlashInComposingName(_) => "slash_in_composing_name",
+        DefinitionErrorKind::InvalidFill(_) => "invalid_fill",
+        DefinitionErrorKind::BloodlineWithoutGrimoire => "bloodline_without_grimoire",
     }
 }
 
@@ -228,6 +251,8 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::ConflictingFileArguments => "conflicting_file_arguments",
         CliErrorKind::MissingFileArgument => "missing_file_argument",
         CliErrorKind::UnreadableFile(_) => "unreadable_file",
+        CliErrorKind::ComposedStaticDocument => "composed_static_document_unsupported",
+        CliErrorKind::ComposedDefinitionText => "composed_definition_text",
         CliErrorKind::NonUtf8Argument => "non_utf8_argument",
         CliErrorKind::ProjectRootMissing => "project_root_missing",
         CliErrorKind::ProjectRootUnreadable(_) => "project_root_unreadable",
@@ -403,6 +428,42 @@ mod tests {
             (
                 DefinitionErrorKind::StdinEvidenceSource,
                 "stdin_evidence_source",
+            ),
+            (
+                DefinitionErrorKind::ConflictingComposition,
+                "conflicting_composition",
+            ),
+            (
+                DefinitionErrorKind::CompositionRequiresFills,
+                "composition_requires_fills",
+            ),
+            (
+                DefinitionErrorKind::NonTreeContractInput(giwri_grammar::SlotKind::File),
+                "non_tree_contract_input",
+            ),
+            (
+                DefinitionErrorKind::CollectionContractOutput,
+                "collection_contract_output",
+            ),
+            (
+                DefinitionErrorKind::InvalidStandaloneSource(String::new()),
+                "invalid_standalone_source",
+            ),
+            (
+                DefinitionErrorKind::InvalidAlcoveSource(String::new()),
+                "invalid_alcove_source",
+            ),
+            (
+                DefinitionErrorKind::SlashInComposingName(giwri_grammar::Name::new("a/b").unwrap()),
+                "slash_in_composing_name",
+            ),
+            (
+                DefinitionErrorKind::InvalidFill(String::new()),
+                "invalid_fill",
+            ),
+            (
+                DefinitionErrorKind::BloodlineWithoutGrimoire,
+                "bloodline_without_grimoire",
             ),
         ];
         for (kind, expected) in cases {
@@ -987,6 +1048,47 @@ mod tests {
         }
     }
 
+    /// A composed refusal's code: a composition code's keyword, or the code
+    /// of the definition, normalization or admission refusal it carries.
+    #[test]
+    fn every_composition_refusal_has_a_stable_code() {
+        use giwri_ritual::{Component, Composition, CompositionCode, CompositionRefusal};
+        let fill = Component::Fill(giwri_grammar::Name::new("build").unwrap());
+        let refused = |root: &str| {
+            let refusal =
+                Composition::compose(root, &std::collections::BTreeMap::default()).unwrap_err();
+            let location = refusal.location().to_owned();
+            code(&GiwriError::composed(
+                refusal.relocated(fill.clone(), location),
+                Some("f".to_owned()),
+            ))
+            .to_owned()
+        };
+        let plain = concat!(
+            giwri_grammar::schema_line!(),
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        );
+        assert_eq!(refused("not toml ="), "syntax");
+        assert_eq!(
+            refused(&plain.replace("entries = [\"only\"]", "entries = [\"x\"]")),
+            "invalid_entry"
+        );
+        assert_eq!(
+            refused(&format!(
+                "{plain}[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n"
+            )),
+            "unsupported_datetime"
+        );
+        for (code_, keyword) in [
+            (CompositionCode::MissingFill, "missing_fill"),
+            (CompositionCode::InvalidContract, "invalid_contract"),
+        ] {
+            let refusal = CompositionRefusal::new(fill.clone(), code_, "ritual", "m");
+            assert_eq!(code(&GiwriError::composed(refusal, None)), keyword);
+        }
+    }
+
     #[test]
     fn every_cli_error_kind_has_a_stable_code() {
         let cases: &[(CliErrorKind, &str)] = &[
@@ -998,6 +1100,14 @@ mod tests {
             (
                 CliErrorKind::UnreadableFile(String::new()),
                 "unreadable_file",
+            ),
+            (
+                CliErrorKind::ComposedStaticDocument,
+                "composed_static_document_unsupported",
+            ),
+            (
+                CliErrorKind::ComposedDefinitionText,
+                "composed_definition_text",
             ),
             (CliErrorKind::NonUtf8Argument, "non_utf8_argument"),
             (CliErrorKind::ProjectRootMissing, "project_root_missing"),
@@ -1095,6 +1205,10 @@ mod tests {
             (
                 LoreErrorKind::NoDefaultBloodline(String::new()),
                 "no_default_bloodline",
+            ),
+            (
+                LoreErrorKind::BindingUntracked(String::new()),
+                "binding_untracked",
             ),
             (LoreErrorKind::BloodlineUnselected, "bloodline_unselected"),
             (

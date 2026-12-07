@@ -26,6 +26,12 @@ pub enum CliErrorKind {
     MissingFileArgument,
     /// The named file could not be read from disk.
     UnreadableFile(String),
+    /// `--json` of a composed definition's static or overlay document: keyed
+    /// by the parent's definition alone, it cannot name a composition yet.
+    ComposedStaticDocument,
+    /// `graph <definition-text>` of a text that declares Alcoves: what it
+    /// composes to depends on the fills a run pinned.
+    ComposedDefinitionText,
     /// An OS-level process argument is not valid UTF-8.
     NonUtf8Argument,
     /// `ritual --project`: the named project root is not an existing
@@ -89,6 +95,18 @@ impl fmt::Display for CliErrorKind {
                 f.write_str("no Ritual document was named; pass it positionally or with --file")
             }
             Self::UnreadableFile(message) => write!(f, "could not read the file: {message}"),
+            Self::ComposedStaticDocument => write!(
+                f,
+                "a composed definition has no JSON topology document yet: the document is keyed by \
+                 the parent's definition alone, which two fills would compose differently; use the \
+                 text view, until the composition-aware documents of \
+                 agent-plans/2026-12-05-alcove-graph-why-origin.md"
+            ),
+            Self::ComposedDefinitionText => write!(
+                f,
+                "this definition text declares Alcoves, so what it composes to depends on the \
+                 fills a run pinned; name the run's GraphInstance instead: giwri graph <graph-instance>"
+            ),
             Self::NonUtf8Argument => f.write_str("the argument is not valid UTF-8"),
             Self::ProjectRootMissing => {
                 f.write_str("the project root is not an existing directory")
@@ -185,12 +203,87 @@ impl fmt::Display for CliError {
 
 impl std::error::Error for CliError {}
 
+/// A refusal of a composed definition, and the file it is located in: a
+/// fill's bound path, `giwri.toml`, or a pinned fill text. A refusal in the
+/// root document names no file, exactly as a plain document's refusal does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComposedError {
+    file: Option<String>,
+    /// Boxed: every command's error is a `GiwriError`, and a refusal carries
+    /// a whole nested refusal of its own.
+    refusal: Box<giwri_ritual::CompositionRefusal>,
+}
+
+impl ComposedError {
+    /// The file the refusal is located in, when it is not the root document.
+    #[must_use]
+    pub fn file(&self) -> Option<&str> {
+        self.file.as_deref()
+    }
+
+    /// The composer's refusal.
+    #[must_use]
+    pub const fn refusal(&self) -> &giwri_ritual::CompositionRefusal {
+        &self.refusal
+    }
+}
+
+impl fmt::Display for ComposedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(file) = &self.file {
+            write!(f, "{file}: ")?;
+        }
+        write!(f, "{}", self.refusal)
+    }
+}
+
+impl GiwriError {
+    /// A composer refusal, with `file` naming where a non-root component's
+    /// text lives. A refusal of the root's own parse, identity or validation
+    /// is reported exactly as a plain document's is.
+    #[must_use]
+    pub fn composed(refusal: giwri_ritual::CompositionRefusal, file: Option<String>) -> Self {
+        use giwri_ritual::{Component, CompositionError};
+        match (refusal.component(), refusal.error()) {
+            (Component::Root, CompositionError::Definition(error)) => {
+                Self::Definition(error.clone())
+            }
+            (Component::Root, CompositionError::Normalization(error)) => {
+                Self::Normalization(error.clone())
+            }
+            (Component::Root, CompositionError::Admission(error)) => Self::Admission(error.clone()),
+            (Component::Root, CompositionError::Composition { .. }) => {
+                Self::Composition(ComposedError {
+                    file: None,
+                    refusal: Box::new(refusal),
+                })
+            }
+            _ => Self::Composition(ComposedError {
+                file,
+                refusal: Box::new(refusal),
+            }),
+        }
+    }
+
+    /// The file a composed refusal is located in, when that is not the root
+    /// document.
+    #[must_use]
+    pub fn file(&self) -> Option<&str> {
+        match self {
+            Self::Composition(error) => error.file(),
+            _ => None,
+        }
+    }
+}
+
 /// Every located rejection this binary can report, whichever layer detected
 /// it: reading the file, parsing the document, validating its graph,
 /// resolving a `why` question against the validated graph, or the
 /// definition-revision store rejecting a `ritual` operation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GiwriError {
+    /// A composition refusal, located in the file whose text is wrong.
+    Composition(ComposedError),
     Definition(DefinitionError),
     /// A consumer-declared Ritual broke a validation rule.
     Admission(ConsumerRefusal),
@@ -206,6 +299,7 @@ impl GiwriError {
     #[must_use]
     pub fn location(&self) -> &str {
         match self {
+            Self::Composition(error) => error.refusal.location(),
             Self::Definition(error) => error.location(),
             Self::Admission(error) => error.location(),
             Self::Normalization(error) => error.location(),
@@ -219,6 +313,7 @@ impl GiwriError {
 impl fmt::Display for GiwriError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Composition(error) => write!(f, "{error}"),
             Self::Definition(error) => write!(f, "{error}"),
             Self::Admission(error) => write!(f, "{error}"),
             Self::Normalization(error) => write!(f, "{error}"),
@@ -234,12 +329,6 @@ impl std::error::Error for GiwriError {}
 impl From<DefinitionError> for GiwriError {
     fn from(error: DefinitionError) -> Self {
         Self::Definition(error)
-    }
-}
-
-impl From<ConsumerRefusal> for GiwriError {
-    fn from(error: ConsumerRefusal) -> Self {
-        Self::Admission(error)
     }
 }
 
@@ -309,6 +398,67 @@ mod tests {
             .into()
     }
 
+    /// A composition refusal: the root's own parse, identity and
+    /// validation refusals are reported exactly as a plain document's; any
+    /// other carries the file its component lives in.
+    #[test]
+    fn a_composed_refusal_is_reported_by_its_component() {
+        use giwri_ritual::{Component, Composition, CompositionCode, CompositionRefusal};
+        let refused = |root: &str| {
+            Composition::compose(root, &std::collections::BTreeMap::default()).unwrap_err()
+        };
+        let plain = concat!(
+            giwri_grammar::schema_line!(),
+            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"r\"\nentries = [\"only\"]\n",
+            "[ritual.summon.only]\ncommand = [\"true\"]\n",
+        );
+        let unparsable = GiwriError::composed(refused("not toml ="), Some("f".to_owned()));
+        assert!(matches!(unparsable, GiwriError::Definition(_)));
+        assert_eq!(unparsable.file(), None);
+        let invalid = refused(&plain.replace("entries = [\"only\"]", "entries = [\"x\"]"));
+        assert!(matches!(
+            GiwriError::composed(invalid, None),
+            GiwriError::Admission(_)
+        ));
+        let identity = refused(&format!(
+            "{plain}[metadata]\nstarted_at = 2026-08-23T10:00:00Z\n"
+        ));
+        assert!(matches!(
+            GiwriError::composed(identity, None),
+            GiwriError::Normalization(_)
+        ));
+        let root = CompositionRefusal::new(
+            Component::Root,
+            CompositionCode::MissingFill,
+            "ritual.alcove.build",
+            "no fill",
+        );
+        let reported = GiwriError::composed(root, Some("ignored".to_owned()));
+        assert_eq!(reported.file(), None);
+        assert_eq!(reported.location(), "ritual.alcove.build");
+        assert_eq!(reported.to_string(), "ritual.alcove.build: no fill");
+        let fill = CompositionRefusal::new(
+            Component::Fill(giwri_grammar::Name::new("build").unwrap()),
+            CompositionCode::InvalidContract,
+            "ritual.contract.result",
+            "no result",
+        );
+        let reported = GiwriError::composed(fill, Some("rituals/build.ritual.toml".to_owned()));
+        assert_eq!(reported.file(), Some("rituals/build.ritual.toml"));
+        assert_eq!(
+            reported.to_string(),
+            "rituals/build.ritual.toml: ritual.contract.result: no result"
+        );
+        let build = Component::Fill(giwri_grammar::Name::new("build").unwrap());
+        assert!(
+            matches!(&reported, GiwriError::Composition(composed) if composed.refusal().component() == &build)
+        );
+        let unparsable: GiwriError = giwri_ritual::DocumentIdentity::compute("not toml =")
+            .unwrap_err()
+            .into();
+        assert!(matches!(unparsable, GiwriError::Definition(_)));
+    }
+
     #[test]
     fn cli_errors_render_their_location_and_kind() {
         let error = CliError::new("file", CliErrorKind::UnreadableFile("gone".to_owned()));
@@ -330,6 +480,14 @@ mod tests {
             (
                 CliErrorKind::MissingFileArgument,
                 "no Ritual document was named; pass it positionally or with --file".to_owned(),
+            ),
+            (
+                CliErrorKind::ComposedStaticDocument,
+                CliErrorKind::ComposedStaticDocument.to_string(),
+            ),
+            (
+                CliErrorKind::ComposedDefinitionText,
+                CliErrorKind::ComposedDefinitionText.to_string(),
             ),
             (
                 CliErrorKind::UnreadableFile("not found".to_owned()),

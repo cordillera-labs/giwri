@@ -1388,7 +1388,8 @@ pub(crate) mod tests {
     pub(crate) fn graph(text: &str) -> ValidatedConsumerRitual {
         let document = ConsumerRitualDocument::parse(text)
             .expect("the fixture parses")
-            .ritual;
+            .into_plain()
+            .unwrap();
         ValidatedConsumerRitual::validate(document).expect("the fixture validates")
     }
 

@@ -41,6 +41,10 @@ pub mod ritual {
     pub const GROUP: &str = "group";
     /// `[ritual.acknowledge]` — the accepted `giwri check` reports.
     pub const ACKNOWLEDGE: &str = super::acknowledge::TABLE;
+    /// `[ritual.alcove.<name>]` — a parent's typed empty places.
+    pub const ALCOVE: &str = "alcove";
+    /// `[ritual.contract]` — the contract an imported Ritual restates.
+    pub const CONTRACT: &str = "contract";
 
     /// Every key `[ritual]` admits.
     pub const KEYS: &[&str] = &[
@@ -55,6 +59,8 @@ pub mod ritual {
         GATHER,
         GROUP,
         ACKNOWLEDGE,
+        ALCOVE,
+        CONTRACT,
     ];
 }
 
@@ -478,4 +484,83 @@ pub mod acknowledge {
         UNHANDLED_FAILURE,
         UNHANDLED_OUTCOME,
     ];
+}
+
+/// One `[ritual.alcove.<name>]`: a typed empty place a project-owned Ritual
+/// fills (`docs/ritual-composition-and-alcoves.md`).
+pub mod alcove {
+    /// The Alcove's admission predicate, pushed down onto the fill's entries.
+    pub const WHEN: &str = super::summon::WHEN;
+    /// Producers the Alcove runs after, pushed down onto the fill's entries.
+    pub const AFTER: &str = super::summon::AFTER;
+    /// The named inputs the parent supplies.
+    pub const INPUT: &str = "input";
+    /// The named outputs the fill produces.
+    pub const OUTPUT: &str = "output";
+    /// The closed outcome-label vocabulary the parent routes on.
+    pub const OUTCOMES: &str = "outcomes";
+
+    /// Every key one Alcove admits.
+    pub const KEYS: &[&str] = &[WHEN, AFTER, INPUT, OUTPUT, OUTCOMES];
+}
+
+/// One input of an Alcove: its kind and the parent source bound to it.
+pub mod alcove_input {
+    /// The input's value class; `tree` only in this slice.
+    pub const KIND: &str = "kind";
+    /// The parent source bound to the input.
+    pub const FROM: &str = "from";
+
+    /// Every key one Alcove input admits.
+    pub const KEYS: &[&str] = &[KIND, FROM];
+}
+
+/// One output of an Alcove: its value contract.
+pub mod alcove_output {
+    /// The output's value class.
+    pub const KIND: &str = "kind";
+    /// A JSON output's shape.
+    pub const SHAPE: &str = "shape";
+
+    /// Every key one Alcove output admits.
+    pub const KEYS: &[&str] = &[KIND, SHAPE];
+}
+
+/// The `[ritual.contract]` an imported Ritual restates.
+pub mod contract {
+    /// The named inputs, each with its standalone source.
+    pub const INPUT: &str = super::alcove::INPUT;
+    /// The named outputs, each mapped to a slot of a fill producer.
+    pub const OUTPUT: &str = super::alcove::OUTPUT;
+    /// The closed outcome-label vocabulary.
+    pub const OUTCOMES: &str = super::alcove::OUTCOMES;
+    /// The fill producer whose outcome and disposition are the Alcove's.
+    pub const RESULT: &str = "result";
+
+    /// Every key `[ritual.contract]` admits.
+    pub const KEYS: &[&str] = &[INPUT, OUTPUT, OUTCOMES, RESULT];
+}
+
+/// One input of a contract: its kind and its standalone source.
+pub mod contract_input {
+    /// The input's value class; `tree` only in this slice.
+    pub const KIND: &str = "kind";
+    /// What the input reads when the Ritual runs on its own.
+    pub const STANDALONE: &str = "standalone";
+
+    /// Every key one contract input admits.
+    pub const KEYS: &[&str] = &[KIND, STANDALONE];
+}
+
+/// One output of a contract: its value contract and the slot it maps to.
+pub mod contract_output {
+    /// The output's value class.
+    pub const KIND: &str = "kind";
+    /// A JSON output's shape.
+    pub const SHAPE: &str = "shape";
+    /// The fill producer slot that is this output.
+    pub const FROM: &str = "from";
+
+    /// Every key one contract output admits.
+    pub const KEYS: &[&str] = &[KIND, SHAPE, FROM];
 }

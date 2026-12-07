@@ -39,7 +39,9 @@ pub(super) fn diagnostics(
 /// stop or an edit removed its report must not keep claiming it.
 pub(crate) fn acknowledge(
     ritual: &ConsumerRitual,
+    producers: &[TopologyProducer],
     diagnostics: &mut [TopologyDiagnostic],
+    exempt: &crate::consumer_ritual_validation::Exemption<'_>,
 ) -> Result<(), ConsumerRefusal> {
     for (node, kinds) in &ritual.acknowledge {
         for (kind, qualifiers) in kinds {
@@ -55,6 +57,9 @@ pub(crate) fn acknowledge(
                     })
                     .peekable();
                 if named.peek().is_none() {
+                    if exempt(node, *kind, qualifier, producers) {
+                        continue;
+                    }
                     let within = match qualifier {
                         Qualifier::Whole => String::new(),
                         Qualifier::Named(name) => format!(" for '{name}'"),

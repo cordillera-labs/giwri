@@ -1,0 +1,27 @@
+giwri_schema = "0.6.0"
+
+[project]
+id = "0192b000-0000-7000-8000-000000000010"
+name = "composed-feature-loop"
+
+# Every bound Ritual is project content, so the capture grant authorizes
+# it; `src` is the code being changed.
+[capture]
+include = ["rituals", "src"]
+
+# The parent names its Alcoves; this file names what fills them. A run pins
+# each fill by its exact text, so editing or rebinding a fill here changes
+# only later runs.
+#
+# No binding names a Grimoire, so the example runs as shipped, unlinked, with
+# no history. To keep history, run `giwri ritual track` on a Ritual and add
+# the `grimoire` it reports to that binding (see README.md).
+[ritual.sdlc]
+path = "rituals/sdlc.ritual.toml"
+fill = { build = "build", test = "test" }
+
+[ritual.build]
+path = "rituals/build.ritual.toml"
+
+[ritual.test]
+path = "rituals/test.ritual.toml"

@@ -56,7 +56,10 @@ pub mod ritual_binding {
     pub const GRIMOIRE: &str = "grimoire";
     /// `[ritual.<alias>].default_bloodline` — the continuation maintained.
     pub const DEFAULT_BLOODLINE: &str = "default_bloodline";
+    /// `[ritual.<alias>].fill` — which bound alias fills each Alcove of the
+    /// bound parent.
+    pub const FILL: &str = "fill";
 
     /// Every key one `[ritual.<alias>]` binding admits.
-    pub const KEYS: &[&str] = &[PATH, GRIMOIRE, DEFAULT_BLOODLINE];
+    pub const KEYS: &[&str] = &[PATH, GRIMOIRE, DEFAULT_BLOODLINE, FILL];
 }

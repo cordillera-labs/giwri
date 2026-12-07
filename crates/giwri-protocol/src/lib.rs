@@ -73,6 +73,12 @@ impl<T> MachineEnvelope<T> {
 pub struct MachineError {
     pub code: String,
     pub message: String,
+    /// The file a composed definition's refusal is located in, when it is
+    /// not the document the command named: a fill's bound path,
+    /// `giwri.toml`, or a pinned fill text. Omitted otherwise, so every other
+    /// error keeps exactly the shape it had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 impl MachineError {
@@ -81,6 +87,16 @@ impl MachineError {
         Self {
             code: code.into(),
             message: message.into(),
+            file: None,
+        }
+    }
+
+    /// The same error, located in `file`.
+    #[must_use]
+    pub fn in_file(self, file: Option<&str>) -> Self {
+        Self {
+            file: file.map(str::to_owned),
+            ..self
         }
     }
 }

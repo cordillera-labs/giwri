@@ -713,7 +713,11 @@ mod tests {
     }
 
     fn ritual_record(text: &str) -> String {
-        rendered(&crate::normalized_consumer_ritual_record(&document(text)).unwrap())
+        let document = document(text);
+        rendered(
+            &crate::normalized_consumer_ritual_record(document.ritual(), &document.schemas)
+                .unwrap(),
+        )
     }
 
     fn metadata_record(body: &str) -> Result<String, NormalizationError> {

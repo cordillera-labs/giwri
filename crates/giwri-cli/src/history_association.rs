@@ -5,8 +5,10 @@ use crate::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use giwri_domain::{LogicalPath, RecordId};
 use giwri_grammar::ProjectConfig;
+use giwri_grammar::vocabulary::project_config::ritual_binding;
 use giwri_history::{GrimoireId, HistoryIdentity, RitualRevisionId, Selection, scion};
 use giwri_lore::LoreStore;
+use giwri_protocol::MachineWarning;
 use giwri_ritual::DocumentIdentity;
 use std::path::{Path, PathBuf};
 
@@ -60,7 +62,11 @@ pub(crate) fn resolve(
     request: AssociationRequest,
     choose: &mut dyn FnMut(&AssociationQuestion) -> Result<AssociationAnswer, String>,
 ) -> Result<Option<RecordId>, GiwriError> {
-    let Some((alias, binding)) = binding_for_path(project_root, ritual_path, config) else {
+    // An untracked binding names a file and no history, so it is resolved as
+    // no binding at all: the history store is never opened for it.
+    let Some((alias, binding)) = binding_for_path(project_root, ritual_path, config)
+        .filter(|(_, binding)| binding.grimoire.is_some())
+    else {
         return resolve_without_binding(ritual_path, request, choose);
     };
     resolve_bound(
@@ -272,7 +278,23 @@ fn validate_association_answer(
     }
 }
 
-fn binding_for_path<'a>(
+/// The one non-fatal hint `check` and `awaken` give for a document whose
+/// binding names no Grimoire, located at that binding.
+pub(crate) fn untracked_hint(
+    project_root: &Path,
+    ritual_path: &Path,
+    config: &ProjectConfig,
+) -> Option<MachineWarning> {
+    let (alias, _) = binding_for_path(project_root, ritual_path, config)
+        .filter(|(_, binding)| binding.grimoire.is_none())?;
+    Some(MachineWarning::new(
+        crate::error_code::BINDING_UNTRACKED_CODE,
+        format!("{}.{alias}", ritual_binding::TABLE),
+        "untracked; `giwri ritual track` starts its history",
+    ))
+}
+
+pub(crate) fn binding_for_path<'a>(
     project_root: &Path,
     ritual_path: &Path,
     config: &'a ProjectConfig,
@@ -553,6 +575,63 @@ mod tests {
             "ritual_revision_association_failed"
         );
         assert!(unexpected_question(&AssociationQuestion::NoBinding).is_err());
+    }
+
+    /// An untracked binding names a file and no history, so its runs are
+    /// unlinked exactly as an unbound path's are: the history store is never
+    /// consulted, whether it is absent or holds a matching revision.
+    #[test]
+    fn an_untracked_binding_resolves_as_no_binding_without_reading_history() {
+        let untracked = |root: &Path| {
+            std::fs::write(
+                root.join("giwri.toml"),
+                format!(
+                    "giwri_schema = \"{}\"\n\n[project]\nid = \"{}\"\nname = \"fixture\"\n[capture]\ninclude = [\"r.toml\"]\n\n[ritual.ci]\npath = \"r.toml\"\n",
+                    giwri_grammar::SCHEMA_VERSION,
+                    ProjectId::generate(),
+                ),
+            )
+            .unwrap();
+            ProjectConfig::parse(&std::fs::read_to_string(root.join("giwri.toml")).unwrap())
+                .unwrap()
+        };
+        // A store holding an exact match, which a tracked binding would link
+        // and `--unlinked` could not suppress; and no store at all.
+        let fixture = Fixture::new();
+        let bare = TempDir::new().unwrap();
+        for root in [fixture.directory.path(), bare.path()] {
+            let config = untracked(root);
+            let ritual = root.join("r.toml");
+            assert_eq!(
+                resolve(
+                    root,
+                    &ritual,
+                    &config,
+                    &identity(SOURCE),
+                    AssociationRequest::Unlinked,
+                    &mut unexpected_question,
+                )
+                .unwrap(),
+                None
+            );
+            let mut asked = Vec::new();
+            assert_eq!(
+                resolve(
+                    root,
+                    &ritual,
+                    &config,
+                    &identity(SOURCE),
+                    AssociationRequest::Automatic,
+                    &mut |question| {
+                        asked.push(question.clone());
+                        Ok(AssociationAnswer::Unlinked)
+                    },
+                )
+                .unwrap(),
+                None
+            );
+            assert_eq!(asked, [AssociationQuestion::NoBinding]);
+        }
     }
 
     #[test]

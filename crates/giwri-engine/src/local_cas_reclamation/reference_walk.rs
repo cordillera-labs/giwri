@@ -306,13 +306,7 @@ pub fn plan_local_cas_reclamation<R: RecordRegistry>(
                     EffectiveConfigurationSnapshot::decode(&bytes).map_err(|error| {
                         LocalCasReclamationError::MalformedEffectiveConfiguration(error.to_string())
                     })?;
-                pending.extend(
-                    configuration
-                        .arguments()
-                        .into_iter()
-                        .flatten()
-                        .map(crate::EffectiveArgumentReference::value),
-                );
+                pending.extend(configuration.content_references());
             }
             _ => {}
         }

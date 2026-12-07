@@ -180,7 +180,8 @@ input = [{{ from = "test.report", target = "/in", access = "read" }}]
     );
     let ritual = ConsumerRitualDocument::parse(&document)
         .expect("the specimen document parses")
-        .ritual;
+        .into_plain()
+        .unwrap();
     ValidatedConsumerRitual::validate(ritual).expect("the specimen is a valid graph")
 }
 

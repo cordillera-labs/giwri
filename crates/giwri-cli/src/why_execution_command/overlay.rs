@@ -37,7 +37,11 @@ pub(crate) fn run_graph_overlay_anchored(
         return definition_document(json, anchored, digest);
     }
     let recorded = Recorded::read(LOCATION, anchored)?;
-    let (overlay, topology) = runtime_overlay(&recorded, named, anchored.path())?;
+    let view = instance_view(&recorded, named, LOCATION, anchored.path())?;
+    if json && view.pinned.is_composed() {
+        return Err(composed_document_refusal());
+    }
+    let (overlay, topology) = (view.overlay, view.topology);
     Ok(if json {
         crate::graph_command::canonical(&MachineEnvelope::new(overlay))
     } else {
@@ -55,11 +59,25 @@ fn definition_document(
     let located = anchored.path().display().to_string();
     let objects = LocalObjectStore::create(&anchored.descriptor_path());
     let objects = map_record_storage(objects, &located)?;
-    let (identity, validated) =
-        pinned_definition(&ContentStore::new(objects), digest, anchored.path())?;
+    let content = ContentStore::new(objects);
+    let declares_alcoves =
+        crate::awaken_command::pinned_document(&content, digest).is_ok_and(|(_, document)| {
+            matches!(
+                document.composition(),
+                Some(giwri_grammar::CompositionDeclarations::Alcoves(_))
+            )
+        });
+    if declares_alcoves {
+        return Err(crate::cli_error::CliError::new(
+            LOCATION,
+            crate::cli_error::CliErrorKind::ComposedDefinitionText,
+        )
+        .into());
+    }
+    let loaded = pinned_definition(&content, digest, None, anchored.path())?;
     let document = crate::graph_command::static_topology(
-        validated.topology(),
-        identity.normalized_definition(),
+        loaded.ritual.topology(),
+        loaded.identity.normalized_definition(),
     );
     Ok(if json {
         crate::graph_command::canonical(&MachineEnvelope::new(document))
@@ -68,17 +86,14 @@ fn definition_document(
     })
 }
 
-/// The runtime overlay of one recorded `GraphInstance`, one branch per
-/// selected leaf continuation (plan §16, Y6), in the order recovery lists
-/// them: by leaf continuation identity, as `report` lists them; and the
-/// static document of the definition it names, for the text view.
-fn runtime_overlay(
-    recorded: &Recorded,
-    value: &str,
-    project_root: &std::path::Path,
-) -> Result<(RuntimeOverlay, StaticTopology), GiwriError> {
-    let view = instance_view(recorded, value, LOCATION, project_root)?;
-    Ok((view.overlay, view.topology))
+/// The refusal of a composed definition's JSON static or overlay document
+/// (review 2 N5).
+pub(crate) fn composed_document_refusal() -> GiwriError {
+    crate::cli_error::CliError::new(
+        "json",
+        crate::cli_error::CliErrorKind::ComposedStaticDocument,
+    )
+    .into()
 }
 
 /// One recorded `GraphInstance` as every question about its execution

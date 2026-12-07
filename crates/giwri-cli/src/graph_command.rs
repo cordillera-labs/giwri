@@ -5,7 +5,7 @@
 //! protocol's types, encodes it canonically, and renders a text view of it.
 
 use crate::cli_error::GiwriError;
-use crate::document_loading::load;
+use crate::document_loading::Loaded;
 use giwri_domain::CanonicalJson;
 use giwri_grammar::SCHEMA_VERSION;
 use giwri_protocol::{
@@ -18,7 +18,6 @@ use giwri_protocol::{
 };
 use giwri_ritual as ritual;
 use std::fmt::Write as _;
-use std::path::Path;
 
 /// Validates the Ritual at `path` and renders its topology: the canonical
 /// envelope under `--json`, the text view otherwise.
@@ -27,12 +26,13 @@ use std::path::Path;
 ///
 /// Returns the validation refusal.
 pub(crate) fn graph(
-    path: &Path,
+    loaded: &Loaded,
     json: bool,
     warnings: Vec<MachineWarning>,
     summon: Option<&str>,
 ) -> Result<String, GiwriError> {
-    let document = topology_of(path)?;
+    refuse_composed_json(loaded, json)?;
+    let document = topology_of(loaded);
     let Some(summon) = summon else {
         return Ok(if json {
             canonical(&MachineEnvelope::with_warnings(document, warnings))
@@ -264,12 +264,12 @@ reports:
 ///
 /// Returns the validation refusal.
 pub(crate) fn check(
-    path: &Path,
+    loaded: &Loaded,
     json: bool,
     strict: bool,
     mut warnings: Vec<MachineWarning>,
 ) -> Result<(String, bool), GiwriError> {
-    let loaded = load(path)?;
+    refuse_composed_json(loaded, json)?;
     let homes = authored_home_warnings(loaded.ritual.ritual());
     let document = static_topology(
         loaded.ritual.topology(),
@@ -349,12 +349,21 @@ fn authored_home_warnings(ritual: &giwri_grammar::ConsumerRitual) -> Vec<Machine
 }
 
 /// The validated Ritual's static topology document.
-fn topology_of(path: &Path) -> Result<StaticTopology, GiwriError> {
-    let loaded = load(path)?;
-    Ok(static_topology(
+fn topology_of(loaded: &Loaded) -> StaticTopology {
+    static_topology(
         loaded.ritual.topology(),
         loaded.identity.normalized_definition(),
-    ))
+    )
+}
+
+/// The static document is keyed by the root's definition alone, so a
+/// composed definition has no JSON document yet (review 2 N5); its text
+/// view renders.
+fn refuse_composed_json(loaded: &Loaded, json: bool) -> Result<(), GiwriError> {
+    if json && loaded.composed.is_some() {
+        return Err(crate::why_execution_command::composed_document_refusal());
+    }
+    Ok(())
 }
 
 /// `check`'s text: the verdict, then one line per report. Every accepted

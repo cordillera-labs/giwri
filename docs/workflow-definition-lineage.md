@@ -279,6 +279,8 @@ Every graph instance should pin enough information to reconstruct both what the 
 
 On the current consumer-declared surface (`giwri_schema = "0.6.0"`) there is no separate elaborated-graph record: a `GraphInstance` pins the exact definition text it ran (`definition_text`), and the static structure execution may traverse — the dependency graph, loop forest, and execution plan — is recomputed deterministically from that text by validation and published as the static topology document (`giwri graph`). The distinction above remains the conceptual rule for any later surface that elaborates parameterized structure.
 
+A composed GraphInstance ([`ritual-composition-and-alcoves.md`](ritual-composition-and-alcoves.md)) pins several texts: its `definition_text` is the parent's, and its effective configuration (schema 3) pins every fill text by Alcove and the flattened-definition identity they compose to. One parent revision therefore elaborates differently under different fills, and resume, report and `graph` recompose from the pinned texts, never from the project's files.
+
 ## A graph instance is pinned to a definition revision
 
 A graph instance must not silently change meaning because the source Ritual was edited after the run began.

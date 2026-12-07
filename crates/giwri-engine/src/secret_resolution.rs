@@ -1114,7 +1114,7 @@ mod tests {
     }
 
     fn graph(secrets: &str) -> ValidatedConsumerRitual {
-        ValidatedConsumerRitual::validate(document(secrets).ritual)
+        ValidatedConsumerRitual::validate(document(secrets).into_plain().unwrap())
             .expect("the fixture must validate")
     }
 
@@ -1764,7 +1764,7 @@ mod tests {
         let registry = MemoryRecordRegistry::new();
         let authority = authorized(&registry, RecordId::generate(RecordKind::Waking));
         let document = document(BOTH_ADAPTERS);
-        let graph = ValidatedConsumerRitual::validate(document.ritual.clone()).unwrap();
+        let graph = ValidatedConsumerRitual::validate(document.ritual().clone()).unwrap();
         let runtime = effective_runtime(graph.ritual(), &name("only")).unwrap();
         let both = source().selecting(
             name("github"),
@@ -1774,7 +1774,7 @@ mod tests {
         // The authored surface and everything digested from it.
         scan(
             "the normalized Ritual record",
-            &normalized_consumer_ritual_record(&document)
+            &normalized_consumer_ritual_record(document.ritual(), &document.schemas)
                 .expect("the fixture has a canonical record")
                 .to_canonical_bytes(),
         );

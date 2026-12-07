@@ -35,6 +35,7 @@ mod byte_limit;
 mod capture_disposition;
 mod capture_refinement;
 mod cohort_outcome;
+mod composition;
 mod consumer_control;
 mod consumer_group;
 mod detail_test;
@@ -73,6 +74,9 @@ pub use byte_limit::{ByteLimit, ByteLimitError, ByteUnit};
 pub use capture_disposition::{ExcludeIndex, NodeDisposition, disposition};
 pub use capture_refinement::{RefinementError, validate_refinement};
 pub use cohort_outcome::{CohortOutcome, CohortThreshold, Criterion, CriterionAtom};
+pub use composition::{
+    Alcove, AlcoveContract, CompositionDeclarations, ImportedContract, StandaloneSource,
+};
 pub use consumer_control::ConsumerControl;
 pub use consumer_group::{ConsumerGroup, FailFast};
 pub use detail_test::{DetailEvidence, DetailTest};

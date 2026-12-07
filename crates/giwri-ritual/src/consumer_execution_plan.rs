@@ -358,7 +358,7 @@ mod tests {
 
     fn plan(text: &str) -> ConsumerExecutionPlan {
         let document = ConsumerRitualDocument::parse(text).expect("the specimen parses");
-        ValidatedConsumerRitual::validate(document.ritual)
+        ValidatedConsumerRitual::validate(document.into_plain().unwrap())
             .expect("the specimen validates")
             .execution_plan()
             .clone()

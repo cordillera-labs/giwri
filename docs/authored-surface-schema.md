@@ -32,7 +32,7 @@ Every name this document settles — the manifest's file name, the `giwri_schema
 
 ## Two authored files
 
-- **`giwri.toml`** — tracked project configuration at the project root. Single authority for the **maximum project Capture boundary**. Ritual Capture Summons may refine that grant but never widen or bypass it. Never contains Ritual definitions.
+- **`giwri.toml`** — tracked project configuration at the project root. Single authority for the **maximum project Capture boundary**. Ritual Capture Summons may refine that grant but never widen or bypass it. Never contains Ritual definitions. It is also the second execution-affecting configuration: a parent's `fill` (below) chooses which bound Ritual fills each of its Alcoves, and a run pins the texts it chose.
 - **Ritual root documents** — one physical TOML document per Ritual, conventionally named `<name>.ritual.toml`, containing the three independently normalized semantic domains. The filename is not semantic identity.
 
 ## Authoring style is not identity
@@ -68,8 +68,9 @@ unmapped = "warn"               # optional; "warn" (default) or "refuse"
 
 [ritual.ci]                     # one stanza per tracked Ritual document
 path = "rituals/ci.toml"        # project-root-relative; one document, one alias
-grimoire = "grimoire:0198f2c4-…"          # required: the history this project consumes
-default_bloodline = "bloodline:0198f2c4-…" # optional: the continuation it maintains
+grimoire = "grimoire:0198f2c4-…"          # optional: the history this project consumes
+default_bloodline = "bloodline:0198f2c4-…" # optional, and only with grimoire: the continuation it maintains
+fill = { build = "build", test = "test" }  # optional: which bound alias fills each Alcove
 ```
 
 **`[project] id` is the project's own durable identity.** It is a required `ProjectId` — a bare UUIDv7, minted once by `giwri init` — carried by every authority-bearing observation this project ever records, through the `project` member of `AuthorityContext`. It must travel with the project: a copy of the project directory keeps it, so `id` is a claim the project makes about itself rather than a value derived from where the directory happens to sit. A malformed `id` — not a string, not a UUID, or a UUID that is not version 7 — is refused as a located `giwri.toml` error rather than silently accepted or defaulted. `name` beside it is a human label only, with no identity role; see [`principal-and-invocation-provenance.md`](principal-and-invocation-provenance.md) for what the identity attributes and [`history-identity-vocabulary.md`](history-identity-vocabulary.md) for the copy and fork laws it follows.
@@ -87,7 +88,9 @@ A narrowing that is valid but has no effect is a loud warning, not a rejection: 
 
 The project `[capture]` block is an **authority grant**, not merely a default selection for `project.capture`. Under the accepted `0.3.0` boundary-Summon architecture, an explicit Capture Summon may select a later/narrower observation inside this envelope and may add further exclusions, but it may not import a path the project grant excluded or otherwise widen the grant. A Summon reserves nothing of its own: it observes the fixed project-reserved manifest only when its selection names it, and a bound Ritual path only when the project grant and selection both authorize it. The same path-scope grammar applies; Capture Summons do not introduce glob semantics. See [`boundary-summon-semantics.md`](boundary-summon-semantics.md).
 
-**`[ritual.<alias>]` binds a document to the history it consumes.** A Grimoire is portable historical identity that floats across projects; a project *consumes* one and never owns it, so the binding is ordinary tracked configuration rather than a history-authority record. Its `path` must also be included by the effective `[capture].include` grant; binding alone never expands Capture authority. `grimoire` is required and `default_bloodline` optional: a project may consume a Grimoire for inspection without maintaining a continuation through it. Both are `RecordId` spellings — a record family, a colon, and a UUID — and one whose family is not `grimoire` or `bloodline` respectively is a located error rather than an unchecked string. The alias and any Bloodline name are display affordances carrying no identity. One document is bound at most once; two aliases claiming one `path` would make every path-addressed command ambiguous, and the parser refuses it. See [`definition-revision-store.md`](definition-revision-store.md).
+**`[ritual.<alias>]` binds a document to an alias and, optionally, to the history it consumes.** A Grimoire is portable historical identity that floats across projects; a project *consumes* one and never owns it, so the binding is ordinary tracked configuration rather than a history-authority record. Its `path` must also be included by the effective `[capture].include` grant; binding alone never expands Capture authority. Only `path` is required. A binding without `grimoire` is **untracked**: it says only that this alias names this file. `check` and `awaken` treat it like an unbound document (runs of it are unlinked) and give one non-fatal `binding_untracked` warning at `ritual.<alias>`: "untracked; `giwri ritual track` starts its history". The history commands that need a Grimoire (`ritual status`, `record`, `snapshot`) refuse it with the `binding_untracked` code. Nothing creates history for it implicitly (owner, 2026-12-05): `track` starts one and reports the `grimoire` to add, and the author adds it. A fill may name an untracked binding. `default_bloodline` is optional, and only allowed with a `grimoire`: a project may consume a Grimoire for inspection without maintaining a continuation through it, but a Bloodline continues one Grimoire, so `default_bloodline` without `grimoire` is refused at its own key (`bloodline_without_grimoire`). Both are `RecordId` spellings — a record family, a colon, and a UUID — and one whose family is not `grimoire` or `bloodline` respectively is a located error rather than an unchecked string. The alias and any Bloodline name are display affordances carrying no identity. One document is bound at most once; two aliases claiming one `path` would make every path-addressed command ambiguous, and the parser refuses it. See [`definition-revision-store.md`](definition-revision-store.md).
+
+**`fill` on `[ritual.<alias>]`** maps each of the bound parent's Alcoves (see [Alcoves and imported Rituals](#alcoves-and-imported-rituals)) to the alias of another bound Ritual. The manifest checks what is local to it: each key is a name, and each value names another bound alias, never the stanza's own (`invalid_fill` at `ritual.<alias>.fill.<key>`); whether the key names an Alcove and the fill's contract matches is the composer's check. A run pins each fill by its exact text only: no alias, path or Grimoire is pinned, so renaming an alias or rebinding a fill changes only later runs, and nothing later resolves a run's fills through the live manifest.
 
 Still open: a default-Ritual pointer for invocations that name no document.
 
@@ -170,6 +173,8 @@ entries = ["fetch-sources"]
 
 A command Summon or an explicit Capture Summon may be an entry if it waits for nothing. `project.capture` itself is not an authored entry; it is established once during GraphInstance admission before selected entries become eligible.
 
+A fill's `entries` play two parts. On its own, they are its activation roots, as above. Composed, they are where the Alcove's admission is pushed down: each gains the Alcove's `when` and `after`, and none is an entry of the composed graph.
+
 ## Invocation arguments
 
 ```toml
@@ -185,7 +190,7 @@ default = 3
 
 ## Runtimes
 
-A **Runtime** names the reusable execution environment and ambient authority from which a Waking is realized. Runtimes are declared once, at Ritual scope, and selected by name:
+A **Runtime** names the reusable execution environment and ambient authority from which a Waking is realized. Runtimes are declared once, at Ritual scope, and selected by name (in a composed Ritual, each fill's `default-runtime` applies to its own command Summons only):
 
 ```toml
 [ritual]
@@ -463,6 +468,8 @@ The runtime classifies both selector families through one outcome contract. A va
 
 ## Admission: `when` and `after`
 
+An Alcove takes the same `when` and `after` as a Summon. They are pushed down onto each of its fill's entries, and an `after` naming an Alcove waits for the fill's result producer.
+
 `when` is a predicate over settled facts. It says when a Summon runs, in addition to its required inputs. It is needed only when the trigger is a decision rather than data: with no `when`, a Summon runs once its non-optional inputs have resolved.
 
 ```toml
@@ -502,6 +509,8 @@ There is no authored edge list, and no Summon names a successor. The scheduler a
 - **Ending.** A run ends when nothing more can be admitted. Every settled fact nothing claimed becomes a **leaf**: `success`, `failure`, `blocked` (a resolved fact stranded because a co-requirement of its consumer failed), or `exhausted` (plan §6). `giwri check` reports, without refusing, every declared outcome and failure disposition nothing handles, with the leaf it ends as.
 
 ## Loops
+
+A fill may not loop yet: an imported Ritual declares no loop entry. A parent loop may contain an Alcove, and its fill's nodes then run once per visit like any other node in the loop's body.
 
 A loop is declared at its **entry**, by two Summon-level keys and optional state:
 
@@ -945,6 +954,44 @@ condition = "baseline"
 tags      = ["ci", "demo"]
 ```
 
+## Alcoves and imported Rituals
+
+A parent Ritual may leave a part of its graph to another Ritual. It declares an **Alcove**, a typed empty place known by its contract alone, and the project's `giwri.toml` names which bound Ritual **fills** it. Composition flattens the parent and its fills into one graph; there is still exactly one graph per run.
+
+```toml
+# The parent
+[ritual.alcove.build]
+when             = { producer = "plan_check", outcome = "ready" }  # optional, as on a Summon
+after            = ["implement"]                                   # optional, as on a Summon
+input.source     = { kind = "tree", from = "implement.work" }      # tree only in this slice
+output.artifacts = { kind = "tree" }                               # file | tree | json (+ shape)
+output.log       = { kind = "file" }
+outcomes         = ["pass", "fail"]
+
+# The imported Ritual that fills it
+[ritual.contract]
+input.source     = { kind = "tree", standalone = "project.capture" }
+output.artifacts = { kind = "tree", from = "compile.dist" }
+output.log       = { kind = "file", from = "compile.log" }
+outcomes         = ["pass", "fail"]
+result           = "compile"
+```
+
+- **The contract.** An Alcove and its fill's `[ritual.contract]` declare the same inputs, outputs and outcome labels, matched exactly; a mismatch names the first differing member. Inputs are trees in this slice. Outputs are `file`, `tree` or `json`, with an optional `shape`. A document declares Alcoves or a contract, never both.
+- **`contract.<input>`** is read by a fill only as a required Summon input's `from`. Any other use — optional, in a `when`, as a producer, or with fields — is refused, as is a fill reading `invocation.*` or `project.capture` directly (`read_beyond_contract`): a fill reads only what its contract supplies.
+- **`standalone`** names what each input reads when the fill runs on its own. A fill is an ordinary Ritual: `giwri awaken build.ritual.toml` runs it with every `contract.<input>` read replaced by its `standalone` source, which in this slice is `project.capture`.
+- **`result`** names the fill's Summon, group or Gather whose outcome labels are the contract's, and whose outcome, disposition and settlement are the Alcove's. Each contract output's `from` names the fill slot it is.
+- **What a parent may name.** `<alcove>.<output>` names the slot the contract maps it to. `{ producer = "<alcove>", … }`, `<alcove>.disposition` and `after = ["<alcove>"]` name the result producer. An Alcove has no loop state, iteration or exhaustion, and the parent may not name a fill's internal nodes (`invalid_alcove_reference`).
+- **Names.** In a document that declares Alcoves or a contract, no construct, Runtime or Alcove name may contain `/`, and Alcove and contract members may not be named `state`, `iteration` or `disposition`. In a fill, `contract` is a claimed producer name. Composed, each fill construct and Runtime is named `<alcove>/<name>`.
+- **Runtimes.** Each fill's `default-runtime` and diagnostic capture apply to its own command Summons only; composition makes them explicit on each, so the parent's defaults never reach a fill.
+- **Acknowledgements.** A fill's own acknowledgements of its result producer's unhandled outcomes and failures are dropped when composed, since the parent decides those; its others are kept, namespaced. A parent's entry keyed by an Alcove is checked against the contract — its outcome labels and dispositions — and holds whichever Ritual fills it. A parent's `timing_dependent_input` naming `<alcove>.<output>` must name an output it reads optionally. Reports that only composition creates at a fill's nodes may leave a composed graph not strict-clean ([`DEFERRED.md`](../DEFERRED.md)).
+- **Capture Summons in fills** have no outcome to wait on before the fill's entries; the Alcove's `when` or `after` anchors them.
+- **Identity.** A parent's normalized definition covers its Alcoves, and a fill's covers its contract. A composed run pins the parent text, each fill text and the **flattened-definition identity**: the normalized-definition digest of the flattened Ritual (see [`execution-identity-and-environment.md`](execution-identity-and-environment.md)).
+- **Recording.** `giwri ritual record` validates a fill on its own, and a parent under its bound fills; where nothing fills it, a parent passes only its parent-local checks, with each Alcove standing in for its contract ([`definition-revision-store.md`](definition-revision-store.md)).
+- **First-slice limits.** No fill arguments, fault overlay or run metadata; no `file`, `json` or `collection` contract inputs; no loops inside a fill; no fill of a fill. The JSON topology and overlay documents of a composed definition are refused until they can name the composition; their text views render.
+
+These tables are additive and optional: a document that declares neither has exactly the identities it had, which is why they carry no `giwri_schema` bump. The full design is [`ritual-composition-and-alcoves.md`](ritual-composition-and-alcoves.md).
+
 ## Deliberately open
 
 - typed Waking-effect interfaces beyond the current Runtime capability vocabulary (for example selected devices, sockets, service/process channels, and hardware adapters);
@@ -959,7 +1006,8 @@ tags      = ["ci", "demo"]
 - JSONL acceptance as a producer convenience for collection slots;
 - the composed-slot primitive (a derived output adapter that composes base-plus-overlay state with recomposing substitution) for narrow-envelope workspace threading;
 - consumer-side input narrowing (`from` plus a subpath, with the envelope reduced to the subtree digest) — the read-side twin of the composed slot;
-- boundary-Summon expansion-template eligibility, which must be settled together with the independent GatherPopulation encoding consequence rather than implicitly.
+- boundary-Summon expansion-template eligibility, which must be settled together with the independent GatherPopulation encoding consequence rather than implicitly;
+- composition beyond the first slice: Waking ceilings across an Alcove, fill arguments, `file`/`json` contract inputs, variance between an Alcove and its fill, and a `with` on contract outputs.
 
 Everything open is additive at the semantic level. Because the authored surface is closed, exposing a new authored field still requires an appropriate `giwri_schema` version change rather than silent parser acceptance. Nothing above may be resolved implicitly by implementation.
 

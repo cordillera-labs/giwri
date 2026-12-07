@@ -402,7 +402,7 @@ mod tests {
             "input = [{ from = \"invocation.rounds\", target = \"/rounds.json\", access = \"read\" }]\n",
         ))
         .expect("the bounded resume test Ritual parses");
-        giwri_ritual::ValidatedConsumerRitual::validate(document.ritual)
+        giwri_ritual::ValidatedConsumerRitual::validate(document.into_plain().unwrap())
             .expect("the bounded resume test Ritual is valid")
     }
 
@@ -426,6 +426,7 @@ mod tests {
             &entries,
             giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
             &empty_values,
+            None,
         );
         for effective in [untyped, unrecorded] {
             let error = load_pinned_invocation_facts(
@@ -472,6 +473,7 @@ mod tests {
             &entries,
             giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
             &values,
+            None,
         );
 
         let error = load_pinned_invocation_facts(
@@ -517,6 +519,7 @@ mod tests {
             &entries,
             giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
             &effective_values,
+            None,
         );
         let recorded_values = giwri_engine::InvocationValues::from_pinned(
             &declarations,
@@ -533,6 +536,7 @@ mod tests {
             &entries,
             giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
             &recorded_values,
+            None,
         );
         let tree = ContentDigest::compute(giwri_domain::DigestDomain::Tree, b"admission tree");
         let instance = GraphInstanceRecord::new(
@@ -612,6 +616,7 @@ mod tests {
             &entries,
             giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
             &values,
+            None,
         );
         let instance = GraphInstanceRecord::new(
             RecordId::generate(RecordKind::GraphInstance),

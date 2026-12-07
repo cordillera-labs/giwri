@@ -220,6 +220,7 @@ fn invocation_arguments_resolve_defaults_and_build_the_v2_configuration() {
         &[Name::new("build").unwrap()],
         giwri_engine::EntrySelectionSource::AutomaticSoleEntry,
         &values,
+        None,
     );
     assert_eq!(config.arguments().unwrap().len(), 2);
 }

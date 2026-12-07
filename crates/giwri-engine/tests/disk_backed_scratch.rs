@@ -109,9 +109,13 @@ fn attempt_declaring(
          command = [\"/bin/busybox\", \"sh\", \"-c\", {script:?}]\n{keys}",
         giwri_grammar::schema_line!()
     );
-    let ritual =
-        ValidatedConsumerRitual::validate(ConsumerRitualDocument::parse(&document).unwrap().ritual)
-            .unwrap();
+    let ritual = ValidatedConsumerRitual::validate(
+        ConsumerRitualDocument::parse(&document)
+            .unwrap()
+            .into_plain()
+            .unwrap(),
+    )
+    .unwrap();
     let summon = ritual.ritual().summons[&name("work")].clone();
     let definition = effective_runtime(ritual.ritual(), &name("work"))
         .unwrap()

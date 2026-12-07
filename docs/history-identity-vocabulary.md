@@ -108,6 +108,10 @@ Reconciliation may select one existing claimant or first record a new intra-Grim
 
 This is why the M1 `RegisteredRitual.head` representation is transitional. It currently combines revision recording with one compare-and-set continuation pointer; the eventual model must not be implemented as a simple field rename from `head` to `scion`.
 
+## Alcove and imported Ritual
+
+An **Alcove** is a typed empty place a shared parent Ritual declares by its contract alone, and an **imported Ritual** is the Ritual a project binds to fill it ([`ritual-composition-and-alcoves.md`](ritual-composition-and-alcoves.md)). Each stays an ordinary Ritual in its own Grimoire, and composing them is a **cross-Grimoire reference**, not derivation or ancestry: no RitualRevision is recorded for a composition, and a composed run pins its fills by text.
+
 ## Cross-Grimoire derivation and forking
 
 Strict intra-Grimoire ancestry does not mean Grimoires are isolated from one another.

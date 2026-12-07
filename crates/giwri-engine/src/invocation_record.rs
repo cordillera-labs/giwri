@@ -239,6 +239,7 @@ mod tests {
             &[],
             EntrySelectionSource::AutomaticSoleEntry,
             &values,
+            None,
         );
         let tree = ContentDigest::compute(DigestDomain::Tree, b"tree");
         let instance = GraphInstanceRecord::new(
@@ -338,6 +339,7 @@ mod tests {
             &[],
             EntrySelectionSource::AutomaticSoleEntry,
             &values,
+            None,
         );
         let instance = GraphInstanceRecord::new(
             RecordId::generate(RecordKind::GraphInstance),

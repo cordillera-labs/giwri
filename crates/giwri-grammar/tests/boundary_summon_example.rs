@@ -13,7 +13,7 @@ fn causal_boundary_example_pins_the_admission_reobserve_vigil_publish_shape() {
         "../../../examples/boundary-summons/ritual.toml"
     ))
     .expect("the shipped Boundary Summons example parses on the consumer-declared surface");
-    let summons = &document.ritual.summons;
+    let summons = &document.ritual().summons;
 
     let build = &summons[&name("build-report")];
     assert!(

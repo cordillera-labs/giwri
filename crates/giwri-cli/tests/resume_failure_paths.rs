@@ -55,7 +55,8 @@ fn pending_root() -> (TempDir, ExecutionContinuationId) {
 
     let config = ProjectConfig::parse(MANIFEST).expect("the manifest parses");
     let (identity, document) = DocumentIdentity::compute(RITUAL).expect("the Ritual parses");
-    ValidatedConsumerRitual::validate(document.ritual).expect("the Ritual validates");
+    ValidatedConsumerRitual::validate(document.into_plain().unwrap())
+        .expect("the Ritual validates");
     let name = Name::new("work").expect("the selected entry is a valid name");
     let values = InvocationValues::from_pinned(&BTreeMap::new(), &BTreeMap::new())
         .expect("a Ritual with no arguments has an empty invocation");
@@ -63,6 +64,7 @@ fn pending_root() -> (TempDir, ExecutionContinuationId) {
         &[name],
         EntrySelectionSource::AutomaticSoleEntry,
         &values,
+        None,
     );
 
     let objects = LocalObjectStore::create(project_root).expect("the object store opens");
@@ -139,6 +141,7 @@ fn pending_root() -> (TempDir, ExecutionContinuationId) {
         &effective,
         &values,
         &invocation,
+        &std::collections::BTreeMap::new(),
     )
     .expect("the GraphInstance and root continuation are admitted atomically");
 

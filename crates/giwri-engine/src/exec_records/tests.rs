@@ -345,7 +345,8 @@ fn fixture(body: &str) -> ValidatedConsumerRitual {
     );
     let ritual = ConsumerRitualDocument::parse(&document)
         .expect("the document parses")
-        .ritual;
+        .into_plain()
+        .unwrap();
     ValidatedConsumerRitual::validate(ritual).expect("the fixture is a valid graph")
 }
 
@@ -2868,7 +2869,8 @@ fn a_waking_result_carries_the_non_secret_provenance_of_its_secret_delivery() {
                  [ritual.summon.only]\ncommand = [\"true\"]\n"
         ))
         .expect("the fixture parses")
-        .ritual,
+        .into_plain()
+        .unwrap(),
     )
     .expect("the fixture validates");
     let requirement = &graph

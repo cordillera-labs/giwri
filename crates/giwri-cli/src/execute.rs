@@ -37,7 +37,7 @@
 use crate::capture_warning_report::{capture_warnings, warning_line};
 use crate::cli::{Cli, Command, LocalObjectsForm, StoreCommand, WhyTarget};
 use crate::cli_error::{CliError, CliErrorKind, GiwriError};
-use crate::document_loading::{load, load_project};
+use crate::document_loading::load_project;
 use crate::error_code;
 use crate::ritual_command;
 use crate::validate_command::{summary_line, validate_payload};
@@ -239,9 +239,13 @@ fn dispatch_document_command(
     };
 
     let mut warnings = Vec::new();
+    let mut config = None;
     if let Some(project_path) = &cli.project {
         match load_project(project_path) {
-            Ok(config) => warnings = capture_warnings(&config),
+            Ok(loaded) => {
+                warnings = capture_warnings(&loaded);
+                config = Some(loaded);
+            }
             Err(error) => return report_error(&error, cli.json, Vec::new(), out, err),
         }
         if !cli.json {
@@ -250,8 +254,31 @@ fn dispatch_document_command(
             }
         }
     }
+    // `--project` names the `giwri.toml` here, so the project is its
+    // directory: a parent's fills are resolved against its bindings.
+    let root = cli.project.as_deref().map(|manifest| {
+        let parent = manifest
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        parent.unwrap_or(Path::new("."))
+    });
+    let project = root
+        .zip(config.as_ref())
+        .map(|(root, config)| crate::document_loading::LiveProject { root, config });
+    let hint = match (command, &project) {
+        (DocumentCommand::Check { .. }, Some(project)) => {
+            crate::history_association::untracked_hint(project.root, &path, project.config)
+        }
+        _ => None,
+    };
+    if let Some(hint) = hint {
+        if !cli.json {
+            let _ = writeln!(err, "{}", warning_line(&hint));
+        }
+        warnings.push(hint);
+    }
 
-    match run_command(command, cli.json, &path, warnings.clone()) {
+    match run_command(command, cli.json, &path, project, warnings.clone()) {
         Ok((report, sound)) => {
             let _ = writeln!(out, "{report}");
             ExitCode::from(if sound {
@@ -900,7 +927,7 @@ fn report_error(
 ) -> ExitCode {
     if json {
         let envelope = MachineErrorEnvelope::with_warnings(
-            MachineError::new(error_code::code(error), error.to_string()),
+            MachineError::new(error_code::code(error), error.to_string()).in_file(error.file()),
             warnings,
         );
         let rendered = serde_json::to_string_pretty(&envelope)
@@ -1002,18 +1029,20 @@ fn run_command(
     command: &DocumentCommand,
     json: bool,
     path: &Path,
+    project: Option<crate::document_loading::LiveProject<'_>>,
     warnings: Vec<MachineWarning>,
 ) -> Result<(String, bool), GiwriError> {
+    let loaded = crate::document_loading::load_live(path, project)?;
     let rendered = match command {
         DocumentCommand::Check { strict } => {
-            return crate::graph_command::check(path, json, *strict, warnings);
+            return crate::graph_command::check(&loaded, json, *strict, warnings);
         }
         DocumentCommand::Validate => {
-            let payload = validate_payload(&load(path)?);
+            let payload = validate_payload(&loaded);
             Ok(render_success(json, warnings, payload, summary_line))
         }
         DocumentCommand::Graph(summon) => {
-            crate::graph_command::graph(path, json, warnings, summon.as_deref())
+            crate::graph_command::graph(&loaded, json, warnings, summon.as_deref())
         }
     };
     rendered.map(|report| (report, true))

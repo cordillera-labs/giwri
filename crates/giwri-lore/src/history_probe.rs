@@ -110,8 +110,9 @@ impl Probe {
     pub(crate) fn binding(&self) -> RitualBinding {
         RitualBinding {
             path: giwri_domain::LogicalPath::new("ci.toml").expect("a portable path"),
-            grimoire: self.grimoire.as_record_id(),
+            grimoire: Some(self.grimoire.as_record_id()),
             default_bloodline: Some(self.bloodline.as_record_id()),
+            fill: std::collections::BTreeMap::new(),
         }
     }
 

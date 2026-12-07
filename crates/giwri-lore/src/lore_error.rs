@@ -43,6 +43,10 @@ pub enum LoreErrorKind {
     /// No project binding tracks this document, so there is no Grimoire to
     /// record against.
     RitualNotTracked(String),
+    /// The project binding names no Grimoire: it is untracked, so it has no
+    /// history to read or record against until `giwri ritual track` starts
+    /// one.
+    BindingUntracked(String),
     /// The project binding names no default Bloodline, so an operation that
     /// needs a maintained continuation has none to use.
     NoDefaultBloodline(String),
@@ -79,6 +83,7 @@ impl LoreErrorKind {
             Self::UnidentifiableDocument(_) => "unidentifiable_document",
             Self::UnsupportedNormalizationSchema { .. } => "unsupported_normalization_schema",
             Self::RitualNotTracked(_) => "ritual_not_tracked",
+            Self::BindingUntracked(_) => "binding_untracked",
             Self::NoDefaultBloodline(_) => "no_default_bloodline",
             Self::BloodlineUnselected => "bloodline_unselected",
             Self::ExpectedScionMismatch { .. } => "expected_head_mismatch",
@@ -110,6 +115,10 @@ impl fmt::Display for LoreErrorKind {
                 f,
                 "no project binding tracks '{path}'; a Grimoire is consumed through a \
                  [{RITUAL_BINDING}.<alias>] table in {PROJECT_MANIFEST}"
+            ),
+            Self::BindingUntracked(alias) => write!(
+                f,
+                "the binding '{alias}' names no grimoire, so it has no history yet; `giwri ritual track` starts its history"
             ),
             Self::NoDefaultBloodline(alias) => write!(
                 f,
@@ -264,6 +273,14 @@ mod tests {
                 concat!(
                     "the binding 'ci' names no default_bloodline, and this operation maintains ",
                     "a continuation"
+                )
+                .to_owned(),
+            ),
+            (
+                LoreErrorKind::BindingUntracked("ci".to_owned()),
+                concat!(
+                    "the binding 'ci' names no grimoire, so it has no history yet; ",
+                    "`giwri ritual track` starts its history"
                 )
                 .to_owned(),
             ),

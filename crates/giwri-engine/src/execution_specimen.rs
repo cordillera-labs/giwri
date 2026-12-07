@@ -145,7 +145,8 @@ pub(crate) fn ritual(body: &str) -> ValidatedConsumerRitual {
     );
     let parsed = ConsumerRitualDocument::parse(&document)
         .expect("the document parses")
-        .ritual;
+        .into_plain()
+        .unwrap();
     ValidatedConsumerRitual::validate(parsed).expect("the fixture is a valid graph")
 }
 

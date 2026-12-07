@@ -2252,6 +2252,7 @@ fn typed_branch_requires_one_matching_root_invocation_fact() {
         &[],
         crate::EntrySelectionSource::AutomaticSoleEntry,
         &values,
+        None,
     );
 
     let missing = BranchFixture::new();

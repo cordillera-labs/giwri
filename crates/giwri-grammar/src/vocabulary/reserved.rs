@@ -141,8 +141,9 @@ mod tests {
     fn binding(path: &str) -> RitualBinding {
         RitualBinding {
             path: LogicalPath::new(path).expect("the fixture path is portable"),
-            grimoire: RecordId::generate(RecordKind::Grimoire),
+            grimoire: Some(RecordId::generate(RecordKind::Grimoire)),
             default_bloodline: None,
+            fill: std::collections::BTreeMap::new(),
         }
     }
 

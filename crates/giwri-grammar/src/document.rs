@@ -10,6 +10,7 @@
 //! authored constant cannot name an invalid combination of domain versions,
 //! and the domains still version separately underneath it.
 
+use crate::composition::CompositionDeclarations;
 use crate::error::{DefinitionError, DefinitionErrorKind};
 use crate::fault_overlay::FaultOverlay;
 use crate::name::Name;
@@ -547,7 +548,12 @@ pub struct ConsumerRitualDocument {
     pub schema_version: SchemaVersion,
     /// The per-domain versions [`Self::schema_version`] selects.
     pub schemas: DomainSchemas,
-    pub ritual: ConsumerRitual,
+    /// Private, so that no caller can take the Ritual and silently leave its
+    /// composition declarations behind: [`Self::into_plain`] is the only owned
+    /// extraction, and it refuses a composing document.
+    ritual: ConsumerRitual,
+    /// The Alcoves a parent declares, or the contract a fill restates.
+    composition: Option<CompositionDeclarations>,
     /// Absent when the Ritual is unfaulted.
     pub fault_overlay: Option<FaultOverlay>,
     /// Descriptive only, and preserved as an opaque table.
@@ -571,16 +577,48 @@ impl ConsumerRitualDocument {
         let mut reader = TableReader::new("", &document);
         let (schema_version, schemas) = read_schema_version(&reader.required(SCHEMA_KEY)?)?;
         let entry = reader.required(document::RITUAL)?;
-        let ritual = ConsumerRitual::from_authored(entry.value(), entry.location())?;
+        let (ritual, composition) =
+            ConsumerRitual::from_authored_composing(entry.value(), entry.location())?;
         let (fault_overlay, metadata) =
             read_other_domains(reader, &|name| ritual.summons.contains_key(name))?;
         Ok(Self {
             schema_version,
             schemas,
             ritual,
+            composition,
             fault_overlay,
             metadata,
         })
+    }
+
+    /// The `[ritual]` domain as authored, for identities and inspection.
+    #[must_use]
+    pub const fn ritual(&self) -> &ConsumerRitual {
+        &self.ritual
+    }
+
+    /// The composition declarations beside the Ritual, if it takes part in
+    /// composition.
+    #[must_use]
+    pub const fn composition(&self) -> Option<&CompositionDeclarations> {
+        self.composition.as_ref()
+    }
+
+    /// The Ritual of a plain document, the one owned extraction there is.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a document that declares Alcoves or restates a contract:
+    /// validating its Ritual alone would silently drop what composition
+    /// means, so such a document is loaded through the composer instead.
+    pub fn into_plain(self) -> std::result::Result<ConsumerRitual, DefinitionError> {
+        match self.composition {
+            None => Ok(self.ritual),
+            Some(composition) => Err(DefinitionError::new(
+                composition.location(),
+                DefinitionErrorKind::CompositionRequiresFills,
+            )),
+        }
     }
 }
 

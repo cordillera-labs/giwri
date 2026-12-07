@@ -826,3 +826,21 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **What remains:** A rename to something the crate's own charter says: `GrammarError`/`GrammarErrorKind`, or a name that distinguishes the parse refusal from `giwri_ritual::GraphError` more sharply than "definition" ever did. The two types are re-exported from `giwri-grammar`'s root and named across `giwri-cli`, `giwri-engine`, `giwri-lore` and `giwri-sandbox`, so the rename is a second wide diff over most of the same files the split touched.
 - **Why deferred:** Folding a rename into a move would have made both unreviewable — a reader could no longer tell a relocated line from a changed one, which is exactly the property the split's D8 counts and D4 partition exist to preserve. The rename is available now that this plan has landed, and needs no new decision beyond choosing the name.
 - **Status:** Pending
+
+## `file` and `json` Alcove contract inputs (2026-12-05)
+- **Deferred from:** `agent-plans/2026-12-05-alcove-first-slice.md` (review 1, blocker B3; owner ruling, option A); `docs/ritual-composition-and-alcoves.md` §11.12.
+- **What remains:** Alcove contract inputs of kind `file` and `json`. Every contract input needs a required `standalone` source so that the fill can run on its own (owner Q2), and in the first slice the only such source is `project.capture`. That source is a tree with no fields. A fill may not declare arguments, and a slot of the fill's own producer would leave that producer unanchored once composed. So a `file` or `json` input can never be filled, and the first slice accepts `tree` inputs only.
+- **Why deferred:** It needs a standalone-source design. One option is fill arguments that only `standalone` sources may reference, dropped on composition and exempt from the fill-argument refusal. The other is literal values as `standalone` sources. Neither is needed by the dogfood SDLC loop, whose contract inputs are trees.
+- **Status:** Pending
+
+## `ritual status` contract digest for Alcove fills (2026-12-05)
+- **Deferred from:** `agent-plans/2026-12-05-alcove-first-slice.md`; owner decision `docs/ritual-composition-and-alcoves.md` §11.4.
+- **What remains:** `ritual status` would show a contract digest for each Alcove and each fill's restated contract, so that a parent revision that changed a contract is legible before anything is composed.
+- **Why deferred:** The first slice already refuses a mismatch at composition (`contract_mismatch`, located in the fill and naming the differing member). No contract has evolved yet, so the digest display waits until one does.
+- **Status:** Pending
+
+## Composition-only reports at Alcove fill nodes cannot be acknowledged (2026-12-05)
+- **Deferred from:** `agent-plans/2026-12-05-alcove-first-slice.md` (review 2, N3); `docs/ritual-composition-and-alcoves.md` §8.
+- **What remains:** Placing an Alcove inside a parent loop can produce `side_branch_per_visit` and `continuation_only_on_final_visit` reports at fill nodes, for example a fill Summon that reads a loop member and feeds nothing back. Nobody can acknowledge these reports today, so a composed graph with such fill shapes fails `giwri check --strict` while still validating and running. Fixing it needs an acknowledgement form, such as a parent key `<alcove>` that accepts these report kinds for the whole fill. A test in the first slice pins the current behaviour.
+- **Why deferred:** The owner's rule is YAGNI with refusal preferred, and the dogfood SDLC fills have no side branches. The other report kind that only composition creates, `timing_dependent_input` at fill nodes, is prevented in the first slice by refusing optional `contract.*` reads.
+- **Status:** Pending

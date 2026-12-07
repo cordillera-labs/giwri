@@ -705,7 +705,8 @@ mod tests {
         );
         let ritual = ConsumerRitualDocument::parse(&document)
             .expect("the document parses")
-            .ritual;
+            .into_plain()
+            .unwrap();
         ValidatedConsumerRitual::validate(ritual.clone()).expect("the fixture is a valid Ritual");
         ritual
     }
@@ -1044,7 +1045,7 @@ mod tests {
              diagnostic_capture = \"discard\"\nstdin = { from = \"produce.value\" }\n"
         ))
         .expect("the document parses")
-        .ritual
+        .ritual()
         .summons[&Name::new("build").unwrap()]
             .clone();
         let declared = ActivationPlan::of_summon(

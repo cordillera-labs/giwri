@@ -738,7 +738,8 @@ impl LoreStore {
     ///
     /// # Errors
     ///
-    /// Returns [`HistoryErrorKind::RecordKindMismatch`] when a reference names
+    /// Returns [`LoreErrorKind::BindingUntracked`] when the binding names no
+    /// Grimoire, [`HistoryErrorKind::RecordKindMismatch`] when a reference names
     /// the wrong record family, [`LoreErrorKind::NoDefaultBloodline`] when the
     /// binding maintains no continuation,
     /// [`HistoryErrorKind::UnknownReferent`] when this history does not hold
@@ -746,7 +747,7 @@ impl LoreStore {
     /// [`HistoryErrorKind::AdvanceTargetOutsideGrimoire`] when the two
     /// references are individually valid but do not belong together.
     pub fn resolve(&self, alias: &str, binding: &RitualBinding) -> LoreResult<BoundRitual> {
-        let grimoire = GrimoireId::adopt(alias, binding.grimoire)?;
+        let grimoire = GrimoireId::adopt(alias, tracked_grimoire(alias, binding)?)?;
         let bloodline = binding.default_bloodline.ok_or_else(|| {
             LoreError::new(alias, LoreErrorKind::NoDefaultBloodline(alias.to_owned()))
         })?;
@@ -779,7 +780,7 @@ impl LoreStore {
     ///
     /// As [`Self::resolve`], minus the continuation requirement.
     pub fn resolve_grimoire(&self, alias: &str, binding: &RitualBinding) -> LoreResult<GrimoireId> {
-        let grimoire = GrimoireId::adopt(alias, binding.grimoire)?;
+        let grimoire = GrimoireId::adopt(alias, tracked_grimoire(alias, binding)?)?;
         self.require_held(alias, grimoire.as_record_id())?;
         Ok(grimoire)
     }
@@ -1128,6 +1129,22 @@ fn normalization_schema(identity: &DocumentIdentity) -> SchemaVersion {
         .expect("every normalizer names a well-formed surface version")
 }
 
+/// The Grimoire a binding names, or the refusal that it is untracked.
+///
+/// This is the one place an untracked binding is refused. Every history
+/// operation that needs a binding's Grimoire reaches it through here, and a
+/// caller may ask it before any store exists.
+///
+/// # Errors
+///
+/// Returns [`LoreErrorKind::BindingUntracked`], located at `alias`, when the
+/// binding names no Grimoire.
+pub fn tracked_grimoire(alias: &str, binding: &RitualBinding) -> LoreResult<RecordId> {
+    binding
+        .grimoire
+        .ok_or_else(|| LoreError::new(alias, LoreErrorKind::BindingUntracked(alias.to_owned())))
+}
+
 /// The identities of `text`.
 fn identity_of(location: &str, text: &str) -> LoreResult<DocumentIdentity> {
     DocumentIdentity::compute(text)
@@ -1428,8 +1445,9 @@ mod tests {
         }
         let binding = RitualBinding {
             path: giwri_domain::LogicalPath::new("ci.toml").expect("portable binding path"),
-            grimoire: grimoire.as_record_id(),
+            grimoire: Some(grimoire.as_record_id()),
             default_bloodline: Some(bloodline.as_record_id()),
+            fill: std::collections::BTreeMap::new(),
         };
 
         let mut replicas: Vec<LoreStore> = directories[..3]
@@ -2130,7 +2148,7 @@ mod tests {
             .resolve(
                 "ci",
                 &RitualBinding {
-                    grimoire: foreign.grimoire.as_record_id(),
+                    grimoire: Some(foreign.grimoire.as_record_id()),
                     ..probe.binding()
                 },
             )
@@ -2156,7 +2174,7 @@ mod tests {
                 .resolve_grimoire(
                     "ci",
                     &RitualBinding {
-                        grimoire: foreign.grimoire.as_record_id(),
+                        grimoire: Some(foreign.grimoire.as_record_id()),
                         ..probe.binding()
                     }
                 )
@@ -2167,11 +2185,39 @@ mod tests {
         drop(other);
     }
 
+    /// An untracked binding names a file and no history, so everything that
+    /// needs its Grimoire refuses it with the command that starts one.
+    #[test]
+    fn an_untracked_binding_is_refused_with_a_hint_to_track_it() {
+        let probe = Probe::new();
+        let untracked = RitualBinding {
+            grimoire: None,
+            default_bloodline: None,
+            ..probe.binding()
+        };
+        let refusals = [
+            probe.store.resolve("ci", &untracked).unwrap_err(),
+            probe.store.resolve_grimoire("ci", &untracked).unwrap_err(),
+            probe
+                .store
+                .status(Some(("ci", &untracked)), "ci.toml", Probe::BASE)
+                .unwrap_err(),
+        ];
+        for refusal in refusals {
+            assert_eq!(refusal.code(), "binding_untracked");
+            assert_eq!(refusal.location(), "ci");
+            assert!(
+                refusal.to_string().contains("giwri ritual track"),
+                "{refusal}"
+            );
+        }
+    }
+
     #[test]
     fn a_binding_reference_must_name_the_record_family_it_stands_for() {
         let probe = Probe::new();
         let swapped = RitualBinding {
-            grimoire: probe.bloodline.as_record_id(),
+            grimoire: Some(probe.bloodline.as_record_id()),
             ..probe.binding()
         };
         assert_eq!(

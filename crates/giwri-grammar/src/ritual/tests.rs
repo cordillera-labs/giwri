@@ -19,7 +19,7 @@ fn bare_ritual(body: &str) -> std::result::Result<ConsumerRitual, DefinitionErro
         "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\n{body}\n",
         giwri_schema_version = giwri_grammar::SCHEMA_VERSION
     );
-    ConsumerRitualDocument::parse(&text).map(|document| document.ritual)
+    ConsumerRitualDocument::parse(&text).and_then(ConsumerRitualDocument::into_plain)
 }
 
 /// Wraps an authored `[ritual]` body in the smallest valid document.
@@ -28,7 +28,7 @@ fn ritual(body: &str) -> std::result::Result<ConsumerRitual, DefinitionError> {
         "giwri_schema = \"{giwri_schema_version}\"\n[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n{body}\n",
         giwri_schema_version = giwri_grammar::SCHEMA_VERSION
     );
-    ConsumerRitualDocument::parse(&text).map(|document| document.ritual)
+    ConsumerRitualDocument::parse(&text).and_then(ConsumerRitualDocument::into_plain)
 }
 
 /// Wraps an authored Summon body in the smallest valid document.
@@ -2758,9 +2758,114 @@ fn the_ritual_table_claims_exactly_its_declared_keys() {
             (ritual::GATHER, "{}"),
             (ritual::GROUP, "{}"),
             (ritual::ACKNOWLEDGE, "{}"),
+            (ritual::ALCOVE, "{ hole = { outcomes = [] } }"),
+            (ritual::CONTRACT, "{ outcomes = [], result = \"only\" }"),
         ],
         &[ritual::NAME, ritual::ENTRIES],
         |entries| document_kind(&format!("[ritual]\n{}\n", lines(entries))),
+    );
+}
+
+#[test]
+fn the_composition_tables_claim_exactly_their_declared_keys() {
+    use crate::vocabulary::ritual_document::{
+        alcove, alcove_input, alcove_output, contract, contract_input, contract_output,
+    };
+    closed_table(
+        "[ritual.alcove.<name>]",
+        alcove::KEYS,
+        &[
+            (alcove::WHEN, "{ producer = \"only\", outcome = \"x\" }"),
+            (alcove::AFTER, "[\"only\"]"),
+            (alcove::INPUT, "{}"),
+            (alcove::OUTPUT, "{}"),
+            (alcove::OUTCOMES, "[]"),
+        ],
+        &[alcove::OUTCOMES],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.alcove.hole]\n{}\n",
+                lines(entries)
+            ))
+        },
+    );
+    closed_table(
+        "alcove input",
+        alcove_input::KEYS,
+        &[
+            (alcove_input::KIND, "\"tree\""),
+            (alcove_input::FROM, "\"only.out\""),
+        ],
+        &[alcove_input::KIND, alcove_input::FROM],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.alcove.hole]\noutcomes = []\ninput.x = {{ {} }}\n",
+                inline(entries)
+            ))
+        },
+    );
+    closed_table(
+        "alcove output",
+        alcove_output::KEYS,
+        &[
+            (alcove_output::KIND, "\"json\""),
+            (alcove_output::SHAPE, "{ type = \"boolean\" }"),
+        ],
+        &[alcove_output::KIND],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.alcove.hole]\noutcomes = []\noutput.x = {{ {} }}\n",
+                inline(entries)
+            ))
+        },
+    );
+    closed_table(
+        "[ritual.contract]",
+        contract::KEYS,
+        &[
+            (contract::INPUT, "{}"),
+            (contract::OUTPUT, "{}"),
+            (contract::OUTCOMES, "[]"),
+            (contract::RESULT, "\"only\""),
+        ],
+        &[contract::OUTCOMES, contract::RESULT],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.contract]\n{}\n",
+                lines(entries)
+            ))
+        },
+    );
+    closed_table(
+        "contract input",
+        contract_input::KEYS,
+        &[
+            (contract_input::KIND, "\"tree\""),
+            (contract_input::STANDALONE, "\"project.capture\""),
+        ],
+        &[contract_input::KIND, contract_input::STANDALONE],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.contract]\noutcomes = []\nresult = \"only\"\ninput.x = {{ {} }}\n",
+                inline(entries)
+            ))
+        },
+    );
+    closed_table(
+        "contract output",
+        contract_output::KEYS,
+        &[
+            (contract_output::KIND, "\"json\""),
+            (contract_output::SHAPE, "{ type = \"boolean\" }"),
+            (contract_output::FROM, "\"only.out\""),
+        ],
+        &[contract_output::KIND, contract_output::FROM],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}[ritual.contract]\noutcomes = []\nresult = \"only\"\noutput.x = {{ {} }}\n",
+                inline(entries)
+            ))
+        },
     );
 }
 

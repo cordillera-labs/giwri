@@ -18,6 +18,7 @@ use giwri_store::{
     ContentStore, Finalized, PhysicalObjectStore, RecordRegistry, RecordTransaction, StoreError,
     StoreErrorKind,
 };
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The canonical, lossless spelling used when a local source path is rendered
@@ -373,6 +374,138 @@ impl EffectiveArgumentReference {
     }
 }
 
+/// One fill a composed run pins: the Alcove it fills, and its exact text.
+///
+/// No alias, path or Grimoire is pinned (review 1 I3): those are locators,
+/// and renaming one must change no identity. Nothing later resolves a fill
+/// through the live `giwri.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedFill {
+    alcove: Name,
+    definition_text: ContentDigest,
+}
+
+impl PinnedFill {
+    #[must_use]
+    pub const fn new(alcove: Name, definition_text: ContentDigest) -> Self {
+        Self {
+            alcove,
+            definition_text,
+        }
+    }
+
+    /// The Alcove this text fills.
+    #[must_use]
+    pub const fn alcove(&self) -> &Name {
+        &self.alcove
+    }
+
+    /// The fill's exact `DefinitionText` identity.
+    #[must_use]
+    pub const fn definition_text(&self) -> ContentDigest {
+        self.definition_text
+    }
+}
+
+/// What a composed run pins beside its parent text: every fill text, and the
+/// flattened-definition identity they compose to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedComposition {
+    flattened_definition: ContentDigest,
+    fills: Vec<PinnedFill>,
+}
+
+impl PinnedComposition {
+    /// A pinned composition, its fills strictly ordered by Alcove.
+    ///
+    /// # Errors
+    ///
+    /// Refuses no fill, fills not strictly ordered by Alcove, or a digest in
+    /// the wrong domain.
+    pub fn new(
+        flattened_definition: ContentDigest,
+        fills: Vec<PinnedFill>,
+    ) -> Result<Self, RecordDecodeError> {
+        if flattened_definition.domain() != DigestDomain::NormalizedDefinition {
+            return Err(BodyReader::wrong_shape(
+                "composition.flattened_definition",
+                "a normalized-definition digest",
+            ));
+        }
+        if fills.is_empty()
+            || fills
+                .windows(2)
+                .any(|pair| pair[0].alcove >= pair[1].alcove)
+            || fills
+                .iter()
+                .any(|fill| fill.definition_text.domain() != DigestDomain::DefinitionText)
+        {
+            return Err(BodyReader::wrong_shape(
+                "composition.fills",
+                "definition-text fills strictly ordered by Alcove",
+            ));
+        }
+        Ok(Self {
+            flattened_definition,
+            fills,
+        })
+    }
+
+    /// The flattened-definition identity: an identity, never a CAS object.
+    #[must_use]
+    pub const fn flattened_definition(&self) -> ContentDigest {
+        self.flattened_definition
+    }
+
+    /// The pinned fills, ordered by Alcove.
+    #[must_use]
+    pub fn fills(&self) -> &[PinnedFill] {
+        &self.fills
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            member(
+                "fills",
+                CanonicalJson::array(self.fills.iter().map(|fill| {
+                    CanonicalJson::object_of_distinct_members(vec![
+                        member("alcove", CanonicalJson::string(fill.alcove.as_str())),
+                        member(
+                            "definition_text",
+                            CanonicalJson::string(fill.definition_text.to_string()),
+                        ),
+                    ])
+                })),
+            ),
+            member(
+                "flattened_definition",
+                CanonicalJson::string(self.flattened_definition.to_string()),
+            ),
+        ])
+    }
+
+    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+        reader.object("composition", |composition| {
+            let flattened_definition =
+                composition.digest("flattened_definition", DigestDomain::NormalizedDefinition)?;
+            let fills = composition
+                .array("fills")?
+                .iter()
+                .map(|value| {
+                    BodyReader::item("fills", value, |item| {
+                        Ok(PinnedFill {
+                            alcove: item.named("alcove", |alcove| Name::new(alcove).ok())?,
+                            definition_text: item
+                                .digest("definition_text", DigestDomain::DefinitionText)?,
+                        })
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Self::new(flattened_definition, fills)
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectiveConfigurationSnapshot {
     digest: ContentDigest,
@@ -382,22 +515,27 @@ pub struct EffectiveConfigurationSnapshot {
     /// `None` is the exact legacy V1 encoding; `Some` is V2, including an
     /// empty argument set when the new admission contract applies.
     arguments: Option<Vec<EffectiveArgumentReference>>,
+    /// Present exactly for a composed run, which is schema 3.
+    composition: Option<PinnedComposition>,
 }
 
 impl EffectiveConfigurationSnapshot {
     /// Creates the V1 snapshot of effective selection and execution-resource defaults.
     #[must_use]
     pub fn new(entries: &[Name], selection: EntrySelectionSource) -> Self {
-        Self::build(entries, selection, None)
+        Self::build(entries, selection, None, None)
     }
 
-    /// Build the V2 configuration with exact typed argument references and
-    /// their default-versus-provided origins.
+    /// Build the configuration with exact typed argument references and
+    /// their default-versus-provided origins: V2, or V3 when `composition`
+    /// pins a composed run's fills. This is the one builder of both, so
+    /// admission's rebuild round-trips either.
     #[must_use]
     pub fn with_invocation_values(
         entries: &[Name],
         selection: EntrySelectionSource,
         values: &InvocationValues,
+        composition: Option<PinnedComposition>,
     ) -> Self {
         let arguments = values
             .values()
@@ -408,14 +546,20 @@ impl EffectiveConfigurationSnapshot {
                 origin: value.origin(),
             })
             .collect();
-        Self::build(entries, selection, Some(arguments))
+        Self::build(entries, selection, Some(arguments), composition)
     }
 
     fn build(
         entries: &[Name],
         selection: EntrySelectionSource,
         arguments: Option<Vec<EffectiveArgumentReference>>,
+        composition: Option<PinnedComposition>,
     ) -> Self {
+        let schema = match (&arguments, &composition) {
+            (_, Some(_)) => 3,
+            (Some(_), None) => 2,
+            (None, None) => 1,
+        };
         let mut entries = entries.to_vec();
         entries.sort();
         entries.dedup();
@@ -457,10 +601,7 @@ impl EffectiveConfigurationSnapshot {
                     ),
                 ]),
             ),
-            member(
-                "schema",
-                CanonicalJson::integer(if arguments.is_some() { 2 } else { 1 }),
-            ),
+            member("schema", CanonicalJson::integer(schema)),
             member(
                 "selection_source",
                 CanonicalJson::string(selection_keyword(selection)),
@@ -476,6 +617,9 @@ impl EffectiveConfigurationSnapshot {
                 ),
             ));
         }
+        if let Some(composition) = &composition {
+            members.push(member("composition", composition.to_canonical_value()));
+        }
         let bytes = CanonicalJson::object_of_distinct_members(members).to_canonical_bytes();
         let digest = ContentDigest::compute(DigestDomain::EffectiveConfiguration, &bytes);
         Self {
@@ -484,6 +628,7 @@ impl EffectiveConfigurationSnapshot {
             entries,
             selection_source: selection,
             arguments,
+            composition,
         }
     }
 
@@ -508,13 +653,14 @@ impl EffectiveConfigurationSnapshot {
             .iter()
             .find(|(name, _)| name == "schema")
             .and_then(|(_, value)| value.integral())
-            .ok_or_else(|| BodyReader::wrong_shape("schema", "a V1 or V2 integer schema"))?;
+            .ok_or_else(|| BodyReader::wrong_shape("schema", "a V1, V2 or V3 integer schema"))?;
         let expected_schema = match schema {
             1 => 1,
             2 => 2,
+            3 => 3,
             other => return Err(RecordDecodeError::UnsupportedSchema(other)),
         };
-        let (entries, selection_source, arguments) =
+        let (entries, selection_source, arguments, composition) =
             BodyReader::of_record_schema(&value, expected_schema, |reader| {
                 let entries = reader
                     .array("entries")?
@@ -528,12 +674,17 @@ impl EffectiveConfigurationSnapshot {
                     .collect::<Result<Vec<_>, _>>()?;
                 let selection_source = reader.named("selection_source", selection_of_keyword)?;
                 decode_effective_resource_defaults(reader)?;
-                let arguments = if expected_schema == 2 {
+                let arguments = if expected_schema >= 2 {
                     Some(decode_effective_arguments(reader)?)
                 } else {
                     None
                 };
-                Ok((entries, selection_source, arguments))
+                let composition = if expected_schema == 3 {
+                    Some(PinnedComposition::decode(reader)?)
+                } else {
+                    None
+                };
+                Ok((entries, selection_source, arguments, composition))
             })?;
 
         if entries.windows(2).any(|pair| pair[0] >= pair[1]) {
@@ -552,7 +703,7 @@ impl EffectiveConfigurationSnapshot {
                 "strictly sorted, duplicate-free argument names",
             ));
         }
-        let snapshot = Self::build(&entries, selection_source, arguments);
+        let snapshot = Self::build(&entries, selection_source, arguments, composition);
         if snapshot.canonical_bytes != bytes {
             return Err(BodyReader::wrong_shape(
                 "effective_configuration",
@@ -591,6 +742,30 @@ impl EffectiveConfigurationSnapshot {
     #[must_use]
     pub fn arguments(&self) -> Option<&[EffectiveArgumentReference]> {
         self.arguments.as_deref()
+    }
+
+    /// The pinned composition of a composed run (schema 3), or `None`.
+    #[must_use]
+    pub const fn composition(&self) -> Option<&PinnedComposition> {
+        self.composition.as_ref()
+    }
+
+    /// Every CAS object this configuration keeps reachable: its argument
+    /// values and its pinned fill texts. The flattened-definition identity is
+    /// not among them: it is an identity, and no object holds it.
+    #[must_use]
+    pub fn content_references(&self) -> Vec<ContentDigest> {
+        self.arguments
+            .iter()
+            .flatten()
+            .map(EffectiveArgumentReference::value)
+            .chain(
+                self.composition
+                    .iter()
+                    .flat_map(|composition| &composition.fills)
+                    .map(PinnedFill::definition_text),
+            )
+            .collect()
     }
 }
 
@@ -872,6 +1047,7 @@ pub fn admit_execution_root_with_invocation<P, R>(
     effective_configuration: &EffectiveConfigurationSnapshot,
     values: &InvocationValues,
     invocation: &crate::InvocationValuesRecord,
+    fills: &BTreeMap<Name, &str>,
 ) -> Result<Finalized, StoreError>
 where
     P: PhysicalObjectStore,
@@ -881,8 +1057,10 @@ where
         effective_configuration.entries(),
         effective_configuration.selection_source(),
         values,
+        effective_configuration.composition().cloned(),
     );
     if reconstructed != *effective_configuration
+        || !composes(source_text, effective_configuration.composition(), fills)
         || !invocation.matches_configuration(effective_configuration)
         || invocation.graph_instance() != instance.id()
         || invocation.continuation() != continuation.id()
@@ -894,6 +1072,9 @@ where
             StoreErrorKind::ContentDigestMismatch,
         ));
     }
+    for text in fills.values() {
+        content.preserve(DigestDomain::DefinitionText, text.as_bytes())?;
+    }
     admit_execution_root_inner(
         content,
         registry,
@@ -903,6 +1084,36 @@ where
         effective_configuration,
         Some((values, invocation)),
     )
+}
+
+/// Whether `fills` are exactly the texts `composition` pins, and compose with
+/// `root` to its flattened-definition identity. A plain configuration pins no
+/// fill. Recomposing here means a wrong composition can never be admitted
+/// and then fail to load.
+fn composes(
+    root: &[u8],
+    composition: Option<&PinnedComposition>,
+    fills: &BTreeMap<Name, &str>,
+) -> bool {
+    let Some(composition) = composition else {
+        return fills.is_empty();
+    };
+    let pinned = composition
+        .fills()
+        .iter()
+        .map(|fill| (fill.alcove(), fill.definition_text()));
+    let given = fills.iter().map(|(alcove, text)| {
+        (
+            alcove,
+            ContentDigest::compute(DigestDomain::DefinitionText, text.as_bytes()),
+        )
+    });
+    pinned.eq(given)
+        && std::str::from_utf8(root).is_ok_and(|root| {
+            giwri_ritual::Composition::compose(root, fills).is_ok_and(|composed| {
+                composed.flattened_definition() == composition.flattened_definition()
+            })
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1505,6 +1716,9 @@ fn selection_of_keyword(value: &str) -> Option<EntrySelectionSource> {
 }
 
 #[cfg(test)]
+pub(crate) mod composition_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         ActivationRecord, EffectiveConfigurationSnapshot, ExecutionContinuationRecord,
@@ -1570,6 +1784,7 @@ mod tests {
             &[],
             EntrySelectionSource::AutomaticSoleEntry,
             &values,
+            None,
         );
         let instance = graph_instance_with_configuration(
             GraphInstanceSource::ExternalLocalPath(PathBuf::from("/fixture/ritual.toml")),
@@ -1621,6 +1836,7 @@ mod tests {
                 &configuration,
                 &mismatched_values,
                 &invocation,
+                &std::collections::BTreeMap::new(),
             )
             .is_err()
         );
@@ -1635,6 +1851,7 @@ mod tests {
             &configuration,
             &values,
             &invocation,
+            &std::collections::BTreeMap::new(),
         )
         .unwrap();
         assert_eq!(registry.len(), 3);
@@ -2076,9 +2293,9 @@ mod tests {
             EffectiveConfigurationSnapshot::decode(&rewrite_member(
                 snapshot.canonical_bytes(),
                 "schema",
-                Some(CanonicalJson::integer(3)),
+                Some(CanonicalJson::integer(4)),
             )),
-            Err(RecordDecodeError::UnsupportedSchema(3))
+            Err(RecordDecodeError::UnsupportedSchema(4))
         ));
 
         assert!(
@@ -2150,11 +2367,13 @@ mod tests {
             std::slice::from_ref(&entry),
             EntrySelectionSource::AutomaticSoleEntry,
             &defaulted,
+            None,
         );
         let v2_provided = EffectiveConfigurationSnapshot::with_invocation_values(
             std::slice::from_ref(&entry),
             EntrySelectionSource::AutomaticSoleEntry,
             &provided,
+            None,
         );
         assert_ne!(legacy.digest(), v2_defaulted.digest());
         assert_ne!(v2_defaulted.digest(), v2_provided.digest());

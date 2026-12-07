@@ -174,6 +174,31 @@ pub enum DefinitionErrorKind {
     InvalidNixPackageSet(crate::runtime_source::NixPackageSetError),
     /// More than one provider tag was authored for one Runtime source.
     ConflictingRuntimeSources,
+    /// One document declares both Alcoves and a contract: a parent and an
+    /// imported Ritual are two roles, and nested composition is not defined.
+    ConflictingComposition,
+    /// A composing document reached a path that takes plain Rituals only:
+    /// its Alcoves need fills, or its contract a standalone substitution.
+    CompositionRequiresFills,
+    /// A contract input declares a kind other than `tree`.
+    NonTreeContractInput(crate::ritual::SlotKind),
+    /// A contract output declares `collection`, which this slice does not
+    /// carry across a composition boundary.
+    CollectionContractOutput,
+    /// A contract input's `standalone` names a source the surface does not
+    /// define.
+    InvalidStandaloneSource(String),
+    /// An Alcove input's `from` is not a readable value path.
+    InvalidAlcoveSource(String),
+    /// A name in a composing document contains `/`, the namespace separator
+    /// composition writes.
+    SlashInComposingName(Name),
+    /// A `giwri.toml` `fill` entry does not name an Alcove and another bound
+    /// alias.
+    InvalidFill(String),
+    /// A `[ritual.<alias>]` binding names a `default_bloodline` but no
+    /// `grimoire`: a Bloodline is a continuation through one Grimoire.
+    BloodlineWithoutGrimoire,
 }
 
 impl fmt::Display for DefinitionErrorKind {
@@ -348,6 +373,32 @@ impl fmt::Display for DefinitionErrorKind {
             Self::InvalidNixPackageSet(error) => write!(f, "{error}"),
             Self::ConflictingRuntimeSources => f.write_str(
                 "a Runtime source declares more than one provider tag; exactly one provider realizes one Runtime",
+            ),
+            Self::ConflictingComposition => f.write_str(
+                "a document declares Alcoves or restates a contract, never both: a Ritual that fills an Alcove cannot itself declare one yet",
+            ),
+            Self::CompositionRequiresFills => f.write_str(
+                "this document takes part in composition, so it must be loaded through the composer: its Alcoves need fills, or its contract its standalone sources",
+            ),
+            Self::NonTreeContractInput(kind) => write!(
+                f,
+                "a contract input is a 'tree' in this slice, and this one declares '{kind}'"
+            ),
+            Self::CollectionContractOutput => f.write_str(
+                "a contract output is a 'file', 'tree' or 'json' in this slice, and this one declares 'collection'",
+            ),
+            Self::InvalidStandaloneSource(source) => write!(
+                f,
+                "'{source}' is not a standalone source; a contract input reads 'project.capture' when its Ritual runs on its own"
+            ),
+            Self::InvalidAlcoveSource(error) => write!(f, "invalid Alcove input source: {error}"),
+            Self::SlashInComposingName(name) => write!(
+                f,
+                "'{name}' contains '/', which composition writes between an Alcove and the names it imports; a composing document's names may not use it"
+            ),
+            Self::InvalidFill(message) => write!(f, "invalid fill: {message}"),
+            Self::BloodlineWithoutGrimoire => f.write_str(
+                "a default_bloodline continues one Grimoire, and this binding names no grimoire; `giwri ritual track` reports both",
             ),
         }
     }

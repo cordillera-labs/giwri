@@ -1,0 +1,141 @@
+giwri_schema = "0.6.0"
+
+# The composed feature loop written out by hand as one Ritual: what
+# sdlc.ritual.toml composes to under the fills giwri.toml binds. It is a
+# regression oracle for the composer's spelling choices, not a second source
+# of truth: a test checks that composing the three files yields exactly this
+# Ritual, and another that awakening either records the same visits.
+#
+# The spelling the composer chooses:
+# - a fill's constructs and Runtimes are named `<alcove>/<name>`;
+# - a parent reference to an Alcove names the fill's node: an output names
+#   the slot the contract maps it to, and an outcome, a disposition or an
+#   `after` names the contract's result producer;
+# - a contract input read names what the parent bound the Alcove input to;
+# - each fill command Summon names its Runtime and diagnostic capture
+#   explicitly, so the parent's defaults never reach it;
+# - each fill entry gains the Alcove's `when`;
+# - a fill's acknowledgements of its result producer's outcomes and failures
+#   are dropped, since the parent decides those.
+
+[ritual]
+name = "sdlc"
+entries = ["implement"]
+default-runtime = "busybox"
+
+[ritual.runtime.busybox]
+source = { oci = "docker.io/library/busybox:latest" }
+
+[ritual.runtime."build/busybox"]
+source = { oci = "docker.io/library/busybox:latest" }
+
+[ritual.runtime."test/busybox"]
+source = { oci = "docker.io/library/busybox:latest" }
+
+[ritual.argument.impl_rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 10 }
+default = 4
+
+# ── Implementation loop ──────────────────────────────────────────────
+[ritual.summon.implement]
+command = ["/bin/sh", "-c", "mkdir -p out/work; cp -R in/work/. out/work/; chmod -R u+w out/work; printf '%s\\n' \"$ATTEMPT\" > out/work/attempt"]
+max_visits = { from = "invocation.impl_rounds" }
+again = { any = [{ producer = "build/compile", outcome = "fail" }, { producer = "test/suites", outcome = "fail" }] }
+state.work = { kind = "tree", initial = "project.capture", previous = "implement.work" }
+input = [
+  { from = "implement.state.work", target = "/in/work", access = "read" },
+  { from = "build/compile.log", target = "/in/last-build.log", access = "read", optional = true },
+  { from = "test/unit_tests.report", target = "/in/last-unit.txt", access = "read", optional = true },
+  { from = "test/integration_tests.report", target = "/in/last-integration.txt", access = "read", optional = true },
+  { from = "test/e2e_tests.report", target = "/in/last-e2e.txt", access = "read", optional = true },
+  { from = "implement.iteration.number", env = "ATTEMPT" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.work = { path = "/out/work", kind = "tree" }
+
+# ── build ────────────────────────────────────────────────────────────
+[ritual.summon."build/compile"]
+command = ["/bin/sh", "-c", "attempt=$(cat in/work/attempt 2>/dev/null || echo 9); if [ \"$attempt\" -lt 2 ]; then printf 'build: fail\\n' > out/build.log; exit 1; fi; mkdir -p out/dist; cp in/work/src/greeting.txt out/dist/; printf 'build: pass\\n' > out/build.log"]
+runtime = "build/busybox"
+diagnostic_capture = "retain"
+input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.dist = { path = "/out/dist", kind = "tree" }
+slots.log = { path = "/out/build.log", kind = "file" }
+outcomes.pass = { exit = 0, slots = ["dist"] }
+outcomes.fail = { exit = 1 }
+
+# ── test ─────────────────────────────────────────────────────────────
+[ritual.summon."test/unit_tests"]
+command = ["/bin/sh", "-c", "test -f in/dist/greeting.txt; printf 'unit: pass\\n' > out/report.txt"]
+runtime = "test/busybox"
+diagnostic_capture = "retain"
+when = { producer = "build/compile", outcome = "pass" }
+input = [
+  { from = "implement.work", target = "/in/work", access = "read" },
+  { from = "build/compile.dist", target = "/in/dist", access = "read" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report.txt", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+
+[ritual.summon."test/integration_tests"]
+command = ["/bin/sh", "-c", "attempt=$(cat in/work/attempt 2>/dev/null || echo 9); if [ \"$attempt\" -lt 3 ]; then printf 'integration: fail\\n' > out/report.txt; exit 1; fi; printf 'integration: pass\\n' > out/report.txt"]
+runtime = "test/busybox"
+diagnostic_capture = "retain"
+when = { producer = "build/compile", outcome = "pass" }
+input = [
+  { from = "implement.work", target = "/in/work", access = "read" },
+  { from = "build/compile.dist", target = "/in/dist", access = "read" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report.txt", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+
+[ritual.summon."test/e2e_tests"]
+command = ["/bin/sh", "-c", "printf 'e2e: pass\\n' > out/report.txt"]
+runtime = "test/busybox"
+diagnostic_capture = "retain"
+when = { producer = "build/compile", outcome = "pass" }
+input = [
+  { from = "implement.work", target = "/in/work", access = "read" },
+  { from = "build/compile.dist", target = "/in/dist", access = "read" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report.txt", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+
+[ritual.group."test/suites"]
+members = ["test/unit_tests", "test/integration_tests", "test/e2e_tests"]
+fail-fast = { stop-on = ["fail", { disposition = ["execution_failed", "contract_failed"] }] }
+outcomes.pass = { all = "pass" }
+outcomes.fail = "stopped"
+
+# ── Exits ────────────────────────────────────────────────────────────
+[ritual.summon.deliver]
+command = ["/bin/sh", "-c", "printf 'Delivered attempt %s: ' \"$(cat in/work/attempt)\"; cat in/dist/greeting.txt"]
+when = { producer = "test/suites", outcome = "pass" }
+input = [
+  { from = "implement.work", target = "/in/work", access = "read" },
+  { from = "build/compile.dist", target = "/in/dist", access = "read" },
+]
+
+[ritual.summon.escalate]
+command = ["/bin/sh", "-c", "printf 'Implementation ran out of attempts.\\n'; cat in/build.json in/test.json 2>/dev/null; true"]
+when = { exhausted = "implement" }
+input = [
+  { from = "implement.work", target = "/in/work", access = "read" },
+  { from = "build/compile.disposition", target = "/in/build.json", access = "read", optional = true },
+  { from = "test/suites.disposition", target = "/in/test.json", access = "read", optional = true },
+  { from = "build/compile.log", target = "/in/build.log", access = "read", optional = true },
+]
+
+[ritual.acknowledge]
+"build/compile" = { unhandled_failure = ["contract_failed", "execution_failed"] }
+deliver = { unhandled_failure = ["execution_failed"] }
+escalate = { unhandled_failure = ["execution_failed"] }
+implement = { timing_dependent_input = ["test/e2e_tests.report", "test/integration_tests.report", "test/unit_tests.report"], unhandled_failure = ["contract_failed", "execution_failed"] }
