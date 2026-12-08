@@ -74,7 +74,7 @@ fn run(arguments: &[&str]) -> (TempDir, bool, serde_json::Value) {
     }
     let ritual = root.join("ritual.toml");
     let mut args = vec![
-        "awaken",
+        "invoke",
         ritual.to_str().expect("a UTF-8 Ritual path"),
         "--unsandboxed",
         "--unlinked",

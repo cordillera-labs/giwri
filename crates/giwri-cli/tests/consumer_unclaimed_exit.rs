@@ -26,7 +26,7 @@ fn unclaimed_zero_exit_resolves_with_an_empty_outcome_set() {
         .expect("CLI binary")
         .args(["--json", "--project"])
         .arg(project.path())
-        .arg("awaken")
+        .arg("invoke")
         .arg(&ritual)
         .args(["--unsandboxed", "--unlinked"])
         .output()

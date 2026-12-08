@@ -1,4 +1,4 @@
-//! A consumer-declared branch's outcome, as `awaken`, `resume` and `report`
+//! A consumer-declared branch's outcome, as `invoke`, `resume` and `report`
 //! state it: plan §6's derived frontier and leaves, computed by the
 //! scheduler from the projection of the branch's immutable facts and
 //! rendered with the pinned plan's names and visit paths. Nothing here is

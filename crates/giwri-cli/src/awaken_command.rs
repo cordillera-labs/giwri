@@ -1,4 +1,4 @@
-//! `giwri awaken <file> [--entry <name>]...`: parse, validate, and execute
+//! `giwri invoke <file> [--entry <name>]...`: parse, validate, and execute
 //! a Ritual root document's declared entries against the project's shared
 //! engine substrate.
 //!
@@ -438,7 +438,7 @@ fn json_file_projection<P: PhysicalObjectStore>(
         .expect("the input is a JSON digest and preserving file content returns a file digest"))
 }
 
-/// Runs `giwri awaken <path> [--entry ...]` and returns the rendered report
+/// Runs `giwri invoke <path> [--entry ...]` and returns the rendered report
 /// plus whether every attempted Activation resolved.
 ///
 /// `warnings` is appended to, never replaced, so a caller can seed it with
@@ -591,7 +591,7 @@ pub(crate) fn run_anchored_with_association_and_pool(
     )
 }
 
-/// Runs `awaken` against an already-held project root with repeatable named
+/// Runs `invoke` against an already-held project root with repeatable named
 /// JSON argument selections. This public library entry point is the
 /// zero-interaction form: it records the execution as unlinked to definition
 /// history, just as `--unlinked` does on the command line.
@@ -853,7 +853,7 @@ fn default_workspace_root() -> std::path::PathBuf {
 /// rather than at a second, parallel notion of "recorded"; the
 /// second to exercise a workspace the engine cannot create, without
 /// disturbing the shared system temporary directory every other test (and
-/// every concurrently running `awaken` invocation) also uses.
+/// every concurrently running `invoke` invocation) also uses.
 #[allow(clippy::too_many_arguments)]
 #[cfg(test)]
 fn run_observed(
@@ -1067,7 +1067,7 @@ fn capture_config_with_pinned_grant(
     Ok(pinned)
 }
 
-/// The human-readable summary of a completed `awaken` report.
+/// The human-readable summary of a completed `invoke` report.
 #[must_use]
 pub fn render_summary(payload: &AwakenPayload) -> String {
     summary_line(payload)

@@ -197,7 +197,7 @@ fn a_composed_run_is_graphed_from_its_pinned_texts() {
     let awakened = json(&[
         "--project",
         project_root,
-        "awaken",
+        "invoke",
         &parent,
         "--unsandboxed",
     ]);
@@ -324,7 +324,7 @@ fn the_shipped_example_checks_and_awakens_with_its_bindings_untracked() {
     let awakened = json(&[
         "--project",
         root.to_str().unwrap(),
-        "awaken",
+        "invoke",
         &at(root, "rituals/sdlc.ritual.toml"),
         "--unlinked",
         "--unsandboxed",

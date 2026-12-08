@@ -116,7 +116,7 @@ A helper in `target/debug` is at a path no profile names, so on a workstation
 with `kernel.apparmor_restrict_unprivileged_userns=1` it hits the denial above
 and every sandbox conformance test skips. `scripts/install-dev-helper.sh` builds
 the helper and installs it, root-owned, to the packaged path with the profile
-beside it, which is what makes a development `awaken` reach a real sandbox. It builds the helper
+beside it, which is what makes a development `invoke` reach a real sandbox. It builds the helper
 the way the suite builds it — `cargo test --test kernel_isolation --no-run`,
 not `cargo build --bin`, because the test target's feature unification produces
 a different binary and installing the other one fails the comparison silently.
@@ -299,9 +299,9 @@ will not confine a build-tree helper.
 
 Layer 2 is checked before layer 3 unconditionally, which is a trap for a
 contributor with both a package installed and a freshly rebuilt helper in
-their build tree: `awaken` runs the packaged binary, not the one they just
+their build tree: `invoke` runs the packaged binary, not the one they just
 built, and says nothing by default. When resolution chooses the packaged
-helper while a build-layout helper also exists, `awaken` reports a
+helper while a build-layout helper also exists, `invoke` reports a
 `sandbox_helper_shadowed` warning naming both paths — a `warning:` line on
 stderr in human mode, and a `MachineWarning` in the `--json`
 envelope's `warnings` array otherwise. It changes nothing about which helper
@@ -466,7 +466,7 @@ Verify:
 
 ```sh
 sudo aa-status | grep giwri
-giwri awaken <ritual>          # a refusal here names the helper it probed
+giwri invoke <ritual>          # a refusal here names the helper it probed
 ```
 
 ### Uninstall

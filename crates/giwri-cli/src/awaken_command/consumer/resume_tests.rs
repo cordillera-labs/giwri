@@ -1,5 +1,5 @@
 //! Resuming unfinished 0.6 work, entry selection and history association,
-//! each through real `awaken` and `resume` runs. A run is interrupted
+//! each through real `invoke` and `resume` runs. A run is interrupted
 //! deterministically: a payload creates a marker, and from then on every
 //! registry transaction of that run is refused, so the run stops with the
 //! payload's Waking recorded and its result not — an in-flight Waking, as a
@@ -442,7 +442,7 @@ fn entry_selection_is_required_honoured_and_pinned_across_resume() {
     );
 }
 
-/// `awaken` with an explicit chooser for the association question.
+/// `invoke` with an explicit chooser for the association question.
 pub(super) fn awaken_choosing(
     root: &Path,
     text: &str,

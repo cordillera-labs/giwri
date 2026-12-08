@@ -212,7 +212,7 @@ fi
 echo
 echo "Installed. ${packaged_helper} now carries the profile's grant."
 echo
-echo "This makes \`giwri awaken\` work against a real sandbox on this host: the"
+echo "This makes \`giwri invoke\` work against a real sandbox on this host: the"
 echo "engine resolves the packaged path before the build layout, so a development"
 echo "run now reaches a helper a profile can attach to."
 echo

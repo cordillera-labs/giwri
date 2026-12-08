@@ -12,7 +12,7 @@ use giwri_protocol::MachineWarning;
 use giwri_ritual::DocumentIdentity;
 use std::path::{Path, PathBuf};
 
-/// What the caller explicitly supplied on the `awaken` command line.
+/// What the caller explicitly supplied on the `invoke` command line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AssociationRequest {
     /// Link automatically if existing history resolves to exactly one `RitualRevision`;
@@ -278,7 +278,7 @@ fn validate_association_answer(
     }
 }
 
-/// The one non-fatal hint `check` and `awaken` give for a document whose
+/// The one non-fatal hint `check` and `invoke` give for a document whose
 /// binding names no Grimoire, located at that binding.
 pub(crate) fn untracked_hint(
     project_root: &Path,

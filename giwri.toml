@@ -1,0 +1,55 @@
+# giwri project configuration.
+#
+# This file and the project's Ritual root documents are one authored surface
+# across several files: they declare the same giwri_schema constant, and it
+# moves in lockstep when the surface changes. Which paths participate in a
+# Capture is answered by this file alone — there is deliberately no separate
+# ignore file.
+
+giwri_schema = "0.6.0"
+
+[project]
+# This project's durable identity: what every observation recorded for it is
+# attributed to. A copy of this directory preserves it; only a deliberate fork
+# mints a new one. It is a claim, not a credential — nothing in GIWRI consults
+# it to decide anything.
+id = "01a2524f-1df3-7e32-84d3-7564df81747b"
+name = "giwri"
+
+# --- Capture ----------------------------------------------------------------
+# A new project starts with no project-root content granted. Add only
+# paths you have reviewed to `include` before the first capture. To opt
+# into a broad top-level mapping instead, initialize with
+# `giwri init --grant-existing` and review the generated grant.
+[capture]
+include = [".agents", ".claude", ".codex", ".githooks", ".github", ".gitignore", "CLAUDE.md", "CONTRIBUTING.md", "Cargo.lock", "Cargo.toml", "DEFERRED.md", "FUTURE_SCALING_CONCERNS.md", "GLOSSARY.md", "LICENSE", "README.md", "agent-plans", "apps", "clippy.toml", "crates", "deny.toml", "design", "docs", "examples", "lints", "package.json", "packaging", "pnpm-lock.yaml", "pnpm-workspace.yaml", "rust-toolchain.toml", "scripts", "spikes", "tools"]
+exclude = ["target", "node_modules", "giwri-results", "-l", "apps/giwri-desktop/node_modules", "apps/giwri-desktop/dist", "apps/giwri-desktop/src-tauri/target", "apps/giwri-desktop/src-tauri/gen", "packaging/dist"]
+# What to do about a path under this root that no entry above maps:
+# "warn" (the default) or "refuse". `giwri status` reports unmapped
+# paths; `refuse` also blocks admission when the project boundary is
+# broader than this machine's observed paths.
+# unmapped = "warn"
+
+# --- Tracked Rituals --------------------------------------------------------
+# Project-facing aliases for tracked Ritual definition histories. Establish
+# one with `giwri ritual track <path>`: the operation records the history and
+# prints the exact stanza to declare here. The values below are schematic —
+# the real identities come from that operation's output. The bound path must
+# also be covered by [capture].include; a Ritual binding does not widen it.
+#
+# [ritual.build]
+# # The tracked document's project-root-relative path.
+# path = "ritual.toml"
+# # The authoritative Grimoire this alias consumes.
+# grimoire = "grimoire:01890000-0000-7000-8000-000000000000"
+# # The Bloodline ordinary operations select through, when one is maintained.
+# default_bloodline = "bloodline:01890000-0000-7000-8000-000000000000"
+
+# --- What happens next ------------------------------------------------------
+# giwri validate <ritual.toml>   parse and graph-validate a Ritual document
+# giwri invoke <ritual.toml>     execute its declared entries (within an
+#                                initialized project the engine substrate
+#                                under .giwri/ is created on first use)
+# giwri capture                  preserve this project root as an observation
+# giwri ritual track <path>      establish a document's definition history
+# giwri why ...                  ask the recorded history why a fact holds

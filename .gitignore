@@ -69,3 +69,7 @@ apps/giwri-desktop/src-tauri/gen/
 
 # Python bytecode caches from the repository check scripts.
 __pycache__/
+
+# GIWRI project state and create-only ritual outputs.
+/.giwri/
+/giwri-results/

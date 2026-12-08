@@ -5,7 +5,7 @@ from an OCI image, not from this host.
 
 ```sh
 cd examples/hermetic-hello
-giwri awaken ritual.toml --unlinked
+giwri invoke ritual.toml --unlinked
 ```
 
 Expected: `ritual succeeded: 1 successes out of 1 leaf`. The first run pulls
@@ -29,7 +29,7 @@ The harvested `report.txt` (a `file-content` object under
 ## Ask the history
 
 ```sh
-giwri --json awaken ritual.toml --unlinked   # the outcome's leaf names the Activation
+giwri --json invoke ritual.toml --unlinked   # the outcome's leaf names the Activation
 giwri why activation 'activation:<uuid>'     # names the Waking that resolved it
 giwri why waking 'waking:<uuid>'
 ```

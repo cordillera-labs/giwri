@@ -39,7 +39,7 @@ pub(super) fn disposition_keyword(disposition: Disposition) -> &'static str {
     }
 }
 
-/// The `--json` payload of an `awaken` invocation.
+/// The `--json` payload of an `invoke` invocation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AwakenPayload {
     pub entries: Vec<String>,

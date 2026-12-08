@@ -6,7 +6,7 @@
 //! directory that was never established as a project, so a mistyped path is
 //! a refusal naming this command rather than a stray engine root. Within an
 //! initialized project the substrates still come into being on their own
-//! first use: the engine substrate on the first `awaken`/`capture`, the
+//! first use: the engine substrate on the first `invoke`/`capture`, the
 //! definition history on the first `ritual track`. `init` writes a starter
 //! whose commented sections describe the surface in place, and refuses to
 //! touch a configuration that already exists — it initializes, it never
@@ -234,7 +234,7 @@ name = "{name}"
 
 # --- What happens next ------------------------------------------------------
 # giwri validate <ritual.toml>   parse and graph-validate a Ritual document
-# giwri awaken <ritual.toml>     execute its declared entries (within an
+# giwri invoke <ritual.toml>     execute its declared entries (within an
 #                                initialized project the engine substrate
 #                                under .giwri/ is created on first use)
 # giwri capture                  preserve this project root as an observation

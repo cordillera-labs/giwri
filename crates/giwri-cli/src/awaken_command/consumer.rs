@@ -1,4 +1,4 @@
-//! `giwri awaken`: the one traversal of a Ritual.
+//! `giwri invoke`: the one traversal of a Ritual.
 //!
 //! It admits the run root (project Capture first, then the `GraphInstance`,
 //! root continuation and invocation values in one transaction), then drives

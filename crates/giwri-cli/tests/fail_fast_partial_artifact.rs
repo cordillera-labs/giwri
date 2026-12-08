@@ -54,7 +54,7 @@ input = [{ from = "slow.report", target = "/in/report", access = "read", optiona
         .expect("CLI binary")
         .args(["--json", "--project"])
         .arg(root.path())
-        .arg("awaken")
+        .arg("invoke")
         .arg(root.path().join("ritual.toml"))
         .args(["--unsandboxed", "--unlinked", "--max-in-flight", "2"])
         .output()

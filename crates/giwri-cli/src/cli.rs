@@ -25,7 +25,7 @@ use std::path::PathBuf;
 #[command(
     name = "giwri",
     version,
-    about = "Static analysis of GIWRI Ritual documents, and the durable history of their definitions."
+    about = "Inspect GIWRI projects and Rituals, run workflows, and explore their durable history."
 )]
 pub struct Cli {
     /// Emit a machine-readable `MachineEnvelope`/`MachineErrorEnvelope` on
@@ -36,10 +36,10 @@ pub struct Cli {
     /// For `validate`, `graph`, and `check` of a document: the tracked
     /// `giwri.toml` project configuration file, parsed and validated when
     /// given (V1 static analysis of a Ritual document does not otherwise
-    /// depend on it). For `status`, `ritual`, `awaken`, `capture`, `publish`,
+    /// depend on it). For `status`, `ritual`, `invoke`, `capture`, `publish`,
     /// `reclaim`, `store stats`, `report`, and the recorded-history `why` questions: the
     /// initialized project root the
-    /// engine substrate is rooted under for `resume`, `status`, `awaken`, and
+    /// engine substrate is rooted under for `resume`, `status`, `invoke`, and
     /// the other project-state commands. Given, it must itself be initialized
     /// (`giwri init`); omitted, the nearest initialized ancestor of the
     /// working directory is used — this flag names a different kind of thing
@@ -55,6 +55,7 @@ pub struct Cli {
 #[derive(Debug, PartialEq, Subcommand)]
 pub enum Command {
     /// Establish this directory as a project root with an empty Capture grant.
+    /// Review `giwri.toml` and use `giwri status` before invoking a Ritual.
     /// Never overwrites an existing configuration. Every project-state
     /// command requires an initialized root; within one, the engine substrate
     /// and definition history come into being on their own first use.
@@ -64,8 +65,7 @@ pub enum Command {
         #[arg(long)]
         grant_existing: bool,
     },
-    /// Report how the current project root maps against its Capture grant,
-    /// without recording or creating engine state.
+    /// Summarize project health, recent runs, and available Ritual documents.
     Status,
     /// Parse and graph-validate a Ritual root document.
     Validate {
@@ -110,11 +110,16 @@ pub enum Command {
         #[command(subcommand)]
         action: RitualCommand,
     },
-    /// Parse, validate, and execute a Ritual root document's declared
-    /// entries against the project's engine substrate.
+    /// Start a Ritual in the initialized project.
+    ///
+    /// GIWRI captures the project under its Capture grant and gives each
+    /// Waking a private filesystem view. Inspect the result with `giwri why`
+    /// or `giwri report`; use publish to apply a retained result to the
+    /// project. Network effects follow the Ritual's Runtime authority.
+    #[command(name = "invoke")]
     Awaken {
-        /// The Ritual root document to execute.
-        path: PathBuf,
+        /// The Ritual root document to execute. Omit it to list available Rituals.
+        path: Option<PathBuf>,
         /// The declared entry to activate. Required when the Ritual declares
         /// more than one; repeatable to select several.
         #[arg(long = "entry")]
@@ -123,7 +128,7 @@ pub enum Command {
         /// Repeatable, once per named argument.
         #[arg(long = "argument", value_name = "NAME=JSON")]
         argument: Vec<String>,
-        /// Maximum number of independent Awakenings the local scheduler may
+        /// Maximum number of independent Wakings the local scheduler may
         /// execute at once (1–64; default 2).
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=64), default_value_t = 2)]
         max_in_flight: u8,
@@ -164,7 +169,7 @@ pub enum Command {
     Resume {
         /// The typed `ExecutionContinuation` record id to continue.
         continuation: String,
-        /// Maximum number of independent Awakenings the local scheduler may
+        /// Maximum number of independent Wakings the local scheduler may
         /// execute at once (1–64; default 2).
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=64), default_value_t = 2)]
         max_in_flight: u8,
@@ -174,13 +179,13 @@ pub enum Command {
         #[arg(long = "secret", value_name = "REF=VAR")]
         secret: Vec<String>,
     },
-    /// Report the recorded outcome of one complete `GraphInstance`.
+    /// Report a run or list recent GraphInstances when no ID is supplied.
     ///
     /// Each selected leaf continuation is reported separately; terminal
     /// occurrences shared by sibling histories are counted only once.
     Report {
-        /// The typed `GraphInstance` record id to report.
-        graph_instance: String,
+        /// The typed `GraphInstance` record id to report; omit it to list recent runs.
+        graph_instance: Option<String>,
     },
     /// Release engine-held provider realization content the recorded history
     /// says nothing is standing on any more. Durable records are never
@@ -194,9 +199,18 @@ pub enum Command {
         #[command(subcommand)]
         action: StoreCommand,
     },
-    /// Preserve the mutable project root's current state as one immutable,
-    /// durably recorded observation.
-    Capture,
+    /// Preserve or inspect the current project under its Capture grant.
+    /// `.git` and `.giwri` are excluded; Ritual invocations capture
+    /// automatically. Use `capture status` to inspect the grant.
+    Capture {
+        #[command(subcommand)]
+        action: Option<CaptureCommand>,
+    },
+    /// List recent runs or Ritual documents available in the project.
+    List {
+        #[command(subcommand)]
+        target: ListTarget,
+    },
     /// Apply an already-preserved immutable file or tree to an external
     /// mutable filesystem.
     Publish {
@@ -218,6 +232,20 @@ pub enum Command {
         #[arg(long = "base")]
         base: Option<String>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+pub enum CaptureCommand {
+    /// Report how project paths map against the Capture grant.
+    Status,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+pub enum ListTarget {
+    /// List recent GraphInstance records with IDs accepted by `giwri report`.
+    Runs,
+    /// List Ritual documents found under this project root.
+    Rituals,
 }
 
 /// The publication mode a `publish` invocation asks for.
@@ -587,10 +615,20 @@ mod tests {
                     RitualCommand::Verify => "verify",
                 }
             ),
-            Command::Awaken { .. } => "awaken".to_owned(),
+            Command::Awaken { .. } => "invoke".to_owned(),
             Command::Resume { .. } => "resume".to_owned(),
             Command::Report { .. } => "report".to_owned(),
-            Command::Capture => "capture".to_owned(),
+            Command::Capture { action } => match action {
+                Some(CaptureCommand::Status) => "capture.status".to_owned(),
+                None => "capture".to_owned(),
+            },
+            Command::List { target } => format!(
+                "list.{}",
+                match target {
+                    ListTarget::Runs => "runs",
+                    ListTarget::Rituals => "rituals",
+                }
+            ),
             Command::Publish { .. } => "publish".to_owned(),
             Command::Reclaim {
                 target: ReclaimTarget::RuntimeCache { form },
@@ -932,7 +970,10 @@ mod tests {
             .expect("an explicit about")
             .to_string();
 
-        assert!(about.contains("Static analysis"), "about was {about:?}");
+        assert!(
+            about.contains("projects and Rituals"),
+            "about was {about:?}"
+        );
         assert!(about.contains("durable history"), "about was {about:?}");
     }
 
@@ -961,10 +1002,30 @@ mod tests {
     }
 
     #[test]
-    fn awaken_parses_a_path_repeated_entries_and_the_unsandboxed_flag() {
+    fn invoke_names_the_ritual_command_and_explains_project_isolation() {
+        assert!(Cli::try_parse_from(["giwri", "invoke", "r.toml", "--unlinked"]).is_ok());
+        assert!(Cli::try_parse_from(["giwri", "awaken", "r.toml"]).is_err());
+        let help = Cli::try_parse_from(["giwri", "invoke", "--help"])
+            .unwrap_err()
+            .to_string();
+        assert!(help.contains("Capture"), "{help}");
+        assert!(help.contains("private"), "{help}");
+        assert!(help.contains("publish"), "{help}");
+        let init = Cli::try_parse_from(["giwri", "init", "--help"])
+            .unwrap_err()
+            .to_string();
+        assert!(init.contains("giwri status"), "{init}");
+        let capture = Cli::try_parse_from(["giwri", "capture", "--help"])
+            .unwrap_err()
+            .to_string();
+        assert!(capture.contains(".git"), "{capture}");
+    }
+
+    #[test]
+    fn invoke_parses_a_path_repeated_entries_and_the_unsandboxed_flag() {
         let cli = Cli::try_parse_from([
             "giwri",
-            "awaken",
+            "invoke",
             "r.toml",
             "--entry",
             "a",
@@ -973,11 +1034,11 @@ mod tests {
             "--unsandboxed",
         ])
         .unwrap();
-        assert_eq!(shape(&cli.command), "awaken");
+        assert_eq!(shape(&cli.command), "invoke");
         assert_eq!(
             cli.command,
             Command::Awaken {
-                path: PathBuf::from("r.toml"),
+                path: Some(PathBuf::from("r.toml")),
                 entry: vec!["a".to_owned(), "b".to_owned()],
                 argument: Vec::new(),
                 max_in_flight: 2,
@@ -990,8 +1051,14 @@ mod tests {
     }
 
     #[test]
-    fn awaken_worker_limit_defaults_to_two_and_is_bounded() {
-        let default = Cli::try_parse_from(["giwri", "awaken", "r.toml"]).unwrap();
+    fn bare_invoke_lists_available_rituals() {
+        let cli = Cli::try_parse_from(["giwri", "invoke"]).unwrap();
+        assert!(matches!(cli.command, Command::Awaken { path: None, .. }));
+    }
+
+    #[test]
+    fn invoke_worker_limit_defaults_to_two_and_is_bounded() {
+        let default = Cli::try_parse_from(["giwri", "invoke", "r.toml"]).unwrap();
         assert!(matches!(
             default.command,
             Command::Awaken {
@@ -1001,7 +1068,7 @@ mod tests {
         ));
 
         let explicit =
-            Cli::try_parse_from(["giwri", "awaken", "r.toml", "--max-in-flight", "8"]).unwrap();
+            Cli::try_parse_from(["giwri", "invoke", "r.toml", "--max-in-flight", "8"]).unwrap();
         assert!(matches!(
             explicit.command,
             Command::Awaken {
@@ -1012,7 +1079,7 @@ mod tests {
 
         for invalid in ["0", "65"] {
             assert!(
-                Cli::try_parse_from(["giwri", "awaken", "r.toml", "--max-in-flight", invalid,])
+                Cli::try_parse_from(["giwri", "invoke", "r.toml", "--max-in-flight", invalid,])
                     .is_err()
             );
         }
@@ -1038,15 +1105,15 @@ mod tests {
     }
 
     #[test]
-    fn awaken_parses_explicit_history_association_choices_and_rejects_both() {
+    fn invoke_parses_explicit_history_association_choices_and_rejects_both() {
         let revision = "ritual_revision:blake3:0123456789abcdef";
         let linked =
-            Cli::try_parse_from(["giwri", "awaken", "r.toml", "--history-revision", revision])
+            Cli::try_parse_from(["giwri", "invoke", "r.toml", "--history-revision", revision])
                 .unwrap();
         assert_eq!(
             linked.command,
             Command::Awaken {
-                path: PathBuf::from("r.toml"),
+                path: Some(PathBuf::from("r.toml")),
                 entry: Vec::new(),
                 argument: Vec::new(),
                 max_in_flight: 2,
@@ -1057,7 +1124,7 @@ mod tests {
             }
         );
 
-        let unlinked = Cli::try_parse_from(["giwri", "awaken", "r.toml", "--unlinked"]).unwrap();
+        let unlinked = Cli::try_parse_from(["giwri", "invoke", "r.toml", "--unlinked"]).unwrap();
         assert!(matches!(
             unlinked.command,
             Command::Awaken {
@@ -1070,7 +1137,7 @@ mod tests {
         assert!(
             Cli::try_parse_from([
                 "giwri",
-                "awaken",
+                "invoke",
                 "r.toml",
                 "--history-revision",
                 revision,
@@ -1083,10 +1150,10 @@ mod tests {
     /// `--secret` is repeatable, one `<reference>=<VARIABLE>` selection per
     /// declared payload-secret requirement.
     #[test]
-    fn awaken_parses_repeated_secret_selections() {
+    fn invoke_parses_repeated_secret_selections() {
         let cli = Cli::try_parse_from([
             "giwri",
-            "awaken",
+            "invoke",
             "r.toml",
             "--secret",
             "agent-api=OPENAI_API_KEY",
@@ -1097,7 +1164,7 @@ mod tests {
         assert_eq!(
             cli.command,
             Command::Awaken {
-                path: PathBuf::from("r.toml"),
+                path: Some(PathBuf::from("r.toml")),
                 entry: Vec::new(),
                 argument: Vec::new(),
                 max_in_flight: 2,
@@ -1113,10 +1180,10 @@ mod tests {
     }
 
     #[test]
-    fn awaken_parses_repeated_named_json_arguments() {
+    fn invoke_parses_repeated_named_json_arguments() {
         let cli = Cli::try_parse_from([
             "giwri",
-            "awaken",
+            "invoke",
             "r.toml",
             "--argument",
             "region=\"west\"",
@@ -1132,11 +1199,11 @@ mod tests {
     }
 
     #[test]
-    fn events_is_not_a_flag_of_awaken_or_resume() {
+    fn events_is_not_a_flag_of_invoke_or_resume() {
         // No event stream is defined for a run, so neither verb offers one:
         // the parser refuses the flag as it would any unknown argument.
         for args in [
-            vec!["giwri", "awaken", "r.toml", "--events"],
+            vec!["giwri", "invoke", "r.toml", "--events"],
             vec![
                 "giwri",
                 "resume",
@@ -1187,16 +1254,34 @@ mod tests {
         assert_eq!(
             cli.command,
             Command::Report {
-                graph_instance: "graph_instance:01920000-0000-7000-8000-000000000001".to_owned(),
+                graph_instance: Some(
+                    "graph_instance:01920000-0000-7000-8000-000000000001".to_owned()
+                ),
             }
         );
+        assert!(matches!(
+            Cli::try_parse_from(["giwri", "report"]).unwrap().command,
+            Command::Report {
+                graph_instance: None
+            }
+        ));
     }
 
     #[test]
     fn capture_parses_with_no_further_arguments() {
         let cli = Cli::try_parse_from(["giwri", "--project", "p", "capture"]).unwrap();
         assert_eq!(shape(&cli.command), "capture");
-        assert_eq!(cli.command, Command::Capture);
+        assert_eq!(cli.command, Command::Capture { action: None });
+    }
+
+    #[test]
+    fn project_discovery_commands_parse() {
+        let capture = Cli::try_parse_from(["giwri", "capture", "status"]).unwrap();
+        assert_eq!(shape(&capture.command), "capture.status");
+        let runs = Cli::try_parse_from(["giwri", "list", "runs"]).unwrap();
+        assert_eq!(shape(&runs.command), "list.runs");
+        let rituals = Cli::try_parse_from(["giwri", "list", "rituals"]).unwrap();
+        assert_eq!(shape(&rituals.command), "list.rituals");
     }
 
     #[test]

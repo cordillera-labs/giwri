@@ -26,7 +26,7 @@ sandbox. The payloads are shell, so the Runtime names `busybox`; the first
 run pulls it from `docker.io` and caches it under `.giwri/`:
 
 ```sh
-giwri --json awaken ritual.toml --argument max_rounds=3 --unlinked
+giwri --json invoke ritual.toml --argument max_rounds=3 --unlinked
 ```
 
 `decide` says `revise` on rounds one and two and `done` on round three, so the
@@ -36,10 +36,10 @@ run ends with one `success` leaf, `report`. Two other runs are worth making:
 # Out of rounds: round two still says `revise`. The scheduler records an
 # `Exhaustion` when `decide` settles, `fold` is not admitted, and `report`
 # claims the exhaustion with the final plan.
-giwri --json awaken ritual.toml --argument max_rounds=2 --argument approve_round=3 --unlinked
+giwri --json invoke ritual.toml --argument max_rounds=2 --argument approve_round=3 --unlinked
 
 # The immediate stop: one round, `done` on it.
-giwri --json awaken ritual.toml --argument max_rounds=1 --argument approve_round=1 --unlinked
+giwri --json invoke ritual.toml --argument max_rounds=1 --argument approve_round=1 --unlinked
 ```
 
 The `--json` outcome lists every terminal leaf with the fact it is a leaf of,

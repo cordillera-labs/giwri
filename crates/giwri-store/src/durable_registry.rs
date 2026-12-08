@@ -203,6 +203,28 @@ pub struct DurableRecordRegistry {
 }
 
 impl DurableRecordRegistry {
+    /// Opens an existing registry without creating directories or a database.
+    ///
+    /// Returns `Ok(None)` when the registry file is absent.
+    pub fn open_existing(
+        project_root: &Path,
+        bodies: Arc<dyn PreservedContent>,
+    ) -> StoreResult<Option<Self>> {
+        let file = project_root
+            .join(EnginePrivateRoot::giwri_state().location().as_str())
+            .join(REGISTRY_DIRECTORY)
+            .join(REGISTRY_FILE);
+        if !file.is_file() {
+            return Ok(None);
+        }
+        let database = opened_registry(Database::open(file), REGISTRY_LOCATION)?;
+        Ok(Some(Self {
+            database: Arc::new(database),
+            bodies,
+            observation: DurabilityObservation::unobserved(),
+        }))
+    }
+
     /// Opens the registry beneath `project_root`, creating it when it is not
     /// there yet, and consulting `bodies` for the presence of record bodies.
     ///

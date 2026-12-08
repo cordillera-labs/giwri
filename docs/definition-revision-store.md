@@ -89,7 +89,7 @@ that there is no continuation to use.
 **untracked**: the alias names the file and nothing else. A shipped example or a
 new project has no history store, so a mandatory Grimoire could not be satisfied
 there. Runs of an untracked binding are unlinked, exactly as for an unbound
-path: `awaken` never opens the history store for one. `status`, `record` and
+path: `invoke` never opens the history store for one. `status`, `record` and
 `snapshot` need a Grimoire, so they refuse an untracked binding with
 `binding_untracked` and a hint to run `track`. `track` works on it as on any
 path, and still only reports the stanza. A `default_bloodline` without a
@@ -224,7 +224,7 @@ What `track` and `record` validate depends on the document
   its acknowledgements and Alcove input bindings against each contract, and
   the validator's reference checks over its own nodes, with each Alcove
   standing in as an abstract producer of its contract. The recorded revision
-  claims no graph-level validity; that needs a fill, which is why `awaken`,
+  claims no graph-level validity; that needs a fill, which is why `invoke`,
   `validate`, `graph` and `check` refuse such a parent with `missing_fill`.
 
 Composition is a reference across Grimoires, never ancestry: a parent's

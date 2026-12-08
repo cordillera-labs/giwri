@@ -1,0 +1,104 @@
+giwri_schema = "0.6.0"
+
+[ritual]
+name = "codex-implement-build-test"
+entries = ["implement"]
+default-runtime = "toolchain"
+
+[ritual.runtime.agent]
+capabilities = ["network"]
+secrets = [{ ref = "codex-auth", file = "auth" }]
+[ritual.runtime.agent.source.nix]
+nixpkgs = "9166c1c574e359658c018c4a8a852ded7e553a18"
+packages = ["bash", "cacert", "codex", "coreutils", "diffutils", "findutils", "git", "gnugrep", "gnused", "gnumake", "gcc", "pkg-config", "openssl", "cargo", "rustc", "cmake", "python3", "perl", "rustfmt", "clippy", "cargo-llvm-cov"]
+
+[ritual.runtime.toolchain]
+capabilities = ["network"]
+[ritual.runtime.toolchain.source.nix]
+nixpkgs = "9166c1c574e359658c018c4a8a852ded7e553a18"
+packages = ["bash", "cacert", "coreutils", "git", "gnugrep", "gnused", "gnumake", "gcc", "pkg-config", "openssl", "cargo", "rustc", "cmake", "python3", "perl"]
+
+[ritual.argument.task]
+kind = "json"
+shape = { type = "string", max_bytes = 16384 }
+
+[ritual.argument.attempts]
+kind = "json"
+shape = { type = "integer", min = 1, max = 5 }
+default = 3
+
+[ritual.summon.implement]
+runtime = "agent"
+command = ["bash", "-c", '''set -eu
+mkdir -p "$GIWRI_SCOPE_OUT"/work /tmp/codex
+cp -a "$GIWRI_SCOPE_IN_WORK"/. "$GIWRI_SCOPE_OUT"/work/
+chmod -R u+w "$GIWRI_SCOPE_OUT"/work
+cp "$GIWRI_SECRET_FILE_CODEX_AUTH" /tmp/codex/auth.json
+chmod 600 /tmp/codex/auth.json
+export CODEX_HOME=/tmp/codex CARGO_HOME=/tmp/cargo-home CARGO_TARGET_DIR=/tmp/agent-target
+if [ -f "${GIWRI_SCOPE_IN_FEEDBACK:-/dev/null/absent}" ]; then
+  cp "${GIWRI_SCOPE_IN_FEEDBACK:-/dev/null/absent}" /tmp/feedback.txt
+  extra='Previous build/test output is in /tmp/feedback.txt. Fix the reported problems.'
+else
+  extra='This is the first attempt.'
+fi
+prompt="$TASK
+
+$extra
+Follow the repository instructions. Leave only the intended project changes in the workspace. Do not copy credentials into the project."
+cd "$GIWRI_SCOPE_OUT"/work
+if [ -d "${GIWRI_SCOPE_IN_SESSION:-/dev/null/absent}" ]; then
+  mkdir -p /tmp/codex/sessions
+  cp -a "$GIWRI_SCOPE_IN_SESSION"/. /tmp/codex/sessions/
+  chmod -R u+w /tmp/codex/sessions
+  codex exec resume --last --ignore-user-config --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json --output-last-message "$GIWRI_SCOPE_OUT"/summary.txt "$prompt"
+else
+  codex exec --ignore-user-config --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json --output-last-message "$GIWRI_SCOPE_OUT"/summary.txt "$prompt"
+fi
+mkdir -p "$GIWRI_SCOPE_OUT"/session
+cp -a /tmp/codex/sessions/. "$GIWRI_SCOPE_OUT"/session/
+''']
+max_visits = { from = "invocation.attempts" }
+again = { producer = "build_test", outcome = "fail" }
+state.work = { kind = "tree", initial = "project.capture", previous = "implement.work" }
+input = [
+  { from = "implement.state.work", target = "/in/work", access = "read" },
+  { from = "implement.session", target = "/in/session", access = "read", optional = true },
+  { from = "build_test.report", target = "/in/feedback", access = "read", optional = true },
+  { from = "invocation.task", env = "TASK" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.work = { path = "/out/work", kind = "tree" }
+slots.summary = { path = "/out/summary.txt", kind = "file" }
+slots.session = { path = "/out/session", kind = "tree" }
+slots.transcript = { stream = "stdout", kind = "file", limit = "128MiB" }
+timeout = "2h"
+scratch = "8GiB"
+
+[ritual.summon.build_test]
+command = ["bash", "-c", '''set -eu
+mkdir -p /tmp/work
+cp -a "$GIWRI_SCOPE_IN_WORK"/. /tmp/work/
+chmod -R u+w /tmp/work
+export CARGO_TARGET_DIR=/tmp/target
+bash "$GIWRI_SCOPE_IN_ORIGINAL"/examples/real-codex/test-gate.sh /tmp/work "$GIWRI_SCOPE_OUT"/report.txt
+''']
+input = [
+  { from = "implement.work", target = "/in/work", access = "read" },
+  { from = "project.capture", target = "/in/original", access = "read" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report.txt", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1 }
+timeout = "3h"
+scratch = "30GiB"
+
+[ritual.summon.deliver]
+when = { producer = "build_test", outcome = "pass" }
+publish = { from = "implement.work", destination = "giwri-results/implemented" }
+
+[ritual.acknowledge]
+implement = { unhandled_exhaustion = true, unhandled_failure = ["contract_failed", "execution_failed"] }
+build_test = { unhandled_failure = ["contract_failed", "execution_failed"] }
+deliver = { unhandled_failure = ["execution_failed", "publish_ambiguous"] }

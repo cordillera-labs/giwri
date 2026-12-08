@@ -70,7 +70,7 @@ fn giwri_json(root: &Path, args: &[&str]) -> (bool, serde_json::Value) {
 fn awaken(root: &Path, arguments: &[&str]) -> (bool, serde_json::Value) {
     let ritual = root.join("ritual.toml");
     let mut args = vec![
-        "awaken",
+        "invoke",
         ritual.to_str().expect("a UTF-8 Ritual path"),
         "--unsandboxed",
         "--unlinked",

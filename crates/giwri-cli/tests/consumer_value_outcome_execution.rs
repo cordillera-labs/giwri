@@ -100,7 +100,7 @@ fn awaken(text: &str) -> (TempDir, bool, Value) {
     let (success, envelope) = giwri_json(
         root,
         &[
-            "awaken",
+            "invoke",
             ritual.to_str().expect("a UTF-8 Ritual path"),
             "--unsandboxed",
             "--unlinked",

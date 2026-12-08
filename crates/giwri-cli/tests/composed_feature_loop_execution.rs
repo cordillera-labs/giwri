@@ -125,7 +125,7 @@ fn path(root: &Path, file: &str) -> String {
 fn awaken(root: &Path, file: &str) -> (Option<i32>, Value, String) {
     let ritual = path(root, file);
     let mut args = vec![
-        "awaken",
+        "invoke",
         ritual.as_str(),
         "--unsandboxed",
         "--max-in-flight",
@@ -280,7 +280,7 @@ fn the_shipped_example_awakens_untracked() {
     let (code, envelope, stderr) = giwri(
         root,
         &[
-            "awaken",
+            "invoke",
             &parent,
             "--unlinked",
             "--unsandboxed",

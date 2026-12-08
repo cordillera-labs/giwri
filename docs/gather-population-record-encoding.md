@@ -38,7 +38,7 @@ synthetic `skipped` Activation, so no new population can contain that member
 shape, and no path reads 0.5.1-era population records. The vocabulary rows
 below stay byte-for-byte as the schema-1 encoding defines them. Runtime
 Expansion/Gather does not exist yet: `giwri validate` accepts the authored
-surface, and `giwri awaken` refuses it. The contract that runtime must meet is
+surface, and `giwri invoke` refuses it. The contract that runtime must meet is
 the [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md)
 §4.9, including a **schema-2** population under a new layout and digest
 context that records each member's key, disposition, outcome labels,

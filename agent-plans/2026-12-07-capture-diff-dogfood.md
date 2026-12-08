@@ -1,0 +1,26 @@
+# Plan: Compare captured GIWRI trees
+
+**Date:** 2026-12-07
+**Status:** Not Started
+**Scope:** Provide a read-only GIWRI-native comparison of two stored tree content identities, suitable for inspecting changes between Captures and feeding a code review.
+**Consumes:** `docs/portable-tree-and-effect-semantics.md`, `docs/storage-validation-and-verification.md`, `docs/storage-and-execution-view-semantics.md`, `docs/boundary-summon-semantics.md`, the existing Capture and Publish CLI conventions, and the tree/content store APIs.
+**Does not implement:** Git integration, rename inference, mutation or publishing, implicit selection of a baseline, history rewriting, or a new Ritual node type.
+
+Expose `giwri diff <before> <after>` for the two tree content IDs produced by Capture or another tree output. Compare immutable trees directly through the verified store, pruning equal subtrees, without requiring `.git` or materializing into the mutable project. Report added, deleted, and modified paths in stable order, including kind, symlink target, and portable executable-flag changes. For text file changes, supply a readable content diff usable by a reviewer; identify binary changes without treating their bytes as text. State explicit output limits and make truncation visible rather than silently presenting a partial diff as complete. Treat invalid IDs, non-tree inputs, missing/corrupt objects, and unreadable content as errors, not empty diffs. Provide a versioned machine-readable form alongside human-readable output, following existing CLI envelope conventions.
+
+Choose and document exact text formatting and bounding based on existing project APIs. Do not change canonical tree identities, filesystem crossing authority, or stored history to implement this read-only projection. Do not infer that equal names or contents establish renames. A comparison cannot reconstruct content that is no longer retained.
+
+## Step 1: tests first (red)
+
+- [ ] Add focused tree-comparison tests for identical and nested trees; additions, deletions, content and portable-mode changes; type transitions, symlinks and empty directories; stable order and equal-subtree pruning; malformed, missing and corrupt objects.
+- [ ] Add CLI behavior tests for captured trees, text and binary content, empty diffs, limits/truncation, invalid arguments, and human and machine output. Show that tests fail before implementing the feature.
+
+## Step 2: implement (green)
+
+- [ ] Add the comparison at the appropriate store/engine seam using the existing verified readers; preserve the portable tree model and surface storage failures.
+- [ ] Add the CLI and protocol rendering, with bounded, explicitly indicated text/binary behavior. Document a reproducible Capture-to-review example.
+- [ ] Pass the new tests and update each checklist item when finished.
+
+## Step 3: validation
+
+- [ ] Run repository architecture checks, formatting, pedantic Clippy with warnings denied, the complete workspace test suite as appropriate, and `scripts/coverage.sh`; fix failures before marking this plan complete.

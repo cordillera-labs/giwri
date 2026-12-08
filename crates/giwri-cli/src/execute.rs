@@ -152,6 +152,23 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             history_revision,
             unlinked,
         } => {
+            let Some(path) = path else {
+                if !entry.is_empty()
+                    || !argument.is_empty()
+                    || *max_in_flight != 2
+                    || *unsandboxed
+                    || !secret.is_empty()
+                    || history_revision.is_some()
+                    || *unlinked
+                {
+                    let _ = writeln!(
+                        err,
+                        "error: invoke options that configure execution require a Ritual path"
+                    );
+                    return ExitCode::from(EXIT_USAGE);
+                }
+                return dispatch_list(&cli, crate::cli::ListTarget::Rituals, out, err);
+            };
             return dispatch_awaken(
                 &cli,
                 path,
@@ -174,7 +191,10 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             return dispatch_resume(&cli, continuation, *max_in_flight, secret, out, err);
         }
         Command::Report { graph_instance } => {
-            return dispatch_report(&cli, graph_instance, out, err);
+            return match graph_instance {
+                Some(graph_instance) => dispatch_report(&cli, graph_instance, out, err),
+                None => dispatch_list(&cli, crate::cli::ListTarget::Runs, out, err),
+            };
         }
         Command::Init { grant_existing } => {
             return dispatch_init(&cli, *grant_existing, out, err);
@@ -187,7 +207,13 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
                 err,
             );
         }
-        Command::Capture => return dispatch_capture(&cli, out, err),
+        Command::Capture { action } => match action {
+            Some(crate::cli::CaptureCommand::Status) => {
+                return dispatch_capture_status(&cli, out, err);
+            }
+            None => return dispatch_capture(&cli, out, err),
+        },
+        Command::List { target } => return dispatch_list(&cli, *target, out, err),
         Command::Publish {
             content_ref,
             to,
@@ -215,7 +241,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         Command::Check { file, strict } => (file, DocumentCommand::Check { strict: *strict }),
         // Every `why` question names no Ritual document and reads
         // `--project` as the project root the engine substrate lives beneath,
-        // exactly as `awaken`/`capture`/`publish` do.
+        // exactly as `invoke`/`capture`/`publish` do.
         Command::Why { question } => return dispatch_why(&cli, question, out, err),
     };
 
@@ -307,7 +333,7 @@ enum DocumentCommand {
 /// Executes a Ritual and reports it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "this is the `awaken` invocation itself: the project root, the document, the \
+    reason = "this is the `invoke` invocation itself: the project root, the document, the \
               selected entries, both output modes, and the two streams it writes to. \
               Grouping them behind a struct would only give the same argument list \
               another name."
@@ -343,6 +369,11 @@ fn report_awaken(
     let mut choose = |question: &crate::history_association::AssociationQuestion| {
         prompt_history_association(question, err)
     };
+    let before = crate::project_overview::runs(anchored.path())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|run| run.id)
+        .collect::<std::collections::BTreeSet<_>>();
     let result = crate::awaken_command::run_anchored_with_association_and_pool(
         anchored,
         path,
@@ -355,6 +386,28 @@ fn report_awaken(
         &mut choose,
         &mut warnings,
     );
+    if !json && result.is_ok() {
+        let mut rendered = Vec::new();
+        let code = render_awaken_result(json, result, warnings, &mut rendered, err);
+        if let Ok(runs) = crate::project_overview::runs(anchored.path()) {
+            let new_runs = runs
+                .into_iter()
+                .filter(|run| !before.contains(&run.id))
+                .collect::<Vec<_>>();
+            if let [recent] = new_runs.as_slice() {
+                let _ = writeln!(
+                    out,
+                    "{}\nGraphInstance: {} (inspect with `giwri report {}`)",
+                    String::from_utf8_lossy(&rendered).trim_end(),
+                    recent.id,
+                    recent.id
+                );
+                return code;
+            }
+        }
+        let _ = out.write_all(&rendered);
+        return code;
+    }
     render_awaken_result(json, result, warnings, out, err)
 }
 
@@ -430,10 +483,117 @@ fn dispatch_status(
         Ok(local) => local,
         Err(error) => return report_error(&error, cli.json, Vec::new(), out, err),
     };
+    match crate::status_command::run_anchored(false, &anchored, &local) {
+        Ok((capture, sound)) => match crate::project_overview::overview(anchored.path(), capture) {
+            Ok(payload) => {
+                let rendered =
+                    render_success(cli.json, Vec::<MachineWarning>::new(), payload, |payload| {
+                        let mut report = format!("Project: {}\n", payload.project_root);
+                        report.push_str(if sound {
+                            "Health: no Capture boundary refusals\n"
+                        } else {
+                            "Health: Capture boundary has unmapped paths under refuse policy\n"
+                        });
+                        report.push_str("Recent runs (use `giwri report <graph-instance>`):\n");
+                        if payload.recent_runs.is_empty() {
+                            report.push_str("  none recorded\n");
+                        }
+                        for run in &payload.recent_runs {
+                            report.push_str(&format!("  {}\n", run.id));
+                        }
+                        if let Some(note) = &payload.run_history_note {
+                            report.push_str(&format!("Run history unavailable: {note}\n"));
+                        }
+                        report.push_str("Ritual documents:\n");
+                        if payload.rituals.is_empty() {
+                            report.push_str("  none found\n");
+                        }
+                        for ritual in &payload.rituals {
+                            report.push_str(&format!("  {ritual}\n"));
+                        }
+                        report.push_str("Capture mapping: `giwri capture status`\n");
+                        report
+                    });
+                let _ = writeln!(out, "{rendered}");
+                ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
+            }
+            Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+        },
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
+}
+
+fn dispatch_capture_status(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
+        Err(reported) => return reported,
+    };
+    let local = match crate::local_config::LocalConfig::read(
+        &crate::local_config::LocalConfigSearch::of_this_process(),
+    ) {
+        Ok(local) => local,
+        Err(error) => return report_error(&error, cli.json, Vec::new(), out, err),
+    };
     match crate::status_command::run_anchored(cli.json, &anchored, &local) {
         Ok((rendered, sound)) => {
             let _ = writeln!(out, "{rendered}");
             ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
+        }
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
+}
+
+fn dispatch_list(
+    cli: &Cli,
+    target: crate::cli::ListTarget,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(root) => root,
+        Err(code) => return code,
+    };
+    let result = match target {
+        crate::cli::ListTarget::Runs => {
+            crate::project_overview::runs(anchored.path()).map(|items| {
+                #[derive(Serialize)]
+                struct Payload {
+                    runs: Vec<crate::project_overview::RunSummary>,
+                }
+                let payload = Payload { runs: items };
+                render_success(cli.json, Vec::<MachineWarning>::new(), payload, |p| {
+                    if p.runs.is_empty() {
+                        return "No recorded runs.\n".to_owned();
+                    }
+                    p.runs
+                        .iter()
+                        .map(|r| r.id.clone())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                        + "\n"
+                })
+            })
+        }
+        crate::cli::ListTarget::Rituals => {
+            crate::project_overview::rituals(anchored.path()).map(|items| {
+                #[derive(Serialize)]
+                struct Payload {
+                    rituals: Vec<String>,
+                }
+                let payload = Payload { rituals: items };
+                render_success(cli.json, Vec::<MachineWarning>::new(), payload, |p| {
+                    if p.rituals.is_empty() {
+                        return "No Ritual documents found.\n".to_owned();
+                    }
+                    p.rituals.join("\n") + "\n"
+                })
+            })
+        }
+    };
+    match result {
+        Ok(rendered) => {
+            let _ = writeln!(out, "{rendered}");
+            EXIT_SUCCESS.into()
         }
         Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
     }
@@ -530,14 +690,14 @@ fn dispatch_workflow_why(
     }
 }
 
-/// Resolves the project root an `awaken` invocation runs against and runs it.
+/// Resolves the project root an `invoke` invocation runs against and runs it.
 ///
 /// Split out of [`execute`] so the dispatch table stays a table: the two
 /// mutually exclusive output modes and the project resolution are this
 /// invocation's own concerns rather than the argument dispatcher's.
 #[expect(
     clippy::too_many_arguments,
-    reason = "these are the `awaken` invocation's own arguments, carried one step               rather than re-matched out of the parsed command; grouping them behind               a struct would only give the same argument list another name."
+    reason = "these are the `invoke` invocation's own arguments, carried one step               rather than re-matched out of the parsed command; grouping them behind               a struct would only give the same argument list another name."
 )]
 fn dispatch_awaken(
     cli: &Cli,
@@ -590,7 +750,7 @@ fn dispatch_awaken(
 }
 
 /// Resolves the project root and resumes one explicitly selected leaf
-/// continuation. Unlike `awaken`, this path has no mutable definition path or
+/// continuation. Unlike `invoke`, this path has no mutable definition path or
 /// entry-selection argument: both are restored from the `GraphInstance` pins.
 fn dispatch_resume(
     cli: &Cli,
@@ -667,7 +827,11 @@ fn dispatch_recorded_instance(
     };
     match answer(cli.json, &anchored, graph_instance) {
         Ok(rendered) => {
-            let _ = writeln!(out, "{rendered}");
+            if !cli.json {
+                let _ = writeln!(out, "GraphInstance: {graph_instance}\n{rendered}");
+            } else {
+                let _ = writeln!(out, "{rendered}");
+            }
             ExitCode::from(EXIT_SUCCESS)
         }
         Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
@@ -1294,7 +1458,7 @@ mod tests {
             "giwri",
             "--project",
             root,
-            "awaken",
+            "invoke",
             ritual.to_str().unwrap(),
             "--history-revision",
             "not-a-record-id",
@@ -1326,7 +1490,7 @@ mod tests {
             "giwri",
             "--project",
             root,
-            "awaken",
+            "invoke",
             ritual.to_str().unwrap(),
             "--history-revision",
             &wrong_family_text,
@@ -1409,7 +1573,7 @@ mod tests {
             "--json",
             "--project",
             root,
-            "awaken",
+            "invoke",
             inside.to_str().unwrap(),
             "--unsandboxed",
             "--unlinked",
@@ -2017,7 +2181,7 @@ mod tests {
     }
 
     /// A project set up the way an author's would be: a `giwri.toml` and a
-    /// tiny two-Summon Ritual document, both used by `awaken`/`capture`.
+    /// tiny two-Summon Ritual document, both used by `invoke`/`capture`.
     fn awaken_project() -> (tempfile::TempDir, String) {
         let directory = tempfile::TempDir::new().unwrap();
         std::fs::write(
@@ -2043,7 +2207,7 @@ mod tests {
             "giwri",
             "--project",
             project.path().to_str().unwrap(),
-            "awaken",
+            "invoke",
             &ritual,
             "--unsandboxed",
             "--unlinked",
@@ -2079,7 +2243,7 @@ mod tests {
             "giwri",
             "--project",
             project.path().to_str().unwrap(),
-            "awaken",
+            "invoke",
             &ritual,
             "--argument",
             "count=6",
@@ -2104,7 +2268,7 @@ mod tests {
             "giwri",
             "--project",
             project.path().to_str().unwrap(),
-            "awaken",
+            "invoke",
             &ritual,
             "--unsandboxed",
             "--unlinked",
@@ -2201,7 +2365,7 @@ mod tests {
         assert_eq!(wrong_family.2, ExitCode::from(EXIT_FAILURE));
     }
 
-    /// `--events` is not a flag of `awaken` or `resume`: it is a usage
+    /// `--events` is not a flag of `invoke` or `resume`: it is a usage
     /// error, reported before any project is resolved or any record read,
     /// with or without `--json`, and nothing is written to stdout.
     #[test]
@@ -2211,7 +2375,7 @@ mod tests {
                 .to_string();
         for json in [false, true] {
             for command in [
-                vec!["awaken", "absent-ritual.toml", "--events"],
+                vec!["invoke", "absent-ritual.toml", "--events"],
                 vec!["resume", continuation.as_str(), "--events"],
             ] {
                 let mut args = vec!["giwri", "--project", "/nonexistent-giwri-project"];
@@ -2306,7 +2470,7 @@ mod tests {
             "--json",
             "--project",
             project.path().to_str().unwrap(),
-            "awaken",
+            "invoke",
             &ritual,
             "--unsandboxed",
         ]);
@@ -2326,7 +2490,7 @@ mod tests {
         );
     }
 
-    /// The one warning `awaken` itself can raise: the packaged sandbox helper
+    /// The one warning `invoke` itself can raise: the packaged sandbox helper
     /// shadowing a development build. It cannot be reached through a real
     /// installed helper in this suite (that would need a package installed at
     /// a fixed, non-user-writable system path), so this exercises the same
@@ -2444,7 +2608,7 @@ mod tests {
             "--json",
             "--project",
             project.path().to_str().unwrap(),
-            "awaken",
+            "invoke",
             path.to_str().unwrap(),
             "--unsandboxed",
             "--unlinked",
@@ -2468,7 +2632,7 @@ mod tests {
             "giwri",
             "--project",
             project.path().to_str().unwrap(),
-            "awaken",
+            "invoke",
             missing.to_str().unwrap(),
         ]);
         assert_eq!(stdout, "");
@@ -2490,7 +2654,7 @@ mod tests {
             "giwri",
             "--project",
             root,
-            "awaken",
+            "invoke",
             &ritual,
             "--unsandboxed",
             "--unlinked",
@@ -2536,7 +2700,7 @@ mod tests {
             "giwri",
             "--project",
             root,
-            "awaken",
+            "invoke",
             &ritual,
             "--unsandboxed",
             "--unlinked",
@@ -3243,7 +3407,7 @@ mod tests {
                 "--json",
                 "--project",
                 &root,
-                "awaken",
+                "invoke",
                 &ritual,
                 "--unlinked",
             ],
@@ -3380,8 +3544,17 @@ mod tests {
         ]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert!(stderr.is_empty(), "{stderr}");
-        assert_eq!(value["payload"]["unmapped"], serde_json::json!([]));
-        assert_eq!(value["payload"]["unmatched"], serde_json::json!([]));
+        assert_eq!(
+            value["payload"]["project_root"],
+            project.path().canonicalize().unwrap().display().to_string()
+        );
+        assert!(
+            value["payload"]["capture"]
+                .as_str()
+                .unwrap()
+                .contains("Unmapped:\n")
+        );
+        assert_eq!(value["payload"]["recent_runs"], serde_json::json!([]));
         assert!(!project.path().join(".giwri").exists());
         assert_eq!(
             format!("{status:?}"),
@@ -3417,8 +3590,13 @@ mod tests {
             value.get("error").is_none(),
             "a refusal is not a report error"
         );
-        assert_eq!(value["payload"]["unmapped"], serde_json::json!(["stray"]));
-        assert_eq!(value["warnings"][0]["code"], "capture_unmapped");
+        assert!(
+            value["payload"]["capture"]
+                .as_str()
+                .unwrap()
+                .contains("stray")
+        );
+        assert_eq!(value["payload"]["recent_runs"], serde_json::json!([]));
         assert!(!project.path().join(".giwri").exists());
         assert_eq!(
             format!("{status:?}"),
@@ -3725,9 +3903,9 @@ mod tests {
         );
     }
 
-    /// `awaken` reads `--project` as the project root, and that root's
+    /// `invoke` reads `--project` as the project root, and that root's
     /// `giwri.toml` is the same configuration `capture` narrows by — so a
-    /// useless narrowing it carries is seeded into `awaken`'s own warning
+    /// useless narrowing it carries is seeded into `invoke`'s own warning
     /// channel and rides its envelope.
     #[test]
     fn awaken_seeds_capture_warnings_from_the_project_root_configuration() {
@@ -3739,7 +3917,7 @@ mod tests {
             "giwri",
             "--project",
             root,
-            "awaken",
+            "invoke",
             &ritual,
             "--unsandboxed",
             "--unlinked",
@@ -3763,7 +3941,7 @@ mod tests {
             "--json",
             "--project",
             root,
-            "awaken",
+            "invoke",
             &ritual,
             "--unsandboxed",
             "--unlinked",
@@ -3780,7 +3958,7 @@ mod tests {
 
     /// A configuration that narrows nothing warns of nothing: an initialized
     /// root whose `giwri.toml` carries a plain grant and no exclude at all
-    /// runs `awaken` with an empty warning channel. (A root with no
+    /// runs `invoke` with an empty warning channel. (A root with no
     /// `giwri.toml` at all is
     /// not a quieter case of this — it is an uninitialized project, refused
     /// as `project_not_initialized` and pinned by
@@ -3805,7 +3983,7 @@ mod tests {
             "giwri",
             "--project",
             project.path().to_str().unwrap(),
-            "awaken",
+            "invoke",
             path.to_str().unwrap(),
             "--unsandboxed",
             "--unlinked",
@@ -3839,7 +4017,7 @@ mod tests {
         );
     }
 
-    /// A `giwri.toml` that is present but will not load fails the `awaken`
+    /// A `giwri.toml` that is present but will not load fails the `invoke`
     /// invocation the same way it fails `capture`: the existing load error
     /// speaks, before any execution begins.
     #[test]
@@ -3851,7 +4029,7 @@ mod tests {
             "--json",
             "--project",
             project.path().to_str().unwrap(),
-            "awaken",
+            "invoke",
             &ritual,
             "--unsandboxed",
         ]);

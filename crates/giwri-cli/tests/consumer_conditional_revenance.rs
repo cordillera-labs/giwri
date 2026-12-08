@@ -56,7 +56,7 @@ fn real_ritual_changes_selected_branches_across_three_visits_and_reopens_history
     let (run, success) = command(
         root,
         &[
-            "awaken",
+            "invoke",
             ritual.to_str().unwrap(),
             "--max-in-flight",
             "1",

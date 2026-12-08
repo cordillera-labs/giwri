@@ -1,5 +1,5 @@
 //! Every input source and delivery the 0.6 runtime executes, run through a
-//! real `awaken --unsandboxed --unlinked`, checked by the payload itself,
+//! real `invoke --unsandboxed --unlinked`, checked by the payload itself,
 //! by the recorded `ResolvedInputSet`, and by a cold resume that finds the
 //! settled branch has no work.
 

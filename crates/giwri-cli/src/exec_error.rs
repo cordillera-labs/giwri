@@ -1,4 +1,4 @@
-//! Located rejections raised while composing `giwri-engine` into `awaken`,
+//! Located rejections raised while composing `giwri-engine` into `invoke`,
 //! `capture`, and `publish`: entry selection, the dataflow this CLI resolves
 //! itself while walking the graph, sandbox availability, and the execution,
 //! Capture, and Publish infrastructure failures those crates report.
@@ -159,10 +159,10 @@ pub enum ExecErrorKind {
     UnknownRuntimeResolution(String),
     /// `why graph-instance`: no admitted `GraphInstance` has this identity.
     UnknownGraphInstance(String),
-    /// `awaken --secret`: the given value is not `<reference>=<VARIABLE>`, or
+    /// `invoke --secret`: the given value is not `<reference>=<VARIABLE>`, or
     /// names a reference that is not a valid authored name.
     MalformedSecretSelection(String),
-    /// `awaken --argument`: the selection is malformed, duplicated, unknown,
+    /// `invoke --argument`: the selection is malformed, duplicated, unknown,
     /// missing, or does not satisfy its declared JSON shape.
     InvocationArgument(String),
     /// The given identity names a recorded fact of a family the question is
@@ -438,7 +438,7 @@ impl fmt::Display for ExecErrorKind {
     }
 }
 
-/// A rejection of an `awaken`/`capture`/`publish` invocation, located at the
+/// A rejection of an `invoke`/`capture`/`publish` invocation, located at the
 /// construct that failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecError {

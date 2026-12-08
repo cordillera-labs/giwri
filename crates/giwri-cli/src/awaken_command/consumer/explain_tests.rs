@@ -2,7 +2,7 @@
 //! item 7.1): every admitted Summon is explained by its recorded decision
 //! and pins, every potential claimant not admitted by the scheduler's own
 //! first miss, and every leaf by §6's classification — each through a real
-//! `awaken` run, then read cold from the recorded history.
+//! `invoke` run, then read cold from the recorded history.
 
 use super::super::test_support::held;
 use super::super::tests::project;

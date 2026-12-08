@@ -70,7 +70,7 @@ fn awaken(root: &Path, nix: &Path, home: &Path) -> Option<i32> {
         .unwrap()
         .arg("--project")
         .arg(root)
-        .args(["awaken", "ritual.toml", "--unlinked"])
+        .args(["invoke", "ritual.toml", "--unlinked"])
         .current_dir(root)
         .env("HOME", home)
         .env("GIWRI_NIX", nix)

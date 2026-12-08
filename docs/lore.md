@@ -55,7 +55,9 @@ The friendly technical product name is **Goblin Loop Engine**. Operators commonl
 
 A **Ritual** is a complete workflow: a declared graph of work, dependencies, bindings, effects, gates, and later controlled recurrence.
 
-A **Summon** is one declared node/action within that Ritual. A Summon says what may be invoked and under what declared contract; it does not imply whether the underlying work is a shell command, compiler, renderer, agent, optimizer, HTTP request, manual gate, or something else.
+An **Invocation** requests the start of a Ritual with selected inputs and parameters.
+
+A **Summon** is one declared node/action within that Ritual. A Summon says what may execute and under what declared contract; it does not imply whether the underlying work is a shell command, compiler, renderer, agent, optimizer, HTTP request, manual gate, or something else.
 
 A **Waking** is one concrete activation of a Summon. The same Summon may wake more than once. A later semantic visit is a **Revenance**; bounded recurrence across a Ritual is a **Séance**.
 

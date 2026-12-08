@@ -1,7 +1,7 @@
 giwri_schema = "0.6.0"
 
 # The Ritual that fills the composed feature loop's `build` Alcove. On its
-# own it is an ordinary Ritual: `giwri awaken rituals/build.ritual.toml`
+# own it is an ordinary Ritual: `giwri invoke rituals/build.ritual.toml`
 # builds the captured project, because its contract input `source` reads
 # `project.capture` when nothing binds it.
 

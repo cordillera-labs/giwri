@@ -30,7 +30,7 @@ example reviews with a static group of two reviewers.
 From this directory, with the installed `giwri` and the normal sandbox:
 
 ```sh
-giwri --json awaken ritual.toml --unlinked
+giwri --json invoke ritual.toml --unlinked
 ```
 
 The payloads are shell, so the Runtime names `busybox`. The first run pulls
@@ -55,17 +55,17 @@ Other runs:
 ```sh
 # A second feature round: `prep#2` receives round 1's feedback, and
 # `prep#2/plan#1` starts again with no notes and a fresh budget.
-giwri --json awaken ritual.toml --argument accept_round=2 --unlinked
+giwri --json invoke ritual.toml --argument accept_round=2 --unlinked
 
 # Implementation runs out of attempts: `escalate` claims the exhaustion.
-giwri --json awaken ritual.toml --argument impl_rounds=1 --unlinked
+giwri --json invoke ritual.toml --argument impl_rounds=1 --unlinked
 
 # Planning runs out of rounds: `implement` starts from the last draft.
-giwri --json awaken ritual.toml --argument plan_rounds=1 --unlinked
+giwri --json invoke ritual.toml --argument plan_rounds=1 --unlinked
 
 # The outer loop runs out of rounds. Nothing handles that, so the run ends
 # in an `exhausted` leaf and fails.
-giwri --json awaken ritual.toml --argument accept_round=2 --argument feature_rounds=1 --unlinked
+giwri --json invoke ritual.toml --argument accept_round=2 --argument feature_rounds=1 --unlinked
 ```
 
 The `--json` outcome names every leaf with its visit path (for example

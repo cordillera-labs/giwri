@@ -53,7 +53,7 @@ normal sandbox:
 
 ```sh
 giwri check --strict --project giwri.toml rituals/sdlc.ritual.toml
-giwri --json awaken rituals/sdlc.ritual.toml --unlinked
+giwri --json invoke rituals/sdlc.ritual.toml --unlinked
 ```
 
 Each untracked binding gets one warning that `giwri ritual track` starts its
@@ -72,7 +72,7 @@ A fill also runs on its own. Its contract inputs then read the captured
 project:
 
 ```sh
-giwri --json awaken rituals/build.ritual.toml --unlinked
+giwri --json invoke rituals/build.ritual.toml --unlinked
 ```
 
 ## Keeping history

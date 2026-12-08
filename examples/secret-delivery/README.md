@@ -10,7 +10,7 @@ Run it with no secret configured:
 
 ```sh
 cd examples/secret-delivery
-giwri awaken ritual.toml --unlinked
+giwri invoke ritual.toml --unlinked
 ```
 
 Expected: `ritual failed: 0/1 leaf succeeded`, with the live
@@ -27,7 +27,7 @@ environment `giwri` itself was invoked with — an explicit selection, never an
 ambient search:
 
 ```sh
-EXAMPLE_TOKEN=open-sesame giwri awaken ritual.toml --unlinked --secret api=EXAMPLE_TOKEN
+EXAMPLE_TOKEN=open-sesame giwri invoke ritual.toml --unlinked --secret api=EXAMPLE_TOKEN
 ```
 
 Expected: `ritual succeeded: 1 successes out of 1 leaf`, and the harvested `witness.txt` reads
@@ -42,7 +42,7 @@ variable `GIWRI_SECRET_FILE_API`.
 ## Ask the history
 
 ```sh
-giwri why activation 'activation:<uuid>' # the leaf of `giwri --json awaken`; names its Waking
+giwri why activation 'activation:<uuid>' # the leaf of `giwri --json invoke`; names its Waking
 giwri why waking 'waking:<uuid>'
 ```
 

@@ -107,7 +107,7 @@ fn awaken(root: &Path) -> (Option<i32>, Value) {
     giwri(
         root,
         &[
-            "awaken",
+            "invoke",
             ritual.to_str().unwrap(),
             "--unsandboxed",
             "--unlinked",

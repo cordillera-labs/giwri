@@ -1,4 +1,4 @@
-//! `reuse = "exact"` on the 0.6 surface, run through a real `awaken`.
+//! `reuse = "exact"` on the 0.6 surface, run through a real `invoke`.
 //!
 //! A real hit needs a kernel-confined source under a provider's strong
 //! realization identity, which the bootstrap Runtime a test can run never

@@ -1,5 +1,5 @@
 //! Loop state, retained evidence, and value, detail and attempt conditions,
-//! run through a real `awaken --unsandboxed --unlinked` and reopened cold.
+//! run through a real `invoke --unsandboxed --unlinked` and reopened cold.
 
 use super::super::tests::project;
 use super::delivery_tests::{input_set, input_sets};

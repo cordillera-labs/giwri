@@ -929,7 +929,7 @@ These statements are framing, not additional kernel semantics, but they explain 
 - exact canonical body fields for RuntimeResolution and RuntimeResolutionResult beyond the semantic obligations above;
 - the provider-neutral Rust trait/API shape;
 - the exact executor-local caching/availability mechanism used to decide whether a successful RuntimeResolutionResult can be reused without new provider activity;
-- ~~whether the first minimal secret provider reads explicit invocation environment, OS keychain material, or a small GIWRI-local secret configuration~~ — settled by M2.1 R5: `InvocationSecretSource`, an explicitly configured, one-variable-at-a-time read of the invoking environment; R7 exposes its operator-facing selection as `giwri awaken --secret <reference>=<VARIABLE>`;
+- ~~whether the first minimal secret provider reads explicit invocation environment, OS keychain material, or a small GIWRI-local secret configuration~~ — settled by M2.1 R5: `InvocationSecretSource`, an explicitly configured, one-variable-at-a-time read of the invoking environment; R7 exposes its operator-facing selection as `giwri invoke --secret <reference>=<VARIABLE>`;
 - ~~exact secret-file path conventions within the placement law of §8.0~~ — settled by M2.1 R6, below;
 - ~~the final registered spelling of the `secret_unresolved` detail code~~ — registered as `secret_unresolved`, with absent terminal evidence;
 - ~~exact Rust naming/shape for the generalized `NeverLaunched` / pre-launch-failure type~~ — `AttemptOutcome::NeverLaunched(PreLaunchFailure)`, with `PreLaunchFailure::Sandbox(SandboxError)` and `PreLaunchFailure::SecretUnresolved { reference, detail }`;

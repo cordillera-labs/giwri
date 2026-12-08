@@ -251,7 +251,7 @@ pub(crate) struct PolicyProvenance {
 ///
 /// The two scopes combine by `OR`: `refuse` from either is `refuse`. It is the
 /// one home of that combination because three callers need it — `capture`,
-/// `awaken`, and the operator report that reads the same resolution — and a
+/// `invoke`, and the operator report that reads the same resolution — and a
 /// resolution placed inside one command is one the others either re-implement
 /// or reach across for.
 ///

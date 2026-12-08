@@ -1,4 +1,4 @@
-//! The provenance envelope `awaken`, `capture`, and `publish` each record
+//! The provenance envelope `invoke`, `capture`, and `publish` each record
 //! their operation under.
 //!
 //! Mirrors `ritual_command`'s own `invocation_authority`: the principal is

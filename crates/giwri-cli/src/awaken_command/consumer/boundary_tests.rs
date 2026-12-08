@@ -1,5 +1,5 @@
 //! Explicit Capture and Publish Summons on the 0.6 surface, run through a
-//! real `awaken`, checked by the payload, by the project's own filesystem,
+//! real `invoke`, checked by the payload, by the project's own filesystem,
 //! by the recorded crossing facts, and by a cold resume that finds the
 //! settled branch has no work (`docs/boundary-summon-semantics.md` §§4–6).
 

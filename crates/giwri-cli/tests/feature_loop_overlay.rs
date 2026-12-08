@@ -67,7 +67,7 @@ fn overlay(max_in_flight: &str) -> Value {
     let awakened = giwri_json(
         root,
         &[
-            "awaken",
+            "invoke",
             ritual.to_str().unwrap(),
             "--unsandboxed",
             "--unlinked",

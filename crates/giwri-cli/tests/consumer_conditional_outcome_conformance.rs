@@ -22,7 +22,7 @@ fn run_ritual(source: &str) -> Value {
         .arg("--json")
         .arg("--project")
         .arg(root.path())
-        .arg("awaken")
+        .arg("invoke")
         .arg(ritual)
         .args(["--unsandboxed", "--unlinked", "--max-in-flight", "1"])
         .output()

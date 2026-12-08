@@ -1116,7 +1116,7 @@ fn an_underscore_bearing_variable_name_is_accepted_by_selection_parsing() {
 /// Every invocation stages a private workspace, and every invocation must
 /// take it away again. Before this was a drop guard, a test suite left
 /// thousands of `/tmp/giwri-awaken/<uuid>` directories behind, one per
-/// `awaken`, because only the ordinary path ever removed anything.
+/// `invoke`, because only the ordinary path ever removed anything.
 ///
 /// Both directions are asserted from the same seam: a run that resolves
 /// everything, and a run that fails after the workspace already exists —
@@ -1327,7 +1327,7 @@ fn a_workspace_root_the_engine_cannot_create_beneath_reports_a_storage_error() {
 
     // A dedicated, per-test workspace root (never the shared system
     // temporary directory every concurrently running test and every
-    // real `awaken` invocation also uses), locked down before the
+    // real `invoke` invocation also uses), locked down before the
     // executor's own per-invocation subdirectory can be created beneath
     // it.
     let workspace_parent = TempDir::new().unwrap();
@@ -1448,7 +1448,7 @@ fn a_broken_document_fails_before_any_execution() {
 /// edit. Static graph validation reasons about scope refinement and
 /// overlap, never about assembly-time source availability, so this
 /// Ritual is a legitimate authored document that only fails once
-/// `awaken` actually assembles its view — a declaration failure reported
+/// `invoke` actually assembles its view — a declaration failure reported
 /// as `input_resolution_failed`, located at the Summon, never a silent
 /// success.
 #[test]

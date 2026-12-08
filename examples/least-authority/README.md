@@ -7,7 +7,7 @@ Runtime, each receiving only the credentials its own Runtime declares.
 ```sh
 cd examples/least-authority
 MODEL_TOKEN=model-credential PUBLISH_TOKEN=publish-credential \
-  giwri awaken ritual.toml --unlinked \
+  giwri invoke ritual.toml --unlinked \
     --secret model=MODEL_TOKEN \
     --secret publish=PUBLISH_TOKEN
 ```

@@ -1,0 +1,80 @@
+giwri_schema = "0.6.0"
+
+[ritual]
+name = "codex-review-loop"
+entries = ["review"]
+default-runtime = "agent"
+
+[ritual.runtime.agent]
+capabilities = ["network"]
+secrets = [{ ref = "codex-auth", file = "auth" }]
+[ritual.runtime.agent.source.nix]
+nixpkgs = "9166c1c574e359658c018c4a8a852ded7e553a18"
+packages = ["bash", "cacert", "codex", "coreutils", "diffutils", "findutils", "git", "gnugrep", "gnused"]
+
+[ritual.argument.brief]
+kind = "json"
+shape = { type = "string", max_bytes = 16384 }
+
+[ritual.argument.rounds]
+kind = "json"
+shape = { type = "integer", min = 1, max = 5 }
+default = 3
+
+[ritual.summon.review]
+command = ["bash", "-c", '''set -eu
+mkdir -p /tmp/codex "$GIWRI_SCOPE_OUT"/work
+cp -a "$GIWRI_SCOPE_IN_WORK"/. "$GIWRI_SCOPE_OUT"/work/
+cp "$GIWRI_SECRET_FILE_CODEX_AUTH" /tmp/codex/auth.json
+chmod 600 /tmp/codex/auth.json
+export CODEX_HOME=/tmp/codex
+cat > /tmp/schema.json <<'SCHEMA'
+{"type":"object","properties":{"decision":{"type":"string","enum":["done","changes"]},"notes":{"type":"string"}},"required":["decision","notes"],"additionalProperties":false}
+SCHEMA
+codex exec --ignore-user-config --ephemeral --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --cd "$GIWRI_SCOPE_IN_WORK" --output-schema /tmp/schema.json --output-last-message "$GIWRI_SCOPE_OUT"/review.json "Review the project change described below. Inspect the current files and the supplied review-input/change.diff in this workspace. Report actionable defects with file and line references. Return decision changes if there are actionable findings; otherwise return done. Do not modify files.
+
+$BRIEF"
+''']
+max_visits = { from = "invocation.rounds" }
+again = { producer = "review", outcome = "changes" }
+state.work = { kind = "tree", initial = "project.capture", previous = "fix.work" }
+input = [
+  { from = "review.state.work", target = "/in/work", access = "read" },
+  { from = "invocation.brief", env = "BRIEF" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.work = { path = "/out/work", kind = "tree" }
+slots.assessment = { path = "/out/review.json", kind = "json", shape = { type = "object", fields = { decision = { type = "enum", values = ["done", "changes"] }, notes = { type = "string", max_bytes = 65536 } } } }
+outcomes.done = { value = "assessment.decision", eq = "done" }
+outcomes.changes = { value = "assessment.decision", eq = "changes" }
+timeout = "2h"
+scratch = "4GiB"
+
+[ritual.summon.fix]
+command = ["bash", "-c", '''set -eu
+mkdir -p "$GIWRI_SCOPE_OUT"/work /tmp/codex
+cp -a "$GIWRI_SCOPE_IN_WORK"/. "$GIWRI_SCOPE_OUT"/work/
+chmod -R u+w "$GIWRI_SCOPE_OUT"/work
+cp "$GIWRI_SECRET_FILE_CODEX_AUTH" /tmp/codex/auth.json
+chmod 600 /tmp/codex/auth.json
+export CODEX_HOME=/tmp/codex
+codex exec --ignore-user-config --ephemeral --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --cd "$GIWRI_SCOPE_OUT"/work "Address the actionable findings in the review at $GIWRI_SCOPE_IN_REVIEW. Follow repository instructions. Do not copy credentials into the project."
+''']
+when = { producer = "review", outcome = "changes" }
+input = [
+  { from = "review.state.work", target = "/in/work", access = "read" },
+  { from = "review.assessment", target = "/in/review", access = "read" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.work = { path = "/out/work", kind = "tree" }
+timeout = "2h"
+scratch = "8GiB"
+
+[ritual.summon.deliver]
+when = { producer = "review", outcome = "done" }
+publish = { from = "review.work", destination = "giwri-results/reviewed" }
+
+[ritual.acknowledge]
+review = { unhandled_exhaustion = true, unhandled_failure = ["contract_failed", "execution_failed"] }
+fix = { unhandled_failure = ["contract_failed", "execution_failed"] }
+deliver = { unhandled_failure = ["execution_failed", "publish_ambiguous"] }

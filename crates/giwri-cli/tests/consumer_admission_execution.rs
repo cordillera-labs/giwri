@@ -52,7 +52,7 @@ fn awaken_with_capacity(root: &TempDir, capacity: &str) -> serde_json::Value {
         .arg("--json")
         .arg("--project")
         .arg(root.path())
-        .arg("awaken")
+        .arg("invoke")
         .arg(&ritual)
         .args(["--unsandboxed", "--unlinked", "--max-in-flight", capacity])
         .output()

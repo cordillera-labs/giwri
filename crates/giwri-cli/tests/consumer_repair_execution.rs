@@ -59,7 +59,7 @@ fn run(build: &str, repair: &str) -> (TempDir, bool, Value) {
     let (success, envelope) = giwri_json(
         root,
         &[
-            "awaken",
+            "invoke",
             path.to_str().unwrap(),
             "--unsandboxed",
             "--unlinked",

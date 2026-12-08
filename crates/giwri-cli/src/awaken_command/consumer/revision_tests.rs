@@ -1,5 +1,5 @@
 //! 0.6 Ritual revision recording and history association: `ritual track`
-//! and `ritual record` accept a consumer-declared Ritual, `awaken` links a
+//! and `ritual record` accept a consumer-declared Ritual, `invoke` links a
 //! run to the revision whose normalized definition it matches, the link
 //! survives a resume, and every reader shows the revision the run recorded.
 

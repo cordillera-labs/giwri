@@ -6,7 +6,7 @@ checks the selected immutable artifact, and Publish is a no-Waking sink.
 
 ```sh
 cd examples/boundary-summons
-giwri awaken ritual.toml --unlinked
+giwri invoke ritual.toml --unlinked
 ```
 
 The checked-in `src/input.txt` is admitted by the grant; the nested
@@ -43,7 +43,7 @@ demonstrates the first; `ci-pipeline` demonstrates the second.
 ## Ask the history
 
 ```sh
-giwri --json awaken ritual.toml --unlinked   # the outcome's leaf is the Publish Activation
+giwri --json invoke ritual.toml --unlinked   # the outcome's leaf is the Publish Activation
 giwri why activation 'activation:<uuid>'     # its admission and the GraphInstance it belongs to
 giwri why graph-instance 'graph_instance:<uuid>'   # every Activation and Waking of the run
 giwri why waking 'waking:<uuid>'

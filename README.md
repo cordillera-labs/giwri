@@ -69,6 +69,22 @@ These practices are research hypotheses, **not established methods for improving
 
 Nothing in this repository should currently be treated as a stable API, file format, execution contract, compatibility promise, security boundary, or production guarantee. Use GIWRI and destructive Necro Engineering workflows only in appropriately isolated, recoverable development or research environments with valuable state, credentials, and production systems kept outside the experiment's blast radius.
 
+## Running a Ritual in a project
+
+Initialize GIWRI in the project you want to work on and review the Capture grant in `giwri.toml`. The default grant is empty; add the project paths the Ritual needs, then use `giwri capture status` to inspect what will be included. Do not include credentials or build caches. `giwri status` gives a project overview, including recent run IDs and Ritual documents; `giwri list runs` and `giwri list rituals` show those inventories directly. When run inside a project, GIWRI walks upward to find its root and reports the resolved path in `status`.
+
+```sh
+giwri init                    # once, in the project root
+# Edit giwri.toml to grant the paths the Ritual needs.
+giwri status
+giwri capture status
+giwri list rituals
+giwri check path/to/ritual.toml
+giwri --json invoke path/to/ritual.toml --unlinked
+```
+
+An invocation captures the project and provides private filesystem views to its Wakings. The result identifies the recorded facts and prints its GraphInstance ID; use `giwri why activation <id>` and `giwri report <graph-instance-id>` to inspect them. Publish explicitly when retained output should cross back into a mutable filesystem. Runtime network and other external effects follow their declared authority independently of filesystem isolation. See the [runnable examples](examples/README.md) for complete workflows.
+
 ## Design laws
 
 - **Immutable state is shared. Mutable execution state is private. External authority is explicit.** Persistent filesystem state crosses through Capture/Publish; Waking effects such as network or device authority are modeled separately from filesystem bindings.

@@ -1,6 +1,6 @@
 //! The execution-understanding questions of
 //! `agent-plans/2026-11-28-execution-understanding-commands.md`, asked
-//! through the real command line over real in-process `awaken` runs and
+//! through the real command line over real in-process `invoke` runs and
 //! read cold from the recorded history: `why summon`, `why activation
 //! --trace`, `why fact`, `why exhaustion`, `why group-result`, `why
 //! group-stop`, and the typed identities every printed id round-trips as.

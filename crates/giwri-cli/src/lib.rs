@@ -45,17 +45,16 @@
 //!   attempt, or one Activation's place on the reconstructed frontier. These
 //!   name no Ritual document — they read recorded
 //!   history rather than a definition — and read `--project` as the project
-//!   root, exactly as `awaken`/`capture`/`publish` do. `--json` prints
+//!   root, exactly as `invoke`/`capture`/`publish` do. `--json` prints
 //!   [`giwri_protocol::MachineEnvelope`] around
 //!   [`why_execution_command::WhyWaking`] or
 //!   [`why_execution_command::WhyActivation`] respectively.
-//! - `giwri status` — read the initialized project's current Capture
-//!   classification: included, excluded and unmapped host roots, project-
-//!   reserved paths, reachable grant entries that match nothing, and the
-//!   effective unmapped policy with both scopes' provenance. It records
-//!   nothing and does not open or create the engine substrate. `--json` prints
-//!   a `MachineEnvelope` around the Capture-only `StatusPayload`; later status
-//!   sections can extend that payload.
+//! - `giwri status` — summarize the resolved project root, Capture health,
+//!   recent GraphInstance IDs, and discovered Ritual documents. `giwri list
+//!   runs|rituals` shows either inventory directly. `giwri capture status`
+//!   reports the detailed Capture classification: included, excluded and
+//!   unmapped host roots, reserved paths, unmatched grant entries, and policy
+//!   provenance. These reports do not record a Capture.
 //! - `giwri store stats` — report the current local CAS object count and the
 //!   sum of retained payload bytes, without creating an absent store or
 //!   claiming filesystem allocation or physical I/O. `--json` prints a
@@ -65,7 +64,7 @@
 //! or as `--file`, and a global `--project <giwri.toml>` that is parsed and
 //! validated (V1 static analysis of a Ritual does not otherwise depend on it)
 //! and a global `--json`. The commands that touch the project's own durable
-//! state or report project state — `status`, `awaken`, `capture`, `publish`,
+//! state or report project state — `status`, `list`, `invoke`, `capture`, `publish`,
 //! `reclaim`, `resume`, and the recorded-history `why` questions — read
 //! `--project` as the project *root directory* instead. Both workflow-history
 //! and execution-history `why` queries are read-only; an absent history store
@@ -116,6 +115,7 @@ mod identity_payload;
 mod init_command;
 mod local_cas_reclamation_command;
 mod local_config;
+mod project_overview;
 mod project_resolution;
 mod provenance;
 mod publish_command;

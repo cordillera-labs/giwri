@@ -1,6 +1,6 @@
 # Runnable examples
 
-Each directory holds one complete Ritual document and a README explaining what
+Each directory holds complete Ritual documents and a README explaining what
 it demonstrates, how to run it, and which questions to ask the recorded history
 afterward. Every example is written on the consumer-declared `0.6.0` surface:
 a Summon declares what it reads and when it runs, and no Summon names its
@@ -9,6 +9,7 @@ successors. The walkthroughs that share project state are ordered;
 
 | Example | Demonstrates |
 |---|---|
+| [`real-codex/`](real-codex/) | Codex-driven implementation and review loops, with a real build/test gate and bounded retries |
 | [`bounded-review/`](bounded-review/) | An invocation-bounded review loop: loop state selected by the engine, parallel branches joined by their consumer, a gate's outcome labels admitting the next visit or the exit, a continuation-only Summon, and a handled exhaustion |
 | [`composed-feature-loop/`](composed-feature-loop/) | One Ritual from three files: a parent with `build` and `test` Alcoves, filled through `giwri.toml` by two imported Rituals that also run on their own, with runs pinned to the fill texts |
 | [`feature-loop/`](feature-loop/) | Three nested loops with fresh budgets per outer round, a fail-fast test group, a review group with count outcomes, previous-visit inputs, and handled and unhandled exhaustion |
@@ -34,23 +35,25 @@ inputs.
   reachable. Verify the host can sandbox at all before starting:
 
   ```sh
-  giwri awaken --help   # the binary is installed
+  giwri invoke --help   # the binary is installed
   ```
 
-- Network access to `docker.io` for the first run of each example. The
-  realization is cached under the project's engine root afterward, and later
-  runs reuse it without touching the registry.
+- Network access to the Runtime provider for the first run: most examples
+  use `docker.io`, while `real-codex` uses Nix and requires network access
+  for the agents and Rust dependencies. Realizations are cached under the
+  project's engine root.
 
-Each example directory is its own initialized project: it ships the
-`giwri.toml` that marks a project root (your own projects get one from
-`giwri init`). Run the commands from inside an example — or any directory
-beneath it — and the nearest initialized root is resolved upward, the way
-version control finds its repository. Each example accumulates its own
-durable history in a local `.giwri/` you can inspect, and delete,
-independently.
+The small standalone examples ship a `giwri.toml` and are initialized
+projects of their own. `real-codex` instead runs from the initialized project
+you want it to work on, such as the GIWRI checkout. Use `giwri init` once at
+that project root and review its Capture grant before running. GIWRI captures
+the project and materializes private views for its Wakings; a separate
+checkout or project is not needed to isolate their filesystem changes. The
+nearest initialized project root is resolved upward, and its `.giwri/` holds
+execution history and Waking scratch.
 
 No example is a tracked Ritual, so each run answers the history-association
-question with `--unlinked`. Run interactively without it, `giwri awaken` asks.
+question with `--unlinked`. Run interactively without it, `giwri invoke` asks.
 To link runs to a revision history, `giwri ritual track ritual.toml --name <alias>`
 and declare the binding it prints in `giwri.toml`; later runs of a semantically
 identical file then link automatically.
@@ -70,7 +73,7 @@ Every example ends with recorded history, and the point of GIWRI is that the
 history answers questions:
 
 ```sh
-giwri --json awaken ritual.toml --unlinked        # the outcome names every leaf and the fact it is a leaf of
+giwri --json invoke ritual.toml --unlinked        # the outcome names every leaf and the fact it is a leaf of
 giwri why activation 'activation:<uuid>'         # how it was admitted, what it read, which Waking resolved it
 giwri report 'graph_instance:<uuid>'              # the recorded outcome, named by `why activation`
 giwri graph 'graph_instance:<uuid>'               # the run overlaid on the definition it pinned
