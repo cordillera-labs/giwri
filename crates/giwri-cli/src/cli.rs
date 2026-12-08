@@ -179,7 +179,7 @@ pub enum Command {
         #[arg(long = "secret", value_name = "REF=VAR")]
         secret: Vec<String>,
     },
-    /// Report a run or list recent GraphInstances when no ID is supplied.
+    /// Report a run or list recent `GraphInstance`s when no ID is supplied.
     ///
     /// Each selected leaf continuation is reported separately; terminal
     /// occurrences shared by sibling histories are counted only once.
@@ -198,6 +198,13 @@ pub enum Command {
     Store {
         #[command(subcommand)]
         action: StoreCommand,
+    },
+    /// Compare two retained tree identities without Git or mutable project reads.
+    Diff {
+        /// The earlier tree's canonical digest or bare content id.
+        before: String,
+        /// The later tree's canonical digest or bare content id.
+        after: String,
     },
     /// Preserve or inspect the current project under its Capture grant.
     /// `.git` and `.giwri` are excluded; Ritual invocations capture
@@ -242,7 +249,7 @@ pub enum CaptureCommand {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
 pub enum ListTarget {
-    /// List recent GraphInstance records with IDs accepted by `giwri report`.
+    /// List recent `GraphInstance` records with IDs accepted by `giwri report`.
     Runs,
     /// List Ritual documents found under this project root.
     Rituals,
@@ -651,6 +658,7 @@ mod tests {
             Command::Store {
                 action: StoreCommand::Stats,
             } => "store.stats".to_owned(),
+            Command::Diff { .. } => "diff".to_owned(),
         }
     }
 

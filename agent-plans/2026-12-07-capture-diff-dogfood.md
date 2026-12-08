@@ -12,21 +12,21 @@ Choose and document exact text formatting and bounding based on existing project
 
 ## Step 1: tests first (red)
 
-- [ ] Add focused tree-comparison tests for identical and nested trees; additions, deletions, content and portable-mode changes; type transitions, symlinks and empty directories; stable order and equal-subtree pruning; malformed, missing and corrupt objects.
-- [ ] Add CLI behavior tests for captured trees, text and binary content, empty diffs, limits/truncation, invalid arguments, and human and machine output. Show that tests fail before implementing the feature.
+- [x] Add focused tree-comparison tests for identical and nested trees; additions, deletions, content and portable-mode changes; type transitions, symlinks and empty directories; stable order and equal-subtree pruning; malformed, missing and corrupt objects.
+- [x] Add CLI behavior tests for captured trees, text and binary content, empty diffs, limits/truncation, invalid arguments, and human and machine output. Show that tests fail before implementing the feature.
 
 ## Step 2: implement (green)
 
-- [ ] Add the comparison at the appropriate store/engine seam using the existing verified readers; preserve the portable tree model and surface storage failures.
-- [ ] Add the CLI and protocol rendering, with bounded, explicitly indicated text/binary behavior. Document a reproducible Capture-to-review example.
-- [ ] Pass the new tests and update each checklist item when finished.
+- [x] Add the comparison at the appropriate store/engine seam using the existing verified readers; preserve the portable tree model and surface storage failures.
+- [x] Add the CLI and protocol rendering, with bounded, explicitly indicated text/binary behavior. Document a reproducible Capture-to-review example.
+- [x] Pass the new tests and update each checklist item when finished.
 
 ## Step 3: validation
 
-- [ ] Run repository architecture checks, formatting, pedantic Clippy with warnings denied, the complete workspace test suite as appropriate, and `scripts/coverage.sh`; fix failures before marking this plan complete.
+- [ ] Run repository architecture checks, formatting, pedantic Clippy with warnings denied, the complete workspace test suite as appropriate, and `scripts/coverage.sh`; fix failures before marking this plan complete. Architecture checks, formatting, Clippy, and the workspace tests pass. `scripts/coverage.sh` currently fails its 100% function gate (workspace total: 99.82%); the new `diff_command`, `execute`, and `tree_comparison` modules have uncovered functions. The separate desktop check also fails its dependency advisory gate on `RUSTSEC-2026-0649` (`serde_json 1.0.151`) after its Rust tests pass.
 
 ## Interrupted dogfood evidence (2026-12-08)
 
 The implementation Ritual was interrupted while its first `implement` Waking was active. Its GraphInstance is `graph_instance:01a2525a-0db0-73c2-8f05-0091055466ae`, with Activation `activation:01a2525a-0e14-7273-910e-89113a020b0d` and Waking `waking:01a2525a-2dfd-7af2-86c4-d9819f370534`. `giwri why activation` records no WakingResult, `ambiguous_retry = unsafe`, and no surviving stream fragment. The Activation cannot be resumed or replayed automatically. A separate run in `/home/sonic/.cache/giwri-feature-BKqH2H` has the same ambiguity at `graph_instance:01a25248-cc55-7693-88bc-4a58efe2b1d3`.
 
-Partial source snippets and compiler logs from the current project's disk-backed `.giwri/scratch` were copied to [`interrupted-work/capture-diff-2026-12-08/`](interrupted-work/capture-diff-2026-12-08/). They are unreviewed recovery material, not a successful Waking output or a complete implementation. The Codex session directory and durable Ritual outputs were absent, so the interrupted agent session itself cannot be resumed. Continue with a fresh authorized invocation after reviewing the archived material; do not replay either ambiguous Activation.
+Partial source snippets and compiler logs from the current project's disk-backed `.giwri/scratch` were copied to [`interrupted-work/capture-diff-2026-12-08/`](interrupted-work/capture-diff-2026-12-08/). They were reviewed as recovery material, not treated as a successful Waking output. The Codex session directory and durable Ritual outputs were absent, so the interrupted agent session could not be resumed. The work continued directly in this checkout after explicit user authorization; neither ambiguous Activation was replayed.

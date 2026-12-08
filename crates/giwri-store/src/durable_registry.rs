@@ -206,6 +206,11 @@ impl DurableRecordRegistry {
     /// Opens an existing registry without creating directories or a database.
     ///
     /// Returns `Ok(None)` when the registry file is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreErrorKind::UnwritableRecordRegistry`] when the registry
+    /// file exists but cannot be opened or its schema is invalid.
     pub fn open_existing(
         project_root: &Path,
         bodies: Arc<dyn PreservedContent>,

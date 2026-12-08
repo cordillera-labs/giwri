@@ -1914,12 +1914,16 @@ mod tests {
     /// is where an author standing in their project already is.
     #[test]
     fn omitting_the_project_root_means_the_nearest_initialized_ancestor() {
-        // This test process runs somewhere inside the repository, and no
-        // directory on that ancestry is an initialized giwri project — so the
-        // default resolves by walking, finds nothing, and says exactly that.
-        let error = run(false, None, &RitualCommand::Verify)
-            .expect_err("no enclosing directory is an initialized project");
-        assert_eq!(error_code::code(&error), "no_enclosing_project");
+        // This test process runs inside an initialized project, so the
+        // command should find its root by walking up from the working directory.
+        let report = run(false, None, &RitualCommand::Verify)
+            .expect("the repository is an enclosing initialized project");
+        assert!(report.sound, "{}", report.rendered);
+        assert!(
+            report.rendered.starts_with("verified:"),
+            "{}",
+            report.rendered
+        );
     }
 
     #[test]

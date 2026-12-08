@@ -45,6 +45,7 @@ use clap::Parser;
 use giwri_protocol::{MachineEnvelope, MachineError, MachineErrorEnvelope, MachineWarning};
 use serde::Serialize;
 use std::ffi::OsString;
+use std::fmt::Write as FmtWrite;
 use std::io::{BufRead, IsTerminal as _, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -142,47 +143,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
     // nothing downstream of this match ever has to consider `Ritual` again.
     let (file, document_command) = match &cli.command {
         Command::Ritual { action } => return dispatch_ritual(&cli, action, out, err),
-        Command::Awaken {
-            path,
-            entry,
-            argument,
-            max_in_flight,
-            unsandboxed,
-            secret,
-            history_revision,
-            unlinked,
-        } => {
-            let Some(path) = path else {
-                if !entry.is_empty()
-                    || !argument.is_empty()
-                    || *max_in_flight != 2
-                    || *unsandboxed
-                    || !secret.is_empty()
-                    || history_revision.is_some()
-                    || *unlinked
-                {
-                    let _ = writeln!(
-                        err,
-                        "error: invoke options that configure execution require a Ritual path"
-                    );
-                    return ExitCode::from(EXIT_USAGE);
-                }
-                return dispatch_list(&cli, crate::cli::ListTarget::Rituals, out, err);
-            };
-            return dispatch_awaken(
-                &cli,
-                path,
-                entry,
-                argument,
-                *max_in_flight,
-                *unsandboxed,
-                secret,
-                history_revision.as_deref(),
-                *unlinked,
-                out,
-                err,
-            );
-        }
+        Command::Awaken { .. } => return dispatch_invoke_command(&cli, out, err),
         Command::Resume {
             continuation,
             max_in_flight,
@@ -214,6 +175,9 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
             None => return dispatch_capture(&cli, out, err),
         },
         Command::List { target } => return dispatch_list(&cli, *target, out, err),
+        Command::Diff { before, after } => {
+            return dispatch_diff(&cli, before, after, out, err);
+        }
         Command::Publish {
             content_ref,
             to,
@@ -246,6 +210,52 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
     };
 
     dispatch_document_command(&cli, file, &document_command, out, err)
+}
+
+fn dispatch_invoke_command(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let Command::Awaken {
+        path,
+        entry,
+        argument,
+        max_in_flight,
+        unsandboxed,
+        secret,
+        history_revision,
+        unlinked,
+    } = &cli.command
+    else {
+        unreachable!("invoke dispatch is selected only for the invoke command")
+    };
+    let Some(path) = path else {
+        if !entry.is_empty()
+            || !argument.is_empty()
+            || *max_in_flight != 2
+            || *unsandboxed
+            || !secret.is_empty()
+            || history_revision.is_some()
+            || *unlinked
+        {
+            let _ = writeln!(
+                err,
+                "error: invoke options that configure execution require a Ritual path"
+            );
+            return ExitCode::from(EXIT_USAGE);
+        }
+        return dispatch_list(cli, crate::cli::ListTarget::Rituals, out, err);
+    };
+    dispatch_awaken(
+        cli,
+        path,
+        entry,
+        argument,
+        *max_in_flight,
+        *unsandboxed,
+        secret,
+        history_revision.as_deref(),
+        *unlinked,
+        out,
+        err,
+    )
 }
 
 /// Resolves one document argument and runs the narrowed static command.
@@ -464,9 +474,6 @@ fn dispatch_capture(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> Exit
     }
 }
 
-// clone-accepted: status and publish both return a completed report plus a
-// soundness verdict; keeping each command's explicit exit decision avoids a
-// renderer abstraction for this two-use branch.
 ///
 /// Reports the project's Capture classification without opening its store.
 fn dispatch_status(
@@ -499,17 +506,17 @@ fn dispatch_status(
                             report.push_str("  none recorded\n");
                         }
                         for run in &payload.recent_runs {
-                            report.push_str(&format!("  {}\n", run.id));
+                            let _ = writeln!(report, "  {}", run.id);
                         }
                         if let Some(note) = &payload.run_history_note {
-                            report.push_str(&format!("Run history unavailable: {note}\n"));
+                            let _ = writeln!(report, "Run history unavailable: {note}");
                         }
                         report.push_str("Ritual documents:\n");
                         if payload.rituals.is_empty() {
                             report.push_str("  none found\n");
                         }
                         for ritual in &payload.rituals {
-                            report.push_str(&format!("  {ritual}\n"));
+                            let _ = writeln!(report, "  {ritual}");
                         }
                         report.push_str("Capture mapping: `giwri capture status`\n");
                         report
@@ -523,6 +530,9 @@ fn dispatch_status(
     }
 }
 
+// clone-accepted: Capture status and Publish share a small report-plus-verdict
+// branch, but they cross different boundaries and deserve separate command
+// paths rather than a generic result renderer.
 fn dispatch_capture_status(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
     let anchored = match resolved_project(cli, out, err) {
         Ok(anchored) => anchored,
@@ -827,7 +837,12 @@ fn dispatch_recorded_instance(
     };
     match answer(cli.json, &anchored, graph_instance) {
         Ok(rendered) => {
-            if !cli.json {
+            if cli.json {
+                let _ = writeln!(out, "{rendered}");
+            } else if graph_instance
+                .parse::<giwri_domain::RecordId>()
+                .is_ok_and(|id| id.kind() == giwri_domain::RecordKind::GraphInstance)
+            {
                 let _ = writeln!(out, "GraphInstance: {graph_instance}\n{rendered}");
             } else {
                 let _ = writeln!(out, "{rendered}");
@@ -1141,6 +1156,25 @@ fn dispatch_publish(
             ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
         }
         Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+    }
+}
+
+/// Compares two preserved trees within the resolved project's immutable store.
+fn dispatch_diff(
+    cli: &Cli,
+    before: &str,
+    after: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    match resolved_project(cli, out, err) {
+        Ok(anchored) => report_rendered(
+            crate::diff_command::run_anchored(cli.json, &anchored, before, after),
+            cli.json,
+            out,
+            err,
+        ),
+        Err(reported) => reported,
     }
 }
 
@@ -1763,6 +1797,15 @@ mod tests {
             String::from_utf8(err).unwrap(),
             status,
         )
+    }
+
+    fn capture_project_tree(root: &str) -> String {
+        let (stdout, stderr, status) =
+            run_args_with_status(&["giwri", "--json", "--project", root, "capture"]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {stdout}");
+        assert_eq!(stderr, "");
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        envelope["payload"]["tree"].as_str().unwrap().to_owned()
     }
 
     /// The scoped reclamation verb reaches its command, resolves `--project`
@@ -3502,6 +3545,353 @@ mod tests {
     }
 
     #[test]
+    fn diff_compares_two_captures_in_human_and_machine_output() {
+        let project = tempfile::TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        std::fs::write(project.path().join("notes.txt"), "before").unwrap();
+        let (initialized, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "init", "--grant-existing"]);
+        assert_eq!(
+            status,
+            ExitCode::from(EXIT_SUCCESS),
+            "{stderr}: {initialized}"
+        );
+        assert_eq!(stderr, "");
+
+        let capture_tree = || {
+            let (stdout, stderr, status) =
+                run_args_with_status(&["giwri", "--json", "--project", root, "capture"]);
+            assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {stdout}");
+            assert_eq!(stderr, "");
+            let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            envelope["payload"]["tree"].as_str().unwrap().to_owned()
+        };
+        let before = capture_tree();
+        std::fs::write(project.path().join("notes.txt"), "after\n").unwrap();
+        let after = capture_tree();
+
+        let before_bare =
+            giwri_domain::ContentRef::from(before.parse::<giwri_domain::ContentDigest>().unwrap())
+                .to_string();
+        let after_bare =
+            giwri_domain::ContentRef::from(after.parse::<giwri_domain::ContentDigest>().unwrap())
+                .to_string();
+        let (human, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "diff",
+            &before_bare,
+            &after_bare,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {human}");
+        assert_eq!(stderr, "");
+        assert!(human.contains("modified \"notes.txt\""), "{human}");
+        assert!(human.contains("-before"), "{human}");
+        assert!(human.contains("+after"), "{human}");
+        assert!(human.contains("No newline at end of file"), "{human}");
+
+        let (machine, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "diff",
+            &before,
+            &after,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {machine}");
+        assert_eq!(stderr, "");
+        let envelope: serde_json::Value = serde_json::from_str(&machine).unwrap();
+        assert_eq!(envelope["payload"]["version"], 1);
+        assert_eq!(envelope["payload"]["before"], before);
+        assert_eq!(envelope["payload"]["after"], after);
+        assert_eq!(envelope["payload"]["changes"][0]["path"], "notes.txt");
+        assert_eq!(envelope["payload"]["changes"][0]["status"], "modified");
+        assert_eq!(envelope["payload"]["changes"][0]["content"]["kind"], "text");
+    }
+
+    #[test]
+    fn diff_reports_empty_binary_and_omitted_text_results_explicitly() {
+        let project = tempfile::TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        std::fs::create_dir(project.path().join("content")).unwrap();
+        std::fs::write(project.path().join("content/binary.bin"), [0, 1, 2]).unwrap();
+        std::fs::write(project.path().join("content/large.txt"), "small\n").unwrap();
+        let (initialized, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "init", "--grant-existing"]);
+        assert_eq!(
+            status,
+            ExitCode::from(EXIT_SUCCESS),
+            "{stderr}: {initialized}"
+        );
+        let before = capture_project_tree(root);
+
+        let (empty, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "diff", &before, &before]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {empty}");
+        assert_eq!(empty.trim(), "No changes.");
+
+        std::fs::write(project.path().join("content/binary.bin"), [0, 1, 3]).unwrap();
+        std::fs::write(project.path().join("content/large.txt"), "x".repeat(4097)).unwrap();
+        let after = capture_project_tree(root);
+        let (human, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "diff", &before, &after]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {human}");
+        assert!(human.contains("binary content changed"), "{human}");
+        assert!(human.contains("text exceeds byte limit"), "{human}");
+        assert!(human.contains("1 details omitted"), "{human}");
+
+        let (machine, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "diff",
+            &before,
+            &after,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {machine}");
+        let envelope: serde_json::Value = serde_json::from_str(&machine).unwrap();
+        assert_eq!(envelope["payload"]["truncated"], true);
+        assert_eq!(envelope["payload"]["omitted_details"], 1);
+        assert_eq!(
+            envelope["payload"]["changes"][0]["content"]["kind"],
+            "binary"
+        );
+        assert_eq!(
+            envelope["payload"]["changes"][1]["content"]["kind"],
+            "omitted"
+        );
+    }
+
+    #[test]
+    fn diff_marks_path_limit_truncation_and_keeps_scanning_the_tree() {
+        let project = tempfile::TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        std::fs::create_dir(project.path().join("items")).unwrap();
+        std::fs::write(project.path().join("items/seed"), "unchanged").unwrap();
+        let (initialized, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "init", "--grant-existing"]);
+        assert_eq!(
+            status,
+            ExitCode::from(EXIT_SUCCESS),
+            "{stderr}: {initialized}"
+        );
+        let before = capture_project_tree(root);
+        for index in 0..101 {
+            std::fs::write(
+                project.path().join(format!("items/change-{index:03}")),
+                format!("value {index}\n"),
+            )
+            .unwrap();
+        }
+        let after = capture_project_tree(root);
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "diff",
+            &before,
+            &after,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {stdout}");
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(
+            envelope["payload"]["changes"].as_array().unwrap().len(),
+            100
+        );
+        assert_eq!(envelope["payload"]["omitted_paths"], 1);
+        assert_eq!(envelope["payload"]["truncated"], true);
+    }
+
+    #[test]
+    fn diff_refuses_malformed_non_tree_missing_and_corrupt_objects() {
+        let project = tempfile::TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        std::fs::write(project.path().join("file"), "content").unwrap();
+        let (initialized, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "init", "--grant-existing"]);
+        assert_eq!(
+            status,
+            ExitCode::from(EXIT_SUCCESS),
+            "{stderr}: {initialized}"
+        );
+        let tree = capture_project_tree(root);
+        std::fs::write(project.path().join("file"), "changed content").unwrap();
+        let after = capture_project_tree(root);
+
+        let (malformed, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "diff",
+            "not-a-content-id",
+            &tree,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+        assert_eq!(stderr, "");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&malformed).unwrap()["error"]["code"],
+            "malformed_content_ref"
+        );
+
+        let objects = giwri_store::LocalObjectStore::open_existing(project.path())
+            .unwrap()
+            .unwrap();
+        let content = giwri_store::ContentStore::new(objects);
+        let file = content
+            .preserve(giwri_domain::DigestDomain::FileContent, b"not a tree")
+            .unwrap();
+        let wrong_domain = file.digest().to_string();
+        let (wrong, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "diff",
+            &wrong_domain,
+            &after,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+        assert!(wrong.contains("expected a tree"), "{wrong}");
+
+        let missing =
+            giwri_domain::ContentDigest::compute(giwri_domain::DigestDomain::Tree, b"missing tree")
+                .to_string();
+        let (absent, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "diff",
+            &missing,
+            &after,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+        assert!(absent.contains("no preserved value"), "{absent}");
+
+        let objects = giwri_store::LocalObjectStore::open_existing(project.path())
+            .unwrap()
+            .unwrap();
+        let content = giwri_store::ContentStore::new(objects);
+        let tree_digest: giwri_domain::ContentDigest = tree.parse().unwrap();
+        let before_tree = content.load_tree(&tree_digest).unwrap();
+        let file_digest = *before_tree.lookup("file").unwrap().child();
+        let object_path = project
+            .path()
+            .join(".giwri/store/objects")
+            .join(giwri_store::physical_identity(&file_digest).as_str());
+        std::fs::write(object_path, b"corrupt bytes").unwrap();
+        let (corrupt, _, status) =
+            run_args_with_status(&["giwri", "--json", "--project", root, "diff", &tree, &after]);
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+        assert!(corrupt.contains("content digest"), "{corrupt}");
+    }
+
+    #[test]
+    fn diff_does_not_create_an_absent_store() {
+        let project = tempfile::TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        let (initialized, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "init"]);
+        assert_eq!(
+            status,
+            ExitCode::from(EXIT_SUCCESS),
+            "{stderr}: {initialized}"
+        );
+        let empty_tree = giwri_domain::TreeRecord::new([])
+            .unwrap()
+            .digest()
+            .to_string();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "diff",
+            &empty_tree,
+            &empty_tree,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+        assert_eq!(stderr, "");
+        assert!(stdout.contains("no preserved value"), "{stdout}");
+        assert!(!project.path().join(".giwri").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn diff_renders_symlink_targets_as_utf8_raw_bytes_or_explicit_omissions() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::symlink;
+
+        let project = tempfile::TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        std::fs::create_dir(project.path().join("links")).unwrap();
+        symlink("../old", project.path().join("links/text")).unwrap();
+        symlink(
+            std::ffi::OsStr::from_bytes(&[0xff]),
+            project.path().join("links/raw"),
+        )
+        .unwrap();
+        symlink("x".repeat(1025), project.path().join("links/large")).unwrap();
+        let (initialized, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "init", "--grant-existing"]);
+        assert_eq!(
+            status,
+            ExitCode::from(EXIT_SUCCESS),
+            "{stderr}: {initialized}"
+        );
+        let before = capture_project_tree(root);
+
+        std::fs::remove_file(project.path().join("links/text")).unwrap();
+        symlink("../new", project.path().join("links/text")).unwrap();
+        std::fs::remove_file(project.path().join("links/raw")).unwrap();
+        symlink(
+            std::ffi::OsStr::from_bytes(&[0xfe]),
+            project.path().join("links/raw"),
+        )
+        .unwrap();
+        std::fs::remove_file(project.path().join("links/large")).unwrap();
+        symlink("y".repeat(1025), project.path().join("links/large")).unwrap();
+        let after = capture_project_tree(root);
+
+        let (human, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "diff", &before, &after]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {human}");
+        assert!(human.contains("../old"), "{human}");
+        assert!(human.contains("../new"), "{human}");
+        assert!(human.contains("bytes [ff]"), "{human}");
+        assert!(human.contains("target omitted (1025 bytes)"), "{human}");
+
+        let (machine, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "diff",
+            &before,
+            &after,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {machine}");
+        let envelope: serde_json::Value = serde_json::from_str(&machine).unwrap();
+        assert_eq!(envelope["payload"]["truncated"], true);
+        let changes = envelope["payload"]["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), 3);
+        assert_eq!(changes[0]["path"], "links/large");
+        assert_eq!(changes[0]["before"]["target"]["kind"], "omitted");
+        assert_eq!(changes[1]["before"]["target"]["kind"], "bytes");
+        assert_eq!(
+            changes[1]["before"]["target"]["value"],
+            serde_json::json!([255])
+        );
+        assert_eq!(changes[2]["before"]["target"]["value"], "../old");
+    }
+
+    #[test]
     fn capture_reports_a_machine_error_envelope_when_the_project_is_not_initialized() {
         let project = tempfile::TempDir::new().unwrap();
         let (stdout, stderr, status) = run_args_with_status(&[
@@ -3704,7 +4094,7 @@ mod tests {
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
         );
         let (stdout, stderr, status) =
-            run_args_with_status(&["giwri", "--json", "--project", root, "status"]);
+            run_args_with_status(&["giwri", "--json", "--project", root, "capture", "status"]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(stderr, "");
         assert_eq!(value["payload"]["unmapped"], serde_json::json!([]));
@@ -3716,7 +4106,7 @@ mod tests {
 
         std::fs::write(populated.path().join("later.txt"), "later").unwrap();
         let (stdout, _, status) =
-            run_args_with_status(&["giwri", "--json", "--project", root, "status"]);
+            run_args_with_status(&["giwri", "--json", "--project", root, "capture", "status"]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(
             value["payload"]["unmapped"],
@@ -3737,8 +4127,14 @@ mod tests {
             format!("{:?}", ExitCode::from(EXIT_SUCCESS))
         );
         std::fs::write(empty.path().join("later.txt"), "still outside empty grant").unwrap();
-        let (stdout, _, status) =
-            run_args_with_status(&["giwri", "--json", "--project", empty_root, "status"]);
+        let (stdout, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            empty_root,
+            "capture",
+            "status",
+        ]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["payload"]["unmapped"], serde_json::json!([]));
         assert_eq!(value["payload"]["unmatched"], serde_json::json!([]));
@@ -3776,7 +4172,7 @@ mod tests {
         );
 
         let (stdout, stderr, status) =
-            run_args_with_status(&["giwri", "--json", "--project", root, "status"]);
+            run_args_with_status(&["giwri", "--json", "--project", root, "capture", "status"]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert!(stderr.is_empty(), "{stderr}");
         assert!(value["payload"]["empty_grant"].as_bool().unwrap());

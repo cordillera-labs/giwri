@@ -99,6 +99,7 @@ mod recovery;
 mod registry_conformance;
 mod store_error;
 mod store_stats;
+mod tree_comparison;
 mod tree_store;
 
 pub use assumed_durable::AssumedDurable;
@@ -145,3 +146,4 @@ pub use registry_conformance::{
 };
 pub use store_error::{StoreError, StoreErrorKind, StoreResult};
 pub use store_stats::ContentInventoryStats;
+pub use tree_comparison::{ComparedEntry, TreeChange};

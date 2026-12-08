@@ -50,7 +50,7 @@
 //!   [`why_execution_command::WhyWaking`] or
 //!   [`why_execution_command::WhyActivation`] respectively.
 //! - `giwri status` — summarize the resolved project root, Capture health,
-//!   recent GraphInstance IDs, and discovered Ritual documents. `giwri list
+//!   recent `GraphInstance` IDs, and discovered Ritual documents. `giwri list
 //!   runs|rituals` shows either inventory directly. `giwri capture status`
 //!   reports the detailed Capture classification: included, excluded and
 //!   unmapped host roots, reserved paths, unmatched grant entries, and policy
@@ -59,6 +59,9 @@
 //!   sum of retained payload bytes, without creating an absent store or
 //!   claiming filesystem allocation or physical I/O. `--json` prints a
 //!   `MachineEnvelope` with `object_count` and `retained_payload_bytes`.
+//! - `giwri diff <before> <after>` — compare two retained tree identities
+//!   directly through verified CAS reads. The report is read-only, works
+//!   without Git, and makes path and text-detail truncation explicit.
 //!
 //! Every document-analysis subcommand accepts the Ritual document positionally
 //! or as `--file`, and a global `--project <giwri.toml>` that is parsed and
@@ -105,6 +108,7 @@ mod cli_error;
 #[cfg(test)]
 mod composed_example_tests;
 mod content_substrate;
+mod diff_command;
 mod document_loading;
 mod error_code;
 mod exec_error;

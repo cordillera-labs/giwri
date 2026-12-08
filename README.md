@@ -85,6 +85,20 @@ giwri --json invoke path/to/ritual.toml --unlinked
 
 An invocation captures the project and provides private filesystem views to its Wakings. The result identifies the recorded facts and prints its GraphInstance ID; use `giwri why activation <id>` and `giwri report <graph-instance-id>` to inspect them. Publish explicitly when retained output should cross back into a mutable filesystem. Runtime network and other external effects follow their declared authority independently of filesystem isolation. See the [runnable examples](examples/README.md) for complete workflows.
 
+### Compare retained project states
+
+`giwri diff <before-tree> <after-tree>` compares two tree identities already retained in the project's content store. Capture a baseline, make changes, and capture again; use the tree identities printed by each Capture:
+
+```sh
+giwri capture
+# make a change in the project
+giwri capture
+giwri diff <baseline-tree-id> <current-tree-id>
+giwri --json diff <baseline-tree-id> <current-tree-id>
+```
+
+The comparison reads immutable CAS content directly and does not require Git or change project history. It reports added, deleted, and modified paths, portable entry kinds and symlink targets, and bounded text changes; binary files are identified without rendering their bytes as text. Machine output is versioned. The report states its limits and marks omitted paths or details as truncated. Diff can inspect a tree only while its content remains retained.
+
 ## Design laws
 
 - **Immutable state is shared. Mutable execution state is private. External authority is explicit.** Persistent filesystem state crosses through Capture/Publish; Waking effects such as network or device authority are modeled separately from filesystem bindings.
