@@ -1,7 +1,7 @@
 # Plan: Compare captured GIWRI trees
 
 **Date:** 2026-12-07
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Provide a read-only GIWRI-native comparison of two stored tree content identities, suitable for inspecting changes between Captures and feeding a code review.
 **Consumes:** `docs/portable-tree-and-effect-semantics.md`, `docs/storage-validation-and-verification.md`, `docs/storage-and-execution-view-semantics.md`, `docs/boundary-summon-semantics.md`, the existing Capture and Publish CLI conventions, and the tree/content store APIs.
 **Does not implement:** Git integration, rename inference, mutation or publishing, implicit selection of a baseline, history rewriting, or a new Ritual node type.
@@ -24,3 +24,9 @@ Choose and document exact text formatting and bounding based on existing project
 ## Step 3: validation
 
 - [ ] Run repository architecture checks, formatting, pedantic Clippy with warnings denied, the complete workspace test suite as appropriate, and `scripts/coverage.sh`; fix failures before marking this plan complete.
+
+## Interrupted dogfood evidence (2026-12-08)
+
+The implementation Ritual was interrupted while its first `implement` Waking was active. Its GraphInstance is `graph_instance:01a2525a-0db0-73c2-8f05-0091055466ae`, with Activation `activation:01a2525a-0e14-7273-910e-89113a020b0d` and Waking `waking:01a2525a-2dfd-7af2-86c4-d9819f370534`. `giwri why activation` records no WakingResult, `ambiguous_retry = unsafe`, and no surviving stream fragment. The Activation cannot be resumed or replayed automatically. A separate run in `/home/sonic/.cache/giwri-feature-BKqH2H` has the same ambiguity at `graph_instance:01a25248-cc55-7693-88bc-4a58efe2b1d3`.
+
+Partial source snippets and compiler logs from the current project's disk-backed `.giwri/scratch` were copied to [`interrupted-work/capture-diff-2026-12-08/`](interrupted-work/capture-diff-2026-12-08/). They are unreviewed recovery material, not a successful Waking output or a complete implementation. The Codex session directory and durable Ritual outputs were absent, so the interrupted agent session itself cannot be resumed. Continue with a fresh authorized invocation after reviewing the archived material; do not replay either ambiguous Activation.

@@ -1,0 +1,38 @@
+
+#[test]
+fn renders_symlink_targets_and_omissions_and_propagates_unreadable_content() {
+    use giwri_domain::{DigestDomain, TreeEntry, TreeEntryKind, TreeRecord};
+    use giwri_store::{ContentStore, LocalObjectStore, physical_identity};
+
+    let project = project();
+    let root = project.path();
+    let before = capture(root);
+    let store = ContentStore::new(LocalObjectStore::open_existing(root).unwrap().unwrap());
+    let mut entries = Vec::new();
+    let mut children = Vec::new();
+    for (name, kind, bytes) in [
+        ("large-link", TreeEntryKind::Symlink, vec![b'x'; 1025]),
+        ("lines", TreeEntryKind::File, b"\n".repeat(129)),
+        ("raw-link", TreeEntryKind::Symlink, vec![0xff]),
+        ("text-link", TreeEntryKind::Symlink, b"../elsewhere".to_vec()),
+    ] {
+        let child = store.preserve(DigestDomain::FileContent, &bytes).unwrap();
+        entries.push(TreeEntry::new(name, kind, child.digest()).unwrap());
+        children.push(child);
+    }
+    let tree = TreeRecord::new(entries).unwrap();
+    let after = store.preserve_tree(&tree, &children).unwrap().digest().to_string();
+    let (ok, stdout, _) = run(root, &["diff", &before, &after]);
+    assert!(ok);
+    for detail in ["target omitted", "text exceeds line limit", "bytes [ff]", "../elsewhere"] {
+        assert!(stdout.contains(detail), "{stdout}");
+    }
+
+    let broken = root.join(".giwri/store/objects").join(physical_identity(&children[1].digest()).as_str());
+    fs::remove_file(&broken).unwrap();
+    fs::create_dir(&broken).unwrap();
+    let (ok, stdout, stderr) = run(root, &["diff", &before, &after]);
+    assert!(!ok);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("lines") || stderr.contains("directory"), "{stderr}");
+}

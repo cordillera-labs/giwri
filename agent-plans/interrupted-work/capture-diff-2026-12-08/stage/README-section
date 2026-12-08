@@ -1,0 +1,41 @@
+### Review changes between Captures
+
+From an initialized project whose Capture grant includes `src`, capture the
+baseline, edit a tracked file, and capture again. This example uses `jq` to
+extract the tree IDs from the machine envelopes.
+
+```sh
+before=$(giwri --json capture | jq -er '.payload.tree') || exit 1
+printf '\nReview this change.\n' >> src/notes.txt
+after=$(giwri --json capture | jq -er '.payload.tree') || exit 1
+giwri diff "$before" "$after"
+giwri --json diff "$before" "$after"
+```
+
+Both operands accept canonical tree digests or bare 64-digit lowercase hex
+tree IDs. The command reads the current project's retained objects and works
+without Git or the original mutable files. It visits changed paths in
+depth-first, bytewise component order, skips equal subtrees, and reports
+added or removed directories before their contents. A comparison fails if
+either root or any object needed for a change is unavailable or invalid.
+
+The human report shows each path's status, the entry kinds and digests on
+each side, and any symlink targets. The `executable_file` kind represents the
+portable executable flag. For text, a space marks context and `-` and `+`
+mark removed and inserted lines. Control characters are escaped and a marker
+identifies a missing final newline. Files with invalid UTF-8 or control
+characters other than tab, carriage return, and newline are reported as binary.
+
+The report shows up to 100 paths, each at most 4,096 UTF-8 bytes. Text detail
+is omitted when either side exceeds 4,096 bytes or 128 lines. Symlink targets
+over 1,024 bytes per side are omitted. The report identifies omissions and
+continues verifying changed objects after these limits. An empty comparison,
+a comparison with changes, and a truncated comparison all exit successfully.
+
+With `--json`, the standard GIWRI envelope carries a version-1 payload
+containing both canonical tree digests, the limits, a `truncated` flag,
+`omitted_paths`, and the ordered `changes`. Each change has a status and
+nullable `before` and `after` entries. Content detail is tagged as `text`,
+`binary`, or `omitted`, and text lines carry their operation, original text,
+and final newline flag. Symlink targets use tagged UTF-8 strings or arrays of
+raw byte values, with an explicit omission for targets over the limit.
