@@ -318,6 +318,7 @@ The binding algebra is not merely a permission table.
 | `edit` | existing immutable content | private writable descendant | eligible by terminal persistence policy | mutate existing logical state |
 | `create` | fresh namespace | private writable | eligible by terminal persistence policy | create new logical state |
 | `scratch` | fresh namespace | private writable | never | disposable execution state |
+| `cache` | the cache's current generation, outside the CAS | private copy-on-write | never (republished to the cache, not history) | tool-owned reusable state; §10a |
 
 `create` is not “edit plus permission to create.” Both are writable. `edit` begins from existing immutable state; `create` begins from a fresh namespace.
 
@@ -406,6 +407,19 @@ Scratch is fresh private writable state that is never harvested into authoritati
 GIWRI may retain non-content accounting metadata about scratch use, such as size or cleanup status, but not scratch bytes themselves.
 
 If a temporary-looking path may need to survive as success output or failure evidence, it is not scratch and must be declared with a persistence-eligible binding.
+
+---
+
+## 10a. `cache` semantics
+
+**[Settled 2026-12-10]** A `cache` binding names a persistent, project-local cache, `.giwri/cache/<name>`, that lives outside the CAS, outside Capture, and outside the result graph. The consuming tool — Cargo, a package manager, `sccache` — owns whether anything in it is valid; GIWRI owns only isolation while a Waking runs, a clean hand-off when it ends, and safe deletion at any time.
+
+- **Generations.** A cache is a sequence of immutable generations, `gen-<uuidv7>/`, and a symlink `current` naming one. A generation's files are shared with its predecessor by hardlink; nothing is ever written through a generation's inode once it is published.
+- **Mount.** The sandbox mounts the claimed generation as the lower layer of an overlay at the binding's path, with this Waking's private `upper/` and `work/` beside it: `userxattr,redirect_dir=nofollow,metacopy=off,index=off`, read back before use. A concurrent Waking's writes are invisible.
+- **Publish.** A Waking that exits — whatever its status, because the status is the tool's own verdict — replays its upper layer onto a hardlinked copy of the *newest* current generation, syncs the filesystem, and swaps `current` to it by exchange. Concurrent publishers both build complete generations; the last swap wins. An upper layer holding a redirect, a metacopy stub, or anything but files, directories, links, and whiteouts is not published (a miss). A Waking that timed out, was signalled, or never ran its payload publishes nothing.
+- **Fallback.** Where the kernel refuses the overlay, or it reads back other options, the payload runs against an empty private directory at the binding's path, and its writes are never published. The unsandboxed backend always runs this way. Either is a diagnostic, never a failure.
+- **Claims and deletion.** A generation a Waking mounts or a publisher builds from, and a live Waking's layers, are held by `flock` on their own directory inodes. `giwri cache prune` removes what nobody holds and `current` does not name; `giwri cache clear` moves a whole cache into its trash, where a held generation survives until it is released. Deletion always goes through the cache's `trash/`.
+- **Reuse.** The declared contract — the cache's name and path — is process-visible, so it is in the execution envelope and the exact-reuse key (an envelope `cache` member, absent when no cache is declared, so every earlier key is unchanged). Contents and generation identities are not: an exactly reused Summon never runs, and publishes nothing.
 
 ---
 

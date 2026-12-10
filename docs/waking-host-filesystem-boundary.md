@@ -44,6 +44,7 @@ A sandboxed Waking normally sees only filesystem objects deliberately placed int
 
 - immutable values materialized for declared `read` / `edit` inputs;
 - fresh private `create` / `scratch` namespaces;
+- a declared `cache` binding's overlay over an immutable generation of the project's own `.giwri/cache/<name>`, which the engine owns, claims, and republishes — a declared, engine-owned path, never a raw bind of a host directory ([`storage-and-execution-view-semantics.md`](storage-and-execution-view-semantics.md) §10a);
 - the selected Runtime realization's projected userspace;
 - GIWRI-owned facilities such as `/tmp`, the home `/home/giwri`, `/proc`, the minimal `/dev`, GIWRI's own `/etc` generated from a fixed template (never from the host's), and secret delivery;
 - other explicitly specified engine-created process surfaces.

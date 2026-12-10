@@ -244,8 +244,8 @@ This is evidence gathering, not implementation. It changes no code and no exampl
 
 ### 3. Document and dogfood
 
-- [ ] Add `cache` to `docs/authored-surface-schema.md` and to the binding section of `docs/storage-and-execution-view-semantics.md`. Update `docs/waking-host-filesystem-boundary.md` to name the cache as a declared, engine-owned path, not a raw host bind.
-- [ ] Update `examples/real-codex/implement.ritual.toml` to bind whichever cache the prerequisite measurement showed is effective. Record the warm-visit time.
+- [x] Add `cache` to `docs/authored-surface-schema.md` and to the binding section of `docs/storage-and-execution-view-semantics.md`. Update `docs/waking-host-filesystem-boundary.md` to name the cache as a declared, engine-owned path, not a raw host bind.
+- [ ] Update `examples/real-codex/implement.ritual.toml` to bind whichever cache the prerequisite measurement showed is effective. Record the warm-visit time. _(deferred)_: the prerequisite Cargo measurement was not run; see `DEFERRED.md`.
 
 ### 4. Validate
 
