@@ -38,7 +38,7 @@ binding = [
 ]
 ```
 
-- `name` is a project-local identifier, validated like other authored names. It selects `.giwri/cache/<name>`.
+- `name` is a project-local identifier with its own type, `CacheName`. It keeps the authored-name charset, and additionally refuses `/`, `.` and `..`, so it is always exactly one path component. It selects `.giwri/cache/<name>`.
 - Two Summons that name the same cache share it, even across different Rituals in one project.
 - No access modes, quotas, or compatibility classes in this slice.
 - A cache path may not equal, contain, or lie inside any other binding path, including another cache, in this slice. Nesting is refused with a typed error. The existing nested-scope rules for other binding kinds are unchanged.
@@ -71,7 +71,7 @@ Every generation directory carries an advisory lock file.
 
 **Prune and clear** never delete in place:
 1. Rename the target into `trash/`. A rename does not change a mounted lower tree.
-2. Delete from `trash/` only after taking an exclusive non-blocking `flock`. Skip the entry if the lock is held.
+2. Delete from `trash/` only after taking an exclusive non-blocking `flock`. Skip the entry if the lock is held. The delete grants itself owner search and write permission on each directory before descending into it, because overlayfs leaves `work/work` at mode `000`.
 
 **`clear`** therefore renames `current` and every generation into `trash/`. Live mounts keep working, and the next resolve starts empty.
 
@@ -84,13 +84,14 @@ The sandbox helper creates an overlay mount at the binding path inside the Wakin
 - the Waking's `upper/` takes all writes.
 
 Mount options:
-- pass `userxattr` when inside a user namespace;
-- set `redirect_dir=off`, `metacopy=off` and `index=off` explicitly;
-- refuse to proceed with any option the kernel does not honor, rather than guessing.
+- mount with exactly `userxattr,redirect_dir=nofollow,metacopy=off,index=off`. `redirect_dir=off` is refused under `userxattr` (see the prerequisite measurement), and `nofollow` neither creates nor follows redirects;
+- read the mount's options back from `/proc/self/mountinfo` and refuse it, falling back as below, unless they contain `redirect_dir=nofollow` and contain neither `metacopy=on` nor `index=on`.
 
 The cache path gets Landlock read-write access like any writable binding, and no other host path becomes reachable through it.
 
-**If the host cannot create the overlay,** the Summon gets an empty private cache directory, its writes are not published, and a diagnostic names the cache and the reason. This keeps the cache an optimization. There is never a writable hardlinked view, because writes through a hardlink would change every generation sharing the inode.
+**If the host cannot create the overlay,** the Summon gets an empty private cache directory, its writes are not published, and a diagnostic names the cache and the reason. The helper reports this as a `cache-fallback <name> <reason>` line in its terminal report, ahead of the `outcome` line. The report is a closed line vocabulary, and both ends carry one build fingerprint, so the field needs no protocol version bump. That is the same reasoning by which the request's `runtime` field claimed none. No marker file is used.
+
+**The unsandboxed path** has no mount namespace. It gives the Summon the same empty, unpublished cache directory, with the same diagnostic. It does not refuse the binding. This keeps the cache an optimization. There is never a writable hardlinked view, because writes through a hardlink would change every generation sharing the inode.
 
 ### Publish
 
@@ -104,7 +105,12 @@ A Summon is published when it exits normally, with any exit code, including test
    - **Overlay control xattrs** (`trusted.overlay.*`, `user.overlay.*`) are stripped from everything copied in.
    - **Anything else** discards this publish as a cache miss with a diagnostic, without failing the Summon. That covers other special files, and any redirect or metacopy xattr despite the mount options.
 3. **Make it durable.** Call `syncfs` on the cache filesystem.
-4. **Swap.** Atomically repoint `current` by renaming a temporary symlink over it.
+4. **Swap.** Atomically repoint `current` through the existing primitives:
+   - create a temporary symlink;
+   - `exchange_within` (`RENAME_EXCHANGE`) swaps it with `current`;
+   - the temporary name, which now holds the old link, is removed.
+
+   When no `current` exists yet, `rename_within` (`RENAME_NOREPLACE`) installs it instead, and an `EEXIST` from a racing creator falls through to the exchange. No replacing rename is added. A filesystem without `RENAME_EXCHANGE` discards the publish as a miss.
 5. **Make the swap durable.** `fsync` the cache directory.
 
 **Abnormal exits are discarded.** On timeout, kill, or sandbox fault, `upper/` is moved to `trash/` and nothing is published.
@@ -159,25 +165,21 @@ This is evidence gathering, not implementation. It changes no code and no exampl
   - **Opaque directory:** `user.overlay.opaque=y`.
   - **Control xattrs seen in `upper/`:** `user.overlay.origin` on a copied-up file, and `user.overlay.impure` plus `user.overlay.uuid` on the upper root.
   - **Workdir residue:** overlayfs leaves `work/work` at mode `000`. A recursive delete cannot descend into it until it is chmod-ed, so trash deletion has to grant itself search permission first.
-  - **Blocks Step 2:** the plan's literal option string `redirect_dir=off` cannot be mounted. `redirect_dir=nofollow` is the spelling that gives the plan's intended semantics. This needs the owner's acknowledgement before it is implemented.
+  - **Resolved:** the owner accepted `redirect_dir=nofollow` (see Mount).
 
-## Blocking findings (2026-12-10, before Step 1)
+## Resolved findings (2026-12-10)
 
-Both findings contradict the plan as written. They are recorded here, and implementation has stopped for the owner's decision. Neither one is resolved by redesigning silently.
-
-1. **`.giwri/cache/` is already occupied.**
-   - The materialization cache owns that directory: `crates/giwri-engine/src/materialization_cache.rs` sets `CACHE_DIRECTORY = "cache"` beneath the engine-private root, with `expanded/` and `incoming/` inside it.
-   - So a cache binding named `expanded` or `incoming` would collide with engine state. `giwri cache list|prune|clear` would also enumerate, and could prune, the materialization cache.
-   - Possible resolutions; the owner picks one:
-     - reserve those two names;
-     - choose a different engine-private directory for binding caches;
-     - move the materialization cache.
-2. **`redirect_dir=off` cannot be mounted under `userxattr`.** See the prerequisite measurement above. The likely resolution is `redirect_dir=nofollow`, verified by reading mountinfo back.
+1. **`.giwri/cache/` was already occupied by the materialization cache** (`CACHE_DIRECTORY = "cache"`, with `expanded/` and `incoming/` inside it).
+   - **Owner decision:** the materialization cache moves to `.giwri/materialized/`, keeping `expanded/` and `incoming/`. Binding caches keep `.giwri/cache/<name>`.
+   - No migration code. The materialization cache is disposable and the project is pre-release, so an existing checkout removes its `.giwri/cache/expanded` and `.giwri/cache/incoming` by hand, once.
+   - `giwri cache list|prune|clear` report a directory under `.giwri/cache/` without the expected layout as **malformed**. They never treat it as a valid cache, and never crash on it.
+2. **`redirect_dir=off` cannot be mounted under `userxattr`.** The owner accepted `redirect_dir=nofollow` with a mountinfo read-back (see Mount).
 
 ## Implementation checklist
 
 ### 1. Tests first (red)
 
+- [ ] **Materialization cache location:** the cache root is `.giwri/materialized/`, and nothing the engine writes lands under `.giwri/cache/` except binding caches.
 - [ ] **Grammar:**
   - a `cache` binding parses and normalizes;
   - an invalid or duplicate name, a missing path, or a cache path that equals, contains, or lies inside another binding path is refused with a typed error;
@@ -214,11 +216,12 @@ Both findings contradict the plan as written. They are recorded here, and implem
   - timeout, kill, and sandbox failure discard;
   - Landlock grants the cache path, and the cache path does not alias any host path outside `.giwri/cache/<name>`;
   - without overlay support, the Summon gets an empty cache, its writes are not published, and a diagnostic is emitted;
-  - the unsandboxed execution path either supports the binding or refuses it with a typed error, whichever the existing unsandboxed policy requires.
-- [ ] **CLI:** `cache list`, `prune` and `clear` output and error codes.
+  - the unsandboxed execution path gives the Summon an empty, unpublished cache with a diagnostic, and does not refuse it.
+- [ ] **CLI:** `cache list`, `prune` and `clear` output and error codes. A directory under `.giwri/cache/` without the expected layout is reported as malformed, not listed as a cache and not a crash.
 
 ### 2. Implement (green)
 
+- [ ] Move the materialization cache to `.giwri/materialized/`, and update the docs that name the path.
 - [ ] Add the grammar binding kind, its nesting refusal, and its normalization.
 - [ ] Add the binding to the execution envelope and the reuse key.
 - [ ] Add the cache store, using the existing UUIDv7, atomic-rename, and descriptor-relative traversal primitives:
