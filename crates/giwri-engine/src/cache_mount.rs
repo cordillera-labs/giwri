@@ -76,6 +76,10 @@ const CONTROL_PREFIXES: [&str; 2] = ["user.overlay.", "trusted.overlay."];
 pub(crate) enum CachePoint {
     /// `current` was read.
     CurrentRead,
+    /// The generation `current` named was opened and is about to be locked.
+    GenerationOpened,
+    /// A Waking directory was made and is about to be locked.
+    WakingDirectoryMade,
     /// A generation was built and stands at its final name.
     GenerationBuilt,
     /// A swap found no `current` to exchange with, and is about to take
@@ -319,10 +323,8 @@ impl CacheStore {
         // The merged root is the upper root, so it starts as the
         // generation's root: an untouched root republishes unchanged.
         let lower = cache.join(generation_name(generation));
-        fs::set_permissions(
-            directory.join(UPPER),
-            fs::Permissions::from_mode(fs::metadata(&lower)?.mode() & 0o7777),
-        )?;
+        let mode = fs::metadata(&lower)?.mode() & 0o7777;
+        fs::set_permissions(directory.join(UPPER), fs::Permissions::from_mode(mode))?;
         copy_attributes(&lower, &directory.join(UPPER))?;
         Ok(CacheClaim {
             lower: cache.join(generation_name(generation)),
@@ -545,11 +547,8 @@ impl CacheClaim {
         let (generation, _held) = build(&self.cache, &self.directory, |staging| {
             let mut modes = BTreeMap::new();
             if let Resolved::Held(base, _) = &base {
-                linked_copy(
-                    &self.cache.join(generation_name(*base)),
-                    staging,
-                    &mut modes,
-                )?;
+                let base = self.cache.join(generation_name(*base));
+                linked_copy(&base, staging, &mut modes)?;
             }
             replay(&self.upper, staging, &mut modes)?;
             // The root is replayed too: its mode and ordinary attributes are
@@ -621,26 +620,31 @@ fn open_directory(path: &Path) -> io::Result<File> {
 /// `file` locked as `how` asks: `None` when a non-blocking lock is
 /// contended.
 fn lock(file: File, how: FlockArg) -> io::Result<Option<Flock<File>>> {
-    match Flock::lock(file, how) {
-        Err((_, posix::errno::Errno::EWOULDBLOCK)) => Ok(None),
-        attempt => attempt.map(Some).map_err(|(_, errno)| errno.into()),
-    }
+    unless_kind(io::ErrorKind::WouldBlock, lock_waiting(file, how))
 }
 
 /// `result`'s value, or `None` when what it reached for is not there.
 fn unless_absent<T>(result: io::Result<T>) -> io::Result<Option<T>> {
-    if result
-        .as_ref()
-        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
-    {
+    unless_kind(io::ErrorKind::NotFound, result)
+}
+
+/// `result`'s value, or `None` when it failed with `kind`.
+fn unless_kind<T>(kind: io::ErrorKind, result: io::Result<T>) -> io::Result<Option<T>> {
+    if result.as_ref().is_err_and(|error| error.kind() == kind) {
         return Ok(None);
     }
     result.map(Some)
 }
 
-/// `file` locked as `how` asks, waiting for it.
+/// `file` locked as `how` asks, waiting for it unless `how` is a
+/// non-blocking lock, which fails with [`io::ErrorKind::WouldBlock`].
 fn lock_waiting(file: File, how: FlockArg) -> io::Result<Flock<File>> {
-    lock(file, how)?.ok_or_else(|| io::Error::from(io::ErrorKind::WouldBlock))
+    Flock::lock(file, how).map_err(errno_of)
+}
+
+/// The refusal of a lock, without the file it gives back.
+fn errno_of((_, errno): (File, posix::errno::Errno)) -> io::Error {
+    errno.into()
 }
 
 /// Whether `held` is still the directory standing at `path`.
@@ -693,6 +697,7 @@ fn resolve(cache: &Path) -> io::Result<Resolved> {
             }
             continue;
         };
+        reached(CachePoint::GenerationOpened);
         let held = lock_waiting(file, FlockArg::LockShared)?;
         if still_at(&held, &path) {
             return Ok(Resolved::Held(generation, held));
@@ -705,7 +710,9 @@ fn waking_directory(cache: &Path, waking: WakingId) -> io::Result<(PathBuf, Floc
     let path = cache.join(format!("{WAKING_PREFIX}{waking}"));
     loop {
         fs::create_dir(&path)?;
-        let held = lock_waiting(open_directory(&path)?, FlockArg::LockExclusive)?;
+        let opened = open_directory(&path)?;
+        reached(CachePoint::WakingDirectoryMade);
+        let held = lock_waiting(opened, FlockArg::LockExclusive)?;
         // A prune that took the lock between the creation and this one
         // removed the directory; the Waking makes another.
         if still_at(&held, &path) {
@@ -877,9 +884,8 @@ fn ordinary_attributes(path: &Path) -> io::Result<Vec<OsString>> {
 /// Copies `from`'s ordinary attributes onto the directory `to`.
 fn copy_attributes(from: &Path, to: &Path) -> io::Result<()> {
     for name in ordinary_attributes(from)? {
-        if let Some(value) = xattr::get(from, &name)? {
-            xattr::set(to, &name, &value)?;
-        }
+        // An attribute removed since the listing has nothing to copy.
+        xattr::get(from, &name)?.map_or(Ok(()), |value| xattr::set(to, &name, &value))?;
     }
     Ok(())
 }
@@ -995,10 +1001,8 @@ fn remove_tree(path: &Path) -> io::Result<()> {
     fn unseal(directory: &Path) -> io::Result<()> {
         let mode = fs::symlink_metadata(directory)?.mode();
         if mode & 0o700 != 0o700 {
-            fs::set_permissions(
-                directory,
-                fs::Permissions::from_mode((mode | 0o700) & 0o7777),
-            )?;
+            let opened = (mode | 0o700) & 0o7777;
+            fs::set_permissions(directory, fs::Permissions::from_mode(opened))?;
         }
         for entry in fs::read_dir(directory)? {
             let entry = entry?;

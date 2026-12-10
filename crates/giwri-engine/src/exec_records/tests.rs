@@ -1660,7 +1660,11 @@ fn the_envelope_states_the_view_and_never_where_it_lives() {
         &ViewSpec::new([
             BoundScope::fresh(BindingKind::Create, view_path("/dist")),
             BoundScope::fresh(BindingKind::Scratch, view_path("/scratch")),
-        ]),
+        ])
+        .with_caches(vec![crate::view_assembly::CacheBinding::new(
+            giwri_grammar::CacheName::new("cargo").unwrap(),
+            view_path("/cache/cargo"),
+        )]),
         &store,
         &cache,
         &scratch.path().join("view"),
@@ -1694,7 +1698,8 @@ fn the_envelope_states_the_view_and_never_where_it_lives() {
     assert_eq!(
         rendered,
         concat!(
-            r#"{"ceilings":{"core_file_bytes":0,"core_file_status":"enforced","#,
+            r#"{"cache":[{"name":"cargo","path":"/cache/cargo"}],"#,
+            r#""ceilings":{"core_file_bytes":0,"core_file_status":"enforced","#,
             r#""scratch_bytes":1073741824,"scratch_entries":65536,"scratch_poll_ms":500,"#,
             r#""scratch_status":"monitored","wall_clock_ms":5000},"#,
             r#""network":"granted","scope":"#,

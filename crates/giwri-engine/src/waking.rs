@@ -7349,11 +7349,9 @@ mod tests {
         let outcome = executor
             .realized(&cached(), any_effective_runtime(), &realized("sha256:one"))
             .expect("the Activation is resolved");
+        let answer = outcome.decision().map(ReuseDecision::answer);
         assert!(
-            matches!(
-                outcome.decision().map(ReuseDecision::answer),
-                Some(ReuseAnswer::Hit { .. })
-            ),
+            matches!(answer, Some(ReuseAnswer::Hit { .. })),
             "{outcome:?}"
         );
         assert_eq!(

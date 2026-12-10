@@ -257,8 +257,10 @@ mod tests {
             .unwrap(),
         );
         assert_eq!(one["payload"]["removed"], 1);
+        fs::write(root.path().join(".giwri/cache/stray"), b"").unwrap();
         let all = run(false, root.path(), &CacheCommand::Prune { name: None }).unwrap();
         assert!(all.contains("removed 1"), "{all}");
+        assert!(all.contains("stray: malformed, skipped"), "{all}");
     }
 
     #[test]

@@ -695,6 +695,7 @@ fn the_swap_is_preceded_by_syncfs_and_followed_by_a_directory_fsync() {
         *seen.borrow(),
         [
             CachePoint::CurrentRead,
+            CachePoint::GenerationOpened,
             CachePoint::GenerationBuilt,
             CachePoint::FilesystemSynced,
             CachePoint::Swapped,
@@ -718,6 +719,7 @@ fn the_swap_is_preceded_by_syncfs_and_followed_by_a_directory_fsync() {
     assert_eq!(
         *seen.borrow(),
         [
+            CachePoint::WakingDirectoryMade,
             CachePoint::CurrentRead,
             CachePoint::GenerationBuilt,
             CachePoint::FilesystemSynced,
@@ -1041,6 +1043,99 @@ fn a_cache_root_that_is_not_a_directory_is_an_error_everywhere() {
     assert!(project.store().list().is_err());
     assert!(project.store().prune(None).is_err());
     assert!(project.store().clear(&name("c")).is_err());
+}
+
+#[test]
+fn a_generation_removed_between_its_open_and_its_lock_is_read_again() {
+    let project = Project::new();
+    seeded(&project, "c", &[("v", "1")]);
+    let rival = project.store();
+    let mut raced = false;
+    let claim = hooked(
+        move |point| {
+            if point == CachePoint::GenerationOpened && !raced {
+                raced = true;
+                // Opened but not yet locked: a publisher replaces current and
+                // a prune removes the generation behind the open handle.
+                let other = rival.claim(&name("c"), WakingId::generate()).unwrap();
+                write(other.upper(), "v", "2");
+                assert!(matches!(other.publish(), CacheOutcome::Published { .. }));
+                rival.prune(Some(&name("c"))).unwrap();
+            }
+        },
+        || {
+            project
+                .store()
+                .claim(&name("c"), WakingId::generate())
+                .unwrap()
+        },
+    );
+    assert_eq!(
+        tree(claim.lower()),
+        expected(&[("v", "file:2")]),
+        "a lock on a removed directory holds nothing: the claim read current again"
+    );
+}
+
+#[test]
+fn a_waking_directory_pruned_before_its_lock_is_made_again() {
+    let project = Project::new();
+    let rival = project.store();
+    let mut raced = false;
+    let claim = hooked(
+        move |point| {
+            if point == CachePoint::WakingDirectoryMade && !raced {
+                raced = true;
+                rival.prune(None).unwrap();
+            }
+        },
+        || {
+            project
+                .store()
+                .claim(&name("c"), WakingId::generate())
+                .unwrap()
+        },
+    );
+    assert!(
+        claim.upper().is_dir(),
+        "the Waking made its directory again"
+    );
+    assert_eq!(project.wakings("c").len(), 1);
+}
+
+#[test]
+fn a_publish_begun_after_a_clear_builds_from_the_wakings_writes_alone() {
+    let project = Project::new();
+    seeded(&project, "c", &[("v", "1")]);
+    let claim = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
+    write(claim.upper(), "w", "2");
+    assert_eq!(
+        project.store().clear(&name("c")).unwrap(),
+        ClearOutcome::Cleared
+    );
+    assert!(matches!(claim.publish(), CacheOutcome::Published { .. }));
+    assert_eq!(
+        project.current("c"),
+        Some(expected(&[("w", "file:2")])),
+        "a cleared cache is no base: only the newer write is installed"
+    );
+}
+
+#[test]
+fn a_held_trash_entry_is_left_for_a_later_prune() {
+    let project = Project::new();
+    seeded(&project, "c", &[("v", "1")]);
+    let entry = project.cache("c").join(TRASH).join("held");
+    fs::create_dir(&entry).unwrap();
+    let held = lock_waiting(open_directory(&entry).unwrap(), FlockArg::LockShared).unwrap();
+    project.store().prune(None).unwrap();
+    assert_eq!(project.trash("c"), vec!["held".to_owned()]);
+    drop(held);
+    project.store().prune(None).unwrap();
+    assert_eq!(project.trash("c"), Vec::<String>::new());
 }
 
 #[test]
