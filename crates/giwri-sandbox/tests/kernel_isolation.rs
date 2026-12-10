@@ -2410,9 +2410,9 @@ fn a_cache_is_an_overlay_whose_writes_land_in_upper_and_never_in_the_generation(
         std::fs::read(cache.upper.join("old")).unwrap(),
         b"changed\n"
     );
-    let whiteout = std::fs::symlink_metadata(cache.upper.join("gone")).unwrap();
+    let erasure = std::fs::symlink_metadata(cache.upper.join("gone")).unwrap();
     assert_eq!(
-        (whiteout.mode() & 0o170_000, whiteout.rdev()),
+        (erasure.mode() & 0o170_000, erasure.rdev()),
         (0o020_000, 0),
         "an unprivileged overlay whites out with a 0/0 character device"
     );

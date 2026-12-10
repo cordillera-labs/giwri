@@ -815,7 +815,7 @@ fn admissible(upper: &Path) -> io::Result<Result<(), String>> {
             }
             if kind.is_dir() {
                 pending.push(path);
-            } else if !(kind.is_file() || kind.is_symlink() || is_device_whiteout(&metadata)) {
+            } else if !(kind.is_file() || kind.is_symlink() || is_device_erasure(&metadata)) {
                 return Ok(Err(format!(
                     "{} is neither a file, a directory, a link, nor a whiteout",
                     path.display()
@@ -826,13 +826,13 @@ fn admissible(upper: &Path) -> io::Result<Result<(), String>> {
     Ok(Ok(()))
 }
 
-fn is_device_whiteout(metadata: &fs::Metadata) -> bool {
+fn is_device_erasure(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_char_device() && metadata.rdev() == 0
 }
 
 /// Whether `path` is a whiteout in either of overlayfs's forms.
-fn is_whiteout(path: &Path, metadata: &fs::Metadata) -> io::Result<bool> {
-    if is_device_whiteout(metadata) {
+fn is_erasure(path: &Path, metadata: &fs::Metadata) -> io::Result<bool> {
+    if is_device_erasure(metadata) {
         return Ok(true);
     }
     if !metadata.is_file() || metadata.len() != 0 {
@@ -959,7 +959,7 @@ fn replay(upper: &Path, target: &Path, modes: &mut BTreeMap<PathBuf, u32>) -> io
         let source = entry.path();
         let destination = target.join(entry.file_name());
         let metadata = fs::symlink_metadata(&source)?;
-        if is_whiteout(&source, &metadata)? {
+        if is_erasure(&source, &metadata)? {
             displace(&destination, modes)?;
         } else if metadata.is_dir() {
             let merges = fs::symlink_metadata(&destination).is_ok_and(|found| found.is_dir())

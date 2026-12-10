@@ -115,7 +115,7 @@ fn write(root: &Path, relative: &str, content: &str) {
 
 /// The 0/0 character device overlayfs writes as a whiteout, which an
 /// unprivileged process may create since Linux 5.8.
-fn device_whiteout(root: &Path, relative: &str) {
+fn device_erasure(root: &Path, relative: &str) {
     posix::sys::stat::mknod(
         &root.join(relative),
         posix::sys::stat::SFlag::S_IFCHR,
@@ -224,7 +224,7 @@ fn new_changed_and_deleted_files_replay_onto_a_copy_of_current() {
     let upper = claim.upper().to_path_buf();
     write(&upper, "change", "new");
     write(&upper, "added", "a");
-    device_whiteout(&upper, "drop");
+    device_erasure(&upper, "drop");
     fs::create_dir(upper.join("dir")).unwrap();
     write(&upper, "dir/more", "m");
     assert!(matches!(claim.publish(), CacheOutcome::Published { .. }));
@@ -243,7 +243,7 @@ fn new_changed_and_deleted_files_replay_onto_a_copy_of_current() {
 }
 
 #[test]
-fn both_whiteout_forms_delete_and_an_x_opaque_marker_merges() {
+fn both_erasure_forms_delete_and_an_x_opaque_marker_merges() {
     let project = Project::new();
     seeded(
         &project,
@@ -260,7 +260,7 @@ fn both_whiteout_forms_delete_and_an_x_opaque_marker_merges() {
         .claim(&name("c"), WakingId::generate())
         .unwrap();
     let upper = claim.upper().to_path_buf();
-    device_whiteout(&upper, "device");
+    device_erasure(&upper, "device");
     fs::write(upper.join("xattr"), b"").unwrap();
     set_xattr(&upper.join("xattr"), "user.overlay.whiteout", b"y");
     fs::create_dir(upper.join("opaque")).unwrap();
@@ -800,7 +800,7 @@ fn a_waking_directory_is_pruned_only_once_its_lock_is_free() {
 }
 
 #[test]
-fn an_abnormal_exit_discards_the_upper_layer_and_publishes_nothing() {
+fn an_abnormal_exit_discards_the_wakings_writes_and_publishes_nothing() {
     let project = Project::new();
     seeded(&project, "c", &[("v", "1")]);
     let before = project.current("c");
@@ -1015,7 +1015,7 @@ fn a_held_generation_removed_behind_the_cache_s_back_is_reported_missing() {
 }
 
 #[test]
-fn an_upper_layer_that_cannot_be_read_is_a_miss_naming_the_refusal() {
+fn an_upper_directory_that_cannot_be_read_is_a_miss_naming_the_refusal() {
     let project = Project::new();
     seeded(&project, "c", &[("v", "1")]);
     let before = project.current("c");
