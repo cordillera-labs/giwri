@@ -54,9 +54,10 @@ pub use identity::{
     StorageObjectId,
 };
 pub use observation::{
-    ActivationId, AttentionId, CaptureObservationId, ExecutionContinuationId, ExecutorInstanceId,
-    ExpansionInstanceId, GateId, GraphInstanceId, IntermentEventId, MappedOccurrenceId,
-    ObservationIdError, PromotionEventId, PublishAttemptId, ResurrectionEventId, WakingId,
+    ActivationId, AttentionId, CacheGenerationId, CaptureObservationId, ExecutionContinuationId,
+    ExecutorInstanceId, ExpansionInstanceId, GateId, GraphInstanceId, IntermentEventId,
+    MappedOccurrenceId, ObservationIdError, PromotionEventId, PublishAttemptId,
+    ResurrectionEventId, WakingId,
 };
 pub use path::{LogicalPath, LogicalPathError};
 pub use prelaunch_reason::PreLaunchReason;

@@ -72,6 +72,7 @@ pub use argument::ArgumentDefinition;
 pub use attempt_test::{AttemptTest, PreLaunchMatch};
 pub use authored_duration::{AuthoredDuration, AuthoredDurationError, DurationUnit};
 pub use byte_limit::{ByteLimit, ByteLimitError, ByteUnit};
+pub use cache_name::{CacheName, CacheNameError};
 pub use capture_disposition::{ExcludeIndex, NodeDisposition, disposition};
 pub use capture_refinement::{RefinementError, validate_refinement};
 pub use cohort_outcome::{CohortOutcome, CohortThreshold, Criterion, CriterionAtom};

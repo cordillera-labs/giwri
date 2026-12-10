@@ -26,6 +26,13 @@ pub struct AwakenVisit {
     /// tell "created nothing" from "is not a boundary crossing".
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub created: Option<usize>,
+    /// One diagnostic line per cache binding that did not publish — a
+    /// discard, a miss, or the empty fallback the Waking ran against instead.
+    /// An annotation like `diagnostic`, not a recorded fact: cache contents
+    /// are tool-owned and never enter history. Absent for a visit whose
+    /// caches all published, or that bound none.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub caches: Vec<String>,
 }
 
 pub(super) fn disposition_keyword(disposition: Disposition) -> &'static str {
@@ -502,6 +509,14 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
             summary.push_str(&details.join(", "));
         }
     }
+    // A cache that ran empty or threw its writes away is worth a line
+    // whatever the Ritual came to: the next run starts colder than the
+    // operator may expect.
+    for visit in &payload.visits {
+        for cache in &visit.caches {
+            let _ = write!(summary, "; {}: {cache}", visit.summon);
+        }
+    }
     if !outcome.cycles.is_empty() {
         let visits = outcome
             .cycles
@@ -630,6 +645,7 @@ mod tests {
                 attempted: true,
                 diagnostic: None,
                 created: None,
+                caches: Vec::new(),
             }],
             retained_scratch: Vec::new(),
             outcome: report,
@@ -716,6 +732,7 @@ mod tests {
                 attempted: true,
                 diagnostic: None,
                 created: None,
+                caches: Vec::new(),
             }],
             retained_scratch: Vec::new(),
             outcome: outcome(OutcomeFrontier::Closed, 1, 0, 0, 0, Some("1/1"), None),
@@ -745,6 +762,7 @@ mod tests {
                     attempted: true,
                     diagnostic: Some("sandbox unavailable".to_owned()),
                     created: None,
+                    caches: Vec::new(),
                 },
                 AwakenVisit {
                     summon: "publish".to_owned(),
@@ -752,6 +770,7 @@ mod tests {
                     attempted: true,
                     diagnostic: None,
                     created: Some(1),
+                    caches: Vec::new(),
                 },
                 AwakenVisit {
                     summon: "never".to_owned(),
@@ -759,6 +778,7 @@ mod tests {
                     attempted: false,
                     diagnostic: None,
                     created: None,
+                    caches: Vec::new(),
                 },
             ],
             retained_scratch: Vec::new(),

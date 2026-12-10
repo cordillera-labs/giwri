@@ -2678,10 +2678,7 @@ fn an_unsandboxed_cache_binding_runs_empty_and_says_why() {
         render_summary(&payload)
     );
     assert!(
-        !project
-            .path()
-            .join(".giwri/cache/target/current")
-            .exists(),
+        !project.path().join(".giwri/cache/target/current").exists(),
         "nothing was published"
     );
 }

@@ -125,6 +125,36 @@ pub(crate) fn delivery_scopes<'a>(
     scopes
 }
 
+/// Refuses a declared slot that would read its value out of a cache.
+///
+/// Cache contents are tool-owned state outside the CAS, and they never enter
+/// the result graph: a slot path at or beneath a cache path is the one way
+/// they could.
+pub(crate) fn check_slots_outside_caches<'a>(
+    name: &Name,
+    scopes: &[DeclaredScope],
+    slots: impl IntoIterator<Item = (&'a Name, &'a ViewPath)>,
+) -> Result<(), GraphError> {
+    for (slot, path) in slots {
+        if let Some(cache) = scopes.iter().find(|scope| {
+            scope.kind == BindingKind::Cache
+                && matches!(
+                    containment(&scope.path, path),
+                    Some(Containment::Equal | Containment::Contains)
+                )
+        }) {
+            return Err(GraphError::new(
+                format!("ritual.summon.{name}.slots.{slot}"),
+                GraphErrorKind::OverlappingCacheScope {
+                    path: path.clone(),
+                    cache: cache.path.clone(),
+                },
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Enforces the scope algebra on one composed view.
 pub(crate) fn check_scope_composition(scopes: &[DeclaredScope]) -> Result<(), GraphError> {
     for (index, later) in scopes.iter().enumerate() {
@@ -140,6 +170,25 @@ fn check_scope_pair(earlier: &DeclaredScope, later: &DeclaredScope) -> Result<()
     let Some(overlap) = containment(&earlier.path, &later.path) else {
         return Ok(());
     };
+    // Before every other rule: a cache composes with nothing, so whichever
+    // pair it is in, the overlap is the whole diagnosis.
+    if let Some(cache) = [earlier, later]
+        .into_iter()
+        .find(|scope| scope.kind == BindingKind::Cache)
+    {
+        let other = if std::ptr::eq(cache, later) {
+            earlier
+        } else {
+            later
+        };
+        return Err(GraphError::new(
+            later.location.clone(),
+            GraphErrorKind::OverlappingCacheScope {
+                path: other.path.clone(),
+                cache: cache.path.clone(),
+            },
+        ));
+    }
 
     if let (Some(earlier_input), Some(input)) = (earlier.input, later.input) {
         // Two incoming values may not describe one node of the view, whatever

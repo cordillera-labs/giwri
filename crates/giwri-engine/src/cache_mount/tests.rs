@@ -7,10 +7,12 @@
 use super::*;
 use giwri_domain::WakingId;
 use giwri_grammar::CacheName;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 fn name(value: &str) -> CacheName {
     CacheName::new(value).expect("a cache name")
@@ -80,10 +82,7 @@ fn tree(root: &Path) -> BTreeMap<String, String> {
             let path = relative.join(entry.file_name());
             let metadata = fs::symlink_metadata(entry.path()).unwrap();
             let shown = if metadata.file_type().is_symlink() {
-                format!(
-                    "link:{}",
-                    fs::read_link(entry.path()).unwrap().display()
-                )
+                format!("link:{}", fs::read_link(entry.path()).unwrap().display())
             } else if metadata.is_dir() {
                 pending.push(path.clone());
                 "dir".to_owned()
@@ -132,7 +131,10 @@ fn set_xattr(path: &Path, attribute: &str, value: &[u8]) {
 
 /// Seeds `cache` with one published generation holding `entries`.
 fn seeded(project: &Project, cache: &str, entries: &[(&str, &str)]) {
-    let claim = project.store().claim(&name(cache), WakingId::generate()).unwrap();
+    let claim = project
+        .store()
+        .claim(&name(cache), WakingId::generate())
+        .unwrap();
     for (path, content) in entries {
         write(claim.upper(), path, content);
     }
@@ -165,7 +167,9 @@ fn a_new_cache_resolves_to_an_empty_first_generation_named_by_current() {
         fs::canonicalize(claim.lower()).unwrap(),
         fs::canonicalize(project.cache("cargo").join(CURRENT)).unwrap()
     );
-    let waking_dir = project.cache("cargo").join(format!("{WAKING_PREFIX}{waking}"));
+    let waking_dir = project
+        .cache("cargo")
+        .join(format!("{WAKING_PREFIX}{waking}"));
     assert_eq!(claim.upper(), waking_dir.join(UPPER));
     assert_eq!(claim.work(), waking_dir.join(WORK));
     assert!(fs::read_dir(claim.upper()).unwrap().next().is_none());
@@ -175,7 +179,10 @@ fn a_new_cache_resolves_to_an_empty_first_generation_named_by_current() {
         claim.publish(),
         CacheOutcome::Published { generation: published } if published != generation
     ));
-    assert!(project.wakings("cargo").is_empty(), "the Waking directory is trashed");
+    assert!(
+        project.wakings("cargo").is_empty(),
+        "the Waking directory is trashed"
+    );
 }
 
 #[test]
@@ -186,7 +193,10 @@ fn a_current_that_names_a_missing_generation_resolves_as_an_empty_cache() {
     fs::remove_file(&current).unwrap();
     symlink("gen-01890a5d-ac96-774b-bcce-b302099a8057", &current).unwrap();
 
-    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let claim = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     assert_eq!(tree(claim.lower()), BTreeMap::new());
     assert_eq!(project.current("c"), Some(BTreeMap::new()));
     drop(claim);
@@ -200,9 +210,17 @@ fn new_changed_and_deleted_files_replay_onto_a_copy_of_current() {
     seeded(
         &project,
         "c",
-        &[("keep", "k"), ("change", "old"), ("drop", "d"), ("dir/inner", "i")],
+        &[
+            ("keep", "k"),
+            ("change", "old"),
+            ("drop", "d"),
+            ("dir/inner", "i"),
+        ],
     );
-    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let claim = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     let upper = claim.upper().to_path_buf();
     write(&upper, "change", "new");
     write(&upper, "added", "a");
@@ -237,7 +255,10 @@ fn both_whiteout_forms_delete_and_an_x_opaque_marker_merges() {
             ("merged/old", "m"),
         ],
     );
-    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let claim = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     let upper = claim.upper().to_path_buf();
     device_whiteout(&upper, "device");
     fs::write(upper.join("xattr"), b"").unwrap();
@@ -268,16 +289,27 @@ fn an_entry_that_changed_type_replaces_the_old_one_whole() {
     seeded(
         &project,
         "c",
-        &[("became-dir", "f"), ("became-file/x", "x"), ("became-link/y", "y")],
+        &[
+            ("became-dir", "f"),
+            ("became-file/x", "x"),
+            ("became-link/y", "y"),
+        ],
     );
-    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let claim = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     let upper = claim.upper().to_path_buf();
     fs::create_dir(upper.join("became-dir")).unwrap();
     set_xattr(&upper.join("became-dir"), "user.overlay.opaque", b"y");
     write(&upper, "became-dir/z", "z");
     write(&upper, "became-file", "now a file");
     symlink("/outside/the/generation", upper.join("became-link")).unwrap();
-    assert!(matches!(claim.publish(), CacheOutcome::Published { .. }));
+    let outcome = claim.publish();
+    assert!(
+        matches!(outcome, CacheOutcome::Published { .. }),
+        "{outcome:?}"
+    );
 
     assert_eq!(
         project.current("c"),
@@ -295,7 +327,10 @@ fn an_entry_that_changed_type_replaces_the_old_one_whole() {
 fn overlay_control_xattrs_are_stripped_and_other_xattrs_kept() {
     let project = Project::new();
     seeded(&project, "c", &[("f", "1")]);
-    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let claim = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     let upper = claim.upper().to_path_buf();
     write(&upper, "f", "2");
     set_xattr(&upper.join("f"), "user.overlay.origin", b"");
@@ -328,7 +363,10 @@ fn an_unsupported_entry_or_a_redirect_or_metacopy_discards_the_publish_as_a_miss
         seeded(&project, "c", &[("f", "1")]);
         let before = project.current("c");
         let generations = project.generations("c");
-        let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+        let claim = project
+            .store()
+            .claim(&name("c"), WakingId::generate())
+            .unwrap();
         let upper = claim.upper().to_path_buf();
         write(&upper, "g", "2");
         match poison {
@@ -375,11 +413,21 @@ fn an_unsupported_entry_or_a_redirect_or_metacopy_discards_the_publish_as_a_miss
 #[test]
 fn a_publish_never_writes_through_a_shared_inode_of_an_earlier_generation() {
     let project = Project::new();
-    seeded(&project, "c", &[("truncate", "long content"), ("chmod", "c"), ("same", "s")]);
+    seeded(
+        &project,
+        "c",
+        &[("truncate", "long content"), ("chmod", "c"), ("same", "s")],
+    );
     let old = fs::canonicalize(project.cache("c").join(CURRENT)).unwrap();
     let before = tree(&old);
-    let old_mode = fs::metadata(old.join("chmod")).unwrap().permissions().mode();
-    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let old_mode = fs::metadata(old.join("chmod"))
+        .unwrap()
+        .permissions()
+        .mode();
+    let claim = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     let upper = claim.upper().to_path_buf();
     write(&upper, "truncate", "");
     write(&upper, "chmod", "c");
@@ -390,7 +438,10 @@ fn a_publish_never_writes_through_a_shared_inode_of_an_earlier_generation() {
 
     assert_eq!(tree(&old), before, "the earlier generation is unchanged");
     assert_eq!(
-        fs::metadata(old.join("chmod")).unwrap().permissions().mode(),
+        fs::metadata(old.join("chmod"))
+            .unwrap()
+            .permissions()
+            .mode(),
         old_mode
     );
     let new = fs::canonicalize(project.cache("c").join(CURRENT)).unwrap();
@@ -402,7 +453,11 @@ fn a_publish_never_writes_through_a_shared_inode_of_an_earlier_generation() {
     );
     assert_eq!(fs::read_to_string(new.join("truncate")).unwrap(), "");
     assert_eq!(
-        fs::metadata(new.join("chmod")).unwrap().permissions().mode() & 0o777,
+        fs::metadata(new.join("chmod"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
         0o755
     );
 }
@@ -411,8 +466,14 @@ fn a_publish_never_writes_through_a_shared_inode_of_an_earlier_generation() {
 fn a_publish_builds_from_the_newest_current_not_the_mounted_generation() {
     let project = Project::new();
     seeded(&project, "c", &[("base", "b")]);
-    let first = project.store().claim(&name("c"), WakingId::generate()).unwrap();
-    let second = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let first = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
+    let second = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     assert_eq!(first.generation(), second.generation());
     write(second.upper(), "from-second", "2");
     assert!(matches!(second.publish(), CacheOutcome::Published { .. }));
@@ -449,7 +510,12 @@ fn prune_never_deletes_a_generation_between_the_read_of_current_and_the_claim() 
                 racer.prune(Some(&name("c"))).unwrap();
             }
         },
-        || project.store().claim(&name("c"), WakingId::generate()).unwrap(),
+        || {
+            project
+                .store()
+                .claim(&name("c"), WakingId::generate())
+                .unwrap()
+        },
     );
     assert_eq!(
         tree(claim.lower()),
@@ -463,7 +529,10 @@ fn prune_never_deletes_a_generation_between_the_read_of_current_and_the_claim() 
 fn prune_during_a_publish_build_leaves_both_the_base_and_the_new_generation() {
     let project = Project::new();
     seeded(&project, "c", &[("v", "1")]);
-    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let claim = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     write(claim.upper(), "w", "2");
     let racer = project.store();
     let outcome = hooked(
@@ -485,8 +554,14 @@ fn prune_during_a_publish_build_leaves_both_the_base_and_the_new_generation() {
 fn clear_leaves_a_mounted_reader_and_an_in_progress_publisher_their_lower_trees() {
     let project = Project::new();
     seeded(&project, "c", &[("v", "1")]);
-    let reader = project.store().claim(&name("c"), WakingId::generate()).unwrap();
-    let publisher = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let reader = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
+    let publisher = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     write(publisher.upper(), "w", "2");
     let racer = project.store();
     let outcome = hooked(
@@ -498,8 +573,14 @@ fn clear_leaves_a_mounted_reader_and_an_in_progress_publisher_their_lower_trees(
         || publisher.publish(),
     );
     assert!(matches!(outcome, CacheOutcome::Published { .. }));
-    let held = reader.held_lower().expect("the claimed generation is still reachable");
-    assert!(held.starts_with(project.cache("c").join(TRASH)), "{}", held.display());
+    let held = reader
+        .held_lower()
+        .expect("the claimed generation is still reachable");
+    assert!(
+        held.starts_with(project.cache("c").join(TRASH)),
+        "{}",
+        held.display()
+    );
     assert_eq!(
         tree(&held),
         expected(&[("v", "file:1")]),
@@ -516,18 +597,22 @@ fn clear_leaves_a_mounted_reader_and_an_in_progress_publisher_their_lower_trees(
 fn two_wakings_creating_the_first_generation_both_get_one_and_current_names_one() {
     let project = Project::new();
     let racer = project.store();
-    let mut other = None;
-    let mut raced = false;
+    let other = Rc::new(RefCell::new(None));
+    let raced = Rc::clone(&other);
     let first = hooked(
-        |point| {
-            if point == CachePoint::GenerationBuilt && !raced {
-                raced = true;
-                other = Some(racer.claim(&name("c"), WakingId::generate()).unwrap());
+        move |point| {
+            if point == CachePoint::GenerationBuilt && raced.borrow().is_none() {
+                *raced.borrow_mut() = Some(racer.claim(&name("c"), WakingId::generate()).unwrap());
             }
         },
-        || project.store().claim(&name("c"), WakingId::generate()).unwrap(),
+        || {
+            project
+                .store()
+                .claim(&name("c"), WakingId::generate())
+                .unwrap()
+        },
     );
-    let second = other.expect("the race ran");
+    let second = other.borrow_mut().take().expect("the race ran");
     assert_ne!(first.generation(), second.generation());
     assert!(first.lower().is_dir() && second.lower().is_dir());
     let current = fs::read_link(project.cache("c").join(CURRENT)).unwrap();
@@ -542,33 +627,47 @@ fn two_wakings_creating_the_first_generation_both_get_one_and_current_names_one(
 fn two_concurrent_publishers_both_build_complete_generations_and_one_is_current() {
     let project = Project::new();
     seeded(&project, "c", &[("base", "b")]);
-    let first = project.store().claim(&name("c"), WakingId::generate()).unwrap();
-    let second = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let first = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
+    let second = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     write(first.upper(), "one", "1");
     write(second.upper(), "two", "2");
     let mut second = Some(second);
-    let mut inner = None;
+    let inner = Rc::new(RefCell::new(None));
+    let published = Rc::clone(&inner);
     let outcome = hooked(
-        |point| {
-            if point == CachePoint::GenerationBuilt {
-                if let Some(second) = second.take() {
-                    inner = Some(second.publish());
-                }
+        move |point| {
+            if point == CachePoint::GenerationBuilt
+                && let Some(second) = second.take()
+            {
+                *published.borrow_mut() = Some(second.publish());
             }
         },
         || first.publish(),
     );
     assert!(matches!(outcome, CacheOutcome::Published { .. }));
-    assert!(matches!(inner, Some(CacheOutcome::Published { .. })));
+    assert!(matches!(
+        *inner.borrow(),
+        Some(CacheOutcome::Published { .. })
+    ));
     let current = project.current("c").unwrap();
     assert!(
         current == expected(&[("base", "file:b"), ("one", "file:1")])
-            || current
-                == expected(&[("base", "file:b"), ("one", "file:1"), ("two", "file:2")])
+            || current == expected(&[("base", "file:b"), ("one", "file:1"), ("two", "file:2")])
             || current == expected(&[("base", "file:b"), ("two", "file:2")]),
         "{current:?}"
     );
-    assert_eq!(project.generations("c").len(), 3, "both built, the base remains");
+    // The empty first generation seeding left, the base, and both new ones.
+    assert_eq!(
+        project.generations("c").len(),
+        4,
+        "both built, the base remains"
+    );
 }
 
 // ---- crash and power-loss ordering ----
@@ -576,7 +675,10 @@ fn two_concurrent_publishers_both_build_complete_generations_and_one_is_current(
 #[test]
 fn the_swap_is_preceded_by_syncfs_and_followed_by_a_directory_fsync() {
     let project = Project::new();
-    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let claim = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     write(claim.upper(), "f", "1");
     let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let recording = std::rc::Rc::clone(&seen);
@@ -602,7 +704,10 @@ fn a_publisher_that_dies_before_the_swap_leaves_current_and_prune_removes_the_or
         let project = Project::new();
         seeded(&project, "c", &[("v", "1")]);
         let before = project.current("c");
-        let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+        let claim = project
+            .store()
+            .claim(&name("c"), WakingId::generate())
+            .unwrap();
         write(claim.upper(), "w", "2");
         let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             hooked(
@@ -614,8 +719,16 @@ fn a_publisher_that_dies_before_the_swap_leaves_current_and_prune_removes_the_or
         assert!(died.is_err());
         assert_eq!(project.current("c"), before, "current is unchanged");
         // The empty first generation and the seeded one, and now the orphan.
-        assert_eq!(project.generations("c").len(), 3, "an orphan generation is left");
-        assert_eq!(project.wakings("c").len(), 1, "and an abandoned Waking directory");
+        assert_eq!(
+            project.generations("c").len(),
+            3,
+            "an orphan generation is left"
+        );
+        assert_eq!(
+            project.wakings("c").len(),
+            1,
+            "and an abandoned Waking directory"
+        );
 
         let report = project.store().prune(None).unwrap();
         assert_eq!(report.removed(), 3, "{report:?}");
@@ -629,18 +742,31 @@ fn a_publisher_that_dies_before_the_swap_leaves_current_and_prune_removes_the_or
 #[test]
 fn a_waking_directory_is_pruned_only_once_its_lock_is_free() {
     let project = Project::new();
-    let live = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let live = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     // The overlay's own work directory is left at mode 000.
     let stuck = live.work().join("work");
     fs::create_dir(&stuck).unwrap();
     fs::set_permissions(&stuck, fs::Permissions::from_mode(0o000)).unwrap();
 
     project.store().prune(None).unwrap();
-    assert_eq!(project.wakings("c").len(), 1, "a live Waking keeps its directory");
+    assert_eq!(
+        project.wakings("c").len(),
+        1,
+        "a live Waking keeps its directory"
+    );
     drop(live);
     project.store().prune(None).unwrap();
-    assert!(project.wakings("c").is_empty(), "an abandoned one is removed");
-    assert!(project.trash("c").is_empty(), "work/work at 000 does not stop the delete");
+    assert!(
+        project.wakings("c").is_empty(),
+        "an abandoned one is removed"
+    );
+    assert!(
+        project.trash("c").is_empty(),
+        "work/work at 000 does not stop the delete"
+    );
 }
 
 #[test]
@@ -648,10 +774,16 @@ fn an_abnormal_exit_discards_the_upper_layer_and_publishes_nothing() {
     let project = Project::new();
     seeded(&project, "c", &[("v", "1")]);
     let before = project.current("c");
-    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let claim = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     write(claim.upper(), "w", "2");
     let outcome = claim.discard("the Waking timed out");
-    assert_eq!(outcome, CacheOutcome::Discarded("the Waking timed out".to_owned()));
+    assert_eq!(
+        outcome,
+        CacheOutcome::Discarded("the Waking timed out".to_owned())
+    );
     assert_eq!(project.current("c"), before);
     assert!(project.wakings("c").is_empty());
 }
@@ -663,7 +795,10 @@ fn list_reports_each_cache_its_size_generations_and_use_and_names_malformed_entr
     let project = Project::new();
     seeded(&project, "a", &[("f", "0123456789")]);
     seeded(&project, "a", &[("g", "x")]);
-    let live = project.store().claim(&name("b"), WakingId::generate()).unwrap();
+    let live = project
+        .store()
+        .claim(&name("b"), WakingId::generate())
+        .unwrap();
     let caches = project.root.path().join(CACHE_DIRECTORY);
     fs::write(caches.join("stray-file"), b"").unwrap();
     fs::create_dir(caches.join("odd")).unwrap();
@@ -718,7 +853,11 @@ fn prune_keeps_current_and_claimed_generations_and_skips_malformed_caches() {
     assert_eq!(report.malformed(), ["odd"]);
     assert!(caches.join("odd").join("unexpected").exists());
     assert_eq!(
-        project.store().prune(Some(&name("absent"))).unwrap().removed(),
+        project
+            .store()
+            .prune(Some(&name("absent")))
+            .unwrap()
+            .removed(),
         0
     );
 }
@@ -727,14 +866,20 @@ fn prune_keeps_current_and_claimed_generations_and_skips_malformed_caches() {
 fn clear_moves_a_whole_cache_away_and_the_next_claim_starts_empty() {
     let project = Project::new();
     seeded(&project, "c", &[("v", "1")]);
-    assert_eq!(project.store().clear(&name("c")).unwrap(), ClearOutcome::Cleared);
+    assert_eq!(
+        project.store().clear(&name("c")).unwrap(),
+        ClearOutcome::Cleared
+    );
     assert_eq!(project.current("c"), None);
     assert!(project.generations("c").is_empty());
     assert_eq!(
         project.store().clear(&name("absent")).unwrap(),
         ClearOutcome::Absent
     );
-    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let claim = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     assert_eq!(tree(claim.lower()), BTreeMap::new());
     drop(claim);
     let caches = project.root.path().join(CACHE_DIRECTORY);

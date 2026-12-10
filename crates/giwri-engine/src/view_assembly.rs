@@ -48,7 +48,8 @@
 
 use crate::exec_records::EnvelopeScope;
 use crate::execution_view::{
-    Alias, ExecutionView, HarvestRoot, ResolvedScope, discard_tree, host_path, specificity,
+    Alias, ExecutionView, HarvestRoot, ResolvedCache, ResolvedScope, discard_tree, host_path,
+    specificity,
 };
 use crate::materialization_cache::{CacheError, MaterializationCache};
 use giwri_domain::{ContentDigest, TreeEntryKind};
@@ -119,10 +120,40 @@ impl BoundScope {
     }
 }
 
+/// One declared `cache` binding: which reusable cache, mounted where.
+///
+/// Kept apart from [`BoundScope`] because a cache is not a scope of the view:
+/// its contents are tool-owned state outside the CAS, nothing is materialized
+/// into it, and nothing is harvested from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheBinding {
+    name: giwri_grammar::CacheName,
+    path: ViewPath,
+}
+
+impl CacheBinding {
+    /// The cache `name`, mounted at `path`.
+    #[must_use]
+    pub const fn new(name: giwri_grammar::CacheName, path: ViewPath) -> Self {
+        Self { name, path }
+    }
+
+    #[must_use]
+    pub const fn name(&self) -> &giwri_grammar::CacheName {
+        &self.name
+    }
+
+    #[must_use]
+    pub const fn path(&self) -> &ViewPath {
+        &self.path
+    }
+}
+
 /// Everything one Waking's view is assembled from.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ViewSpec {
     scopes: Vec<BoundScope>,
+    caches: Vec<CacheBinding>,
 }
 
 impl ViewSpec {
@@ -130,12 +161,26 @@ impl ViewSpec {
     pub fn new(scopes: impl IntoIterator<Item = BoundScope>) -> Self {
         Self {
             scopes: scopes.into_iter().collect(),
+            caches: Vec::new(),
         }
+    }
+
+    /// The same view, mounting `caches` over it.
+    #[must_use]
+    pub fn with_caches(mut self, caches: Vec<CacheBinding>) -> Self {
+        self.caches = caches;
+        self
     }
 
     #[must_use]
     pub fn scopes(&self) -> &[BoundScope] {
         &self.scopes
+    }
+
+    /// Every declared cache binding, in declaration order.
+    #[must_use]
+    pub fn caches(&self) -> &[CacheBinding] {
+        &self.caches
     }
 }
 
@@ -182,6 +227,9 @@ pub enum AssemblyErrorKind {
     Unwritable(String),
     /// The assembled view reaches engine-authoritative storage.
     Aliased(Alias),
+    /// A `cache` binding was handed to assembly as a scope. A cache is mounted
+    /// over the view, never materialized into it or harvested from it.
+    CacheAsScope,
 }
 
 impl AssemblyErrorKind {
@@ -192,7 +240,8 @@ impl AssemblyErrorKind {
             Self::ContradictoryScopes { .. }
             | Self::IncoherentRefinement { .. }
             | Self::MissingInput(_)
-            | Self::UnexpectedInput(_) => FailureClass::Declaration,
+            | Self::UnexpectedInput(_)
+            | Self::CacheAsScope => FailureClass::Declaration,
             Self::OccupiedRoot | Self::Staging(_) | Self::Unwritable(_) | Self::Aliased(_) => {
                 FailureClass::Infrastructure
             }
@@ -233,6 +282,9 @@ impl fmt::Display for AssemblyErrorKind {
             Self::Aliased(alias) => write!(
                 f,
                 "the assembled view aliases engine-private storage: {alias}"
+            ),
+            Self::CacheAsScope => f.write_str(
+                "a cache binding is mounted over the view, not assembled into it as a scope",
             ),
         }
     }
@@ -373,7 +425,7 @@ pub fn assemble<P: PhysicalObjectStore>(
     }
     fs::create_dir_all(root).view_write(root)?;
 
-    match build(&scopes, store, cache, root) {
+    match build(&scopes, spec.caches(), store, cache, root) {
         Ok(view) => Ok(view),
         Err(error) => {
             // §4: a failed staging never yields a view. Whatever was placed
@@ -387,6 +439,7 @@ pub fn assemble<P: PhysicalObjectStore>(
 /// Everything after the view root exists, so one caller can undo all of it.
 fn build<P: PhysicalObjectStore>(
     scopes: &[EffectiveScope],
+    caches: &[CacheBinding],
     store: &ContentStore<P>,
     cache: &MaterializationCache,
     root: &Path,
@@ -394,6 +447,19 @@ fn build<P: PhysicalObjectStore>(
     for scope in scopes {
         ensure_ancestors(root, &scope.path)?;
         place(scope, store, cache)?;
+    }
+    // Each cache's mount point: an empty directory, made writable below by
+    // the same coverage pass that governs every scope.
+    let mut mounted = Vec::with_capacity(caches.len());
+    for declared in caches {
+        ensure_ancestors(root, declared.path())?;
+        let host = host_path(root, declared.path());
+        fs::create_dir(&host).view_write(&host)?;
+        mounted.push(ResolvedCache::new(
+            declared.name().clone(),
+            declared.path().clone(),
+            host,
+        ));
     }
 
     let resolved: Vec<ResolvedScope> = scopes
@@ -413,6 +479,11 @@ fn build<P: PhysicalObjectStore>(
     let coverage: Vec<(PathBuf, BindingKind)> = scopes
         .iter()
         .map(|scope| (scope.host.clone(), scope.kind))
+        .chain(
+            mounted
+                .iter()
+                .map(|cache| (cache.host_path().to_path_buf(), BindingKind::Cache)),
+        )
         .collect();
     apply_authority(root, &coverage).view_write(root)?;
 
@@ -420,7 +491,8 @@ fn build<P: PhysicalObjectStore>(
         root.to_path_buf(),
         resolved.clone(),
         harvest_roots(scopes, &resolved)?,
-    ))
+    )
+    .with_caches(mounted))
 }
 
 /// Folds equal scopes through the definition layer's join, checks the surviving
@@ -439,7 +511,11 @@ fn compose(spec: &ViewSpec, root: &Path) -> Result<Vec<EffectiveScope>, Assembly
                     AssemblyErrorKind::MissingInput(scope.kind),
                 ));
             }
-            (BindingKind::Create | BindingKind::Scratch, None) => Origin::Fresh,
+            // A cache never reaches here — `composed_scopes` refused it — and
+            // were it to, it would be the fresh namespace its mount point is.
+            (BindingKind::Create | BindingKind::Scratch | BindingKind::Cache, None) => {
+                Origin::Fresh
+            }
             (kind, Some(_)) => {
                 return Err(AssemblyError::new(
                     scope.path.to_authored(),
@@ -495,6 +571,12 @@ pub fn composed_envelope_scopes(spec: &ViewSpec) -> Result<Vec<EnvelopeScope>, A
 fn composed_scopes(spec: &ViewSpec) -> Result<Vec<BoundScope>, AssemblyError> {
     let mut joined: Vec<BoundScope> = Vec::new();
     for declared in &spec.scopes {
+        if declared.kind == BindingKind::Cache {
+            return Err(AssemblyError::new(
+                declared.path.to_authored(),
+                AssemblyErrorKind::CacheAsScope,
+            ));
+        }
         let Some(existing) = joined
             .iter_mut()
             .find(|scope| scope.path.as_node() == declared.path.as_node())
@@ -683,7 +765,7 @@ fn apply_authority(host: &Path, coverage: &[(PathBuf, BindingKind)]) -> io::Resu
         .is_some_and(|(_, kind)| {
             matches!(
                 kind,
-                BindingKind::Edit | BindingKind::Create | BindingKind::Scratch
+                BindingKind::Edit | BindingKind::Create | BindingKind::Scratch | BindingKind::Cache
             )
         });
     let traversable = file_type.is_dir() || metadata.permissions().mode() & 0o100 != 0;
@@ -1452,7 +1534,12 @@ mod tests {
         assert_eq!(caches[0].name().as_str(), "cargo");
         assert_eq!(caches[0].view_path(), &path("/app/cache"));
         assert_eq!(caches[0].host_path(), fixture.root.join("app/cache"));
-        assert!(fs::read_dir(caches[0].host_path()).unwrap().next().is_none());
+        assert!(
+            fs::read_dir(caches[0].host_path())
+                .unwrap()
+                .next()
+                .is_none()
+        );
         assert_eq!(mode(caches[0].host_path()), WRITABLE_TRAVERSABLE);
         assert_eq!(mode(&fixture.root.join("app")), READ_ONLY_TRAVERSABLE);
         assert!(

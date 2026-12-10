@@ -32,6 +32,11 @@ pub enum DefinitionErrorKind {
     UnsupportedSchemaVersion(String),
     EmptyList,
     InvalidName(NameError),
+    /// A `cache` binding's `name` is not one path component of authored
+    /// name characters.
+    InvalidCacheName(crate::CacheNameError),
+    /// One Summon binds the same cache twice.
+    DuplicateCacheName(String),
     ReservedConsumerName(Name),
     ReservedConsumerSlot(Name),
     DuplicateProducerName,
@@ -222,6 +227,11 @@ impl fmt::Display for DefinitionErrorKind {
             ),
             Self::EmptyList => f.write_str("list must declare at least one entry"),
             Self::InvalidName(error) => write!(f, "{error}"),
+            Self::InvalidCacheName(error) => write!(f, "{error}"),
+            Self::DuplicateCacheName(name) => write!(
+                f,
+                "this Summon already binds the cache '{name}'; one cache is mounted at one path"
+            ),
             Self::ReservedConsumerName(name) => write!(f, "'{name}' is a reserved producer name"),
             Self::ReservedConsumerSlot(name) => write!(f, "'{name}' is a reserved slot name"),
             Self::DuplicateProducerName => f.write_str(
@@ -506,6 +516,14 @@ mod tests {
             (
                 DefinitionErrorKind::InvalidName(NameError::Empty),
                 "name must not be empty",
+            ),
+            (
+                DefinitionErrorKind::InvalidCacheName(crate::CacheNameError::PathSeparator),
+                "a cache name must not contain '/': it names one path component beneath .giwri/cache",
+            ),
+            (
+                DefinitionErrorKind::DuplicateCacheName("target".to_owned()),
+                "this Summon already binds the cache 'target'; one cache is mounted at one path",
             ),
             (
                 DefinitionErrorKind::DuplicateProducerName,

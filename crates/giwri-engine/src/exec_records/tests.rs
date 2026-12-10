@@ -715,7 +715,9 @@ fn an_envelope_records_its_declared_caches_and_reads_them_back() {
     ] {
         assert!(Waking::decode(corrupted.as_bytes()).is_err(), "{corrupted}");
     }
-    assert!(!encoded(waking_of(&plan, WakingId::generate()).to_canonical_bytes()).contains("\"cache\""));
+    assert!(
+        !encoded(waking_of(&plan, WakingId::generate()).to_canonical_bytes()).contains("\"cache\"")
+    );
 }
 
 /// A reuse keyword this build does not record is refused naming the

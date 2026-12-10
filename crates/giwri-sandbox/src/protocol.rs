@@ -89,10 +89,10 @@
 use crate::boundary::TerminalOutcome;
 use crate::failure::{SandboxError, SetupStage, SetupStep, Unavailability, UnavailableReason};
 use crate::spec::{
-    DeliveredSecret, InputRouting, NetworkAuthority, OutputRouting, ResourceCeiling,
+    CacheMount, DeliveredSecret, InputRouting, NetworkAuthority, OutputRouting, ResourceCeiling,
     RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, Writability,
 };
-use giwri_grammar::{NameService, ViewPath};
+use giwri_grammar::{CacheName, NameService, ViewPath};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::BufRead;
@@ -540,6 +540,19 @@ pub fn encode_request(
             escape(&scope.host_path().to_string_lossy()),
         ));
     }
+    // After the scopes, because a cache is mounted over the view the scopes
+    // built, and the wire order is the order the helper applies them.
+    for cache in spec.caches() {
+        lines.push(format!(
+            "cache {} {} {} {} {} {}",
+            cache.cache(),
+            escape(&cache.view_path().to_authored()),
+            escape(&cache.lower().to_string_lossy()),
+            escape(&cache.upper().to_string_lossy()),
+            escape(&cache.work().to_string_lossy()),
+            escape(&cache.fallback().to_string_lossy()),
+        ));
+    }
     lines.push(format!("network {}", spec.network().keyword()));
     if spec.payload_identity() == giwri_grammar::PayloadIdentity::Root {
         lines.push("identity root".to_owned());
@@ -813,6 +826,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     let mut root = None;
     let mut runtime = Vec::new();
     let mut scopes = Vec::new();
+    let mut caches = Vec::new();
     let mut network = None;
     let mut identity = giwri_grammar::PayloadIdentity::User;
     let mut timeout = None;
@@ -853,6 +867,16 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
                     view_path(line, path)?,
                     absolute_path(line, host)?,
                     writability,
+                ));
+            }
+            ["cache", name, path, lower, upper, work, fallback] => {
+                caches.push(CacheMount::new(
+                    CacheName::new(*name).map_err(|error| field(line, error.to_string()))?,
+                    view_path(line, path)?,
+                    absolute_path(line, lower)?,
+                    absolute_path(line, upper)?,
+                    absolute_path(line, work)?,
+                    absolute_path(line, fallback)?,
                 ));
             }
             ["network", value] => {
@@ -933,6 +957,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     .identifying_payload_as(identity)
     .projecting(runtime)
     .granting(scopes)
+    .mounting_caches(caches)
     .reaching(network.ok_or(ProtocolError::Missing { field: "network" })?)
     .bounded_by(ceilings)
     .scratch_in(scratch.ok_or(ProtocolError::Missing { field: "scratch" })?)
@@ -1061,13 +1086,68 @@ pub fn encode_report(report: &HelperReport) -> String {
     message(&[header_line(REPORT_HEADER), outcome])
 }
 
-/// Reads a helper's terminal report back.
+/// One cache whose overlay the helper could not mount, and why.
 ///
-/// # Errors
-///
-/// Returns [`ProtocolError`] when the text is not a report this build speaks or
-/// carries no readable outcome.
-pub fn decode_report(text: &str) -> Result<HelperReport, ProtocolError> {
+/// The helper bound the cache's empty fallback directory instead, so the
+/// payload ran against an empty cache; the engine never publishes what it
+/// wrote there. A line of the terminal report rather than a field of
+/// [`HelperReport`], so a report naming none is byte for byte the report
+/// every earlier helper wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheFallback {
+    cache: CacheName,
+    reason: String,
+}
+
+impl CacheFallback {
+    /// `cache` fell back, for `reason`.
+    #[must_use]
+    pub const fn new(cache: CacheName, reason: String) -> Self {
+        Self { cache, reason }
+    }
+
+    /// Which cache.
+    #[must_use]
+    pub const fn cache(&self) -> &CacheName {
+        &self.cache
+    }
+
+    /// Why its overlay could not be mounted.
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
+/// The keyword a cache fallback is reported under.
+const CACHE_FALLBACK_KEYWORD: &str = "cache-fallback";
+
+/// Renders a helper's terminal report, noting every cache that fell back
+/// ahead of the outcome.
+#[must_use]
+pub fn encode_report_noting(report: &HelperReport, fallbacks: &[CacheFallback]) -> String {
+    let plain = encode_report(report);
+    if fallbacks.is_empty() {
+        return plain;
+    }
+    let (header, outcome) = plain
+        .split_once('\n')
+        .expect("a rendered report is a header line and an outcome line");
+    let mut lines = vec![header.to_owned()];
+    for fallback in fallbacks {
+        lines.push(format!(
+            "{CACHE_FALLBACK_KEYWORD} {} {}",
+            fallback.cache,
+            escape(&fallback.reason)
+        ));
+    }
+    lines.push(outcome.trim_end_matches('\n').to_owned());
+    message(&lines)
+}
+
+/// The report's lines after its header, stepping over a payload-started
+/// marker ahead of it.
+fn report_lines(text: &str) -> Result<std::str::Lines<'_>, ProtocolError> {
     // A report ordinarily arrives behind the payload-started marker on the
     // same captured stream; the marker is a phase fact, not part of the
     // report, so it is stepped over here.
@@ -1076,9 +1156,44 @@ pub fn decode_report(text: &str) -> Result<HelperReport, ProtocolError> {
     } else {
         text
     };
-    let lines = read_header(text, REPORT_HEADER)?;
-    for line in lines {
-        if line.is_empty() {
+    read_header(text, REPORT_HEADER)
+}
+
+/// Reads every cache fallback a helper's terminal report notes.
+///
+/// # Errors
+///
+/// Returns [`ProtocolError`] when the text is not a report this build speaks,
+/// or a fallback line cannot be read.
+pub fn decode_cache_fallbacks(text: &str) -> Result<Vec<CacheFallback>, ProtocolError> {
+    let mut fallbacks = Vec::new();
+    for line in report_lines(text)? {
+        let parts: Vec<&str> = line.split(' ').collect();
+        match parts.as_slice() {
+            [CACHE_FALLBACK_KEYWORD, name, reason] => fallbacks.push(CacheFallback::new(
+                CacheName::new(*name).map_err(|error| field(line, error.to_string()))?,
+                unescape(reason).map_err(|detail| field(line, detail))?,
+            )),
+            [CACHE_FALLBACK_KEYWORD, ..] => {
+                return Err(field(line, "a cache fallback takes a name and a reason"));
+            }
+            _ => {}
+        }
+    }
+    Ok(fallbacks)
+}
+
+/// Reads a helper's terminal report back.
+///
+/// # Errors
+///
+/// Returns [`ProtocolError`] when the text is not a report this build speaks or
+/// carries no readable outcome.
+pub fn decode_report(text: &str) -> Result<HelperReport, ProtocolError> {
+    for line in report_lines(text)? {
+        // Cache fallbacks are read by [`decode_cache_fallbacks`]; the
+        // terminal fact is the outcome line alone.
+        if line.is_empty() || line.starts_with(CACHE_FALLBACK_KEYWORD) {
             continue;
         }
         let parts: Vec<&str> = line.split(' ').collect();
@@ -2004,7 +2119,10 @@ mod tests {
         assert_eq!(decode_cache_fallbacks(&started).unwrap(), fallbacks);
         for broken in [
             text.replace("cache-fallback cargo", "cache-fallback a/b"),
-            text.replace("cache-fallback cargo overlay\\srefused:\\sInvalid\\sargument", "cache-fallback cargo"),
+            text.replace(
+                "cache-fallback cargo overlay\\srefused:\\sInvalid\\sargument",
+                "cache-fallback cargo",
+            ),
             text.replace("overlay\\srefused", "overlay\\qrefused"),
         ] {
             assert!(decode_cache_fallbacks(&broken).is_err(), "{broken}");

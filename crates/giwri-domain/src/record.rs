@@ -427,6 +427,13 @@ mod tests {
                 ),
             ),
             (
+                "CacheGenerationId",
+                Standing::NotARecord(
+                    "a cache generation names tool-owned state outside the CAS, and no record \
+                     carries it",
+                ),
+            ),
+            (
                 "CaptureObservationId",
                 Standing::Family(RecordKind::Capture),
             ),

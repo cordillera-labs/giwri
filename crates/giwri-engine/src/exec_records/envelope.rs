@@ -56,6 +56,54 @@ impl EnvelopeScope {
     }
 }
 
+/// One declared cache binding, as the envelope states it: which cache, and
+/// where the payload sees it.
+///
+/// The declared contract is process-visible — the payload sees a cache, under
+/// that name's tool-owned state, at that path — so it is in the envelope and
+/// the exact-reuse key. What the cache *held* is not: cache validity is the
+/// consuming tool's business, and neither the generation mounted nor its
+/// contents appear here.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct EnvelopeCache {
+    name: giwri_grammar::CacheName,
+    path: ViewPath,
+}
+
+impl EnvelopeCache {
+    /// The cache `name`, mounted at `path`.
+    #[must_use]
+    pub const fn new(name: giwri_grammar::CacheName, path: ViewPath) -> Self {
+        Self { name, path }
+    }
+
+    #[must_use]
+    pub const fn name(&self) -> &giwri_grammar::CacheName {
+        &self.name
+    }
+
+    #[must_use]
+    pub const fn path(&self) -> &ViewPath {
+        &self.path
+    }
+
+    fn to_canonical_value(&self) -> CanonicalJson {
+        CanonicalJson::object_of_distinct_members(vec![
+            member("name", CanonicalJson::string(self.name.as_str())),
+            member("path", CanonicalJson::string(self.path.as_node())),
+        ])
+    }
+
+    fn decode(value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
+        BodyReader::item("cache", value, |reader| {
+            Ok(Self {
+                name: reader.named("name", |name| giwri_grammar::CacheName::new(name).ok())?,
+                path: reader.named("path", |path| ViewPath::new(path).ok())?,
+            })
+        })
+    }
+}
+
 /// What one of a payload's streams was, as the process could observe it.
 ///
 /// One fact and no others, because the envelope is the *process-visible*
@@ -129,6 +177,8 @@ pub struct EnvelopeSummary {
     ceilings: EffectiveResourceCeilings,
     name_service: Option<NameService>,
     payload_identity: Option<PayloadIdentity>,
+    /// Sorted, so two declarations of one set state one contract.
+    caches: Vec<EnvelopeCache>,
 }
 
 impl EnvelopeSummary {
@@ -151,7 +201,22 @@ impl EnvelopeSummary {
             ceilings,
             name_service: None,
             payload_identity: None,
+            caches: Vec::new(),
         }
+    }
+
+    /// The same envelope, with `caches` mounted over its view.
+    #[must_use]
+    pub fn with_caches(mut self, mut caches: Vec<EnvelopeCache>) -> Self {
+        caches.sort();
+        self.caches = caches;
+        self
+    }
+
+    /// Every declared cache binding, sorted by name.
+    #[must_use]
+    pub fn caches(&self) -> &[EnvelopeCache] {
+        &self.caches
     }
 
     /// The same envelope, under a kernel sandbox that builds GIWRI's `/etc`
@@ -204,7 +269,14 @@ impl EnvelopeSummary {
             ceilings,
             name_service: None,
             payload_identity: None,
+            caches: Vec::new(),
         }
+        .with_caches(
+            view.caches()
+                .iter()
+                .map(|cache| EnvelopeCache::new(cache.name().clone(), cache.view_path().clone()))
+                .collect(),
+        )
     }
 
     /// Every scope the process could see, in the order the view resolved them.
@@ -274,6 +346,14 @@ impl EnvelopeSummary {
                 CanonicalJson::string(identity.keyword()),
             ));
         }
+        // Absent when no cache is declared, so every envelope — and every
+        // exact-reuse key — computed before caches existed is unchanged.
+        if !self.caches.is_empty() {
+            members.push(member(
+                "cache",
+                CanonicalJson::array(self.caches.iter().map(EnvelopeCache::to_canonical_value)),
+            ));
+        }
         CanonicalJson::object_of_distinct_members(members)
     }
 
@@ -301,6 +381,14 @@ impl EnvelopeSummary {
                     })
                 })
                 .transpose()?,
+            caches: match reader.optional_member("cache") {
+                Some(_) => reader
+                    .array("cache")?
+                    .iter()
+                    .map(EnvelopeCache::decode)
+                    .collect::<Result<Vec<_>, _>>()?,
+                None => Vec::new(),
+            },
         };
         // The stream members are derived from the ceilings, so a body whose
         // two spellings disagree is a body no conforming encoder produced.

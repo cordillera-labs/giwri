@@ -614,10 +614,16 @@ pub(crate) fn summon_slot_record(slot: &SummonSlot) -> CanonicalJson {
 }
 
 pub(crate) fn binding_record(binding: &Binding) -> CanonicalJson {
-    CanonicalJson::object_of_distinct_members(vec![
+    let mut members = vec![
         member("kind", CanonicalJson::string(binding.kind.keyword())),
         member("path", CanonicalJson::string(binding.path.to_authored())),
-    ])
+    ];
+    // Only a cache binding names anything beyond its kind and path, so every
+    // other binding records exactly the two members it always did.
+    if let Some(cache) = &binding.cache {
+        members.push(member("name", CanonicalJson::string(cache.as_str())));
+    }
+    CanonicalJson::object_of_distinct_members(members)
 }
 
 /// The members an Expansion site has: what it expands,

@@ -287,10 +287,15 @@ mod scratch_watchdog;
 // upper layer, all `flock`, `linkat` and `renameat2` — Linux mechanisms.
 #[cfg(target_os = "linux")]
 mod cache_mount;
-#[cfg(all(test, target_os = "linux"))]
-mod waking_cache_tests;
+#[cfg(target_os = "linux")]
+pub use cache_mount::{
+    CacheClaim, CacheEntry, CacheOutcome, CacheReport, CacheStore, CacheSummary, ClearOutcome,
+    PruneReport,
+};
 #[cfg(target_os = "linux")]
 mod waking;
+#[cfg(all(test, target_os = "linux"))]
+mod waking_cache_tests;
 
 // The hermetic local registry the OCI provider's tests run against, and the
 // O2 laws measured through it. Both speak one provider ecosystem's protocol
@@ -412,15 +417,16 @@ pub use engine_private_location::EnginePrivateLocation;
 pub use entry_selection::{EntrySelectionError, EntrySelectionSource, resolve_entry_selection};
 pub use exec_records::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, Basis, CaptureRetention,
-    CleanupOutcome, EnvelopeScope, EnvelopeSummary, EvidenceRetention, ExecutionRecordError,
-    HarvestEvidenceError, HarvestedChange, HarvestedValue, ObtainedRuntimeReference,
-    OutcomeSelectionEvidence, RecordedSlot, StdioFacts, StreamEnvelope, StreamFact,
-    TerminalGroupError, WAKING_RECORD_SCHEMA, Waking, WakingAdmissions, WakingResult,
+    CleanupOutcome, EnvelopeCache, EnvelopeScope, EnvelopeSummary, EvidenceRetention,
+    ExecutionRecordError, HarvestEvidenceError, HarvestedChange, HarvestedValue,
+    ObtainedRuntimeReference, OutcomeSelectionEvidence, RecordedSlot, StdioFacts, StreamEnvelope,
+    StreamFact, TerminalGroupError, WAKING_RECORD_SCHEMA, Waking, WakingAdmissions, WakingResult,
     WakingResultConditionFacts, WakingResultEvidence, WakingResultFacts, harvest_evidence,
     publish_staged_terminal, record_terminal, record_waking, recorded_slot_values, stage_terminal,
 };
 pub use execution_view::{
-    Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedScope, discard_tree,
+    Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedCache, ResolvedScope,
+    discard_tree,
 };
 pub use exhaustion_record::ExhaustionRecord;
 pub use git_provenance::{DirtySummary, GitProvenance, HeadState, observe_git};
@@ -549,8 +555,8 @@ pub use typed_input_delivery::{
     materialize_recorded_typed_inputs, prepare_typed_inputs,
 };
 pub use view_assembly::{
-    AssemblyError, AssemblyErrorKind, BoundScope, FailureClass, MaterializationSource, ViewSpec,
-    assemble, composed_envelope_scopes,
+    AssemblyError, AssemblyErrorKind, BoundScope, CacheBinding, FailureClass,
+    MaterializationSource, ViewSpec, assemble, composed_envelope_scopes,
 };
 
 #[cfg(target_os = "linux")]

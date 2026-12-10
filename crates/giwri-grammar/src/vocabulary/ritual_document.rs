@@ -197,9 +197,11 @@ pub mod binding {
     pub const KIND: &str = "kind";
     /// Where the value appears in the payload's view.
     pub const PATH: &str = "path";
+    /// Which reusable cache a `cache` binding mounts; no other kind takes it.
+    pub const NAME: &str = "name";
 
     /// Every key one binding entry admits.
-    pub const KEYS: &[&str] = &[KIND, PATH];
+    pub const KEYS: &[&str] = &[KIND, PATH, NAME];
 }
 
 /// One entry of a Summon's `input` list.

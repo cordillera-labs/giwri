@@ -1,5 +1,176 @@
 //! `giwri cache list|prune|clear`: inspect and reclaim the project's reusable
 //! cache bindings beneath `.giwri/cache/`.
+//!
+//! Caches live outside the content store and hold tool-owned state, so none
+//! of this touches history: `prune` removes what no Waking holds and nothing
+//! names, and `clear` moves a whole cache away so its next Waking starts
+//! empty. Something beneath `.giwri/cache/` that is not a cache is reported
+//! as malformed, never mistaken for one and never a crash.
+
+use crate::cli::CacheCommand;
+use crate::cli_error::GiwriError;
+use crate::exec_error::{ExecError, ExecErrorKind};
+use giwri_domain::EnginePrivateRoot;
+use giwri_engine::{CacheEntry, CacheStore, ClearOutcome};
+use giwri_grammar::CacheName;
+use serde::Serialize;
+use std::path::Path;
+
+#[derive(Serialize)]
+struct ListedCache {
+    name: String,
+    generations: usize,
+    in_use: bool,
+    bytes: u64,
+}
+
+#[derive(Serialize)]
+struct Malformed {
+    name: String,
+    reason: String,
+}
+
+#[derive(Serialize)]
+struct ListPayload {
+    caches: Vec<ListedCache>,
+    malformed: Vec<Malformed>,
+}
+
+#[derive(Serialize)]
+struct PrunePayload {
+    removed: usize,
+    malformed: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct ClearPayload {
+    cleared: String,
+}
+
+/// Runs one `giwri cache` action against the project at `project_root`.
+pub(crate) fn run(
+    json: bool,
+    project_root: &Path,
+    action: &CacheCommand,
+) -> Result<String, GiwriError> {
+    let store = CacheStore::beneath(
+        &project_root.join(EnginePrivateRoot::giwri_state().location().as_str()),
+    );
+    let storage = |error: std::io::Error| {
+        GiwriError::from(ExecError::new(
+            project_root.display().to_string(),
+            ExecErrorKind::Storage(error.to_string()),
+        ))
+    };
+    Ok(match action {
+        CacheCommand::List => {
+            let mut payload = ListPayload {
+                caches: Vec::new(),
+                malformed: Vec::new(),
+            };
+            for entry in store.list().map_err(storage)? {
+                match entry {
+                    CacheEntry::Cache(cache) => payload.caches.push(ListedCache {
+                        name: cache.name().to_string(),
+                        generations: cache.generations(),
+                        in_use: cache.in_use(),
+                        bytes: cache.bytes(),
+                    }),
+                    CacheEntry::Malformed { name, reason } => {
+                        payload.malformed.push(Malformed { name, reason });
+                    }
+                }
+            }
+            crate::execute::render_success(json, Vec::new(), payload, render_list)
+        }
+        CacheCommand::Prune { name } => {
+            let name = name.as_deref().map(cache_name).transpose()?;
+            let report = store.prune(name.as_ref()).map_err(storage)?;
+            crate::execute::render_success(
+                json,
+                Vec::new(),
+                PrunePayload {
+                    removed: report.removed(),
+                    malformed: report.malformed().to_vec(),
+                },
+                |payload| {
+                    let mut summary = format!("removed {}", payload.removed);
+                    for name in &payload.malformed {
+                        summary.push_str(&format!("; {name}: malformed, skipped"));
+                    }
+                    summary
+                },
+            )
+        }
+        CacheCommand::Clear { name } => {
+            let cache = cache_name(name)?;
+            match store.clear(&cache).map_err(storage)? {
+                ClearOutcome::Cleared => crate::execute::render_success(
+                    json,
+                    Vec::new(),
+                    ClearPayload {
+                        cleared: cache.to_string(),
+                    },
+                    |payload| format!("cleared {}", payload.cleared),
+                ),
+                ClearOutcome::Absent => {
+                    return Err(refusal(name, ExecErrorKind::CacheNotFound(name.clone())));
+                }
+                ClearOutcome::Malformed(reason) => {
+                    return Err(refusal(
+                        name,
+                        ExecErrorKind::CacheMalformed {
+                            name: name.clone(),
+                            reason,
+                        },
+                    ));
+                }
+            }
+        }
+    })
+}
+
+fn refusal(location: &str, kind: ExecErrorKind) -> GiwriError {
+    GiwriError::from(ExecError::new(location.to_owned(), kind))
+}
+
+fn cache_name(value: &str) -> Result<CacheName, GiwriError> {
+    CacheName::new(value).map_err(|error| {
+        refusal(
+            value,
+            ExecErrorKind::InvalidCacheName {
+                value: value.to_owned(),
+                reason: error.to_string(),
+            },
+        )
+    })
+}
+
+fn render_list(payload: &ListPayload) -> String {
+    if payload.caches.is_empty() && payload.malformed.is_empty() {
+        return "no caches".to_owned();
+    }
+    let mut lines: Vec<String> = payload
+        .caches
+        .iter()
+        .map(|cache| {
+            format!(
+                "{}: {} generations, {} bytes{}",
+                cache.name,
+                cache.generations,
+                cache.bytes,
+                if cache.in_use { ", in use" } else { "" }
+            )
+        })
+        .collect();
+    lines.extend(
+        payload
+            .malformed
+            .iter()
+            .map(|entry| format!("{}: malformed ({})", entry.name, entry.reason)),
+    );
+    lines.join("\n")
+}
 
 #[cfg(test)]
 mod tests {

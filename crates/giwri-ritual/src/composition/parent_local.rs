@@ -174,6 +174,7 @@ fn stand_in(
         bindings: vec![Binding {
             kind: BindingKind::Create,
             path: view("/out/"),
+            cache: None,
         }],
         slots,
     }

@@ -816,6 +816,7 @@ impl<'r> Driver<'r, '_> {
             attempted,
             diagnostic: None,
             created: None,
+            caches: Vec::new(),
         });
         self.facts
             .settle(member, SettledResult::failed(Disposition::Cancelled))
@@ -1723,6 +1724,22 @@ impl<'r> Driver<'r, '_> {
         // substitution resolves it with no attempt, and so with no governing
         // `WakingResult` for a test or evidence to read.
         let diagnostic = outcome.undelivered_launch();
+        let caches = match &outcome {
+            // A published cache is the ordinary case and says nothing; one
+            // that ran empty or threw its writes away is a diagnostic.
+            ActivationOutcome::Attempted(attempt) => attempt
+                .cache_reports()
+                .iter()
+                .filter(|report| {
+                    !matches!(
+                        report.outcome(),
+                        giwri_engine::CacheOutcome::Published { .. }
+                    )
+                })
+                .map(ToString::to_string)
+                .collect(),
+            ActivationOutcome::Substituted { .. } => Vec::new(),
+        };
         let (fate, resolution, disposition, governing) = match outcome {
             ActivationOutcome::Substituted { resolution, .. } => (
                 resolution.id(),
@@ -1764,6 +1781,7 @@ impl<'r> Driver<'r, '_> {
             attempted: governing.is_some(),
             diagnostic,
             created: None,
+            caches,
         });
         if let Some(governing) = governing {
             self.attempts.insert(fact, governing);
@@ -1817,6 +1835,7 @@ impl<'r> Driver<'r, '_> {
             attempted: false,
             diagnostic,
             created: Some(progress.created),
+            caches: Vec::new(),
         });
         self.facts.settle(fact, result).at(&location)
     }
@@ -2019,13 +2038,22 @@ fn view_spec(
         ));
     }
     scopes.extend_from_slice(typed_scopes);
+    let mut caches = Vec::new();
     for binding in &summon.bindings {
-        scopes.push(giwri_engine::BoundScope::fresh(
-            binding.kind,
-            binding.path.clone(),
-        ));
+        // A cache binding is mounted over the view rather than assembled
+        // into it; the parser gives every one its name.
+        match &binding.cache {
+            Some(cache) => caches.push(giwri_engine::CacheBinding::new(
+                cache.clone(),
+                binding.path.clone(),
+            )),
+            None => scopes.push(giwri_engine::BoundScope::fresh(
+                binding.kind,
+                binding.path.clone(),
+            )),
+        }
     }
-    giwri_engine::ViewSpec::new(scopes)
+    giwri_engine::ViewSpec::new(scopes).with_caches(caches)
 }
 
 /// The pinned plan's visit path of one recorded `LoopVisit`, outermost first.

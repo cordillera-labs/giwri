@@ -384,6 +384,7 @@ fn execute_with_policy(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) 
         Command::Store {
             action: StoreCommand::Stats,
         } => return dispatch_store_stats(&cli, out, err),
+        Command::Cache { action } => return dispatch_cache(&cli, action, out, err),
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Graph { file, summon } => match file.record_id() {
             Some(recorded) => {
@@ -1189,6 +1190,24 @@ fn dispatch_reclaim_objects(
             err,
         ),
         Err(code) => code,
+    }
+}
+
+/// Lists, prunes, or clears the project's reusable caches.
+fn dispatch_cache(
+    cli: &Cli,
+    action: &crate::cli::CacheCommand,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
+        Ok(anchored) => report_rendered(
+            crate::cache_command::run(cli.json, anchored.path(), action),
+            cli.json,
+            out,
+            err,
+        ),
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
     }
 }
 

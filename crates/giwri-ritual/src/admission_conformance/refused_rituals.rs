@@ -1149,15 +1149,24 @@ fn a_cache_path_overlaps_nothing_else_the_view_declares() {
     let cache = |path: &str| format!("{{ kind = \"cache\", name = \"c\", path = \"{path}\" }}");
     for (bindings, location) in [
         (
-            format!("[{{ kind = \"create\", path = \"/out/\" }}, {}]", cache("/out/")),
+            format!(
+                "[{{ kind = \"create\", path = \"/out/\" }}, {}]",
+                cache("/out/")
+            ),
             "ritual.summon.b.binding[1].path",
         ),
         (
-            format!("[{}, {{ kind = \"create\", path = \"/out/\" }}]", cache("/out/c")),
+            format!(
+                "[{}, {{ kind = \"create\", path = \"/out/\" }}]",
+                cache("/out/c")
+            ),
             "ritual.summon.b.binding[1].path",
         ),
         (
-            format!("[{{ kind = \"scratch\", path = \"/out/c/tmp\" }}, {}]", cache("/out/c")),
+            format!(
+                "[{{ kind = \"scratch\", path = \"/out/c/tmp\" }}, {}]",
+                cache("/out/c")
+            ),
             "ritual.summon.b.binding[1].path",
         ),
         (
@@ -1200,7 +1209,7 @@ fn a_cache_path_overlaps_nothing_else_the_view_declares() {
         )],
     );
     assert_accepted(&[&summon(
-        "b",
+        "a",
         &format!(
             "binding = [{{ kind = \"create\", path = \"/out/\" }}, {}, {{ kind = \"cache\", name = \"d\", path = \"/d\" }}]\nslots.f = {{ path = \"/out/f\", kind = \"file\" }}\n",
             cache("/c")

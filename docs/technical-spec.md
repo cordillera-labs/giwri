@@ -476,16 +476,18 @@ project/
 │   │   │   └── <domain>/<xx>/<rest>
 │   │   ├── incoming/         # staging for an in-flight preserve; orphans here are valid residue
 │   │   └── registry.giwri    # the durable RecordRegistry: RecordId -> ContentDigest
-│   └── cache/                # disposable: derived, rebuildable, safe to delete wholesale
-│       ├── expanded/
-│       └── incoming/
+│   ├── materialized/         # disposable: derived, rebuildable, safe to delete wholesale
+│   │   ├── expanded/
+│   │   └── incoming/
+│   └── cache/                # reusable cache bindings, one directory per authored cache name
+│       └── <name>/           # outside the CAS; `giwri cache list|prune|clear` manage it
 ├── giwri.toml                # tracked project configuration, including Capture boundaries and Grimoire/Bloodline bindings
 └── ...
 ```
 
 The three-segment object path is a physical-naming convenience and carries no semantics: the digest domain, a two-hex-character shard taken from the first digest byte, and the remaining hex as the file name. Logical content identity does not depend on it, which is the property that lets a different `PhysicalObjectStore` adapter hold the same values under an entirely different arrangement.
 
-The split between `store/` and `cache/` is the one part of the layout worth relying on: `store/` is authority and losing it loses history, while `cache/` holds only materialization output derived from `store/` and may be removed at any time.
+The split between `store/` and the rest is the one part of the layout worth relying on: `store/` is authority and losing it loses history, while `materialized/` holds only materialization output derived from `store/` and `cache/` holds the tool-owned state of `cache` bindings. Either may be removed at any time. The materialization cache lived at `cache/` until 2026-12-10. A checkout from before then removes its leftover `.giwri/cache/expanded` and `.giwri/cache/incoming` by hand, once; nothing migrates them.
 
 `.giwri/lore/{revisions,rituals,snapshots}` was the transitional Milestone-1 JSON layout for definition history. **Nothing writes it, and nothing reads it.** History now lives in the ordinary CAS and RecordRegistry above. The one-way `giwri ritual migrate` importer that once read the retired tree is deleted by owner decision on 2026-09-09 — see [`definition-revision-store.md`](definition-revision-store.md).
 

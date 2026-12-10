@@ -208,6 +208,12 @@ pub enum Command {
         #[command(subcommand)]
         action: StoreCommand,
     },
+    /// Inspect and reclaim the project's reusable caches beneath
+    /// `.giwri/cache/`, which live outside the content store.
+    Cache {
+        #[command(subcommand)]
+        action: CacheCommand,
+    },
     /// Compare two retained tree identities without Git or mutable project reads.
     Diff {
         /// The earlier tree's canonical digest or bare content id.
@@ -330,6 +336,24 @@ pub enum LocalObjectsForm {
 pub enum StoreCommand {
     /// Report currently retained object count and payload bytes.
     Stats,
+}
+
+/// What `giwri cache` does.
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum CacheCommand {
+    /// Report each cache's size, generations, and whether a Waking holds it.
+    List,
+    /// Remove every generation that is neither current nor held, and every
+    /// abandoned Waking directory.
+    Prune {
+        /// Prune only this cache.
+        name: Option<String>,
+    },
+    /// Move a whole cache away, so its next Waking starts empty.
+    Clear {
+        /// The cache to clear.
+        name: String,
+    },
 }
 
 /// Whether a runtime-cache invocation reports or acts.
@@ -671,6 +695,14 @@ mod tests {
             Command::Store {
                 action: StoreCommand::Stats,
             } => "store.stats".to_owned(),
+            Command::Cache { action } => format!(
+                "cache.{}",
+                match action {
+                    CacheCommand::List => "list",
+                    CacheCommand::Prune { .. } => "prune",
+                    CacheCommand::Clear { .. } => "clear",
+                }
+            ),
             Command::Diff { .. } => "diff".to_owned(),
         }
     }

@@ -111,6 +111,7 @@ define_observation_id!(ActivationId);
 define_observation_id!(WakingId);
 define_observation_id!(ExpansionInstanceId);
 define_observation_id!(MappedOccurrenceId);
+define_observation_id!(CacheGenerationId);
 
 impl ActivationId {
     /// This Activation spelled as the typed `activation:<uuid>` identity every

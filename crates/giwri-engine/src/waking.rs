@@ -100,6 +100,7 @@
 
 use crate::SettlementBinding;
 use crate::activation::{ActivationPlan, ReuseOutcome, plan_reuse};
+use crate::cache_mount::{CacheClaim, CacheOutcome, CacheReport, CacheStore};
 use crate::exec_records::{
     ActivationFate, ActivationResolution, CaptureRetention, CleanupOutcome, EnvelopeSummary,
     EvidenceRetention, ExecutionRecordError, HarvestEvidenceError, HarvestedValue,
@@ -148,10 +149,10 @@ use giwri_domain::{
 use giwri_grammar::{Disposition, Name, StreamName};
 use giwri_ritual::EffectiveRuntime;
 use giwri_sandbox::{
-    CaptureEndpoint, CaptureMode, CaptureRouting, CapturedBytes, DeliveredSecret, DrainedStreams,
-    InputRouting, NetworkAuthority, OutputRouting, RuntimeProjection, Sandbox, SandboxHandle,
-    SandboxKind, SandboxSpec, ScopeGrant, SecretDelivery as SandboxSecretDelivery, StopRequest,
-    StreamCapture, Writability,
+    CacheFallback, CacheMount, CaptureEndpoint, CaptureMode, CaptureRouting, CapturedBytes,
+    DeliveredSecret, DrainedStreams, InputRouting, NetworkAuthority, OutputRouting,
+    RuntimeProjection, Sandbox, SandboxHandle, SandboxKind, SandboxSpec, ScopeGrant,
+    SecretDelivery as SandboxSecretDelivery, StopRequest, StreamCapture, Writability,
 };
 use giwri_store::{ContentStore, Finalized, PhysicalObjectStore, RecordRegistry};
 use std::collections::BTreeMap;
@@ -187,29 +188,73 @@ fn scope_path_variables(
     view: &ExecutionView,
     sandboxed: bool,
 ) -> Result<Vec<(String, String)>, giwri_sandbox::SandboxError> {
-    let mut named: std::collections::BTreeMap<String, &ResolvedScope> =
-        std::collections::BTreeMap::new();
+    let mut named: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     let mut variables = Vec::new();
-    for scope in view.scopes() {
-        let variable =
-            crate::process_environment::scope_path_variable(&scope.view_path().to_authored());
-        if let Some(earlier) = named.insert(variable, scope) {
+    // A cache is told the same way a scope is: unsandboxed, its anchor is the
+    // empty mount-point directory the payload writes into instead.
+    let anchors = view
+        .scopes()
+        .iter()
+        .map(|scope| (scope.view_path(), scope.host_path()))
+        .chain(
+            view.caches()
+                .iter()
+                .map(|cache| (cache.view_path(), cache.host_path())),
+        );
+    for (view_path, host_path) in anchors {
+        let authored = view_path.to_authored();
+        let variable = crate::process_environment::scope_path_variable(&authored);
+        if let Some(earlier) = named.insert(variable.clone(), authored.clone()) {
             return Err(giwri_sandbox::SandboxError::Refused(format!(
-                "scopes '{}' and '{}' would share one companion variable '{}'; rename one so \
-                 each scope keeps its own anchor",
-                earlier.view_path(),
-                scope.view_path(),
-                crate::process_environment::scope_path_variable(&scope.view_path().to_authored()),
+                "scopes '{earlier}' and '{authored}' would share one companion variable \
+                 '{variable}'; rename one so each scope keeps its own anchor",
             )));
         }
         let effective = if sandboxed {
-            scope.view_path().to_authored()
+            authored.clone()
         } else {
-            scope.host_path().display().to_string()
+            host_path.display().to_string()
         };
-        variables.push((scope.view_path().to_authored(), effective));
+        variables.push((authored, effective));
     }
     Ok(variables)
+}
+
+/// Why an unsandboxed Waking's caches run empty and unpublished.
+const UNSANDBOXED_CACHE: &str =
+    "unsandboxed: no overlay can be mounted without a sandbox, so the cache ran empty";
+
+/// What each of `claims` came to once its Waking ended with `outcome`, the
+/// helper having reported `fallbacks`.
+///
+/// Only a Waking that exited — whatever its status — publishes: a status is
+/// the tool's own verdict, and the tool owns its cache's validity. A timeout,
+/// a signal, and a sandbox that never ran the payload all discard.
+fn settle_caches(
+    claims: Vec<CacheClaim>,
+    outcome: &AttemptOutcome,
+    fallbacks: &[CacheFallback],
+) -> Vec<CacheReport> {
+    claims
+        .into_iter()
+        .map(|claim| {
+            let name = claim.name().clone();
+            if let Some(fallback) = fallbacks.iter().find(|fallback| fallback.cache() == &name) {
+                return CacheReport::new(name, None, claim.fall_back(fallback.reason()));
+            }
+            let mounted = Some(claim.generation());
+            let settled = match outcome {
+                AttemptOutcome::Ended(giwri_sandbox::TerminalOutcome::Exited { .. }) => {
+                    claim.publish()
+                }
+                AttemptOutcome::Ended(ended) => claim.discard(&format!("the Waking {ended}")),
+                AttemptOutcome::NeverLaunched(failure) => {
+                    claim.discard(&format!("the payload never ran: {failure}"))
+                }
+            };
+            CacheReport::new(name, mounted, settled)
+        })
+        .collect()
 }
 
 /// Every region of the resolved realization's userspace, as the sandbox
@@ -909,6 +954,13 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             scopes,
             NetworkAuthority::of_capabilities(plan.capabilities()),
             plan.effective_ceilings(sandbox),
+        )
+        .with_caches(
+            plan.view()
+                .caches()
+                .iter()
+                .map(|cache| crate::EnvelopeCache::new(cache.name().clone(), cache.path().clone()))
+                .collect(),
         );
         // Only the kernel sandbox builds GIWRI's `/etc`; an unsandboxed
         // payload reads the host's own, which no choice here governs.
@@ -1161,6 +1213,17 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 );
             }
         };
+        let claims = match self.claim_caches(view, waking) {
+            Ok(claims) => claims,
+            Err(refusal) => {
+                let (_, directory) = streams.draining();
+                return AttemptedOutcome::refused(
+                    refusal,
+                    delivered.provenance().clone(),
+                    directory,
+                );
+            }
+        };
         let environment = environment
             .telling_scope_paths(
                 scope_paths
@@ -1191,7 +1254,21 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 );
             }
         };
-        let (outcome, drained, capture_directory, verdict) = self.run(
+        let mounts = claims
+            .iter()
+            .zip(view.caches())
+            .map(|(claim, cache)| {
+                CacheMount::new(
+                    cache.name().clone(),
+                    cache.view_path().clone(),
+                    claim.lower().to_path_buf(),
+                    claim.upper().to_path_buf(),
+                    claim.work().to_path_buf(),
+                    cache.host_path().to_path_buf(),
+                )
+            })
+            .collect();
+        let (outcome, drained, capture_directory, verdict, fallbacks) = self.run(
             view,
             plan,
             sandbox_root,
@@ -1201,13 +1278,17 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             streams,
             Some(&scratch),
             stop,
+            mounts,
         );
+        let caches = settle_caches(claims, &outcome, &fallbacks);
         AttemptedOutcome {
             outcome,
             secrets: delivered.provenance().clone(),
             streams: drained,
             capture_directory,
             scratch: verdict,
+            // Removed as soon as the payload is done with it, on every path
+            // that made one, and recorded beside the other removals.
             // Retention is limited to the watchdog's own terminal verdict.
             scratch_cleanup: if self.retain_scratch_on_limit && verdict == ScratchVerdict::Exceeded
             {
@@ -1215,6 +1296,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             } else {
                 scratch.discard()
             },
+            caches,
         }
     }
 
@@ -1302,7 +1384,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         );
         // No scratch surface: the development path binds nothing, and its
         // envelope records the footprint as not established.
-        let (outcome, drained, capture_directory, _) = self.run(
+        let (outcome, drained, capture_directory, _, _) = self.run(
             view,
             plan,
             sandbox_root,
@@ -1312,6 +1394,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             streams,
             None,
             stop,
+            Vec::new(),
         );
 
         // Removal is part of the recorded terminal fact, and it happens as soon
@@ -1325,7 +1408,42 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             capture_directory,
             scratch: ScratchVerdict::Within,
             scratch_cleanup: CleanupOutcome::Removed,
+            caches: view
+                .caches()
+                .iter()
+                .map(|cache| {
+                    CacheReport::new(
+                        cache.name().clone(),
+                        None,
+                        CacheOutcome::Fallback(UNSANDBOXED_CACHE.to_owned()),
+                    )
+                })
+                .collect(),
         }
+    }
+
+    /// Claims every cache `view` mounts, for `waking`.
+    ///
+    /// A cache that cannot be claimed refuses the launch: the payload would
+    /// otherwise run with a cache binding the engine could neither mount nor
+    /// account for.
+    fn claim_caches(
+        &self,
+        view: &ExecutionView,
+        waking: WakingId,
+    ) -> Result<Vec<CacheClaim>, giwri_sandbox::SandboxError> {
+        let store = CacheStore::beneath(self.cache.engine_root());
+        view.caches()
+            .iter()
+            .map(|cache| {
+                store.claim(cache.name(), waking).map_err(|error| {
+                    giwri_sandbox::SandboxError::Refused(format!(
+                        "the cache '{}' could not be claimed: {error}",
+                        cache.name()
+                    ))
+                })
+            })
+            .collect()
     }
 
     /// Where an ephemeral secret directory may not land, for this attempt.
@@ -1384,11 +1502,13 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         streams: CaptureTransport,
         scratch: Option<&ScratchDirectory>,
         stop: Option<&StopRequest>,
+        caches: Vec<CacheMount>,
     ) -> (
         AttemptOutcome,
         DrainedStreams,
         Option<EphemeralCaptureDirectory>,
         ScratchVerdict,
+        Vec<CacheFallback>,
     ) {
         let specification = sandbox_spec(
             view,
@@ -1403,7 +1523,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let specification = match scratch {
             Some(scratch) => specification.scratch_in(scratch.exported().to_path_buf()),
             None => specification,
-        };
+        }
+        .mounting_caches(caches);
         let ceilings = plan.effective_ceilings(self.sandbox.kind());
         // The readers are attached between the launch and the wait, because
         // they have to be running while the payload does: a ceiling enforced
@@ -1442,7 +1563,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             });
             let ended = launched
                 .map(|handle| handle.draining(routing))
-                .and_then(SandboxHandle::wait_draining);
+                .and_then(SandboxHandle::wait_reporting);
             drop(finished);
             let verdict = watching.map_or(ScratchVerdict::Within, |watching| {
                 watching
@@ -1456,14 +1577,17 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // not read that spill yet: removing it now would delete the value the
         // record is about to name. Removal is still a recorded fact, taken as
         // soon as the observation that needs it is done.
-        let (outcome, streams) = match ended {
-            Ok((outcome, streams)) => (AttemptOutcome::Ended(outcome), streams),
+        let (outcome, streams, fallbacks) = match ended {
+            Ok((outcome, streams, fallbacks)) => {
+                (AttemptOutcome::Ended(outcome), streams, fallbacks)
+            }
             Err(error) => (
                 AttemptOutcome::NeverLaunched(PreLaunchFailure::Sandbox(error)),
                 DrainedStreams::default(),
+                Vec::new(),
             ),
         };
-        (outcome, streams, Some(directory), verdict)
+        (outcome, streams, Some(directory), verdict, fallbacks)
     }
 
     /// Observes, classifies, harvests, cleans up, and records — in that order,
@@ -1494,6 +1618,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             capture_directory,
             scratch,
             scratch_cleanup,
+            caches,
         } = attempted;
 
         // The streams first, and before anything that can fail. Everything
@@ -1526,7 +1651,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             observed_at,
             record,
         ) {
-            Ok(attempt) => Ok(attempt),
+            Ok(attempt) => Ok(Attempt { caches, ..attempt }),
             Err(cause) => {
                 // A staged attempt's streams may be a stopped member's
                 // partial output, which must never reach the CAS.
@@ -1653,6 +1778,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             waking: waking.clone(),
             result,
             fate,
+            caches: Vec::new(),
         })
     }
 
@@ -2102,6 +2228,9 @@ struct AttemptedOutcome {
     /// The scratch directory's removal, `removed` for every attempt that never
     /// made one.
     scratch_cleanup: CleanupOutcome,
+    /// What each cache binding came to, empty for every attempt that never
+    /// reached a launch.
+    caches: Vec<CacheReport>,
 }
 
 impl AttemptedOutcome {
@@ -2132,6 +2261,7 @@ impl AttemptedOutcome {
             capture_directory: None,
             scratch: ScratchVerdict::Within,
             scratch_cleanup: CleanupOutcome::Removed,
+            caches: Vec::new(),
         }
     }
 
@@ -2159,6 +2289,7 @@ impl AttemptedOutcome {
             capture_directory: None,
             scratch: ScratchVerdict::Within,
             scratch_cleanup: CleanupOutcome::Removed,
+            caches: Vec::new(),
         }
     }
 
@@ -2177,6 +2308,7 @@ impl AttemptedOutcome {
             capture_directory: Some(capture_directory),
             scratch: ScratchVerdict::Within,
             scratch_cleanup: CleanupOutcome::Removed,
+            caches: Vec::new(),
         }
     }
 
@@ -2199,6 +2331,7 @@ impl AttemptedOutcome {
             capture_directory: None,
             scratch: ScratchVerdict::Within,
             scratch_cleanup: CleanupOutcome::Removed,
+            caches: Vec::new(),
         }
     }
 
@@ -2218,6 +2351,7 @@ impl AttemptedOutcome {
             capture_directory: None,
             scratch: ScratchVerdict::Within,
             scratch_cleanup: CleanupOutcome::Removed,
+            caches: Vec::new(),
         }
     }
 }
@@ -2274,6 +2408,7 @@ pub struct Attempt {
     waking: Waking,
     result: WakingResult,
     fate: Option<ActivationFate>,
+    caches: Vec<CacheReport>,
 }
 
 impl Attempt {
@@ -2300,6 +2435,13 @@ impl Attempt {
     #[must_use]
     pub fn disposition(&self) -> Disposition {
         self.result.classification().disposition()
+    }
+
+    /// What each of the Waking's cache bindings came to, in declaration
+    /// order; none for a Waking that never reached a launch.
+    #[must_use]
+    pub fn cache_reports(&self) -> &[CacheReport] {
+        &self.caches
     }
 
     /// Whether this attempt left the Activation open to another one.

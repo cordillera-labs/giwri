@@ -565,7 +565,10 @@ mod tests {
         assert_eq!(one.key(), other.key());
         assert_eq!(cached.envelope.caches().len(), 1);
         assert_eq!(cached.envelope.caches()[0].name().as_str(), "cargo");
-        assert_eq!(cached.envelope.caches()[0].path().as_node(), "/cache/target");
+        assert_eq!(
+            cached.envelope.caches()[0].path().as_node(),
+            "/cache/target"
+        );
     }
 
     /// A tmpfs-era scratch (`enforced`) and a disk-backed one (`monitored`)

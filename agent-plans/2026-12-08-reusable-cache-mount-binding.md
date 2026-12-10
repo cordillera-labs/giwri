@@ -230,17 +230,17 @@ This is evidence gathering, not implementation. It changes no code and no exampl
 
 ### 2. Implement (green)
 
-- [ ] Move the materialization cache to `.giwri/materialized/`, and update the docs that name the path.
-- [ ] Add the grammar binding kind, its nesting refusal, and its normalization.
-- [ ] Add the binding to the execution envelope and the reuse key.
-- [ ] Add the cache store, using the existing UUIDv7, atomic-rename, and descriptor-relative traversal primitives:
+- [x] Move the materialization cache to `.giwri/materialized/`, and update the docs that name the path.
+- [x] Add the grammar binding kind, its nesting refusal, and its normalization.
+- [x] Add the binding to the execution envelope and the reuse key.
+- [x] Add the cache store, using the existing UUIDv7, atomic-rename, and descriptor-relative traversal primitives:
   - resolve with claims;
   - build a generation by hardlink copy;
   - replay `upper/`;
   - sync and swap;
   - move to trash and delete when unlocked.
-- [ ] Add overlay setup in the sandbox helper, including the option checks, Landlock grant, and fallback. Wire publish and discard into Waking terminal paths.
-- [ ] Add the `giwri cache list|prune|clear` commands.
+- [x] Add overlay setup in the sandbox helper, including the option checks, Landlock grant, and fallback. Wire publish and discard into Waking terminal paths.
+- [x] Add the `giwri cache list|prune|clear` commands.
 
 ### 3. Document and dogfood
 

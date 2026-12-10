@@ -16,8 +16,8 @@ use crate::runtime_fixture::any_effective_runtime;
 use crate::view_assembly::{BoundScope, CacheBinding, ViewSpec};
 use crate::{ActivationPlan, Attempt, Executor, MaterializationCache};
 use giwri_domain::{
-    ActivationId, ClockQuality, Disposition, ExecutionContinuationId, ExecutorInstanceId,
-    RecordId, RecordKind, WakingId,
+    ActivationId, ClockQuality, Disposition, ExecutionContinuationId, ExecutorInstanceId, RecordId,
+    RecordKind, WakingId,
 };
 use giwri_grammar::{BindingKind, CacheName, ConsumerRitualDocument, Name, ViewPath};
 use giwri_ritual::ValidatedConsumerRitual;

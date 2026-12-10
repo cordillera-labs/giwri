@@ -2335,11 +2335,7 @@ impl CacheDirectories {
             work: fixture.at(&format!("{waking}-work")),
             fallback: fixture.at(&format!("{waking}-fallback")),
         };
-        for directory in [
-            &directories.upper,
-            &directories.work,
-            &directories.fallback,
-        ] {
+        for directory in [&directories.upper, &directories.work, &directories.fallback] {
             std::fs::create_dir_all(directory).unwrap();
         }
         directories
@@ -2410,7 +2406,10 @@ fn a_cache_is_an_overlay_whose_writes_land_in_upper_and_never_in_the_generation(
     assert!(cache.lower.join("gone").exists());
     assert!(!cache.lower.join("new").exists());
     assert_eq!(std::fs::read(cache.upper.join("new")).unwrap(), b"new\n");
-    assert_eq!(std::fs::read(cache.upper.join("old")).unwrap(), b"changed\n");
+    assert_eq!(
+        std::fs::read(cache.upper.join("old")).unwrap(),
+        b"changed\n"
+    );
     let whiteout = std::fs::symlink_metadata(cache.upper.join("gone")).unwrap();
     assert_eq!(
         (whiteout.mode() & 0o170_000, whiteout.rdev()),
