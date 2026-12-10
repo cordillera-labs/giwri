@@ -94,11 +94,14 @@ pub(crate) fn run(
                     malformed: report.malformed().to_vec(),
                 },
                 |payload| {
-                    let mut summary = format!("removed {}", payload.removed);
-                    for name in &payload.malformed {
-                        summary.push_str(&format!("; {name}: malformed, skipped"));
-                    }
-                    summary
+                    let mut lines = vec![format!("removed {}", payload.removed)];
+                    lines.extend(
+                        payload
+                            .malformed
+                            .iter()
+                            .map(|name| format!("{name}: malformed, skipped")),
+                    );
+                    lines.join("; ")
                 },
             )
         }
@@ -234,7 +237,7 @@ mod tests {
         assert!(caches[0]["bytes"].as_u64().unwrap() > 0);
         let malformed = machine["payload"]["malformed"].as_array().unwrap();
         assert_eq!(malformed[0]["name"], "stray");
-        assert!(!malformed[0]["reason"].as_str().unwrap().is_empty());
+        assert_ne!(malformed[0]["reason"].as_str().unwrap(), "");
     }
 
     #[test]

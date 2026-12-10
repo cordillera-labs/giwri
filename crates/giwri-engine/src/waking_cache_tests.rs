@@ -271,3 +271,21 @@ fn seed(engine: &Engine, file: &str) {
     fs::write(claim.upper().join(file), b"seed").unwrap();
     assert!(matches!(claim.publish(), CacheOutcome::Published { .. }));
 }
+
+#[test]
+fn a_cache_that_cannot_be_claimed_refuses_the_launch() {
+    let engine = Engine::new();
+    fs::create_dir_all(engine.cache.engine_root()).unwrap();
+    fs::write(engine.cache.engine_root().join(CACHE_DIRECTORY), b"").unwrap();
+    let helpers = tempfile::tempdir().unwrap();
+    let sandbox = stand_in(helpers.path(), "outcome exited 0\n");
+    let attempt = engine.run(&sandbox, &cached("true"));
+    assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
+    assert_eq!(attempt.cache_reports(), &[]);
+    assert!(
+        matches!(attempt.result().outcome(), crate::AttemptOutcome::NeverLaunched(failure)
+            if failure.to_string().contains("the cache 'c' could not be claimed")),
+        "{:?}",
+        attempt.result().outcome()
+    );
+}

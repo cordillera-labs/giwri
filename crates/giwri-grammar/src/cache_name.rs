@@ -97,7 +97,7 @@ mod tests {
             ("a\u{0}b", CacheNameError::Name(NameError::ControlCharacter)),
         ] {
             assert_eq!(CacheName::new(value), Err(refusal.clone()), "{value:?}");
-            assert!(!refusal.to_string().is_empty());
+            assert_ne!(refusal.to_string(), "");
         }
         assert!(
             CacheNameError::PathSeparator

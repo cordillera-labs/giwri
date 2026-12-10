@@ -2364,6 +2364,30 @@ mod tests {
     }
 
     #[test]
+    fn cache_dispatches_against_the_resolved_project_and_refuses_without_one() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("giwri.toml"), "").unwrap();
+        let root = project.path().to_str().unwrap();
+
+        let (listed, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "cache", "list"]);
+        assert!(stderr.is_empty(), "{stderr}");
+        assert!(listed.contains("no caches"), "{listed}");
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS));
+
+        let elsewhere = tempfile::tempdir().unwrap();
+        let (_, refused, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            elsewhere.path().to_str().unwrap(),
+            "cache",
+            "list",
+        ]);
+        assert!(!refused.is_empty());
+        assert_ne!(status, ExitCode::from(EXIT_SUCCESS));
+    }
+
+    #[test]
     fn store_stats_dispatches_as_a_read_only_inventory_report() {
         use giwri_store::PhysicalObjectStore as _;
 

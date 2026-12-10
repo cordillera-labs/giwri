@@ -1065,7 +1065,12 @@ pub fn payload_started(captured: &str) -> bool {
 /// Renders a helper's terminal report.
 #[must_use]
 pub fn encode_report(report: &HelperReport) -> String {
-    let outcome = match report {
+    encode_report_noting(report, &[])
+}
+
+/// The one line a report's terminal fact is.
+fn outcome_line(report: &HelperReport) -> String {
+    match report {
         HelperReport::SetupFailed {
             stage,
             step,
@@ -1082,8 +1087,7 @@ pub fn encode_report(report: &HelperReport) -> String {
         HelperReport::Exited { code } => format!("outcome exited {code}"),
         HelperReport::Signalled { signal } => format!("outcome signalled {signal}"),
         HelperReport::TimedOut { limit_ms } => format!("outcome timeout {limit_ms}"),
-    };
-    message(&[header_line(REPORT_HEADER), outcome])
+    }
 }
 
 /// One cache whose overlay the helper could not mount, and why.
@@ -1126,14 +1130,7 @@ const CACHE_FALLBACK_KEYWORD: &str = "cache-fallback";
 /// ahead of the outcome.
 #[must_use]
 pub fn encode_report_noting(report: &HelperReport, fallbacks: &[CacheFallback]) -> String {
-    let plain = encode_report(report);
-    if fallbacks.is_empty() {
-        return plain;
-    }
-    let (header, outcome) = plain
-        .split_once('\n')
-        .expect("a rendered report is a header line and an outcome line");
-    let mut lines = vec![header.to_owned()];
+    let mut lines = vec![header_line(REPORT_HEADER)];
     for fallback in fallbacks {
         lines.push(format!(
             "{CACHE_FALLBACK_KEYWORD} {} {}",
@@ -1141,7 +1138,7 @@ pub fn encode_report_noting(report: &HelperReport, fallbacks: &[CacheFallback]) 
             escape(&fallback.reason)
         ));
     }
-    lines.push(outcome.trim_end_matches('\n').to_owned());
+    lines.push(outcome_line(report));
     message(&lines)
 }
 

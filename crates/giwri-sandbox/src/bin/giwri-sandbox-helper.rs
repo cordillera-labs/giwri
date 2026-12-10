@@ -629,7 +629,7 @@ mod linux {
                 (unescape_octal(point) == wanted)
                     .then(|| rest.split(' ').nth(2).unwrap_or_default().to_owned())
             })
-            .last()
+            .next_back()
         else {
             return Some("the overlay does not appear among this namespace's mounts".to_owned());
         };

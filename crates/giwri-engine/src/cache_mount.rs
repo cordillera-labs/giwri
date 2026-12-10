@@ -78,6 +78,9 @@ pub(crate) enum CachePoint {
     CurrentRead,
     /// A generation was built and stands at its final name.
     GenerationBuilt,
+    /// A swap found no `current` to exchange with, and is about to take
+    /// the name.
+    CurrentAbsent,
     /// Everything the generation holds is durable.
     FilesystemSynced,
     /// `current` names the new generation.
@@ -86,11 +89,15 @@ pub(crate) enum CachePoint {
     DirectorySynced,
 }
 
+/// What a test installs to run at every [`CachePoint`].
+#[cfg(test)]
+type CacheHook = Box<dyn FnMut(CachePoint)>;
+
 #[cfg(test)]
 thread_local! {
     /// Called at every [`CachePoint`] this thread reaches. The hook is taken
     /// out while it runs, so the store calls it makes see none.
-    pub(crate) static CACHE_HOOK: std::cell::RefCell<Option<Box<dyn FnMut(CachePoint)>>> =
+    pub(crate) static CACHE_HOOK: std::cell::RefCell<Option<CacheHook>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -311,6 +318,7 @@ impl CacheStore {
         };
         Ok(CacheClaim {
             lower: cache.join(generation_name(generation)),
+            trashed: cache.join(TRASH).join(format!("{WAKING_PREFIX}{waking}")),
             upper: directory.join(UPPER),
             work: directory.join(WORK),
             cache,
@@ -372,12 +380,8 @@ impl CacheStore {
     /// Returns the operating system's refusal of any step.
     pub fn clear(&self, name: &CacheName) -> io::Result<ClearOutcome> {
         let cache = self.root.join(name.as_str());
-        match fs::symlink_metadata(&cache) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(ClearOutcome::Absent);
-            }
-            Err(error) => return Err(error),
-            Ok(_) => {}
+        if unless_absent(fs::symlink_metadata(&cache))?.is_none() {
+            return Ok(ClearOutcome::Absent);
         }
         if let Err(reason) = self.inspect(OsStr::new(name.as_str()))? {
             return Ok(ClearOutcome::Malformed(reason));
@@ -396,10 +400,7 @@ impl CacheStore {
 
     /// The names beneath the cache root, sorted; none when there is no root.
     fn names(&self) -> io::Result<Vec<OsString>> {
-        match entry_names(&self.root) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            names => names,
-        }
+        Ok(unless_absent(entry_names(&self.root))?.unwrap_or_default())
     }
 
     /// The cache at `name`, or why what stands there is not one.
@@ -442,6 +443,8 @@ pub struct CacheClaim {
     upper: PathBuf,
     work: PathBuf,
     directory: PathBuf,
+    /// Where the Waking directory goes when the claim is released.
+    trashed: PathBuf,
     generation_lock: Flock<File>,
     _waking_lock: Flock<File>,
 }
@@ -490,12 +493,7 @@ impl CacheClaim {
         [self.lower.clone(), trashed]
             .into_iter()
             .find(|candidate| still_at(&self.generation_lock, candidate))
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "the claimed generation stands nowhere the cache keeps it",
-                )
-            })
+            .ok_or(io::ErrorKind::NotFound.into())
     }
 
     /// Replays this Waking's upper layer onto a copy of the newest current
@@ -560,13 +558,8 @@ impl CacheClaim {
     /// Moves the Waking directory into the trash and deletes it. Whatever a
     /// failure leaves is an unlocked Waking directory, which prune removes.
     fn release(self) {
-        let trashed = self.cache.join(TRASH).join(
-            self.directory
-                .file_name()
-                .unwrap_or_else(|| OsStr::new(WAKING_PREFIX)),
-        );
-        if fs::rename(&self.directory, &trashed).is_ok() {
-            drop(remove_tree(&trashed));
+        if fs::rename(&self.directory, &self.trashed).is_ok() {
+            drop(remove_tree(&self.trashed));
         }
     }
 }
@@ -599,10 +592,7 @@ fn entry_names(directory: &Path) -> io::Result<Vec<OsString>> {
 
 /// `result`, with an absent path counted as done.
 fn absent_ok(result: io::Result<()>) -> io::Result<()> {
-    match result {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        other => other,
-    }
+    unless_absent(result).map(drop)
 }
 
 /// The directory at `path`, opened without following a link there.
@@ -617,10 +607,20 @@ fn open_directory(path: &Path) -> io::Result<File> {
 /// contended.
 fn lock(file: File, how: FlockArg) -> io::Result<Option<Flock<File>>> {
     match Flock::lock(file, how) {
-        Ok(held) => Ok(Some(held)),
         Err((_, posix::errno::Errno::EWOULDBLOCK)) => Ok(None),
-        Err((_, errno)) => Err(errno.into()),
+        attempt => attempt.map(Some).map_err(|(_, errno)| errno.into()),
     }
+}
+
+/// `result`'s value, or `None` when what it reached for is not there.
+fn unless_absent<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    if result
+        .as_ref()
+        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    {
+        return Ok(None);
+    }
+    result.map(Some)
 }
 
 /// `file` locked as `how` asks, waiting for it.
@@ -638,14 +638,16 @@ fn still_at(held: &File, path: &Path) -> bool {
 
 /// The generation `current` names, or `None` with no `current`.
 fn read_current(cache: &Path) -> io::Result<Option<OsString>> {
-    match fs::read_link(cache.join(CURRENT)) {
-        Ok(target) => Ok(Some(target.into_os_string())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        // Something that is not a link stands at `current`: it names no
-        // generation, and the next swap replaces it.
-        Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(Some(OsString::new())),
-        Err(error) => Err(error),
+    let read = fs::read_link(cache.join(CURRENT));
+    // Something that is not a link stands at `current`: it names no
+    // generation, and the next swap replaces it.
+    if read
+        .as_ref()
+        .is_err_and(|error| error.kind() == io::ErrorKind::InvalidInput)
+    {
+        return Ok(Some(OsString::new()));
     }
+    Ok(unless_absent(read)?.map(PathBuf::into_os_string))
 }
 
 /// The generation `current` names, held shared.
@@ -668,19 +670,17 @@ fn resolve(cache: &Path) -> io::Result<Resolved> {
             return Ok(Resolved::Missing);
         };
         let path = cache.join(&target);
-        match open_directory(&path) {
-            Ok(file) => {
-                let held = lock_waiting(file, FlockArg::LockShared)?;
-                if still_at(&held, &path) {
-                    return Ok(Resolved::Held(generation, held));
-                }
+        let Some(file) = unless_absent(open_directory(&path))? else {
+            // Gone because `current` moved on, or gone while `current` still
+            // names it: only the second is a cache with nothing in it.
+            if read_current(cache)?.as_ref() == Some(&target) {
+                return Ok(Resolved::Missing);
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if read_current(cache)?.as_ref() == Some(&target) {
-                    return Ok(Resolved::Missing);
-                }
-            }
-            Err(error) => return Err(error),
+            continue;
+        };
+        let held = lock_waiting(file, FlockArg::LockShared)?;
+        if still_at(&held, &path) {
+            return Ok(Resolved::Held(generation, held));
         }
     }
 }
@@ -724,26 +724,31 @@ fn swap(cache: &Path, generation: CacheGenerationId) -> io::Result<()> {
     let replacement = OsString::from(format!("{SWAP_PREFIX}{}", CacheGenerationId::generate()));
     directory.create_symlink(&replacement, generation_name(generation).as_bytes())?;
     loop {
-        match directory.exchange_within(&replacement, OsStr::new(CURRENT)) {
-            Ok(Exchanged::Performed) => {
-                directory.remove(&replacement, false)?;
-                break;
+        let exchanged = directory.exchange_within(&replacement, OsStr::new(CURRENT));
+        if exchanged
+            .as_ref()
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        {
+            // No `current` yet: take the name, unless another Waking took
+            // it first, in which case exchange with what it put there.
+            reached(CachePoint::CurrentAbsent);
+            let renamed = directory.rename_within(&replacement, OsStr::new(CURRENT));
+            if renamed
+                .as_ref()
+                .is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists)
+            {
+                continue;
             }
-            Ok(Exchanged::Unsupported) => {
-                fs::rename(cache.join(&replacement), cache.join(CURRENT))?;
-                break;
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                match directory.rename_within(&replacement, OsStr::new(CURRENT)) {
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                    done => {
-                        done?;
-                        break;
-                    }
-                }
-            }
-            Err(error) => return Err(error),
+            renamed?;
+            break;
         }
+        // A filesystem without an atomic exchange cannot keep `current`
+        // naming a complete generation at every instant, so it publishes
+        // nothing rather than something weaker.
+        let performed = exchanged? == Exchanged::Performed;
+        performed.then_some(()).ok_or(io::ErrorKind::Unsupported)?;
+        directory.remove(&replacement, false)?;
+        break;
     }
     reached(CachePoint::Swapped);
     Ok(())
@@ -901,11 +906,13 @@ fn linked_copy(from: &Path, to: &Path, modes: &mut BTreeMap<PathBuf, u32>) -> io
 
 /// Removes whatever stands at `path`, if anything.
 fn remove_existing(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-        Ok(metadata) if metadata.is_dir() => remove_tree(path),
-        Ok(_) => fs::remove_file(path),
+    let Some(metadata) = unless_absent(fs::symlink_metadata(path))? else {
+        return Ok(());
+    };
+    if metadata.is_dir() {
+        remove_tree(path)
+    } else {
+        fs::remove_file(path)
     }
 }
 
@@ -1000,16 +1007,18 @@ fn prune_cache(cache: &Path) -> io::Result<usize> {
     let trash = cache.join(TRASH);
     fs::create_dir_all(&trash)?;
     let mut removed = 0;
-    for name in entry_names(cache)? {
+    // An entry that cannot be opened — gone to a concurrent prune, or one
+    // this process may not read — is never deleted: what cannot be locked
+    // cannot be proved unused.
+    let candidates = entry_names(cache)?.into_iter().filter_map(|name| {
+        let removable = starts_with(&name, GENERATION_PREFIX) || starts_with(&name, WAKING_PREFIX);
+        let opened = removable.then(|| open_directory(&cache.join(&name)).ok());
+        opened.flatten().map(|file| (name, file))
+    });
+    for (name, file) in candidates {
         let generation = starts_with(&name, GENERATION_PREFIX);
-        if !(generation || starts_with(&name, WAKING_PREFIX)) {
-            continue;
-        }
         let path = cache.join(&name);
-        let Some(held) = (match open_directory(&path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            opened => lock(opened?, FlockArg::LockExclusiveNonblock)?,
-        }) else {
+        let Some(held) = lock(file, FlockArg::LockExclusiveNonblock)? else {
             continue;
         };
         // Read after the lock is held: a generation becomes current only
@@ -1037,10 +1046,9 @@ fn summarize(name: CacheName, cache: &Path) -> io::Result<CacheSummary> {
         if starts_with(&entry, GENERATION_PREFIX) {
             generations += 1;
         } else if starts_with(&entry, WAKING_PREFIX) {
-            in_use |= match open_directory(&cache.join(&entry)) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-                opened => lock(opened?, FlockArg::LockExclusiveNonblock)?.is_none(),
-            };
+            let opened = open_directory(&cache.join(&entry)).ok();
+            let taken = opened.map(|file| lock(file, FlockArg::LockExclusiveNonblock));
+            in_use |= taken.transpose()?.is_some_and(|held| held.is_none());
         }
     }
     let bytes = Directory::open(cache)?

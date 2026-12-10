@@ -7283,9 +7283,9 @@ mod tests {
         )
         .clocked(ClockQuality::Synchronized);
         let cache = giwri_grammar::CacheName::new("c").unwrap();
-        let caches = crate::cache_mount::CacheStore::beneath(engine.cache.engine_root());
+        let store = crate::cache_mount::CacheStore::beneath(engine.cache.engine_root());
         let seed = |file: &str| {
-            let claim = caches.claim(&cache, WakingId::generate()).unwrap();
+            let claim = store.claim(&cache, WakingId::generate()).unwrap();
             std::fs::write(claim.upper().join(file), b"seed").unwrap();
             assert!(matches!(
                 claim.publish(),

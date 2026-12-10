@@ -513,7 +513,7 @@ pub(crate) mod tests {
             .unwrap()
             .wait_reporting()
             .unwrap();
-        assert!(none.is_empty());
+        assert_eq!(none, Vec::new());
     }
 
     /// The distinction criterion 9 of the spike insists on: a staging failure

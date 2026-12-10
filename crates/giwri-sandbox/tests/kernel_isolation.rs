@@ -2478,7 +2478,7 @@ fn a_cache_whose_overlay_cannot_mount_is_an_empty_private_directory_reported_as_
     );
     assert_eq!(fallbacks.len(), 1, "{fallbacks:?}");
     assert_eq!(fallbacks[0].cache().as_str(), "c");
-    assert!(!fallbacks[0].reason().is_empty());
+    assert_ne!(fallbacks[0].reason(), "");
     assert!(cache.fallback.join("x").exists());
     assert!(std::fs::read_dir(&cache.upper).unwrap().next().is_none());
 }
