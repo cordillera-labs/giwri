@@ -292,5 +292,8 @@ fn a_cache_that_cannot_be_claimed_runs_empty_and_unpublished() {
         "{report:?}"
     );
     assert!(report.to_string().contains("'c'"), "{report}");
-    assert!(fs::symlink_metadata(&blocked).unwrap().is_file(), "nothing was published");
+    assert!(
+        fs::symlink_metadata(&blocked).unwrap().is_file(),
+        "nothing was published"
+    );
 }

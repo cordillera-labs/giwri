@@ -1088,7 +1088,10 @@ fn a_link_and_a_directory_s_own_attributes_carry_into_the_next_generation() {
 #[test]
 fn the_cache_root_s_own_mode_and_attributes_survive_a_publish() {
     let project = Project::new();
-    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let claim = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     fs::set_permissions(claim.upper(), fs::Permissions::from_mode(0o750)).unwrap();
     set_xattr(claim.upper(), "user.root", b"r");
     set_xattr(claim.upper(), "user.overlay.origin", b"");
@@ -1102,12 +1105,18 @@ fn the_cache_root_s_own_mode_and_attributes_survive_a_publish() {
             .collect()
     };
     let root = root_of(&project);
-    assert_eq!(fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o750);
+    assert_eq!(
+        fs::metadata(&root).unwrap().permissions().mode() & 0o777,
+        0o750
+    );
     assert_eq!(attributes(&root), ["user.root"]);
 
     // The next Waking's merged root shows them, so an untouched upper root
     // carries them into the next generation rather than resetting them.
-    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    let claim = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
     assert_eq!(
         fs::metadata(claim.upper()).unwrap().permissions().mode() & 0o777,
         0o750
@@ -1115,6 +1124,9 @@ fn the_cache_root_s_own_mode_and_attributes_survive_a_publish() {
     assert_eq!(attributes(claim.upper()), ["user.root"]);
     assert!(matches!(claim.publish(), CacheOutcome::Published { .. }));
     let root = root_of(&project);
-    assert_eq!(fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o750);
+    assert_eq!(
+        fs::metadata(&root).unwrap().permissions().mode() & 0o777,
+        0o750
+    );
     assert_eq!(attributes(&root), ["user.root"]);
 }

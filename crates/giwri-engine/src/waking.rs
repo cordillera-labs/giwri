@@ -220,6 +220,18 @@ fn scope_path_variables(
     Ok(variables)
 }
 
+/// One cache binding's claim, or the cache's name and why it could not be
+/// claimed.
+type Claimed = Result<CacheClaim, (giwri_grammar::CacheName, String)>;
+
+/// What a sandbox mounts at a Waking's cache paths: an overlay per claimed
+/// cache, and the bare empty mount point for each cache that could not be.
+#[derive(Debug, Default)]
+struct CacheMounts {
+    overlays: Vec<CacheMount>,
+    unclaimed: Vec<ScopeGrant>,
+}
+
 /// Why an unsandboxed Waking's caches run empty and unpublished.
 const UNSANDBOXED_CACHE: &str =
     "unsandboxed: no overlay can be mounted without a sandbox, so the cache ran empty";
@@ -231,13 +243,19 @@ const UNSANDBOXED_CACHE: &str =
 /// the tool's own verdict, and the tool owns its cache's validity. A timeout,
 /// a signal, and a sandbox that never ran the payload all discard.
 fn settle_caches(
-    claims: Vec<CacheClaim>,
+    claims: Vec<Claimed>,
     outcome: &AttemptOutcome,
     fallbacks: &[CacheFallback],
 ) -> Vec<CacheReport> {
     claims
         .into_iter()
-        .map(|claim| {
+        .map(|claimed| {
+            let claim = match claimed {
+                Ok(claim) => claim,
+                Err((name, reason)) => {
+                    return CacheReport::new(name, None, CacheOutcome::Fallback(reason));
+                }
+            };
             let name = claim.name().clone();
             if let Some(fallback) = fallbacks.iter().find(|fallback| fallback.cache() == &name) {
                 return CacheReport::new(name, None, claim.fall_back(fallback.reason()));
@@ -1207,17 +1225,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 );
             }
         };
-        let claims = match self.claim_caches(view, waking) {
-            Ok(claims) => claims,
-            Err(refusal) => {
-                let (_, directory) = streams.draining();
-                return AttemptedOutcome::refused(
-                    refusal,
-                    delivered.provenance().clone(),
-                    directory,
-                );
-            }
-        };
+        let claims = self.claim_caches(view, waking);
         let environment = environment
             .telling_scope_paths(
                 scope_paths
@@ -1248,20 +1256,26 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 );
             }
         };
-        let mounts = claims
-            .iter()
-            .zip(view.caches())
-            .map(|(claim, cache)| {
-                CacheMount::new(
+        let mut mounts = CacheMounts::default();
+        for (claim, cache) in claims.iter().zip(view.caches()) {
+            match claim {
+                Ok(claim) => mounts.overlays.push(CacheMount::new(
                     cache.name().clone(),
                     cache.view_path().clone(),
                     claim.lower().to_path_buf(),
                     claim.upper().to_path_buf(),
                     claim.work().to_path_buf(),
                     cache.host_path().to_path_buf(),
-                )
-            })
-            .collect();
+                )),
+                // No claim, no overlay: the empty mount point is bound as it
+                // is, which is the same empty private cache a fallback gives.
+                Err(_) => mounts.unclaimed.push(ScopeGrant::new(
+                    cache.view_path().clone(),
+                    cache.host_path().to_path_buf(),
+                    Writability::of_binding(giwri_grammar::BindingKind::Cache),
+                )),
+            }
+        }
         let (outcome, drained, capture_directory, verdict, fallbacks) = self.run(
             view,
             plan,
@@ -1388,7 +1402,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             streams,
             None,
             stop,
-            Vec::new(),
+            CacheMounts::default(),
         );
 
         // Removal is part of the recorded terminal fact, and it happens as soon
@@ -1416,25 +1430,21 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         }
     }
 
-    /// Claims every cache `view` mounts, for `waking`.
+    /// Claims every cache `view` mounts, for `waking`, in declaration order.
     ///
-    /// A cache that cannot be claimed refuses the launch: the payload would
-    /// otherwise run with a cache binding the engine could neither mount nor
-    /// account for.
-    fn claim_caches(
-        &self,
-        view: &ExecutionView,
-        waking: WakingId,
-    ) -> Result<Vec<CacheClaim>, giwri_sandbox::SandboxError> {
+    /// A cache that cannot be claimed is a miss, never a failure: it is
+    /// answered with the cache's name and why, and the Waking runs against an
+    /// empty private directory there that is never published.
+    fn claim_caches(&self, view: &ExecutionView, waking: WakingId) -> Vec<Claimed> {
         let store = CacheStore::beneath(self.cache.engine_root());
         view.caches()
             .iter()
             .map(|cache| {
                 store.claim(cache.name(), waking).map_err(|error| {
-                    giwri_sandbox::SandboxError::Refused(format!(
-                        "the cache '{}' could not be claimed: {error}",
-                        cache.name()
-                    ))
+                    (
+                        cache.name().clone(),
+                        format!("the cache could not be claimed: {error}"),
+                    )
                 })
             })
             .collect()
@@ -1496,7 +1506,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         streams: CaptureTransport,
         scratch: Option<&ScratchDirectory>,
         stop: Option<&StopRequest>,
-        caches: Vec<CacheMount>,
+        caches: CacheMounts,
     ) -> (
         AttemptOutcome,
         DrainedStreams,
@@ -1517,8 +1527,12 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let specification = match scratch {
             Some(scratch) => specification.scratch_in(scratch.exported().to_path_buf()),
             None => specification,
-        }
-        .mounting_caches(caches);
+        };
+        let mut grants = specification.scopes().to_vec();
+        grants.extend(caches.unclaimed);
+        let specification = specification
+            .granting(grants)
+            .mounting_caches(caches.overlays);
         let ceilings = plan.effective_ceilings(self.sandbox.kind());
         // The readers are attached between the launch and the wait, because
         // they have to be running while the payload does: a ceiling enforced

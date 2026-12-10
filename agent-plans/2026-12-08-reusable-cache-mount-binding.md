@@ -73,7 +73,7 @@ Every generation directory carries an advisory lock file.
 1. Rename the target into `trash/`. A rename does not change a mounted lower tree.
 2. Delete from `trash/` only after taking an exclusive non-blocking `flock`. Skip the entry if the lock is held. The delete grants itself owner search and write permission on each directory before descending into it, because overlayfs leaves `work/work` at mode `000`.
 
-**`clear`** therefore renames `current` and every generation into `trash/`. Live mounts keep working, and the next resolve starts empty.
+**`clear`** therefore removes `current` and renames every generation nobody holds into `trash/`. A held generation (mounted, or a publisher's base or new build) stays at its name for prune to remove once released. A publisher that swaps after a clear installs a live generation, which is only a newer write. Live mounts keep working, and the next resolve starts empty. _(Revised 2026-12-10 on review: the first version also moved held generations, so a publisher swapping after a clear left `current` naming a trashed generation while reporting `Published`.)_
 
 **A lock holder's crash** releases its `flock`, so ownership needs no separate liveness record. A `waking-*` directory whose lock is free belongs to a dead Waking and is pruned.
 
@@ -138,7 +138,7 @@ A Summon is published when it exits normally, with any exit code, including test
 - generations that are neither `current` nor locked;
 - `waking-*` directories whose lock is free.
 
-`giwri cache clear <name>` moves the whole cache to `trash/`. Any later Summon starts empty.
+`giwri cache clear <name>` removes `current` and moves every unheld generation to `trash/`. Any later Summon starts empty, unless a publisher already in flight swaps in its newer write.
 
 None of these touch the CAS or history, and `giwri reclaim` is unchanged.
 

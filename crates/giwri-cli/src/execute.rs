@@ -2383,7 +2383,7 @@ mod tests {
             "cache",
             "list",
         ]);
-        assert!(!refused.is_empty());
+        assert_ne!(refused, "");
         assert_ne!(status, ExitCode::from(EXIT_SUCCESS));
     }
 

@@ -11,7 +11,7 @@
 //!     gen-<uuid>/         an immutable generation, files shared by hardlink
 //!     waking-<uuid>/      one Waking's overlay layers: upper/ and work/
 //!     swap-<uuid>         a publisher's replacement for `current`, briefly
-//!     trash/              what is being deleted, and what clear moved away
+//!     trash/              what is being deleted
 //! ```
 //!
 //! # Locks
@@ -194,7 +194,7 @@ impl fmt::Display for CacheReport {
 /// What `clear` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClearOutcome {
-    /// Every generation was moved into the trash and `current` removed.
+    /// `current` was removed and every generation nobody holds deleted.
     Cleared,
     /// There was no such cache.
     Absent,
@@ -312,10 +312,18 @@ impl CacheStore {
             Resolved::Held(generation, lock) => (generation, lock),
             Resolved::Absent | Resolved::Missing => {
                 let (generation, lock) = build(&cache, &directory, |_| Ok(()))?;
-                swap(&cache, generation)?;
+                install(&cache, generation)?;
                 (generation, lock)
             }
         };
+        // The merged root is the upper root, so it starts as the
+        // generation's root: an untouched root republishes unchanged.
+        let lower = cache.join(generation_name(generation));
+        fs::set_permissions(
+            directory.join(UPPER),
+            fs::Permissions::from_mode(fs::metadata(&lower)?.mode() & 0o7777),
+        )?;
+        copy_attributes(&lower, &directory.join(UPPER))?;
         Ok(CacheClaim {
             lower: cache.join(generation_name(generation)),
             trashed: cache.join(TRASH).join(format!("{WAKING_PREFIX}{waking}")),
@@ -371,9 +379,10 @@ impl CacheStore {
         Ok(report)
     }
 
-    /// Moves every generation of `name` into its trash and removes
-    /// `current`, so the next claim starts empty. A generation a Waking still
-    /// mounts survives in the trash until it is released.
+    /// Removes `current` and deletes, through the trash, every generation
+    /// of `name` nobody holds, so the next claim starts empty. A generation
+    /// a Waking mounts or a publisher is building stays where it is until
+    /// prune finds it released.
     ///
     /// # Errors
     ///
@@ -389,9 +398,17 @@ impl CacheStore {
         let trash = cache.join(TRASH);
         fs::create_dir_all(&trash)?;
         absent_ok(fs::remove_file(cache.join(CURRENT)))?;
+        // A held generation stays where it is and prune removes it once it is
+        // released: a publisher that swaps after this then installs a live
+        // generation, which is only a newer write.
         for entry in entry_names(&cache)? {
-            if starts_with(&entry, GENERATION_PREFIX) {
-                absent_ok(fs::rename(cache.join(&entry), trash.join(&entry)))?;
+            let opened = starts_with(&entry, GENERATION_PREFIX)
+                .then(|| open_directory(&cache.join(&entry)).ok())
+                .flatten();
+            if let Some(file) = opened
+                && let Some(_held) = lock(file, FlockArg::LockExclusiveNonblock)?
+            {
+                fs::rename(cache.join(&entry), trash.join(&entry))?;
             }
         }
         sweep_trash(&trash)?;
@@ -479,21 +496,16 @@ impl CacheClaim {
         &self.work
     }
 
-    /// Where the held generation stands now: at its name, or in the trash
-    /// a clear moved it into.
+    /// The held generation's directory, proved still to be the one held.
     ///
     /// # Errors
     ///
-    /// Returns `NotFound` when it stands at neither.
+    /// Returns `NotFound` when something removed it behind the cache's back.
     pub fn held_lower(&self) -> io::Result<PathBuf> {
-        let trashed = self
-            .cache
-            .join(TRASH)
-            .join(generation_name(self.generation));
-        [self.lower.clone(), trashed]
-            .into_iter()
-            .find(|candidate| still_at(&self.generation_lock, candidate))
-            .ok_or(io::ErrorKind::NotFound.into())
+        if still_at(&self.generation_lock, &self.lower) {
+            return Ok(self.lower.clone());
+        }
+        Err(io::ErrorKind::NotFound.into())
     }
 
     /// Replays this Waking's upper layer onto a copy of the newest current
@@ -540,6 +552,13 @@ impl CacheClaim {
                 )?;
             }
             replay(&self.upper, staging, &mut modes)?;
+            // The root is replayed too: its mode and ordinary attributes are
+            // the merged root's, and only its children are entries.
+            modes.insert(
+                staging.to_path_buf(),
+                fs::metadata(&self.upper)?.mode() & 0o7777,
+            );
+            copy_attributes(&self.upper, staging)?;
             // Children before parents, so no directory is sealed while
             // something beneath it still needs its mode set.
             for (path, mode) in modes.iter().rev() {
@@ -547,11 +566,7 @@ impl CacheClaim {
             }
             Ok(())
         })?;
-        sync_filesystem(&self.cache)?;
-        reached(CachePoint::FilesystemSynced);
-        swap(&self.cache, generation)?;
-        File::open(&self.cache)?.sync_all()?;
-        reached(CachePoint::DirectorySynced);
+        install(&self.cache, generation)?;
         Ok(Ok(generation))
     }
 
@@ -751,6 +766,17 @@ fn swap(cache: &Path, generation: CacheGenerationId) -> io::Result<()> {
         break;
     }
     reached(CachePoint::Swapped);
+    Ok(())
+}
+
+/// Makes the built `generation` current, durably: everything it holds is
+/// synced before the swap, and the swap itself after.
+fn install(cache: &Path, generation: CacheGenerationId) -> io::Result<()> {
+    sync_filesystem(cache)?;
+    reached(CachePoint::FilesystemSynced);
+    swap(cache, generation)?;
+    File::open(cache)?.sync_all()?;
+    reached(CachePoint::DirectorySynced);
     Ok(())
 }
 
