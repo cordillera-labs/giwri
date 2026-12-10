@@ -1,7 +1,7 @@
 # Plan: Reusable cache mount binding
 
 **Date:** 2026-12-08
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Add a `cache` binding: a named, persistent directory under `.giwri/cache/<name>` that a Summon sees as a private copy-on-write view and that is republished as a new generation when the Summon exits normally. Cache state is shared and persistent but deliberately outside the CAS, Capture, and the result graph. The CLI tool that uses the cache (Cargo, a package manager, `sccache`) stays responsible for choosing valid entries from it.
 
 **Consumes:** [`docs/storage-and-execution-view-semantics.md`](../docs/storage-and-execution-view-semantics.md); [`docs/waking-host-filesystem-boundary.md`](../docs/waking-host-filesystem-boundary.md); [`docs/execution-sandbox-isolation.md`](../docs/execution-sandbox-isolation.md); [`docs/authored-surface-schema.md`](../docs/authored-surface-schema.md); [`docs/crash-and-power-loss-durability-contract.md`](../docs/crash-and-power-loss-durability-contract.md); the exact-reuse decisions; the sandbox helper's existing mount setup.
@@ -149,7 +149,30 @@ This is evidence gathering, not implementation. It changes no code and no exampl
   - Record cold and warm wall time, and which crates rebuilt.
   - Source files in an execution view get fresh modification times, because timestamps are outside tree identity. A warm `target/` may therefore rebuild every workspace crate. Do **not** materialize files with a fixed timestamp: Cargo would then treat changed sources as older than their outputs and silently produce stale builds.
   - The result picks the cache the example uses in Step 3: a `target/` cache, an `sccache` cache, or a registry-only `CARGO_HOME` cache.
-- [ ] Confirm that the sandbox helper can mount overlayfs inside its user namespace on the supported kernels with `userxattr`, `redirect_dir=off`, `metacopy=off` and `index=off`. Record which whiteout form appears in `upper/` unprivileged.
+  - **Not run (2026-12-10).** Running it needs the real-codex example's Nix runtimes and four cold or warm workspace builds. Only Step 3's choice of example depends on it, so it does not block Steps 1 and 2.
+- [x] Confirm that the sandbox helper can mount overlayfs inside its user namespace on the supported kernels with `userxattr`, `redirect_dir=off`, `metacopy=off` and `index=off`. Record which whiteout form appears in `upper/` unprivileged.
+  - **Measured 2026-12-10** on the dev VM (Linux 6.8.0-147-generic, ext4, overlay module `redirect_always_follow=Y`), with `unshare -Urm` mapping the caller to root exactly as the helper's stage 1 does.
+  - **`redirect_dir=off` is refused** (`EINVAL`) whenever `userxattr` is given, and `userxattr` is mandatory inside a user namespace. Without `userxattr`, every option set fails, because `trusted.*` xattrs are unavailable there. The kernel's `off` is not a mode of its own: it means `follow` when `redirect_always_follow` is set, and the kernel refuses `userxattr` with any redirect mode except `nofollow`.
+  - **`redirect_dir=nofollow` is accepted** with `userxattr,metacopy=off,index=off`. It creates no redirects and follows none, which is what the plan meant by `off`. `/proc/self/mountinfo` then reads `redirect_dir=nofollow,uuid=on,userxattr`. `metacopy=off` and `index=off` are the defaults, so mountinfo does not list them. A mount that had them on would list `metacopy=on` or `index=on`, so the read-back check looks for those.
+  - **Renaming a lower directory** under `nofollow` returns `EXDEV`. `mv` then copies it up, so `upper/` holds a whole new directory and a whiteout at the old name. It holds no redirect xattr.
+  - **Whiteout form, unprivileged:** a 0/0 character device. The xattr whiteout form did not appear.
+  - **Opaque directory:** `user.overlay.opaque=y`.
+  - **Control xattrs seen in `upper/`:** `user.overlay.origin` on a copied-up file, and `user.overlay.impure` plus `user.overlay.uuid` on the upper root.
+  - **Workdir residue:** overlayfs leaves `work/work` at mode `000`. A recursive delete cannot descend into it until it is chmod-ed, so trash deletion has to grant itself search permission first.
+  - **Blocks Step 2:** the plan's literal option string `redirect_dir=off` cannot be mounted. `redirect_dir=nofollow` is the spelling that gives the plan's intended semantics. This needs the owner's acknowledgement before it is implemented.
+
+## Blocking findings (2026-12-10, before Step 1)
+
+Both findings contradict the plan as written. They are recorded here, and implementation has stopped for the owner's decision. Neither one is resolved by redesigning silently.
+
+1. **`.giwri/cache/` is already occupied.**
+   - The materialization cache owns that directory: `crates/giwri-engine/src/materialization_cache.rs` sets `CACHE_DIRECTORY = "cache"` beneath the engine-private root, with `expanded/` and `incoming/` inside it.
+   - So a cache binding named `expanded` or `incoming` would collide with engine state. `giwri cache list|prune|clear` would also enumerate, and could prune, the materialization cache.
+   - Possible resolutions; the owner picks one:
+     - reserve those two names;
+     - choose a different engine-private directory for binding caches;
+     - move the materialization cache.
+2. **`redirect_dir=off` cannot be mounted under `userxattr`.** See the prerequisite measurement above. The likely resolution is `redirect_dir=nofollow`, verified by reading mountinfo back.
 
 ## Implementation checklist
 
