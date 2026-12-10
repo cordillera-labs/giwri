@@ -1419,6 +1419,74 @@ mod tests {
         }
     }
 
+    // ---- cache mount points ----
+
+    fn cache_binding(name: &str, at: &str) -> CacheBinding {
+        CacheBinding::new(giwri_grammar::CacheName::new(name).unwrap(), path(at))
+    }
+
+    /// A cache is not a scope: nothing is materialized into it and nothing is
+    /// harvested from it. Assembly only makes its mount point — an empty
+    /// writable directory, even beneath a read-only structural parent — which
+    /// is also the empty, unpublished cache a Waking gets when no overlay can
+    /// be mounted there.
+    #[test]
+    fn a_cache_binding_gets_an_empty_writable_mount_point_and_no_scope() {
+        let store = store();
+        let tree = app_tree(&store);
+        let fixture = fixture(CopyMechanism::Copying);
+        let spec = ViewSpec::new([
+            BoundScope::inheriting(
+                BindingKind::Read,
+                path("/app/src"),
+                MaterializationSource::Tree(tree),
+            ),
+            BoundScope::fresh(BindingKind::Create, path("/out")),
+        ])
+        .with_caches(vec![cache_binding("cargo", "/app/cache")]);
+        assert_eq!(spec.caches().len(), 1);
+        let view = assemble(&spec, &store, &fixture.cache, &fixture.root).unwrap();
+
+        let caches = view.caches();
+        assert_eq!(caches.len(), 1);
+        assert_eq!(caches[0].name().as_str(), "cargo");
+        assert_eq!(caches[0].view_path(), &path("/app/cache"));
+        assert_eq!(caches[0].host_path(), fixture.root.join("app/cache"));
+        assert!(fs::read_dir(caches[0].host_path()).unwrap().next().is_none());
+        assert_eq!(mode(caches[0].host_path()), WRITABLE_TRAVERSABLE);
+        assert_eq!(mode(&fixture.root.join("app")), READ_ONLY_TRAVERSABLE);
+        assert!(
+            view.scopes()
+                .iter()
+                .all(|scope| scope.view_path() != &path("/app/cache")),
+            "a cache is not a scope of the view"
+        );
+        assert!(
+            view.harvest_roots()
+                .iter()
+                .all(|root| !format!("{root:?}").contains("cache")),
+            "nothing is harvested out of a cache"
+        );
+    }
+
+    /// A cache handed to assembly as a scope is refused: its contents are not
+    /// an immutable value and its writes are never harvested, so it has no
+    /// meaning as one.
+    #[test]
+    fn a_cache_declared_as_a_scope_is_a_declaration_failure() {
+        let store = store();
+        let fixture = fixture(CopyMechanism::Copying);
+        let spec = ViewSpec::new([BoundScope::fresh(BindingKind::Cache, path("/c"))]);
+        let error = assemble(&spec, &store, &fixture.cache, &fixture.root).unwrap_err();
+        assert_eq!(error.class(), FailureClass::Declaration);
+        assert_eq!(error.kind(), &AssemblyErrorKind::CacheAsScope);
+        assert!(error.to_string().contains("cache"), "{error}");
+        assert_eq!(
+            composed_envelope_scopes(&spec).unwrap_err().kind(),
+            &AssemblyErrorKind::CacheAsScope
+        );
+    }
+
     // ---- file-valued scopes ----
 
     #[test]

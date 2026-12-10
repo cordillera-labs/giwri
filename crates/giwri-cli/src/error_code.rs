@@ -527,6 +527,14 @@ mod tests {
             ),
             (DefinitionErrorKind::EmptyList, "empty_list"),
             (
+                DefinitionErrorKind::InvalidCacheName(giwri_grammar::CacheNameError::PathSeparator),
+                "invalid_cache_name",
+            ),
+            (
+                DefinitionErrorKind::DuplicateCacheName("target".to_owned()),
+                "duplicate_cache_name",
+            ),
+            (
                 DefinitionErrorKind::InvalidName(giwri_grammar::NameError::Empty),
                 "invalid_name",
             ),
@@ -806,6 +814,10 @@ mod tests {
             (
                 ConsumerRefusalCode::OverlappingInputTargets,
                 "overlapping_input_targets",
+            ),
+            (
+                ConsumerRefusalCode::OverlappingCacheScope,
+                "overlapping_cache_scope",
             ),
             (ConsumerRefusalCode::InvalidBoundary, "invalid_boundary"),
             (ConsumerRefusalCode::InvalidEntry, "invalid_entry"),
@@ -1295,6 +1307,21 @@ mod tests {
             (
                 ExecErrorKind::SandboxUnavailable(String::new()),
                 "sandbox_unavailable",
+            ),
+            (ExecErrorKind::CacheNotFound(String::new()), "cache_not_found"),
+            (
+                ExecErrorKind::CacheMalformed {
+                    name: String::new(),
+                    reason: String::new(),
+                },
+                "cache_malformed",
+            ),
+            (
+                ExecErrorKind::InvalidCacheName {
+                    value: String::new(),
+                    reason: String::new(),
+                },
+                "invalid_cache_name",
             ),
             (
                 ExecErrorKind::SandboxHelperUnauthenticated(String::new()),

@@ -391,7 +391,11 @@ mod tests {
         let cache = MaterializationCache::under(project.path());
 
         assert_eq!(cache.engine_root(), project.path().join(".giwri"));
-        assert_eq!(cache.root(), project.path().join(".giwri").join("cache"));
+        assert_eq!(
+            cache.root(),
+            project.path().join(".giwri").join("materialized"),
+            "binding caches own `.giwri/cache/`, so acceleration state lives beside them"
+        );
         assert_eq!(cache.mechanism(), CopyMechanism::Cloning);
         assert!(
             cache.root().starts_with(cache.engine_root()),

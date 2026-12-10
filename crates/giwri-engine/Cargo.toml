@@ -80,6 +80,7 @@ toml.workspace = true
 # crate; neither is reachable from a non-test build.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 serde_json.workspace = true
+xattr.workspace = true
 tar.workspace = true
 
 [lints]

@@ -849,6 +849,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
+ "xattr",
  "zeroize",
 ]
 

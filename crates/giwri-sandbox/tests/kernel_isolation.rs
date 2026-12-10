@@ -2311,3 +2311,175 @@ fn a_payload_still_being_written_is_waited_out_rather_than_refused() {
     );
     assert_eq!(fixture.said(), "ran");
 }
+
+// ---------------------------------------------------------------------------
+// Reusable cache mounts — an overlay over an immutable generation
+// ---------------------------------------------------------------------------
+
+/// One cache's engine-side directories: a generation to read, and the
+/// Waking's own upper, work and fallback directories beside it.
+struct CacheDirectories {
+    lower: PathBuf,
+    upper: PathBuf,
+    work: PathBuf,
+    fallback: PathBuf,
+}
+
+impl CacheDirectories {
+    fn under(fixture: &Fixture, waking: &str) -> Self {
+        let lower = fixture.at("generation");
+        std::fs::create_dir_all(&lower).unwrap();
+        let directories = Self {
+            lower,
+            upper: fixture.at(&format!("{waking}-upper")),
+            work: fixture.at(&format!("{waking}-work")),
+            fallback: fixture.at(&format!("{waking}-fallback")),
+        };
+        for directory in [
+            &directories.upper,
+            &directories.work,
+            &directories.fallback,
+        ] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        directories
+    }
+
+    fn mount(&self) -> giwri_sandbox::CacheMount {
+        giwri_sandbox::CacheMount::new(
+            giwri_grammar::CacheName::new("c").unwrap(),
+            ViewPath::new("/cache/c").unwrap(),
+            self.lower.clone(),
+            self.upper.clone(),
+            self.work.clone(),
+            self.fallback.clone(),
+        )
+    }
+}
+
+fn run_reporting(
+    sandbox: &LinuxNamespaceSandbox,
+    spec: &SandboxSpec,
+) -> (TerminalOutcome, Vec<giwri_sandbox::CacheFallback>) {
+    let (outcome, _, fallbacks) = sandbox
+        .launch(spec)
+        .and_then(SandboxHandle::wait_reporting)
+        .unwrap_or_else(|error| panic!("the sandbox did not run: {error}"));
+    (outcome, fallbacks)
+}
+
+/// The cache path is an overlay with the options the plan fixes; the
+/// payload reads the generation and writes privately; every write lands in
+/// the Waking's upper layer and the generation is untouched; and the cache
+/// grants nothing beside itself.
+#[test]
+fn a_cache_is_an_overlay_whose_writes_land_in_upper_and_never_in_the_generation() {
+    let Some(sandbox) = kernel_sandbox("cache overlay") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let cache = CacheDirectories::under(&fixture, "w");
+    std::fs::write(cache.lower.join("old"), b"lower\n").unwrap();
+    std::fs::write(cache.lower.join("gone"), b"doomed\n").unwrap();
+    let spec = fixture
+        .running(
+            "grep -q '^lower$' /cache/c/old || exit 11; \
+             echo new > /cache/c/new || exit 12; \
+             echo changed > /cache/c/old || exit 13; \
+             rm /cache/c/gone || exit 14; \
+             chmod 600 /cache/c/old || exit 15; \
+             line=$(grep ' /cache/c ' /proc/self/mountinfo) || exit 16; \
+             case \"$line\" in *' - overlay '*) ;; *) exit 17 ;; esac; \
+             case \"$line\" in *redirect_dir=nofollow*) ;; *) exit 18 ;; esac; \
+             case \"$line\" in *metacopy=on*|*index=on*) exit 19 ;; esac; \
+             touch /cache/escape 2>/dev/null && exit 20; \
+             exit 0",
+        )
+        .mounting_caches(vec![cache.mount()]);
+    let (outcome, fallbacks) = run_reporting(&sandbox, &spec);
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "(11 lower unreadable, 12–15 cache unwritable, 16–19 not the fixed overlay, \
+         20 the cache's parent writable) {}",
+        fixture.complained()
+    );
+    assert!(fallbacks.is_empty(), "{fallbacks:?}");
+
+    assert_eq!(std::fs::read(cache.lower.join("old")).unwrap(), b"lower\n");
+    assert!(cache.lower.join("gone").exists());
+    assert!(!cache.lower.join("new").exists());
+    assert_eq!(std::fs::read(cache.upper.join("new")).unwrap(), b"new\n");
+    assert_eq!(std::fs::read(cache.upper.join("old")).unwrap(), b"changed\n");
+    let whiteout = std::fs::symlink_metadata(cache.upper.join("gone")).unwrap();
+    assert_eq!(
+        (whiteout.mode() & 0o170_000, whiteout.rdev()),
+        (0o020_000, 0),
+        "an unprivileged overlay whites out with a 0/0 character device"
+    );
+    assert!(
+        std::fs::read_dir(&cache.fallback).unwrap().next().is_none(),
+        "the fallback is not used when the overlay mounts"
+    );
+}
+
+/// Two Wakings on one generation each see only their own writes, while both
+/// are running.
+#[test]
+fn a_concurrent_waking_on_the_same_cache_does_not_see_this_wakings_writes() {
+    let Some(sandbox) = kernel_sandbox("cache isolation") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let first = CacheDirectories::under(&fixture, "first");
+    let second = CacheDirectories::under(&fixture, "second");
+    let writer = sandbox
+        .launch(
+            &fixture
+                .running("echo mine > /cache/c/mine && sleep 4")
+                .mounting_caches(vec![first.mount()]),
+        )
+        .expect("the writer launches");
+    std::thread::sleep(Duration::from_secs(1));
+    let (outcome, _) = run_reporting(
+        &sandbox,
+        &fixture
+            .running("[ ! -e /cache/c/mine ] || exit 31")
+            .mounting_caches(vec![second.mount()]),
+    );
+    assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+    assert_eq!(
+        writer.wait().expect("the writer ends"),
+        TerminalOutcome::Exited { code: 0 }
+    );
+    assert!(first.upper.join("mine").exists());
+    assert!(!second.upper.join("mine").exists());
+}
+
+/// A cache whose overlay cannot be mounted — here, a generation that is not
+/// there — is the empty private fallback directory instead, and the report
+/// says which cache fell back and why.
+#[test]
+fn a_cache_whose_overlay_cannot_mount_is_an_empty_private_directory_reported_as_such() {
+    let Some(sandbox) = kernel_sandbox("cache fallback") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let cache = CacheDirectories::under(&fixture, "w");
+    std::fs::remove_dir(&cache.lower).unwrap();
+    let spec = fixture
+        .running("[ -z \"$(ls -A /cache/c)\" ] || exit 21; echo x > /cache/c/x || exit 22")
+        .mounting_caches(vec![cache.mount()]);
+    let (outcome, fallbacks) = run_reporting(&sandbox, &spec);
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "{}",
+        fixture.complained()
+    );
+    assert_eq!(fallbacks.len(), 1, "{fallbacks:?}");
+    assert_eq!(fallbacks[0].cache().as_str(), "c");
+    assert!(!fallbacks[0].reason().is_empty());
+    assert!(cache.fallback.join("x").exists());
+    assert!(std::fs::read_dir(&cache.upper).unwrap().next().is_none());
+}

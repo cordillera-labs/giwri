@@ -688,6 +688,55 @@ mod tests {
         }
     }
 
+    /// `giwri cache` takes exactly one of its three actions; `clear` needs a
+    /// name and `prune` takes one optionally.
+    #[test]
+    fn the_cache_verb_lists_prunes_and_clears() {
+        let parsed = |args: &[&str]| Cli::try_parse_from(args).map(|cli| cli.command);
+        assert_eq!(
+            parsed(&["giwri", "cache", "list"]).unwrap(),
+            Command::Cache {
+                action: CacheCommand::List
+            }
+        );
+        assert_eq!(
+            parsed(&["giwri", "cache", "prune"]).unwrap(),
+            Command::Cache {
+                action: CacheCommand::Prune { name: None }
+            }
+        );
+        assert_eq!(
+            parsed(&["giwri", "cache", "prune", "cargo"]).unwrap(),
+            Command::Cache {
+                action: CacheCommand::Prune {
+                    name: Some("cargo".to_owned())
+                }
+            }
+        );
+        assert_eq!(
+            parsed(&["giwri", "cache", "clear", "cargo"]).unwrap(),
+            Command::Cache {
+                action: CacheCommand::Clear {
+                    name: "cargo".to_owned()
+                }
+            }
+        );
+        assert!(parsed(&["giwri", "cache", "clear"]).is_err());
+        assert!(parsed(&["giwri", "cache"]).is_err());
+        for (action, label) in [
+            (CacheCommand::List, "cache.list"),
+            (CacheCommand::Prune { name: None }, "cache.prune"),
+            (
+                CacheCommand::Clear {
+                    name: String::new(),
+                },
+                "cache.clear",
+            ),
+        ] {
+            assert_eq!(shape(&Command::Cache { action }), label);
+        }
+    }
+
     /// The verb is scoped, both forms parse, and the threshold defaults to the
     /// one the library states rather than to a second copy of it.
     #[test]

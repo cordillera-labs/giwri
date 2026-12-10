@@ -32,6 +32,7 @@ mod argument;
 mod attempt_test;
 mod authored_duration;
 mod byte_limit;
+mod cache_name;
 mod capture_disposition;
 mod capture_refinement;
 mod cohort_outcome;

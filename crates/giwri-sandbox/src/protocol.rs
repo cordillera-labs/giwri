@@ -1902,6 +1902,116 @@ mod tests {
         );
     }
 
+    fn cache_mount(name: &str, view: &str) -> crate::spec::CacheMount {
+        crate::spec::CacheMount::new(
+            giwri_grammar::CacheName::new(name).unwrap(),
+            path(view),
+            PathBuf::from(format!("/engine/cache/{name}/gen one")),
+            PathBuf::from(format!("/engine/cache/{name}/waking/upper")),
+            PathBuf::from(format!("/engine/cache/{name}/waking/work")),
+            PathBuf::from(format!("/views/w0/cache {name}")),
+        )
+    }
+
+    /// A cache travels as one line naming the cache, where it is mounted,
+    /// and the four host directories the helper composes it from — and reads
+    /// back as itself. Every directory is an absolute host path.
+    #[test]
+    fn the_request_carries_each_cache_mount_and_reads_it_back() {
+        let spec = full_spec().mounting_caches(vec![
+            cache_mount("cargo", "/cache/target"),
+            cache_mount("npm", "/cache/npm"),
+        ]);
+        let text = encode_request(&spec, SetupStage::RootConstruction).unwrap();
+        let rendered: &str = &text;
+        assert!(
+            rendered.contains(
+                "\ncache cargo /cache/target /engine/cache/cargo/gen\\sone \
+                 /engine/cache/cargo/waking/upper /engine/cache/cargo/waking/work \
+                 /views/w0/cache\\scargo\n"
+            ),
+            "{rendered}"
+        );
+        let (_, decoded) = decode_request(&text).unwrap();
+        assert_eq!(decoded, spec);
+        assert_eq!(decoded.caches().len(), 2);
+        assert_eq!(decoded.caches()[0].cache().as_str(), "cargo");
+        assert_eq!(decoded.caches()[0].view_path(), &path("/cache/target"));
+        assert_eq!(
+            decoded.caches()[0].lower(),
+            Path::new("/engine/cache/cargo/gen one")
+        );
+        assert_eq!(
+            decoded.caches()[0].upper(),
+            Path::new("/engine/cache/cargo/waking/upper")
+        );
+        assert_eq!(
+            decoded.caches()[0].work(),
+            Path::new("/engine/cache/cargo/waking/work")
+        );
+        assert_eq!(
+            decoded.caches()[0].fallback(),
+            Path::new("/views/w0/cache cargo")
+        );
+
+        for broken in [
+            rendered.replace("/engine/cache/cargo/waking/upper", "relative"),
+            rendered.replace("cache cargo /cache/target", "cache a/b /cache/target"),
+            rendered.replace("cache cargo /cache/target", "cache cargo relative"),
+            rendered.replace(" /views/w0/cache\\scargo\n", "\n"),
+        ] {
+            assert!(
+                matches!(decode_request(&broken), Err(ProtocolError::Field { .. })),
+                "{broken}"
+            );
+        }
+    }
+
+    /// A cache whose overlay could not be mounted is a line of the terminal
+    /// report, ahead of the outcome, naming the cache and the reason; a
+    /// report with none decodes exactly as it always did.
+    #[test]
+    fn a_report_carries_each_cache_fallback_ahead_of_its_outcome() {
+        let fallbacks = vec![
+            CacheFallback::new(
+                giwri_grammar::CacheName::new("cargo").unwrap(),
+                "overlay refused: Invalid argument".to_owned(),
+            ),
+            CacheFallback::new(
+                giwri_grammar::CacheName::new("npm").unwrap(),
+                "metacopy=on".to_owned(),
+            ),
+        ];
+        let report = HelperReport::Exited { code: 3 };
+        let text = encode_report_noting(&report, &fallbacks);
+        assert!(
+            text.contains("\ncache-fallback cargo overlay\\srefused:\\sInvalid\\sargument\n"),
+            "{text}"
+        );
+        assert!(
+            text.find("cache-fallback").unwrap() < text.find("outcome").unwrap(),
+            "{text}"
+        );
+        assert_eq!(decode_report(&text).unwrap(), report);
+        assert_eq!(decode_cache_fallbacks(&text).unwrap(), fallbacks);
+        assert_eq!(fallbacks[0].cache().as_str(), "cargo");
+        assert_eq!(fallbacks[0].reason(), "overlay refused: Invalid argument");
+
+        let plain = encode_report(&report);
+        assert_eq!(encode_report_noting(&report, &[]), plain);
+        assert_eq!(decode_cache_fallbacks(&plain).unwrap(), Vec::new());
+        let started = format!("{}{text}", encode_payload_started());
+        assert_eq!(decode_cache_fallbacks(&started).unwrap(), fallbacks);
+        for broken in [
+            text.replace("cache-fallback cargo", "cache-fallback a/b"),
+            text.replace("cache-fallback cargo overlay\\srefused:\\sInvalid\\sargument", "cache-fallback cargo"),
+            text.replace("overlay\\srefused", "overlay\\qrefused"),
+        ] {
+            assert!(decode_cache_fallbacks(&broken).is_err(), "{broken}");
+        }
+        assert!(decode_cache_fallbacks("not a report").is_err());
+    }
+
     /// A specification naming no scratch directory never reaches a helper.
     ///
     /// The refusal is here rather than in `validate` because this is the one

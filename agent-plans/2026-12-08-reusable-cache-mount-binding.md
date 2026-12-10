@@ -179,16 +179,16 @@ This is evidence gathering, not implementation. It changes no code and no exampl
 
 ### 1. Tests first (red)
 
-- [ ] **Materialization cache location:** the cache root is `.giwri/materialized/`, and nothing the engine writes lands under `.giwri/cache/` except binding caches.
-- [ ] **Grammar:**
+- [x] **Materialization cache location:** the cache root is `.giwri/materialized/`, and nothing the engine writes lands under `.giwri/cache/` except binding caches.
+- [x] **Grammar:**
   - a `cache` binding parses and normalizes;
   - an invalid or duplicate name, a missing path, or a cache path that equals, contains, or lies inside another binding path is refused with a typed error;
   - existing documents normalize unchanged.
-- [ ] **Envelope and reuse key:**
+- [x] **Envelope and reuse key:**
   - the declared cache contract appears in the composed execution envelope and the reuse key;
   - two otherwise identical, eligible sources that differ only in cache contents produce the same key and a reuse hit;
   - a reused Summon does not publish.
-- [ ] **Publish replay:**
+- [x] **Publish replay:**
   - new, changed, and deleted files;
   - both whiteout forms;
   - an opaque `y` directory, with `x` treated as not opaque;
@@ -196,28 +196,37 @@ This is evidence gathering, not implementation. It changes no code and no exampl
   - a symlink in `upper/` pointing outside the generation is copied as a link and never followed;
   - overlay control xattrs are stripped;
   - an unsupported entry or a redirect or metacopy xattr discards the publish as a miss.
-- [ ] **Generation immutability:**
+- [x] **Generation immutability:**
   - writes, truncation, chmod, and xattr changes inside a Waking never change any existing generation;
   - a publish builds from the newest `current`, not the mounted generation.
-- [ ] **Claims and interleavings,** with deterministic hooks:
+- [x] **Claims and interleavings,** with deterministic hooks:
   - resolve versus prune, where prune never deletes a generation between a read of `current` and the claim;
   - publish build versus prune;
   - clear versus a mounted reader and versus an in-progress publisher, where both keep an unchanged lower tree;
   - two Wakings creating the first generation;
   - two concurrent publishers, where both build complete generations and `current` names one.
-- [ ] **Crash and power-loss ordering:**
+- [x] **Crash and power-loss ordering:**
   - a publisher that dies during the build or before the swap leaves `current` unchanged, and prune removes the orphan;
   - the swap is preceded by `syncfs` and followed by a directory `fsync`, asserted through an injectable sync hook;
   - a `current` that names a missing generation resolves as empty;
   - an abandoned `waking-*` directory is pruned only when its lock is free.
-- [ ] **Waking and sandbox:**
+- [x] **Waking and sandbox:**
   - a concurrent Summon on the same cache does not see this Waking's writes;
   - a normal exit (zero and non-zero) publishes;
   - timeout, kill, and sandbox failure discard;
   - Landlock grants the cache path, and the cache path does not alias any host path outside `.giwri/cache/<name>`;
   - without overlay support, the Summon gets an empty cache, its writes are not published, and a diagnostic is emitted;
   - the unsandboxed execution path gives the Summon an empty, unpublished cache with a diagnostic, and does not refuse it.
-- [ ] **CLI:** `cache list`, `prune` and `clear` output and error codes. A directory under `.giwri/cache/` without the expected layout is reported as malformed, not listed as a cache and not a crash.
+- [x] **CLI:** `cache list`, `prune` and `clear` output and error codes. A directory under `.giwri/cache/` without the expected layout is reported as malformed, not listed as a cache and not a crash.
+- [x] Confirmed red 2026-12-10 with `cargo check --workspace --tests --keep-going`. Every new test fails on the absent vocabulary or API it exercises:
+  - grammar and ritual: `BindingKind::Cache`, `CacheName`/`CacheNameError`, `Binding::cache`, `binding::NAME`, `InvalidCacheName`/`DuplicateCacheName`, `OverlappingCacheScope`;
+  - engine views and records: `ViewSpec::with_caches`, `CacheBinding`, `AssemblyErrorKind::CacheAsScope`, `EnvelopeCache`/`with_caches`;
+  - engine cache store: the `cache_mount` store items (`CacheStore`, `CacheOutcome`, `CachePoint`, `CACHE_HOOK`, `ClearOutcome`, `CacheEntry`), `Attempt::cache_reports`;
+  - sandbox: `CacheMount`, `mounting_caches`, `CacheFallback`, `encode_report_noting`/`decode_cache_fallbacks`, `SandboxHandle::wait_reporting`;
+  - CLI: `Command::Cache`/`CacheCommand`, the cache `ExecErrorKind`s, `AwakenVisit::caches`.
+
+  The materialization-cache location test asserts `.giwri/materialized` against the current `.giwri/cache`.
+  - **Added beyond the plan's list:** a slot path inside a cache path is refused, because cache contents never enter the result graph.
 
 ### 2. Implement (green)
 

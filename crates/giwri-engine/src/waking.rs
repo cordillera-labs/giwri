@@ -6630,6 +6630,21 @@ mod tests {
     /// before the attempt that names it, and which the reuse key reads back
     /// rather than reconstructing.
     fn resolving(store: &Store, registry: &MemoryRecordRegistry, body: &str) -> ActivationPlan {
+        resolving_in(
+            store,
+            registry,
+            body,
+            ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))]),
+        )
+    }
+
+    /// As [`resolving`], assembling `view`.
+    fn resolving_in(
+        store: &Store,
+        registry: &MemoryRecordRegistry,
+        body: &str,
+        view: ViewSpec,
+    ) -> ActivationPlan {
         let activation = ActivationId::generate();
         // One declared input, because the contract keys each resolved input's
         // value, target and access: a set with none would leave that member
@@ -6654,7 +6669,7 @@ mod tests {
             &runtime_of(body),
             None,
             set.id(),
-            ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))]),
+            view,
         )
     }
 
@@ -7105,6 +7120,100 @@ mod tests {
             ReuseAnswer::Miss {
                 reason: MissReason::NoSource
             }
+        );
+    }
+
+    /// Two eligible attempts that differ only in what their cache held
+    /// compute one key, so the second is a hit — and a hit runs nothing,
+    /// mounts nothing and publishes nothing.
+    #[test]
+    fn cache_contents_do_not_key_and_a_reused_summon_publishes_nothing() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .clocked(ClockQuality::Synchronized);
+        let cache = giwri_grammar::CacheName::new("c").unwrap();
+        let caches = crate::cache_mount::CacheStore::beneath(engine.cache.engine_root());
+        let seed = |file: &str| {
+            let claim = caches.claim(&cache, WakingId::generate()).unwrap();
+            std::fs::write(claim.upper().join(file), b"seed").unwrap();
+            assert!(matches!(
+                claim.publish(),
+                crate::cache_mount::CacheOutcome::Published { .. }
+            ));
+        };
+        let cached = || {
+            resolving_in(
+                &engine.store,
+                &registry,
+                EXACT,
+                ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))])
+                    .with_caches(vec![crate::view_assembly::CacheBinding::new(
+                        cache.clone(),
+                        view_path("/cache/c"),
+                    )]),
+            )
+        };
+        let directory = engine
+            .cache
+            .engine_root()
+            .join(crate::cache_mount::CACHE_DIRECTORY)
+            .join("c");
+
+        seed("before");
+        let first = cached();
+        let key = executor
+            .realized(&first, any_effective_runtime(), &realized("sha256:one"))
+            .expect("the first attempt reached a known outcome")
+            .expect_attempted()
+            .waking()
+            .reuse_key()
+            .expect("a strong realization identifies the contract");
+        assert_ne!(
+            Some(key),
+            executor
+                .realized(
+                    &exact_plan(&engine.store, &registry),
+                    any_effective_runtime(),
+                    &realized("sha256:one")
+                )
+                .expect("an uncached attempt")
+                .expect_attempted()
+                .waking()
+                .reuse_key(),
+            "the declared cache is part of the contract"
+        );
+        source_of(&engine.store, &registry, &first, key, b"the prior answer");
+
+        seed("after");
+        let entries = std::fs::read_dir(&directory).unwrap().count();
+        let current = std::fs::read_link(directory.join(crate::cache_mount::CURRENT)).unwrap();
+        let outcome = executor
+            .realized(&cached(), any_effective_runtime(), &realized("sha256:one"))
+            .expect("the Activation is resolved");
+        assert!(
+            matches!(
+                outcome.decision().map(ReuseDecision::answer),
+                Some(ReuseAnswer::Hit { .. })
+            ),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            std::fs::read_dir(&directory).unwrap().count(),
+            entries,
+            "no generation and no Waking directory was made"
+        );
+        assert_eq!(
+            std::fs::read_link(directory.join(crate::cache_mount::CURRENT)).unwrap(),
+            current
         );
     }
 

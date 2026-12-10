@@ -482,6 +482,40 @@ pub(crate) mod tests {
         }
     }
 
+    /// A report naming a cache that fell back hands the fallback to the
+    /// engine beside the terminal fact; a plain wait still answers the same
+    /// terminal fact.
+    #[test]
+    fn a_reported_cache_fallback_reaches_the_engine_beside_the_terminal_fact() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().to_path_buf();
+        let fallback = crate::CacheFallback::new(
+            giwri_grammar::CacheName::new("c").unwrap(),
+            "no overlay".to_owned(),
+        );
+        let sandbox = stand_in(&format!(
+            "printf '%s' '{}'",
+            crate::protocol::encode_report_noting(
+                &HelperReport::Exited { code: 0 },
+                std::slice::from_ref(&fallback)
+            )
+        ));
+        let (outcome, _, fallbacks) = sandbox
+            .launch(&spec(&root))
+            .unwrap()
+            .wait_reporting()
+            .unwrap();
+        assert_eq!(outcome, TerminalOutcome::Exited { code: 0 });
+        assert_eq!(fallbacks, vec![fallback]);
+
+        let (_, _, none) = reporting(&HelperReport::Exited { code: 0 })
+            .launch(&spec(&root))
+            .unwrap()
+            .wait_reporting()
+            .unwrap();
+        assert!(none.is_empty());
+    }
+
     /// The distinction criterion 9 of the spike insists on: a staging failure
     /// and a payload that started and chose to fail are not the same fact.
     #[test]

@@ -283,6 +283,12 @@ mod runtime_cache_reclamation;
 // it: a held directory, an advisory lock and a walk, all Linux mechanisms.
 #[cfg(target_os = "linux")]
 mod scratch_watchdog;
+// Reusable cache mounts: generations, claims, and the replay of an overlay's
+// upper layer, all `flock`, `linkat` and `renameat2` — Linux mechanisms.
+#[cfg(target_os = "linux")]
+mod cache_mount;
+#[cfg(all(test, target_os = "linux"))]
+mod waking_cache_tests;
 #[cfg(target_os = "linux")]
 mod waking;
 

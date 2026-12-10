@@ -1482,7 +1482,12 @@ mod tests {
             Writability::of_binding(BindingKind::Read),
             Writability::ReadOnly
         );
-        for kind in [BindingKind::Edit, BindingKind::Create, BindingKind::Scratch] {
+        for kind in [
+            BindingKind::Edit,
+            BindingKind::Create,
+            BindingKind::Scratch,
+            BindingKind::Cache,
+        ] {
             assert_eq!(
                 Writability::of_binding(kind),
                 Writability::Writable,
@@ -1497,6 +1502,54 @@ mod tests {
             assert_eq!(writability.to_string(), writability.keyword());
         }
         assert_eq!(Writability::from_keyword("maybe"), None);
+    }
+
+    fn cache(name: &str, view: &str, upper: &str) -> CacheMount {
+        CacheMount::new(
+            giwri_grammar::CacheName::new(name).unwrap(),
+            path(view),
+            PathBuf::from("/engine/cache/gen"),
+            PathBuf::from(upper),
+            PathBuf::from("/engine/cache/work"),
+            PathBuf::from("/views/w0/c"),
+        )
+    }
+
+    /// A cache is mounted where nothing else is: not over a facility GIWRI
+    /// creates, not beside a scope it overlaps, not twice, and composed only
+    /// from absolute host directories.
+    #[test]
+    fn a_cache_mount_is_refused_where_it_cannot_be_its_own_mount() {
+        let with = |caches: Vec<CacheMount>| {
+            spec()
+                .granting(vec![ScopeGrant::new(
+                    path("/out"),
+                    PathBuf::from("/views/w0/out"),
+                    Writability::Writable,
+                )])
+                .mounting_caches(caches)
+        };
+        assert!(with(vec![cache("c", "/cache/c", "/u")]).validate().is_ok());
+        for (caches, why) in [
+            (vec![cache("c", "/tmp/c", "/u")], "/tmp"),
+            (vec![cache("c", "/out/c", "/u")], "/out"),
+            (vec![cache("c", "/", "/u")], "/"),
+            (
+                vec![cache("c", "/cache", "/u"), cache("d", "/cache/d", "/v")],
+                "/cache",
+            ),
+            (vec![cache("c", "/cache/c", "relative")], "relative"),
+        ] {
+            let refusal = with(caches).validate().expect_err(why);
+            assert!(
+                refusal.refusal().is_some_and(|text| text.contains(why)),
+                "{refusal}"
+            );
+        }
+        let mounted = with(vec![cache("c", "/cache/c", "/u")]);
+        assert_eq!(mounted.caches().len(), 1);
+        assert_eq!(mounted.caches()[0].cache().as_str(), "c");
+        assert!(format!("{:?}", mounted.caches()[0]).contains("CacheMount"));
     }
 
     #[test]

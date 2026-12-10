@@ -241,6 +241,16 @@ mod tests {
                     "which replaces the inherited content beneath it"
                 ),
             ),
+            (
+                GraphErrorKind::OverlappingCacheScope {
+                    path: ViewPath::new("/c/inner").unwrap(),
+                    cache: ViewPath::new("/c").unwrap(),
+                },
+                concat!(
+                    "'/c/inner' overlaps the cache binding at '/c'; a cache is its own ",
+                    "mount, and nothing else in the view may equal, contain, or lie inside it"
+                ),
+            ),
         ];
         for (kind, message) in cases {
             assert_eq!(kind.to_string(), message);

@@ -467,3 +467,29 @@ fn the_kitchen_fixture_pins_the_consumer_record_layout() {
         "normalized-definition:b3:bde98eff910a29fcbab6fcafbdf3d8f17cb22022eb57f0f3c2d1afa0e81e013b"
     );
 }
+
+/// A cache binding records the cache it names, and its name is authored
+/// meaning: two documents that differ only in it are two definitions. Every
+/// other binding records exactly the two members it always did.
+#[test]
+fn a_cache_binding_records_its_name_and_no_other_binding_gains_one() {
+    let cached = replaced(
+        KITCHEN,
+        "binding = [{ kind = \"create\", path = \"/out/\" }, { kind = \"create\", path = \"/tmp/\" }]",
+        "binding = [{ kind = \"create\", path = \"/out/\" }, { kind = \"cache\", name = \"cargo\", path = \"/tmp/\" }]",
+    );
+    let document = ConsumerRitualDocument::parse(&cached).unwrap();
+    let record = normalized_consumer_ritual_record(document.ritual(), &document.schemas).unwrap();
+    let rendered = String::from_utf8(record.to_canonical_bytes()).unwrap();
+    assert!(
+        rendered.contains("{\"kind\":\"cache\",\"name\":\"cargo\",\"path\":\"/tmp/\"}"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("{\"kind\":\"create\",\"path\":\"/out/\"}"),
+        "{rendered}"
+    );
+    let renamed = replaced(&cached, "name = \"cargo\"", "name = \"npm\"");
+    assert_ne!(digest(&cached), digest(&renamed));
+    assert_ne!(digest(&cached), digest(KITCHEN));
+}

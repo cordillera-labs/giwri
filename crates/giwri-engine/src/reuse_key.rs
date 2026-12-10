@@ -520,6 +520,54 @@ mod tests {
         assert!(format!("{:?}", body()).contains("ReuseKeyBody"));
     }
 
+    fn cache(name: &str, path: &str) -> crate::exec_records::EnvelopeCache {
+        crate::exec_records::EnvelopeCache::new(
+            giwri_grammar::CacheName::new(name).unwrap(),
+            ViewPath::new(path).unwrap(),
+        )
+    }
+
+    /// The declared cache contract — which cache, mounted where — is
+    /// process-visible and keys like every other binding. What the cache
+    /// holds is not in the body at all, so no layout bump is needed: a body
+    /// that declares no cache renders exactly as it always did (the pinned
+    /// key above), and two runs that differ only in cache contents compute
+    /// one key.
+    #[test]
+    fn the_declared_cache_contract_keys_and_its_contents_do_not() {
+        let mut cached = body();
+        cached.envelope = envelope().with_caches(vec![cache("cargo", "/cache/target")]);
+        let rendered = String::from_utf8(cached.to_canonical_bytes()).expect("canonical JSON");
+        assert!(
+            rendered.contains(r#""cache":[{"name":"cargo","path":"/cache/target"}]"#),
+            "{rendered}"
+        );
+        assert_ne!(cached.key(), body().key());
+        assert!(
+            !String::from_utf8(body().to_canonical_bytes())
+                .unwrap()
+                .contains("\"cache\""),
+            "an envelope without a cache states no cache member"
+        );
+
+        let mut renamed = body();
+        renamed.envelope = envelope().with_caches(vec![cache("npm", "/cache/target")]);
+        let mut moved = body();
+        moved.envelope = envelope().with_caches(vec![cache("cargo", "/cache/elsewhere")]);
+        assert_ne!(renamed.key(), cached.key());
+        assert_ne!(moved.key(), cached.key());
+
+        // Declared in either order, the contract is one set.
+        let mut one = body();
+        one.envelope = envelope().with_caches(vec![cache("a", "/a"), cache("b", "/b")]);
+        let mut other = body();
+        other.envelope = envelope().with_caches(vec![cache("b", "/b"), cache("a", "/a")]);
+        assert_eq!(one.key(), other.key());
+        assert_eq!(cached.envelope.caches().len(), 1);
+        assert_eq!(cached.envelope.caches()[0].name().as_str(), "cargo");
+        assert_eq!(cached.envelope.caches()[0].path().as_node(), "/cache/target");
+    }
+
     /// A tmpfs-era scratch (`enforced`) and a disk-backed one (`monitored`)
     /// are different process-visible contracts — `statfs` on `/tmp` answers
     /// differently — so they never substitute for each other.
