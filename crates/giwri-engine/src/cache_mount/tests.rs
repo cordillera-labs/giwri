@@ -576,18 +576,19 @@ fn clear_leaves_a_mounted_reader_and_an_in_progress_publisher_their_lower_trees(
         || publisher.publish(),
     );
     assert!(matches!(outcome, CacheOutcome::Published { .. }));
+    assert_eq!(
+        project.current("c"),
+        Some(expected(&[("v", "file:1"), ("w", "file:2")])),
+        "a publish that swaps after a clear installs a live generation: a newer write"
+    );
     let held = reader
         .held_lower()
         .expect("the claimed generation is still reachable");
-    assert!(
-        held.starts_with(project.cache("c").join(TRASH)),
-        "{}",
-        held.display()
-    );
+    assert_eq!(held, reader.lower(), "a held generation is left for prune");
     assert_eq!(
         tree(&held),
         expected(&[("v", "file:1")]),
-        "the reader's generation survives in the trash while it is claimed"
+        "the reader's generation survives while it is claimed"
     );
     project.store().prune(None).unwrap();
     assert_eq!(tree(&held), expected(&[("v", "file:1")]));
@@ -696,6 +697,31 @@ fn the_swap_is_preceded_by_syncfs_and_followed_by_a_directory_fsync() {
             CachePoint::CurrentRead,
             CachePoint::GenerationBuilt,
             CachePoint::FilesystemSynced,
+            CachePoint::Swapped,
+            CachePoint::DirectorySynced,
+        ]
+    );
+
+    // The first generation is installed with the same ordering.
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let recording = std::rc::Rc::clone(&seen);
+    let first = hooked(
+        move |point| recording.borrow_mut().push(point),
+        || {
+            project
+                .store()
+                .claim(&name("fresh"), WakingId::generate())
+                .unwrap()
+        },
+    );
+    drop(first);
+    assert_eq!(
+        *seen.borrow(),
+        [
+            CachePoint::CurrentRead,
+            CachePoint::GenerationBuilt,
+            CachePoint::FilesystemSynced,
+            CachePoint::CurrentAbsent,
             CachePoint::Swapped,
             CachePoint::DirectorySynced,
         ]
@@ -1057,4 +1083,38 @@ fn a_link_and_a_directory_s_own_attributes_carry_into_the_next_generation() {
         .map(|name| name.into_string().unwrap())
         .collect();
     assert_eq!(attributes, ["user.new"]);
+}
+
+#[test]
+fn the_cache_root_s_own_mode_and_attributes_survive_a_publish() {
+    let project = Project::new();
+    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    fs::set_permissions(claim.upper(), fs::Permissions::from_mode(0o750)).unwrap();
+    set_xattr(claim.upper(), "user.root", b"r");
+    set_xattr(claim.upper(), "user.overlay.origin", b"");
+    assert!(matches!(claim.publish(), CacheOutcome::Published { .. }));
+
+    let root_of = |project: &Project| fs::canonicalize(project.cache("c").join(CURRENT)).unwrap();
+    let attributes = |path: &Path| -> Vec<String> {
+        xattr::list(path)
+            .unwrap()
+            .map(|name| name.into_string().unwrap())
+            .collect()
+    };
+    let root = root_of(&project);
+    assert_eq!(fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o750);
+    assert_eq!(attributes(&root), ["user.root"]);
+
+    // The next Waking's merged root shows them, so an untouched upper root
+    // carries them into the next generation rather than resetting them.
+    let claim = project.store().claim(&name("c"), WakingId::generate()).unwrap();
+    assert_eq!(
+        fs::metadata(claim.upper()).unwrap().permissions().mode() & 0o777,
+        0o750
+    );
+    assert_eq!(attributes(claim.upper()), ["user.root"]);
+    assert!(matches!(claim.publish(), CacheOutcome::Published { .. }));
+    let root = root_of(&project);
+    assert_eq!(fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o750);
+    assert_eq!(attributes(&root), ["user.root"]);
 }

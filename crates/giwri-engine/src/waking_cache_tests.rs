@@ -272,20 +272,25 @@ fn seed(engine: &Engine, file: &str) {
     assert!(matches!(claim.publish(), CacheOutcome::Published { .. }));
 }
 
+/// An unavailable cache is a miss, never a failure: the Summon runs
+/// against an empty private directory, the diagnostic names the cache and
+/// why, and nothing is published.
 #[test]
-fn a_cache_that_cannot_be_claimed_refuses_the_launch() {
+fn a_cache_that_cannot_be_claimed_runs_empty_and_unpublished() {
     let engine = Engine::new();
     fs::create_dir_all(engine.cache.engine_root()).unwrap();
-    fs::write(engine.cache.engine_root().join(CACHE_DIRECTORY), b"").unwrap();
+    let blocked = engine.cache.engine_root().join(CACHE_DIRECTORY);
+    fs::write(&blocked, b"").unwrap();
     let helpers = tempfile::tempdir().unwrap();
     let sandbox = stand_in(helpers.path(), "outcome exited 0\n");
     let attempt = engine.run(&sandbox, &cached("true"));
-    assert_eq!(attempt.disposition(), Disposition::ExecutionFailed);
-    assert_eq!(attempt.cache_reports(), &[]);
+    assert_eq!(attempt.disposition(), Disposition::Resolved);
+    let report = only_report(&attempt);
+    assert_eq!(report.mounted(), None);
     assert!(
-        matches!(attempt.result().outcome(), crate::AttemptOutcome::NeverLaunched(failure)
-            if failure.to_string().contains("the cache 'c' could not be claimed")),
-        "{:?}",
-        attempt.result().outcome()
+        matches!(report.outcome(), CacheOutcome::Fallback(reason) if reason.contains("could not be claimed")),
+        "{report:?}"
     );
+    assert!(report.to_string().contains("'c'"), "{report}");
+    assert!(fs::symlink_metadata(&blocked).unwrap().is_file(), "nothing was published");
 }
