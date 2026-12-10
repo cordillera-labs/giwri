@@ -249,8 +249,8 @@ This is evidence gathering, not implementation. It changes no code and no exampl
 
 ### 4. Validate
 
-- [ ] Run `scripts/check.sh`, `scripts/portable-check.sh` and `scripts/dylint.sh`.
-- [ ] Run `cargo fmt --check` and pedantic Clippy with warnings denied.
-- [ ] Run the full workspace tests, with sandbox conformance under `GIWRI_REQUIRE_SANDBOX`.
-- [ ] Meet the `scripts/coverage.sh` gate.
+- [ ] Run `scripts/check.sh`, `scripts/portable-check.sh` and `scripts/dylint.sh`. _(2026-12-10 at 2c6069e9: portable-check and dylint pass; check.sh fails only at the coverage gate, below.)_
+- [x] Run `cargo fmt --check` and pedantic Clippy with warnings denied.
+- [x] Run the full workspace tests, with sandbox conformance under `GIWRI_REQUIRE_SANDBOX`.
+- [ ] Meet the `scripts/coverage.sh` gate. _(Blocked, not by this branch: every remaining uncovered line and function is in code that reached `main` uncovered — `project_overview.rs`, `dispatch_list` and the diff dispatch in `execute.rs`, `diff_command`, `tree_comparison.rs`, `project_resolution.rs:125`, `durable_registry.rs:223` — files this branch does not change. Every cache-mount line and function is covered.)_
 - [ ] Fix every failure and rerun the affected checks until all pass, then run `cargo clean`.
