@@ -955,13 +955,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             NetworkAuthority::of_capabilities(plan.capabilities()),
             plan.effective_ceilings(sandbox),
         )
-        .with_caches(
-            plan.view()
-                .caches()
-                .iter()
-                .map(|cache| crate::EnvelopeCache::new(cache.name().clone(), cache.path().clone()))
-                .collect(),
-        );
+        .with_caches(plan.view().caches().to_vec());
         // Only the kernel sandbox builds GIWRI's `/etc`; an unsandboxed
         // payload reads the host's own, which no choice here governs.
         Ok(match sandbox {

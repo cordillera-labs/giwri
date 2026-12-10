@@ -125,7 +125,7 @@ impl BoundScope {
 /// Kept apart from [`BoundScope`] because a cache is not a scope of the view:
 /// its contents are tool-owned state outside the CAS, nothing is materialized
 /// into it, and nothing is harvested from it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CacheBinding {
     name: giwri_grammar::CacheName,
     path: ViewPath,

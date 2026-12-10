@@ -57,51 +57,30 @@ impl EnvelopeScope {
 }
 
 /// One declared cache binding, as the envelope states it: which cache, and
-/// where the payload sees it.
+/// where the payload sees it — the declaration itself, so the envelope and
+/// the view it was assembled from cannot state it two ways.
 ///
 /// The declared contract is process-visible — the payload sees a cache, under
 /// that name's tool-owned state, at that path — so it is in the envelope and
 /// the exact-reuse key. What the cache *held* is not: cache validity is the
 /// consuming tool's business, and neither the generation mounted nor its
 /// contents appear here.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct EnvelopeCache {
-    name: giwri_grammar::CacheName,
-    path: ViewPath,
+pub type EnvelopeCache = crate::view_assembly::CacheBinding;
+
+fn cache_value(cache: &EnvelopeCache) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(vec![
+        member("name", CanonicalJson::string(cache.name().as_str())),
+        member("path", CanonicalJson::string(cache.path().as_node())),
+    ])
 }
 
-impl EnvelopeCache {
-    /// The cache `name`, mounted at `path`.
-    #[must_use]
-    pub const fn new(name: giwri_grammar::CacheName, path: ViewPath) -> Self {
-        Self { name, path }
-    }
-
-    #[must_use]
-    pub const fn name(&self) -> &giwri_grammar::CacheName {
-        &self.name
-    }
-
-    #[must_use]
-    pub const fn path(&self) -> &ViewPath {
-        &self.path
-    }
-
-    fn to_canonical_value(&self) -> CanonicalJson {
-        CanonicalJson::object_of_distinct_members(vec![
-            member("name", CanonicalJson::string(self.name.as_str())),
-            member("path", CanonicalJson::string(self.path.as_node())),
-        ])
-    }
-
-    fn decode(value: &CanonicalJson) -> Result<Self, RecordDecodeError> {
-        BodyReader::item("cache", value, |reader| {
-            Ok(Self {
-                name: reader.named("name", |name| giwri_grammar::CacheName::new(name).ok())?,
-                path: reader.named("path", |path| ViewPath::new(path).ok())?,
-            })
-        })
-    }
+fn decode_cache(value: &CanonicalJson) -> Result<EnvelopeCache, RecordDecodeError> {
+    BodyReader::item("cache", value, |reader| {
+        Ok(EnvelopeCache::new(
+            reader.named("name", |name| giwri_grammar::CacheName::new(name).ok())?,
+            reader.named("path", |path| ViewPath::new(path).ok())?,
+        ))
+    })
 }
 
 /// What one of a payload's streams was, as the process could observe it.
@@ -351,7 +330,7 @@ impl EnvelopeSummary {
         if !self.caches.is_empty() {
             members.push(member(
                 "cache",
-                CanonicalJson::array(self.caches.iter().map(EnvelopeCache::to_canonical_value)),
+                CanonicalJson::array(self.caches.iter().map(cache_value)),
             ));
         }
         CanonicalJson::object_of_distinct_members(members)
@@ -385,7 +364,7 @@ impl EnvelopeSummary {
                 Some(_) => reader
                     .array("cache")?
                     .iter()
-                    .map(EnvelopeCache::decode)
+                    .map(decode_cache)
                     .collect::<Result<Vec<_>, _>>()?,
                 None => Vec::new(),
             },
