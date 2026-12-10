@@ -1139,6 +1139,72 @@ fn a_held_trash_entry_is_left_for_a_later_prune() {
 }
 
 #[test]
+fn a_publish_that_lands_while_a_clear_runs_stays_current() {
+    let project = Project::new();
+    seeded(&project, "c", &[("v", "1")]);
+    let publisher = project
+        .store()
+        .claim(&name("c"), WakingId::generate())
+        .unwrap();
+    write(publisher.upper(), "w", "2");
+    let mut publisher = Some(publisher);
+    let outcome = Rc::new(RefCell::new(None));
+    let landed = Rc::clone(&outcome);
+    let cleared = hooked(
+        move |point| {
+            // After clear removed `current` and before it lists the
+            // generations: the publisher swaps in its own and lets it go.
+            if point == CachePoint::CurrentRemoved
+                && let Some(publisher) = publisher.take()
+            {
+                *landed.borrow_mut() = Some(publisher.publish());
+            }
+        },
+        || project.store().clear(&name("c")).unwrap(),
+    );
+    assert_eq!(cleared, ClearOutcome::Cleared);
+    assert!(matches!(
+        outcome.borrow().as_ref(),
+        Some(CacheOutcome::Published { .. })
+    ));
+    assert_eq!(
+        project.current("c"),
+        Some(expected(&[("w", "file:2")])),
+        "the newer write survives the clear and `current` names a live generation"
+    );
+    assert_eq!(project.generations("c").len(), 1);
+}
+
+#[test]
+fn a_generation_a_concurrent_prune_removed_is_no_obstacle_to_a_clear() {
+    let project = Project::new();
+    seeded(&project, "c", &[("v", "1")]);
+    let rival = project.store();
+    let cleared = hooked(
+        move |point| {
+            if point == CachePoint::GenerationsListed {
+                rival.prune(Some(&name("c"))).unwrap();
+            }
+        },
+        || project.store().clear(&name("c")).unwrap(),
+    );
+    assert_eq!(cleared, ClearOutcome::Cleared);
+    assert_eq!(project.current("c"), None);
+    assert_eq!(project.generations("c"), Vec::<String>::new());
+}
+
+#[test]
+fn a_generation_clear_cannot_open_is_an_error_and_never_a_success() {
+    let project = Project::new();
+    seeded(&project, "c", &[("v", "1")]);
+    let generation = project.cache("c").join(&project.generations("c")[0]);
+    fs::set_permissions(&generation, fs::Permissions::from_mode(0o000)).unwrap();
+    let refused = project.store().clear(&name("c")).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    fs::set_permissions(&generation, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
 fn prune_empties_the_trash_of_whatever_nobody_holds() {
     let project = Project::new();
     seeded(&project, "c", &[("v", "1")]);

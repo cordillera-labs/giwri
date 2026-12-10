@@ -7,8 +7,8 @@
 //! reads the request the engine wrote, plants a file in each cache's upper
 //! layer exactly where the real helper's overlay would have put the payload's
 //! write, and answers with the report a test chose. What the real helper and
-//! kernel do is measured in `giwri-sandbox`'s kernel conformance and in
-//! `tests/cache_mount.rs`.
+//! kernel do is measured in `giwri-sandbox`'s kernel conformance and, for a
+//! cache that cannot be claimed, in `tests/cache_fallback_sandboxed.rs`.
 
 use crate::cache_mount::{CACHE_DIRECTORY, CURRENT, CacheOutcome, CacheStore};
 use crate::materialization_cache::CopyMechanism;

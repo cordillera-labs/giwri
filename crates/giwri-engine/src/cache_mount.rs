@@ -80,6 +80,10 @@ pub(crate) enum CachePoint {
     GenerationOpened,
     /// A Waking directory was made and is about to be locked.
     WakingDirectoryMade,
+    /// A clear removed `current` and has yet to list the generations.
+    CurrentRemoved,
+    /// A clear listed the generations and has yet to open them.
+    GenerationsListed,
     /// A generation was built and stands at its final name.
     GenerationBuilt,
     /// A swap found no `current` to exchange with, and is about to take
@@ -400,16 +404,27 @@ impl CacheStore {
         let trash = cache.join(TRASH);
         fs::create_dir_all(&trash)?;
         absent_ok(fs::remove_file(cache.join(CURRENT)))?;
+        reached(CachePoint::CurrentRemoved);
         // A held generation stays where it is and prune removes it once it is
-        // released: a publisher that swaps after this then installs a live
-        // generation, which is only a newer write.
-        for entry in entry_names(&cache)? {
-            let opened = starts_with(&entry, GENERATION_PREFIX)
-                .then(|| open_directory(&cache.join(&entry)).ok())
-                .flatten();
-            if let Some(file) = opened
-                && let Some(_held) = lock(file, FlockArg::LockExclusiveNonblock)?
-            {
+        // released. A publisher that swaps after the removal installs a live
+        // generation, which is only a newer write: `current` is read again
+        // under each generation's exclusive lock, as prune reads it, and the
+        // generation it names is kept.
+        let generations: Vec<OsString> = entry_names(&cache)?
+            .into_iter()
+            .filter(|entry| starts_with(entry, GENERATION_PREFIX))
+            .collect();
+        reached(CachePoint::GenerationsListed);
+        for entry in generations {
+            // Gone to a concurrent prune is nothing to clear; any other
+            // refusal to open it is the clear's own failure.
+            let Some(file) = unless_absent(open_directory(&cache.join(&entry)))? else {
+                continue;
+            };
+            let Some(_held) = lock(file, FlockArg::LockExclusiveNonblock)? else {
+                continue;
+            };
+            if read_current(&cache)?.as_deref() != Some(entry.as_os_str()) {
                 fs::rename(cache.join(&entry), trash.join(&entry))?;
             }
         }
