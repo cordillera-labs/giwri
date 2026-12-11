@@ -24,18 +24,18 @@ pub(crate) struct Overview {
 }
 
 pub(crate) fn runs(root: &Path) -> Result<Vec<RunSummary>, GiwriError> {
-    let Some(objects) = LocalObjectStore::open_existing(root).map_err(|e| storage(root, e))? else {
+    let located = |error: giwri_store::StoreError| storage(root, error);
+    let Some(objects) = LocalObjectStore::open_existing(root).map_err(located)? else {
         return Ok(Vec::new());
     };
     let content = Arc::new(ContentStore::new(objects));
-    let Some(registry) =
-        DurableRecordRegistry::open_existing(root, content).map_err(|e| storage(root, e))?
+    let Some(registry) = DurableRecordRegistry::open_existing(root, content).map_err(located)?
     else {
         return Ok(Vec::new());
     };
     let mut records = registry
         .enumerate(Some(RecordKind::GraphInstance))
-        .map_err(|e| storage(root, e))?;
+        .map_err(located)?;
     records.reverse();
     Ok(records
         .into_iter()
@@ -47,16 +47,16 @@ pub(crate) fn runs(root: &Path) -> Result<Vec<RunSummary>, GiwriError> {
 }
 
 pub(crate) fn rituals(root: &Path) -> Result<Vec<String>, GiwriError> {
-    let _config = read_anchored_project(&ProjectAnchor::open(root).map_err(|e| {
-        GiwriError::from(CliError::new(
-            root.display().to_string(),
-            CliErrorKind::UnreadableFile(e.to_string()),
-        ))
-    })?)?;
+    let _config = read_anchored_project(&ProjectAnchor::open(root).map_err(unreadable(root))?)?;
     let mut found = Vec::new();
     collect_rituals(root, root, &mut found)?;
     found.sort();
     Ok(found)
+}
+
+/// The refusal for a filesystem read that failed at `location`.
+fn unreadable(location: &Path) -> impl Fn(std::io::Error) -> GiwriError + '_ {
+    move |error| storage(location, error)
 }
 
 fn collect_rituals(
@@ -64,47 +64,18 @@ fn collect_rituals(
     directory: &Path,
     found: &mut Vec<String>,
 ) -> Result<(), GiwriError> {
-    let entries = std::fs::read_dir(directory).map_err(|e| {
-        GiwriError::from(CliError::new(
-            directory.display().to_string(),
-            CliErrorKind::UnreadableFile(e.to_string()),
-        ))
-    })?;
-    for entry in entries {
-        let entry = entry.map_err(|e| {
-            GiwriError::from(CliError::new(
-                directory.display().to_string(),
-                CliErrorKind::UnreadableFile(e.to_string()),
-            ))
-        })?;
+    for entry in std::fs::read_dir(directory).map_err(unreadable(directory))? {
+        let entry = entry.map_err(unreadable(directory))?;
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if entry
-            .file_type()
-            .map_err(|e| {
-                GiwriError::from(CliError::new(
-                    path.display().to_string(),
-                    CliErrorKind::UnreadableFile(e.to_string()),
-                ))
-            })?
-            .is_dir()
-        {
+        let file_type = entry.file_type().map_err(unreadable(&path))?;
+        if file_type.is_dir() {
             if matches!(name.as_ref(), ".git" | ".giwri" | "target" | "node_modules") {
                 continue;
             }
             collect_rituals(root, &path, found)?;
-        } else if entry
-            .file_type()
-            .map_err(|e| {
-                GiwriError::from(CliError::new(
-                    path.display().to_string(),
-                    CliErrorKind::UnreadableFile(e.to_string()),
-                ))
-            })?
-            .is_file()
-            && (name.ends_with(".ritual.toml") || name == "ritual.toml")
-        {
+        } else if file_type.is_file() && (name.ends_with(".ritual.toml") || name == "ritual.toml") {
             found.push(
                 path.strip_prefix(root)
                     .unwrap_or(&path)
@@ -181,5 +152,69 @@ mod tests {
             rituals(root.path()).unwrap(),
             vec!["nested/build.ritual.toml", "ritual.toml"]
         );
+    }
+
+    /// A run history that exists but cannot be read does not hide the rest of
+    /// the overview: the project and its Ritual documents are still reported,
+    /// and the history's refusal travels with them as a note.
+    #[test]
+    fn an_unreadable_run_history_is_a_note_rather_than_a_failure() {
+        let root = tempfile::tempdir().unwrap();
+        project(root.path());
+        std::fs::write(root.path().join("ritual.toml"), "").unwrap();
+        let store = root.path().join(".giwri").join("store");
+        std::fs::create_dir_all(store.join("objects")).unwrap();
+        std::fs::write(store.join("registry.giwri"), b"not a registry").unwrap();
+
+        let refused = runs(root.path()).unwrap_err();
+        assert_eq!(crate::error_code::code(&refused), "unreadable_file");
+        assert_eq!(refused.location(), root.path().display().to_string());
+
+        let overview = overview(root.path(), "captured".to_owned()).unwrap();
+        assert_eq!(overview.recent_runs.len(), 0);
+        assert_eq!(
+            overview.run_history_note.as_deref(),
+            Some(refused.to_string().as_str())
+        );
+        assert_eq!(overview.rituals, vec!["ritual.toml"]);
+        assert_eq!(overview.capture, "captured");
+    }
+
+    /// A store whose objects exist but whose registry was never written has
+    /// recorded no runs, and asking does not write one.
+    #[test]
+    fn a_store_without_a_registry_has_no_runs_and_gains_none() {
+        let root = tempfile::tempdir().unwrap();
+        let store = root.path().join(".giwri").join("store");
+        std::fs::create_dir_all(store.join("objects")).unwrap();
+
+        assert_eq!(runs(root.path()).unwrap().len(), 0);
+        assert!(!store.join("registry.giwri").exists());
+    }
+
+    /// An overview of a root that is not there is refused, located at the
+    /// root it was asked about, rather than reported as an empty project.
+    #[test]
+    fn an_overview_of_a_missing_root_is_refused_where_it_was_asked() {
+        let parent = tempfile::tempdir().unwrap();
+        let missing = parent.path().join("missing");
+
+        let error = overview(&missing, String::new()).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "unreadable_file");
+        assert_eq!(error.location(), missing.display().to_string());
+    }
+
+    /// A directory the discovery walk cannot read is refused at that
+    /// directory, not passed over as if it held no Ritual documents.
+    #[test]
+    fn an_unreadable_directory_is_refused_at_that_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let absent = root.path().join("absent");
+        let mut found = Vec::new();
+
+        let error = collect_rituals(root.path(), &absent, &mut found).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "unreadable_file");
+        assert_eq!(error.location(), absent.display().to_string());
+        assert_eq!(found, [] as [String; 0]);
     }
 }

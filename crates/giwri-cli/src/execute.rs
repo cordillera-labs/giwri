@@ -143,7 +143,30 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
     // nothing downstream of this match ever has to consider `Ritual` again.
     let (file, document_command) = match &cli.command {
         Command::Ritual { action } => return dispatch_ritual(&cli, action, out, err),
-        Command::Awaken { .. } => return dispatch_invoke_command(&cli, out, err),
+        Command::Awaken {
+            path,
+            entry,
+            argument,
+            max_in_flight,
+            unsandboxed,
+            secret,
+            history_revision,
+            unlinked,
+        } => {
+            return dispatch_awaken(
+                &cli,
+                path.as_deref(),
+                entry,
+                argument,
+                *max_in_flight,
+                *unsandboxed,
+                secret,
+                history_revision.as_deref(),
+                *unlinked,
+                out,
+                err,
+            );
+        }
         Command::Resume {
             continuation,
             max_in_flight,
@@ -170,7 +193,12 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         }
         Command::Capture { action } => match action {
             Some(crate::cli::CaptureCommand::Status) => {
-                return dispatch_capture_status(&cli, out, err);
+                return dispatch_capture_status(
+                    &cli,
+                    &crate::local_config::LocalConfigSearch::of_this_process(),
+                    out,
+                    err,
+                );
             }
             None => return dispatch_capture(&cli, out, err),
         },
@@ -210,52 +238,6 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
     };
 
     dispatch_document_command(&cli, file, &document_command, out, err)
-}
-
-fn dispatch_invoke_command(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
-    let Command::Awaken {
-        path,
-        entry,
-        argument,
-        max_in_flight,
-        unsandboxed,
-        secret,
-        history_revision,
-        unlinked,
-    } = &cli.command
-    else {
-        unreachable!("invoke dispatch is selected only for the invoke command")
-    };
-    let Some(path) = path else {
-        if !entry.is_empty()
-            || !argument.is_empty()
-            || *max_in_flight != 2
-            || *unsandboxed
-            || !secret.is_empty()
-            || history_revision.is_some()
-            || *unlinked
-        {
-            let _ = writeln!(
-                err,
-                "error: invoke options that configure execution require a Ritual path"
-            );
-            return ExitCode::from(EXIT_USAGE);
-        }
-        return dispatch_list(cli, crate::cli::ListTarget::Rituals, out, err);
-    };
-    dispatch_awaken(
-        cli,
-        path,
-        entry,
-        argument,
-        *max_in_flight,
-        *unsandboxed,
-        secret,
-        history_revision.as_deref(),
-        *unlinked,
-        out,
-        err,
-    )
 }
 
 /// Resolves one document argument and runs the narrowed static command.
@@ -399,23 +381,27 @@ fn report_awaken(
     if !json && result.is_ok() {
         let mut rendered = Vec::new();
         let code = render_awaken_result(json, result, warnings, &mut rendered, err);
-        if let Ok(runs) = crate::project_overview::runs(anchored.path()) {
-            let new_runs = runs
-                .into_iter()
-                .filter(|run| !before.contains(&run.id))
-                .collect::<Vec<_>>();
-            if let [recent] = new_runs.as_slice() {
-                let _ = writeln!(
-                    out,
-                    "{}\nGraphInstance: {} (inspect with `giwri report {}`)",
+        // The run this invocation made, when exactly one appeared: then the
+        // report ends by naming it. Otherwise — the history unreadable, or
+        // another invocation's run landing alongside — the report is left as
+        // rendered rather than guessing which run was this one.
+        let pointed = crate::project_overview::runs(anchored.path())
+            .ok()
+            .map(|runs| {
+                runs.into_iter()
+                    .filter(|run| !before.contains(&run.id))
+                    .collect::<Vec<_>>()
+            })
+            .and_then(|new_runs| <[_; 1]>::try_from(new_runs).ok())
+            .map(|[recent]| {
+                format!(
+                    "{}\nGraphInstance: {} (inspect with `giwri report {}`)\n",
                     String::from_utf8_lossy(&rendered).trim_end(),
                     recent.id,
                     recent.id
-                );
-                return code;
-            }
-        }
-        let _ = out.write_all(&rendered);
+                )
+            });
+        let _ = out.write_all(pointed.as_ref().map_or(&rendered[..], String::as_bytes));
         return code;
     }
     render_awaken_result(json, result, warnings, out, err)
@@ -482,50 +468,49 @@ fn dispatch_status(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    let anchored = match resolved_project(cli, out, err) {
-        Ok(anchored) => anchored,
+    // One refusal path for both stages: a classification that could not be
+    // made and an overview that could not be assembled are reported alike.
+    let overview = match project_and_local_config(cli, local_search, out, err) {
+        Ok((anchored, local)) => crate::status_command::run_anchored(false, &anchored, &local)
+            .and_then(|(capture, sound)| {
+                crate::project_overview::overview(anchored.path(), capture)
+                    .map(|payload| (payload, sound))
+            }),
         Err(reported) => return reported,
     };
-    let local = match crate::local_config::LocalConfig::read(local_search) {
-        Ok(local) => local,
-        Err(error) => return report_error(&error, cli.json, Vec::new(), out, err),
-    };
-    match crate::status_command::run_anchored(false, &anchored, &local) {
-        Ok((capture, sound)) => match crate::project_overview::overview(anchored.path(), capture) {
-            Ok(payload) => {
-                let rendered =
-                    render_success(cli.json, Vec::<MachineWarning>::new(), payload, |payload| {
-                        let mut report = format!("Project: {}\n", payload.project_root);
-                        report.push_str(if sound {
-                            "Health: no Capture boundary refusals\n"
-                        } else {
-                            "Health: Capture boundary has unmapped paths under refuse policy\n"
-                        });
-                        report.push_str("Recent runs (use `giwri report <graph-instance>`):\n");
-                        if payload.recent_runs.is_empty() {
-                            report.push_str("  none recorded\n");
-                        }
-                        for run in &payload.recent_runs {
-                            let _ = writeln!(report, "  {}", run.id);
-                        }
-                        if let Some(note) = &payload.run_history_note {
-                            let _ = writeln!(report, "Run history unavailable: {note}");
-                        }
-                        report.push_str("Ritual documents:\n");
-                        if payload.rituals.is_empty() {
-                            report.push_str("  none found\n");
-                        }
-                        for ritual in &payload.rituals {
-                            let _ = writeln!(report, "  {ritual}");
-                        }
-                        report.push_str("Capture mapping: `giwri capture status`\n");
-                        report
+    match overview {
+        Ok((payload, sound)) => {
+            let rendered =
+                render_success(cli.json, Vec::<MachineWarning>::new(), payload, |payload| {
+                    let mut report = format!("Project: {}\n", payload.project_root);
+                    report.push_str(if sound {
+                        "Health: no Capture boundary refusals\n"
+                    } else {
+                        "Health: Capture boundary has unmapped paths under refuse policy\n"
                     });
-                let _ = writeln!(out, "{rendered}");
-                ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
-            }
-            Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
-        },
+                    report.push_str("Recent runs (use `giwri report <graph-instance>`):\n");
+                    if payload.recent_runs.is_empty() {
+                        report.push_str("  none recorded\n");
+                    }
+                    for run in &payload.recent_runs {
+                        let _ = writeln!(report, "  {}", run.id);
+                    }
+                    if let Some(note) = &payload.run_history_note {
+                        let _ = writeln!(report, "Run history unavailable: {note}");
+                    }
+                    report.push_str("Ritual documents:\n");
+                    if payload.rituals.is_empty() {
+                        report.push_str("  none found\n");
+                    }
+                    for ritual in &payload.rituals {
+                        let _ = writeln!(report, "  {ritual}");
+                    }
+                    report.push_str("Capture mapping: `giwri capture status`\n");
+                    report
+                });
+            let _ = writeln!(out, "{rendered}");
+            ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
+        }
         Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
     }
 }
@@ -533,16 +518,15 @@ fn dispatch_status(
 // clone-accepted: Capture status and Publish share a small report-plus-verdict
 // branch, but they cross different boundaries and deserve separate command
 // paths rather than a generic result renderer.
-fn dispatch_capture_status(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
-    let anchored = match resolved_project(cli, out, err) {
-        Ok(anchored) => anchored,
+fn dispatch_capture_status(
+    cli: &Cli,
+    local_search: &crate::local_config::LocalConfigSearch,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let (anchored, local) = match project_and_local_config(cli, local_search, out, err) {
+        Ok(read) => read,
         Err(reported) => return reported,
-    };
-    let local = match crate::local_config::LocalConfig::read(
-        &crate::local_config::LocalConfigSearch::of_this_process(),
-    ) {
-        Ok(local) => local,
-        Err(error) => return report_error(&error, cli.json, Vec::new(), out, err),
     };
     match crate::status_command::run_anchored(cli.json, &anchored, &local) {
         Ok((rendered, sound)) => {
@@ -700,7 +684,8 @@ fn dispatch_workflow_why(
     }
 }
 
-/// Resolves the project root an `invoke` invocation runs against and runs it.
+/// Resolves the project root an `invoke` invocation runs against and runs it,
+/// or — given no Ritual path — lists the project's Ritual documents.
 ///
 /// Split out of [`execute`] so the dispatch table stays a table: the two
 /// mutually exclusive output modes and the project resolution are this
@@ -711,7 +696,7 @@ fn dispatch_workflow_why(
 )]
 fn dispatch_awaken(
     cli: &Cli,
-    path: &Path,
+    path: Option<&Path>,
     entry: &[String],
     argument: &[String],
     max_in_flight: u8,
@@ -722,6 +707,23 @@ fn dispatch_awaken(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
+    let Some(path) = path else {
+        if !entry.is_empty()
+            || !argument.is_empty()
+            || max_in_flight != 2
+            || unsandboxed
+            || !secret.is_empty()
+            || history_revision.is_some()
+            || unlinked
+        {
+            let _ = writeln!(
+                err,
+                "error: invoke options that configure execution require a Ritual path"
+            );
+            return ExitCode::from(EXIT_USAGE);
+        }
+        return dispatch_list(cli, crate::cli::ListTarget::Rituals, out, err);
+    };
     let anchored = match resolved_project(cli, out, err) {
         Ok(anchored) => anchored,
         Err(reported) => return reported,
@@ -1176,6 +1178,26 @@ fn dispatch_diff(
         ),
         Err(reported) => reported,
     }
+}
+
+/// The project anchor and the machine-local configuration both status reports
+/// classify under, or the exit code the first refusal was already reported as.
+fn project_and_local_config(
+    cli: &Cli,
+    local_search: &crate::local_config::LocalConfigSearch,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<
+    (
+        giwri_engine::ProjectAnchor,
+        crate::local_config::LocalConfig,
+    ),
+    ExitCode,
+> {
+    let anchored = resolved_project(cli, out, err)?;
+    crate::local_config::LocalConfig::read(local_search)
+        .map(|local| (anchored, local))
+        .map_err(|error| report_error(&error, cli.json, Vec::new(), out, err))
 }
 
 /// The project anchor this invocation operates on, or the exit code its
@@ -3443,8 +3465,26 @@ mod tests {
         let ritual = ritual.to_str().unwrap().to_owned();
         let waking = "01a04a1b-7343-71c2-8e05-21e9e50ed142";
         let bloodline = "bloodline:01a04a1b-7343-71c2-8e05-21e9e50ed142";
-        let commands: [&[&str]; 5] = [
+        let empty_tree = giwri_domain::TreeRecord::new([])
+            .unwrap()
+            .digest()
+            .to_string();
+        let commands: [&[&str]; 11] = [
             &["giwri", "--json", "--project", &root, "status"],
+            &["giwri", "--json", "--project", &root, "capture", "status"],
+            &["giwri", "--json", "--project", &root, "list", "runs"],
+            &["giwri", "--json", "--project", &root, "list", "rituals"],
+            &["giwri", "--json", "--project", &root, "report"],
+            &["giwri", "--json", "--project", &root, "invoke"],
+            &[
+                "giwri",
+                "--json",
+                "--project",
+                &root,
+                "diff",
+                &empty_tree,
+                &empty_tree,
+            ],
             &[
                 "giwri",
                 "--json",
@@ -3609,6 +3649,261 @@ mod tests {
         assert_eq!(envelope["payload"]["changes"][0]["path"], "notes.txt");
         assert_eq!(envelope["payload"]["changes"][0]["status"], "modified");
         assert_eq!(envelope["payload"]["changes"][0]["content"]["kind"], "text");
+    }
+
+    /// A project's runs and Ritual documents are discoverable from the
+    /// commands an author reaches for first: `list`, a bare `report`, a bare
+    /// `invoke`, and `status`. Each answers from the same recorded history,
+    /// and an invocation names the run it made.
+    #[test]
+    fn runs_and_rituals_are_listed_wherever_an_author_asks_for_them() {
+        let (project, ritual) = awaken_project();
+        let root = project.path().to_str().unwrap();
+        let human = |args: &[&str]| {
+            let mut all = vec!["giwri", "--project", root];
+            all.extend_from_slice(args);
+            let (stdout, stderr, status) = run_args_with_status(&all);
+            assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{args:?}: {stderr}");
+            assert_eq!(stderr, "", "{args:?}");
+            stdout
+        };
+        let machine = |args: &[&str]| {
+            let mut all = vec!["giwri", "--json", "--project", root];
+            all.extend_from_slice(args);
+            let (stdout, stderr, status) = run_args_with_status(&all);
+            assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{args:?}: {stderr}");
+            serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["payload"].clone()
+        };
+
+        assert_eq!(human(&["list", "runs"]).trim(), "No recorded runs.");
+        assert_eq!(human(&["report"]).trim(), "No recorded runs.");
+        assert_eq!(
+            human(&["list", "rituals"]).trim(),
+            "No Ritual documents found."
+        );
+        assert!(
+            !project.path().join(".giwri").exists(),
+            "listing creates no state"
+        );
+
+        // `out` is inside the fixture's Capture grant, so the document is
+        // neither unmapped nor warned about when the project is invoked.
+        std::fs::create_dir(project.path().join("out")).unwrap();
+        std::fs::copy(&ritual, project.path().join("out/build.ritual.toml")).unwrap();
+        assert_eq!(human(&["invoke"]).trim(), "out/build.ritual.toml");
+        assert_eq!(
+            machine(&["list", "rituals"])["rituals"],
+            serde_json::json!(["out/build.ritual.toml"])
+        );
+
+        let invoked = human(&["invoke", &ritual, "--unsandboxed", "--unlinked"]);
+        let pointer = invoked
+            .lines()
+            .find_map(|line| line.strip_prefix("GraphInstance: "))
+            .expect("the invocation names its run");
+        let run = pointer.split(' ').next().unwrap();
+        assert_eq!(
+            pointer,
+            format!("{run} (inspect with `giwri report {run}`)")
+        );
+        assert!(invoked.ends_with(&format!("{pointer}\n")), "{invoked}");
+
+        assert_eq!(human(&["list", "runs"]).trim(), run);
+        assert_eq!(human(&["report"]).trim(), run);
+        assert_eq!(
+            machine(&["list", "runs"])["runs"],
+            serde_json::json!([{ "id": run }])
+        );
+
+        let status = human(&["status"]);
+        assert!(
+            status.contains(&format!(
+                "Recent runs (use `giwri report <graph-instance>`):\n  {run}\n"
+            )),
+            "{status}"
+        );
+        assert!(
+            status.contains("Ritual documents:\n  out/build.ritual.toml\n"),
+            "{status}"
+        );
+        assert!(!status.contains("Run history unavailable"), "{status}");
+    }
+
+    /// A bare `invoke` lists Ritual documents, so an option that only means
+    /// something for an invocation is a usage mistake rather than ignored.
+    #[test]
+    fn a_bare_invoke_refuses_options_that_configure_an_execution() {
+        let (project, _) = awaken_project();
+        let root = project.path().to_str().unwrap();
+        for option in [
+            &["--entry", "build"][..],
+            &["--argument", "a=1"],
+            &["--max-in-flight", "3"],
+            &["--unsandboxed"],
+            &["--secret", "token=TOKEN"],
+            &["--history-revision", "revision"],
+            &["--unlinked"],
+        ] {
+            let mut args = vec!["giwri", "--project", root, "invoke"];
+            args.extend_from_slice(option);
+            let (stdout, stderr, status) = run_args_with_status(&args);
+            assert_eq!(status, ExitCode::from(EXIT_USAGE), "{option:?}: {stderr}");
+            assert_eq!(stdout, "", "{option:?}");
+            assert!(
+                stderr.contains("require a Ritual path"),
+                "{option:?}: {stderr}"
+            );
+        }
+    }
+
+    /// `status` reports the health its classification found and keeps going
+    /// when the run history cannot be read: a refuse policy with unmapped
+    /// paths fails the status, and an unreadable history is a note in an
+    /// otherwise complete report.
+    #[test]
+    fn status_reports_unsound_health_and_an_unreadable_run_history() {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            project.path().join("giwri.toml"),
+            concat!(
+                giwri_grammar::schema_line!(),
+                "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = [\"known/\"]\nunmapped = \"refuse\"\n",
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir(project.path().join("known")).unwrap();
+        std::fs::write(project.path().join("stray.txt"), "unmapped").unwrap();
+        let store = project.path().join(".giwri/store");
+        std::fs::create_dir_all(store.join("objects")).unwrap();
+        std::fs::write(store.join("registry.giwri"), b"not a registry").unwrap();
+        let cli = Cli::try_parse_from([
+            "giwri",
+            "--project",
+            project.path().to_str().unwrap(),
+            "status",
+        ])
+        .unwrap();
+        let no_local = crate::local_config::LocalConfigSearch::new(None, None, None);
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+
+        let status = dispatch_status(&cli, &no_local, &mut out, &mut err);
+        let stdout = String::from_utf8(out).unwrap();
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE), "{stdout}");
+        assert_eq!(err, [] as [u8; 0]);
+        assert!(
+            stdout.contains("Health: Capture boundary has unmapped paths under refuse policy"),
+            "{stdout}"
+        );
+        assert!(stdout.contains("  none recorded\n"), "{stdout}");
+        assert!(stdout.contains("Run history unavailable: "), "{stdout}");
+        assert!(stdout.contains("  none found\n"), "{stdout}");
+    }
+
+    /// Paths present on only one side are reported as added or deleted, and
+    /// an unchanged line inside a changed file is shown as context.
+    #[test]
+    fn diff_reports_added_deleted_and_unchanged_context_lines() {
+        let project = tempfile::TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        // Paths beneath one granted directory, so one created after `init`
+        // is still inside the Capture grant.
+        let docs = project.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        std::fs::write(docs.join("gone.txt"), "leaving\n").unwrap();
+        std::fs::write(docs.join("notes.txt"), "kept\nold\n").unwrap();
+        let (initialized, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "init", "--grant-existing"]);
+        assert_eq!(
+            status,
+            ExitCode::from(EXIT_SUCCESS),
+            "{stderr}: {initialized}"
+        );
+        let before = capture_project_tree(root);
+        std::fs::remove_file(docs.join("gone.txt")).unwrap();
+        std::fs::write(docs.join("new.txt"), "arriving\n").unwrap();
+        std::fs::write(docs.join("notes.txt"), "kept\nnew\n").unwrap();
+        let after = capture_project_tree(root);
+
+        let (human, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "diff", &before, &after]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}: {human}");
+        assert!(human.contains("deleted \"docs/gone.txt\"\n"), "{human}");
+        assert!(human.contains("-leaving\n"), "{human}");
+        assert!(human.contains("added \"docs/new.txt\"\n"), "{human}");
+        assert!(human.contains("+arriving\n"), "{human}");
+        assert!(human.contains("\n kept\n-old\n+new"), "{human}");
+
+        let (machine, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "diff",
+            &before,
+            &after,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{machine}");
+        let envelope: serde_json::Value = serde_json::from_str(&machine).unwrap();
+        let changes = envelope["payload"]["changes"].as_array().unwrap();
+        let statuses = changes
+            .iter()
+            .map(|change| {
+                (
+                    change["path"].as_str().unwrap(),
+                    change["status"].as_str().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            statuses,
+            [
+                ("docs/gone.txt", "deleted"),
+                ("docs/new.txt", "added"),
+                ("docs/notes.txt", "modified")
+            ]
+        );
+        assert!(changes[0]["after"].is_null());
+        assert!(changes[1]["before"].is_null());
+    }
+
+    /// A store that is present but malformed is refused, not compared as if
+    /// it were empty or absent.
+    #[test]
+    fn diff_refuses_a_malformed_store() {
+        let project = tempfile::TempDir::new().unwrap();
+        let root = project.path().to_str().unwrap();
+        let (initialized, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "init"]);
+        assert_eq!(
+            status,
+            ExitCode::from(EXIT_SUCCESS),
+            "{stderr}: {initialized}"
+        );
+        std::fs::create_dir(project.path().join(".giwri")).unwrap();
+        std::fs::write(project.path().join(".giwri/store"), "not a directory").unwrap();
+        let empty_tree = giwri_domain::TreeRecord::new([])
+            .unwrap()
+            .digest()
+            .to_string();
+
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "diff",
+            &empty_tree,
+            &empty_tree,
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE), "{stdout}");
+        assert_eq!(stderr, "");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["error"]["code"],
+            "unwritable_engine_substrate",
+            "{stdout}"
+        );
     }
 
     #[test]
@@ -4028,6 +4323,93 @@ mod tests {
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_FAILURE))
         );
+    }
+
+    /// `capture status` reads the same machine-local configuration `status`
+    /// does, and a stated file that is not there is refused the same way.
+    #[test]
+    fn capture_status_surfaces_a_machine_local_config_read_error() {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            project.path().join("giwri.toml"),
+            concat!(
+                giwri_grammar::schema_line!(),
+                "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n",
+                "[capture]\ninclude = []\n",
+            ),
+        )
+        .unwrap();
+        let cli = Cli::try_parse_from([
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "capture",
+            "status",
+        ])
+        .unwrap();
+        let absent_local = project.path().join("missing-local-config.toml");
+        let search = crate::local_config::LocalConfigSearch::new(Some(absent_local), None, None);
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+
+        let status = dispatch_capture_status(&cli, &search, &mut out, &mut err);
+        let value: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(err, [] as [u8; 0]);
+        assert_eq!(value["error"]["code"], "unreadable_file");
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+    }
+
+    /// A project whose `giwri.toml` marks the root but does not parse is
+    /// refused by both status reports, not classified as if it granted
+    /// nothing.
+    #[test]
+    fn status_reports_refuse_a_project_document_that_does_not_parse() {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::write(project.path().join("giwri.toml"), "not = [a project").unwrap();
+        let root = project.path().to_str().unwrap();
+        for command in [&["status"][..], &["capture", "status"]] {
+            let mut args = vec!["giwri", "--json", "--project", root];
+            args.extend_from_slice(command);
+            let (stdout, stderr, status) = run_args_with_status(&args);
+            assert_eq!(
+                status,
+                ExitCode::from(EXIT_FAILURE),
+                "{command:?}: {stdout}"
+            );
+            assert_eq!(stderr, "", "{command:?}");
+            let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(value["error"]["code"], "syntax", "{command:?}: {stdout}");
+            assert!(
+                value["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("giwri.toml: invalid TOML"),
+                "{command:?}: {stdout}"
+            );
+        }
+    }
+
+    /// `list runs` over a run history that cannot be read is refused rather
+    /// than answered as if no run had been recorded.
+    #[test]
+    fn list_runs_refuses_an_unreadable_run_history() {
+        let (project, _) = awaken_project();
+        let store = project.path().join(".giwri/store");
+        std::fs::create_dir_all(store.join("objects")).unwrap();
+        std::fs::write(store.join("registry.giwri"), b"not a registry").unwrap();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            project.path().to_str().unwrap(),
+            "list",
+            "runs",
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE), "{stdout}");
+        assert_eq!(stderr, "");
+        let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(value["error"]["code"], "unreadable_file", "{stdout}");
     }
 
     #[test]

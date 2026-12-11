@@ -1290,6 +1290,15 @@ mod tests {
         assert_eq!(shape(&runs.command), "list.runs");
         let rituals = Cli::try_parse_from(["giwri", "list", "rituals"]).unwrap();
         assert_eq!(shape(&rituals.command), "list.rituals");
+        let diff = Cli::try_parse_from(["giwri", "diff", "b3:00", "b3:11"]).unwrap();
+        assert_eq!(shape(&diff.command), "diff");
+        assert_eq!(
+            diff.command,
+            Command::Diff {
+                before: "b3:00".to_owned(),
+                after: "b3:11".to_owned(),
+            }
+        );
     }
 
     #[test]

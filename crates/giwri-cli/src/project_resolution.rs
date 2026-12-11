@@ -39,7 +39,26 @@ use std::path::{Path, PathBuf};
 /// an existing directory or is not initialized, or — with none given — no
 /// initialized root here or in any ancestor of the working directory.
 pub fn resolve_project(explicit: Option<&Path>) -> Result<PathBuf, GiwriError> {
-    resolve_anchored_project(explicit).map(|anchored| anchored.path().to_path_buf())
+    resolve_project_from(explicit, std::env::current_dir().ok().as_deref())
+}
+
+/// [`resolve_project`] with the directory the invocation stands in named
+/// rather than read from the process.
+///
+/// The working directory is process-global, so a caller that has to say
+/// where the upward walk starts — a test among many running in one process —
+/// names it here instead of moving the whole process there. `None` is a
+/// working directory the process cannot name.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] locating the refusal, as [`resolve_project`] does.
+pub(crate) fn resolve_project_from(
+    explicit: Option<&Path>,
+    invoked_from: Option<&Path>,
+) -> Result<PathBuf, GiwriError> {
+    resolve_anchored_project_from(explicit, invoked_from)
+        .map(|anchored| anchored.path().to_path_buf())
 }
 
 /// The same resolution, returning the *held* root rather than its name.
@@ -70,6 +89,19 @@ pub fn resolve_project(explicit: Option<&Path>) -> Result<PathBuf, GiwriError> {
 pub(crate) fn resolve_anchored_project(
     explicit: Option<&Path>,
 ) -> Result<ProjectAnchor, GiwriError> {
+    resolve_anchored_project_from(explicit, std::env::current_dir().ok().as_deref())
+}
+
+/// [`resolve_anchored_project`] with the starting directory named, for the
+/// reason [`resolve_project_from`] gives.
+///
+/// # Errors
+///
+/// Returns [`GiwriError`] locating the refusal, as [`resolve_project`] does.
+pub(crate) fn resolve_anchored_project_from(
+    explicit: Option<&Path>,
+    invoked_from: Option<&Path>,
+) -> Result<ProjectAnchor, GiwriError> {
     // Which root, and what its two refusals mean for the way it was named.
     // Composed piece by piece rather than as one branch per spelling, because
     // the *opening* below is shared and has to stay shared: the order it
@@ -85,14 +117,11 @@ pub(crate) fn resolve_anchored_project(
     // process cannot even name resolves like one enclosed by no project: the
     // walk has nowhere to start, and the refusal below already says what to do
     // about it.
-    let invoked_from = std::env::current_dir().ok();
     let located = claimed.as_ref().map_or_else(
         || {
-            invoked_from
-                .as_ref()
-                .map_or(String::from("."), |directory| {
-                    directory.display().to_string()
-                })
+            invoked_from.map_or(String::from("."), |directory| {
+                directory.display().to_string()
+            })
         },
         |root| root.display().to_string(),
     );
@@ -120,7 +149,6 @@ pub(crate) fn resolve_anchored_project(
     let root = match claimed {
         Some(root) => root,
         None => invoked_from
-            .as_deref()
             .and_then(nearest_root)
             .ok_or_else(|| GiwriError::from(CliError::new(located.clone(), unmarked.clone())))?,
     };
@@ -382,6 +410,32 @@ mod tests {
 
         let outside = TempDir::new().unwrap();
         assert_eq!(nearest_root(outside.path()), None);
+    }
+
+    /// With no explicit root, resolution starts from the directory it is told
+    /// the invocation stands in and returns the anchored enclosing root; with
+    /// nothing enclosing it — or nowhere the process can name to start — the
+    /// refusal is the absence of an enclosing project, located where the walk
+    /// began.
+    #[test]
+    fn an_implicit_root_is_the_nearest_ancestor_of_the_starting_directory() {
+        let root = TempDir::new().unwrap();
+        fs::write(root.path().join(PROJECT_MANIFEST), "").unwrap();
+        let nested = root.path().join("a").join("b");
+        fs::create_dir_all(&nested).unwrap();
+        assert_eq!(
+            resolve_project_from(None, Some(&nested)).unwrap(),
+            root.path()
+        );
+
+        let outside = TempDir::new().unwrap();
+        let error = resolve_project_from(None, Some(outside.path())).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "no_enclosing_project");
+        assert_eq!(error.location(), outside.path().display().to_string());
+
+        let error = resolve_anchored_project_from(None, None).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "no_enclosing_project");
+        assert_eq!(error.location(), ".");
     }
 
     /// Two nested initialized roots: the nearer one wins, because the
