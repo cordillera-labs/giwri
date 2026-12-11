@@ -159,6 +159,18 @@ mod tests {
         ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
+    /// Every change the comparison visits, in visiting order, or the refusal
+    /// that stopped it.
+    fn compare(
+        store: &ContentStore<AssumedDurable<MemoryObjectStore>>,
+        before: giwri_domain::ContentDigest,
+        after: giwri_domain::ContentDigest,
+    ) -> crate::StoreResult<Vec<crate::TreeChange>> {
+        let mut changes = Vec::new();
+        store.compare_trees(before, after, |change| changes.push(change))?;
+        Ok(changes)
+    }
+
     #[test]
     fn reports_a_changed_file_at_its_project_relative_path() {
         let store = store();
@@ -185,12 +197,7 @@ mod tests {
         .unwrap();
         let after_tree = store.preserve_tree(&after_tree, &[after_file]).unwrap();
 
-        let mut changes = Vec::new();
-        store
-            .compare_trees(before_tree.digest(), after_tree.digest(), |change| {
-                changes.push(change);
-            })
-            .unwrap();
+        let changes = compare(&store, before_tree.digest(), after_tree.digest()).unwrap();
 
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].path, "notes.txt");
@@ -259,12 +266,11 @@ mod tests {
             .preserve_tree(&after, &[new_nested, shared_tree])
             .unwrap();
 
-        let mut paths = Vec::new();
-        store
-            .compare_trees(before.digest(), after.digest(), |change| {
-                paths.push(change.path);
-            })
-            .unwrap();
+        let paths = compare(&store, before.digest(), after.digest())
+            .unwrap()
+            .into_iter()
+            .map(|change| change.path)
+            .collect::<Vec<_>>();
 
         assert_eq!(paths, ["nested/a.txt", "nested/z.txt"]);
     }
@@ -306,12 +312,7 @@ mod tests {
             .preserve_tree(&after_record, &[empty, same_file, new_link, old_link])
             .unwrap();
 
-        let mut changes = Vec::new();
-        store
-            .compare_trees(before.digest(), after.digest(), |change| {
-                changes.push(change);
-            })
-            .unwrap();
+        let changes = compare(&store, before.digest(), after.digest()).unwrap();
 
         assert_eq!(
             changes
@@ -353,9 +354,7 @@ mod tests {
         let empty = TreeRecord::new([]).unwrap();
         let empty = store.preserve_tree(&empty, &[]).unwrap();
 
-        let wrong_domain = store
-            .compare_trees(file.digest(), empty.digest(), |_| {})
-            .unwrap_err();
+        let wrong_domain = compare(&store, file.digest(), empty.digest()).unwrap_err();
         assert!(matches!(
             wrong_domain.kind(),
             crate::StoreErrorKind::MalformedTreeRecord(reason) if reason.contains("tree")
@@ -363,19 +362,14 @@ mod tests {
 
         let absent = giwri_domain::ContentDigest::compute(DigestDomain::Tree, b"absent");
         assert_eq!(
-            store
-                .compare_trees(absent, empty.digest(), |_| {})
-                .unwrap_err()
-                .kind(),
+            compare(&store, absent, empty.digest()).unwrap_err().kind(),
             &crate::StoreErrorKind::MissingContent
         );
 
         let malformed = store
             .preserve(DigestDomain::Tree, b"not a canonical tree")
             .unwrap();
-        let malformed = store
-            .compare_trees(malformed.digest(), empty.digest(), |_| {})
-            .unwrap_err();
+        let malformed = compare(&store, malformed.digest(), empty.digest()).unwrap_err();
         assert!(matches!(
             malformed.kind(),
             crate::StoreErrorKind::MalformedTreeRecord(_)
@@ -391,9 +385,7 @@ mod tests {
         let broken_tree = store
             .preserve(DigestDomain::Tree, &broken_tree.encode())
             .unwrap();
-        let error = store
-            .compare_trees(empty.digest(), broken_tree.digest(), |_| {})
-            .unwrap_err();
+        let error = compare(&store, empty.digest(), broken_tree.digest()).unwrap_err();
         assert_eq!(error.kind(), &crate::StoreErrorKind::MissingContent);
         assert_eq!(error.location(), missing_child.to_string());
     }

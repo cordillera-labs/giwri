@@ -115,19 +115,18 @@ mod tests {
 
     #[test]
     fn produces_stable_edit_lines_and_tracks_missing_final_newline() {
-        let FileDiff::Text { lines } = compare(b"same\nold", b"same\nnew\n") else {
-            panic!("text input is represented as text edits");
-        };
-        assert_eq!(lines.len(), 3);
-        assert!(matches!(lines[0].operation, Operation::Context));
-        assert_eq!(lines[0].text, "same");
-        assert!(lines[0].newline);
-        assert!(matches!(lines[1].operation, Operation::Delete));
-        assert_eq!(lines[1].text, "old");
-        assert!(!lines[1].newline);
-        assert!(matches!(lines[2].operation, Operation::Insert));
-        assert_eq!(lines[2].text, "new");
-        assert!(lines[2].newline);
+        let diff = serde_json::to_value(compare(b"same\nold", b"same\nnew\n")).unwrap();
+        assert_eq!(
+            diff,
+            serde_json::json!({
+                "kind": "text",
+                "lines": [
+                    { "operation": "context", "text": "same", "newline": true },
+                    { "operation": "delete", "text": "old", "newline": false },
+                    { "operation": "insert", "text": "new", "newline": true },
+                ],
+            })
+        );
     }
 
     #[test]
