@@ -779,7 +779,28 @@ pub fn run(
     project: Option<&Path>,
     action: &RitualCommand,
 ) -> Result<RitualReport, GiwriError> {
-    let root = crate::project_resolution::resolve_project(project)?;
+    run_from(
+        json,
+        project,
+        std::env::current_dir().ok().as_deref(),
+        action,
+    )
+}
+
+/// [`run`] with the directory the invocation stands in named rather than read
+/// from the process, so the upward walk to an enclosing project can start
+/// somewhere other than the process-global working directory.
+///
+/// # Errors
+///
+/// As [`run`].
+pub(crate) fn run_from(
+    json: bool,
+    project: Option<&Path>,
+    invoked_from: Option<&Path>,
+    action: &RitualCommand,
+) -> Result<RitualReport, GiwriError> {
+    let root = crate::project_resolution::resolve_project_from(project, invoked_from)?;
     match action {
         RitualCommand::Track { path, name, note } => {
             run_track(json, &root, path, name, note.as_deref())
@@ -1910,20 +1931,34 @@ mod tests {
         }
     }
 
-    /// `--project` is optional: omitting it means the current directory, which
-    /// is where an author standing in their project already is.
+    /// `--project` is optional: omitting it means the nearest initialized
+    /// ancestor of where the author stands, however deep in the project that
+    /// is. The fixture names the starting directory rather than moving the
+    /// process there, because the working directory is shared by every test
+    /// running in this process.
     #[test]
     fn omitting_the_project_root_means_the_nearest_initialized_ancestor() {
-        // This test process runs inside an initialized project, so the
-        // command should find its root by walking up from the working directory.
-        let report = run(false, None, &RitualCommand::Verify)
-            .expect("the repository is an enclosing initialized project");
+        let project = Project::new();
+        project.track();
+        let nested = project.directory.path().join("nested").join("deeper");
+        fs::create_dir_all(&nested).unwrap();
+
+        let report = run_from(false, None, Some(&nested), &RitualCommand::Verify)
+            .expect("the walk finds the enclosing initialized project");
         assert!(report.sound, "{}", report.rendered);
         assert!(
             report.rendered.starts_with("verified:"),
             "{}",
             report.rendered
         );
+
+        // Starting where no project encloses the invocation finds nothing to
+        // verify, rather than some other project.
+        let outside = TempDir::new().unwrap();
+        let error = run_from(false, None, Some(outside.path()), &RitualCommand::Verify)
+            .expect_err("no initialized ancestor encloses a bare directory");
+        assert_eq!(crate::error_code::code(&error), "no_enclosing_project");
+        assert_eq!(error.location(), outside.path().display().to_string());
     }
 
     #[test]
