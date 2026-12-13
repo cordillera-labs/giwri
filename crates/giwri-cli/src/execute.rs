@@ -370,7 +370,7 @@ fn dispatch_invoke_command(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) 
     };
     dispatch_awaken(
         cli,
-        path,
+        Some(path),
         entry,
         argument,
         *max_in_flight,
