@@ -85,11 +85,12 @@ giwri --json invoke path/to/ritual.toml --unlinked
 ```
 
 Scratch is normally removed when each Waking ends. For a debugging run only,
-`giwri invoke path/to/ritual.toml --retain-scratch-on-limit` keeps a Waking's
-scratch when the watchdog stops it for exceeding its limit. The invoke summary
-prints the retained path and an `rm -rf --` cleanup command; `--json` includes
-the paths in `retained_scratch`. Scratch remains private debugging residue and
-is never harvested as workflow evidence.
+`giwri invoke path/to/ritual.toml --retain-scratch-on-limit` or
+`giwri resume <execution-continuation> --retain-scratch-on-limit` keeps a
+Waking's scratch when the watchdog stops it for exceeding its limit. The
+summary prints the retained path and an `rm -rf --` cleanup command; `--json`
+includes the paths in `retained_scratch`. Scratch remains private debugging
+residue and is never harvested as workflow evidence.
 
 `giwri ritual status <parent>` compares each selected imported Ritual's current
 restated contract with the parent's current Alcove contract. A mismatch names

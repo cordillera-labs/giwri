@@ -96,11 +96,30 @@ pub(crate) fn run_resume_anchored_with_pool(
     max_in_flight: usize,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
+    run_resume_anchored_with_scratch_policy(
+        anchored,
+        continuation,
+        secret,
+        max_in_flight,
+        false,
+        warnings,
+    )
+}
+
+pub(crate) fn run_resume_anchored_with_scratch_policy(
+    anchored: &ProjectAnchor,
+    continuation: ExecutionContinuationId,
+    secret: &[String],
+    max_in_flight: usize,
+    retain_scratch_on_limit: bool,
+    warnings: &mut Vec<MachineWarning>,
+) -> Result<(AwakenPayload, bool), GiwriError> {
     resume::run_resume_anchored_impl_with_policy(
         anchored,
         continuation,
         secret,
         max_in_flight,
+        retain_scratch_on_limit,
         warnings,
     )
 }

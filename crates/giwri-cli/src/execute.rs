@@ -266,8 +266,17 @@ fn execute_with_policy(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) 
             continuation,
             max_in_flight,
             secret,
+            retain_scratch_on_limit,
         } => {
-            return dispatch_resume(&cli, continuation, *max_in_flight, secret, out, err);
+            return dispatch_resume(
+                &cli,
+                continuation,
+                *max_in_flight,
+                secret,
+                *retain_scratch_on_limit,
+                out,
+                err,
+            );
         }
         Command::Report { graph_instance } => {
             return match graph_instance {
@@ -921,6 +930,7 @@ fn dispatch_resume(
     continuation: &str,
     max_in_flight: u8,
     secret: &[String],
+    retain_scratch_on_limit: bool,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
@@ -956,11 +966,12 @@ fn dispatch_resume(
         Err(reported) => return reported,
     };
     let mut warnings = Vec::new();
-    let result = crate::awaken_command::run_resume_anchored_with_pool(
+    let result = crate::awaken_command::run_resume_anchored_with_scratch_policy(
         &anchored,
         continuation,
         secret,
         usize::from(max_in_flight),
+        retain_scratch_on_limit,
         &mut warnings,
     );
     render_awaken_result(cli.json, result, warnings, out, err)

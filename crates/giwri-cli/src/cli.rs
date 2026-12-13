@@ -181,6 +181,9 @@ pub enum Command {
         /// Repeatable, one per declared requirement.
         #[arg(long = "secret", value_name = "REF=VAR")]
         secret: Vec<String>,
+        /// Keep a Waking's scratch directory when its watchdog stops it for exceeding its limit.
+        #[arg(long)]
+        retain_scratch_on_limit: bool,
     },
     /// Report a run or list recent `GraphInstance`s when no ID is supplied.
     ///
@@ -1137,6 +1140,28 @@ mod tests {
     }
 
     #[test]
+    fn resume_accepts_debug_scratch_retention() {
+        let cli = Cli::try_parse_from([
+            "giwri",
+            "resume",
+            "execution_continuation:01920000-0000-7000-8000-000000000001",
+            "--retain-scratch-on-limit",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Resume {
+                retain_scratch_on_limit: true,
+                ..
+            }
+        ));
+        let help = Cli::try_parse_from(["giwri", "resume", "--help"])
+            .unwrap_err()
+            .to_string();
+        assert!(help.contains("--retain-scratch-on-limit"));
+    }
+
+    #[test]
     fn invoke_parses_explicit_history_association_choices_and_rejects_both() {
         let revision = "ritual_revision:blake3:0123456789abcdef";
         let linked =
@@ -1271,6 +1296,7 @@ mod tests {
                     .to_owned(),
                 max_in_flight: 2,
                 secret: vec!["agent-api=OPENAI_API_KEY".to_owned()],
+                retain_scratch_on_limit: false,
             }
         );
         assert_eq!(shape(&cli.command), "resume");

@@ -2589,6 +2589,7 @@ pub(super) struct ConsumerResume<'a> {
     pub current_config: &'a ProjectConfig,
     pub secrets: &'a giwri_engine::InvocationSecretSource,
     pub max_in_flight: usize,
+    pub retain_scratch_on_limit: bool,
 }
 
 /// `giwri resume` of a consumer-declared run: a derived projection of the
@@ -2620,6 +2621,7 @@ pub(super) fn resume(
         current_config,
         secrets,
         max_in_flight,
+        retain_scratch_on_limit,
     } = environment;
     let project_root = anchored.path();
     let refuse = |detail: String| graph_instance_admission_error(project_root, detail);
@@ -2729,6 +2731,11 @@ pub(super) fn resume(
         executor_instance,
     )
     .resolving_secrets(secrets);
+    let executor = if retain_scratch_on_limit {
+        executor.retaining_scratch_on_limit()
+    } else {
+        executor
+    };
     let child = super::resume::admit_child_continuation(
         content,
         registry,
@@ -2790,11 +2797,25 @@ pub(super) fn resume(
     }
     driver.run(&executor, max_in_flight)?;
     let outcome = driver.outcome();
+    let retained_scratch = driver
+        .attempts
+        .values()
+        .filter_map(|attempt| {
+            (attempt.evidence.cleanup() == &giwri_engine::CleanupOutcome::Retained).then(|| {
+                anchored
+                    .path()
+                    .join(".giwri/scratch")
+                    .join(attempt.evidence.waking().to_string())
+                    .display()
+                    .to_string()
+            })
+        })
+        .collect();
     let payload = AwakenPayload {
         entries,
         sandbox: sandbox_kind.keyword().to_owned(),
         visits: driver.visits_report,
-        retained_scratch: Vec::new(),
+        retained_scratch,
         outcome,
         resume: Some(super::report::ResumeReport {
             parent: parent.to_string(),

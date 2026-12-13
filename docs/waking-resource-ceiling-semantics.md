@@ -252,8 +252,8 @@ through the anchored engine-private creation path so it is always on the state
 directory's own filesystem (a reflink out of it stays possible), held under an
 exclusive advisory lock for the Waking's life, removed on every terminal path as
 part of the recorded cleanup fact, and swept once per executor when no live
-Waking holds it. The explicit, invocation-local `invoke
---retain-scratch-on-limit` debugging option is the sole exception: when that
+Waking holds it. The explicit, per-command `invoke` or `resume`
+`--retain-scratch-on-limit` debugging option is the sole exception: when that
 Waking's watchdog reports `scratch_limit_exceeded`, the engine releases the
 lock, leaves the directory at the same path, and records cleanup as `retained`.
 All successes and other terminal outcomes still remove scratch. Retained scratch

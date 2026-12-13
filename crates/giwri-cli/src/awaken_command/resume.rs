@@ -19,6 +19,7 @@ pub(super) fn run_resume_anchored_impl_with_policy(
     continuation: ExecutionContinuationId,
     secret: &[String],
     max_in_flight: usize,
+    retain_scratch_on_limit: bool,
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     run_resume_anchored_impl_with_observation_and_policy(
@@ -28,6 +29,7 @@ pub(super) fn run_resume_anchored_impl_with_policy(
         warnings,
         DurabilityObservation::unobserved(),
         max_in_flight,
+        retain_scratch_on_limit,
     )
 }
 
@@ -46,6 +48,7 @@ pub(super) fn run_resume_anchored_impl_with_observation(
         warnings,
         observation,
         1,
+        false,
     )
 }
 
@@ -56,6 +59,7 @@ pub(super) fn run_resume_anchored_impl_with_observation_and_policy(
     warnings: &mut Vec<MachineWarning>,
     observation: DurabilityObservation,
     max_in_flight: usize,
+    retain_scratch_on_limit: bool,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     let project_root = anchored.path();
     let current_config = crate::project_resolution::read_anchored_project(anchored)?;
@@ -85,6 +89,7 @@ pub(super) fn run_resume_anchored_impl_with_observation_and_policy(
             current_config: &current_config,
             secrets: &secrets,
             max_in_flight,
+            retain_scratch_on_limit,
         },
         branch,
         warnings,
