@@ -44,7 +44,7 @@ fn answer(root: &Path, args: &[&str]) -> (Value, String) {
     let (code, json, stderr) = cli(root, true, args);
     assert_eq!(code, ExitCode::SUCCESS, "{args:?}: {json}{stderr}");
     let envelope: Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(envelope["protocol_version"], 1);
+    assert_eq!(envelope["protocol_version"], 2);
     let (code, text, stderr) = cli(root, false, args);
     assert_eq!(code, ExitCode::SUCCESS, "{args:?}: {stderr}");
     (envelope["payload"].clone(), text)

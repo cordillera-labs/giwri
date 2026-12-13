@@ -181,6 +181,25 @@ fn the_kitchen_fixture_parses_and_records_every_declared_construct() {
     }
 }
 
+#[test]
+fn a_namespace_root_declaration_changes_the_normalized_ritual_identity() {
+    let user = ConsumerRitualDocument::parse(KITCHEN).unwrap();
+    let root_text = replaced(
+        KITCHEN,
+        "command = [\"true\"]",
+        "command = [\"true\"]\nidentity = \"root\"",
+    );
+    let root = ConsumerRitualDocument::parse(&root_text).unwrap();
+    let user_record = normalized_consumer_ritual_record(user.ritual(), &user.schemas).unwrap();
+    let root_record = normalized_consumer_ritual_record(root.ritual(), &root.schemas).unwrap();
+    assert_ne!(user_record, root_record);
+    assert!(
+        String::from_utf8(root_record.to_canonical_bytes())
+            .unwrap()
+            .contains("\"identity\":\"root\"")
+    );
+}
+
 /// Formatting, comments, table spelling, key order, and the order of every
 /// set-valued list change the snapshot and nothing else.
 #[test]

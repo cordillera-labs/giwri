@@ -159,6 +159,7 @@ fn stand_in(
         runtime: Some(runtime),
         timeout: None,
         scratch: None,
+        identity: None,
         diagnostic_capture: None,
         control: ConsumerControl {
             inputs,

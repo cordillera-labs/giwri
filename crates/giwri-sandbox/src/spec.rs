@@ -26,7 +26,7 @@
 
 use crate::boundary::{SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID};
 use crate::failure::SandboxError;
-use giwri_grammar::{BindingKind, Capability, NameService, ViewPath};
+use giwri_grammar::{BindingKind, Capability, NameService, PayloadIdentity, ViewPath};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -166,15 +166,25 @@ const GENERATED_NSSWITCH: &str = "hosts: files dns\n";
 
 /// The account line GIWRI's `/etc` gives the payload: its own fixed identity,
 /// with the home facility as its home.
-fn account_line() -> String {
-    format!(
+fn account_lines(identity: PayloadIdentity) -> String {
+    let user = format!(
         "giwri:x:{SANDBOX_PAYLOAD_UID}:{SANDBOX_PAYLOAD_GID}:GIWRI Waking:{HOME_FACILITY}:/bin/sh\n"
-    )
+    );
+    if identity == PayloadIdentity::Root {
+        format!("root:x:0:0:root:{HOME_FACILITY}:/bin/sh\n{user}")
+    } else {
+        user
+    }
 }
 
 /// The group line beside it.
-fn group_line() -> String {
-    format!("giwri:x:{SANDBOX_PAYLOAD_GID}:\n")
+fn group_lines(identity: PayloadIdentity) -> String {
+    let user = format!("giwri:x:{SANDBOX_PAYLOAD_GID}:\n");
+    if identity == PayloadIdentity::Root {
+        format!("root:x:0:\n{user}")
+    } else {
+        user
+    }
 }
 
 /// The generated `resolv.conf`.
@@ -792,6 +802,7 @@ pub struct SandboxSpec {
     stdin: InputRouting,
     stdout: OutputRouting,
     stderr: OutputRouting,
+    payload_identity: PayloadIdentity,
 }
 
 impl SandboxSpec {
@@ -824,7 +835,22 @@ impl SandboxSpec {
             stdin: InputRouting::Null,
             stdout: OutputRouting::Discard,
             stderr: OutputRouting::Discard,
+            payload_identity: PayloadIdentity::User,
         }
+    }
+
+    /// The payload identity expressly declared by its Summon. `Root` means
+    /// uid/gid 0 only inside the private user namespace; it is never host root.
+    #[must_use]
+    pub fn identifying_payload_as(mut self, identity: PayloadIdentity) -> Self {
+        self.payload_identity = identity;
+        self
+    }
+
+    /// The identity the payload receives inside its private user namespace.
+    #[must_use]
+    pub const fn payload_identity(&self) -> PayloadIdentity {
+        self.payload_identity
     }
 
     /// The same sandbox, projecting the resolved Runtime realization's
@@ -979,8 +1005,8 @@ impl SandboxSpec {
     #[must_use]
     pub fn etc_files(&self) -> Vec<(&'static str, Vec<u8>)> {
         let mut files = vec![
-            ("group", group_line().into_bytes()),
-            ("passwd", account_line().into_bytes()),
+            ("group", group_lines(self.payload_identity).into_bytes()),
+            ("passwd", account_lines(self.payload_identity).into_bytes()),
         ];
         if self.name_service == NameService::Generated {
             files.push(("hosts", GENERATED_HOSTS.as_bytes().to_vec()));

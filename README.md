@@ -71,7 +71,7 @@ Nothing in this repository should currently be treated as a stable API, file for
 
 ## Running a Ritual in a project
 
-Initialize GIWRI in the project you want to work on and review the Capture grant in `giwri.toml`. The default grant is empty; add the project paths the Ritual needs, then use `giwri capture status` to inspect what will be included. Do not include credentials or build caches. `giwri status` gives a project overview, including recent run IDs and Ritual documents; `giwri list runs` and `giwri list rituals` show those inventories directly. When run inside a project, GIWRI walks upward to find its root and reports the resolved path in `status`.
+Initialize GIWRI in the project you want to work on and review the Capture grant in `giwri.toml`. The default grant is empty; add the project paths the Ritual needs, then use `giwri capture status` to inspect what will be included. Do not include credentials or build caches. `giwri status` gives a project overview, including recent run IDs and Ritual documents; `giwri list runs` and `giwri list rituals` show those inventories directly. Project-state commands walk upward to the nearest initialized root when `--project` is omitted, and identify the resolved root in their human reports. An explicit `--project` always takes precedence and is labeled explicit.
 
 ```sh
 giwri init                    # once, in the project root
@@ -80,8 +80,25 @@ giwri status
 giwri capture status
 giwri list rituals
 giwri check path/to/ritual.toml
+giwri ritual status path/to/ritual.toml  # inspect history and current Alcove fills
 giwri --json invoke path/to/ritual.toml --unlinked
 ```
+
+Scratch is normally removed when each Waking ends. For a debugging run only,
+`giwri invoke path/to/ritual.toml --retain-scratch-on-limit` keeps a Waking's
+scratch when the watchdog stops it for exceeding its limit. The invoke summary
+prints the retained path and an `rm -rf --` cleanup command; `--json` includes
+the paths in `retained_scratch`. Scratch remains private debugging residue and
+is never harvested as workflow evidence.
+
+`giwri ritual status <parent>` compares each selected imported Ritual's current
+restated contract with the parent's current Alcove contract. A mismatch names
+the affected fill path and differing members; revise the fill or parent before
+composing them. The report describes working files and configuration. Existing
+runs remain pinned to the composition they recorded.
+
+For presentation rules, terminal detection, and the versioned `--json`
+project-resolution context, see [the CLI contract](docs/cli-presentation-and-machine-contract.md).
 
 An invocation captures the project and provides private filesystem views to its Wakings. The result identifies the recorded facts and prints its GraphInstance ID; use `giwri why activation <id>` and `giwri report <graph-instance-id>` to inspect them. Publish explicitly when retained output should cross back into a mutable filesystem. Runtime network and other external effects follow their declared authority independently of filesystem isolation. See the [runnable examples](examples/README.md) for complete workflows.
 

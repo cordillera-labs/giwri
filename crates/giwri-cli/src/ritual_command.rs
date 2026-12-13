@@ -58,6 +58,7 @@ use giwri_lore::{
     RitualStatus, RivalPolicy, StoreAudit,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -253,6 +254,37 @@ pub struct RitualStatusPayload {
     /// Equality is correspondence only and does not claim provenance.
     pub content_matches: Vec<String>,
     pub definition_text: Option<String>,
+    /// Current working Alcove/fill relationships. These describe live files,
+    /// while `scion` above remains the selected historical revision.
+    pub alcove_fills: Vec<AlcoveFillStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlcoveFillStatus {
+    pub alcove: String,
+    pub parent_path: String,
+    pub fill_path: Option<String>,
+    pub state: String,
+    pub history_state: Option<String>,
+    pub parent_normalized_definition_identity: Option<String>,
+    pub fill_normalized_definition_identity: Option<String>,
+    pub parent_contract: Option<ContractMembers>,
+    pub fill_contract: Option<ContractMembers>,
+    pub differences: Vec<String>,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractMembers {
+    pub inputs: BTreeMap<String, ContractValue>,
+    pub outputs: BTreeMap<String, ContractValue>,
+    pub outcomes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractValue {
+    pub kind: String,
+    pub shape: Option<serde_json::Value>,
 }
 
 fn status_payload(status: &RitualStatus) -> RitualStatusPayload {
@@ -267,6 +299,7 @@ fn status_payload(status: &RitualStatus) -> RitualStatusPayload {
         divergence: None,
         content_matches: Vec::new(),
         definition_text: None,
+        alcove_fills: Vec::new(),
     };
     match status {
         RitualStatus::Tracked {
@@ -801,11 +834,21 @@ pub(crate) fn run_from(
     action: &RitualCommand,
 ) -> Result<RitualReport, GiwriError> {
     let root = crate::project_resolution::resolve_project_from(project, invoked_from)?;
+    run_resolved(json, &root, action)
+}
+
+/// Runs one `ritual` action under a root the CLI already resolved for
+/// project-context rendering.
+pub(crate) fn run_resolved(
+    json: bool,
+    root: &Path,
+    action: &RitualCommand,
+) -> Result<RitualReport, GiwriError> {
     match action {
         RitualCommand::Track { path, name, note } => {
-            run_track(json, &root, path, name, note.as_deref())
+            run_track(json, root, path, name, note.as_deref())
         }
-        RitualCommand::Status { path } => run_status(json, &root, path),
+        RitualCommand::Status { path } => run_status(json, root, path),
         RitualCommand::Record {
             path,
             expect_head,
@@ -814,14 +857,14 @@ pub(crate) fn run_from(
             note,
         } => run_record(
             json,
-            &root,
+            root,
             path,
             expect_head.as_deref(),
             *allow_identical,
             *accept_rival,
             note.as_deref(),
         ),
-        RitualCommand::Snapshot { path, note } => run_snapshot(json, &root, path, note.as_deref()),
+        RitualCommand::Snapshot { path, note } => run_snapshot(json, root, path, note.as_deref()),
         RitualCommand::Import {
             path,
             new_root,
@@ -829,13 +872,13 @@ pub(crate) fn run_from(
             note,
         } => run_import(
             json,
-            &root,
+            root,
             path,
             *new_root,
             name.as_deref(),
             note.as_deref(),
         ),
-        RitualCommand::Verify => run_verify(json, &root),
+        RitualCommand::Verify => run_verify(json, root),
     }
 }
 
@@ -873,13 +916,335 @@ fn run_status(json: bool, project_root: &Path, path: &Path) -> Result<RitualRepo
     }
     let store = LoreStore::open(project_root)?;
     let status = store.status(binding, tracked_path.as_str(), &text)?;
-    let payload = status_payload(&status);
+    let mut payload = status_payload(&status);
+    payload.alcove_fills = current_alcove_fills(project_root, &tracked_path, path, &config, &text);
+    let alcove_fills = payload.alcove_fills.clone();
     Ok(RitualReport::sound(render_success(
         json,
         Vec::new(),
         payload,
-        |_| status_summary_line(&status),
+        |_| {
+            let mut summary = status_summary_line(&status);
+            for fill in &alcove_fills {
+                let _ = write!(summary, "\n  Alcove '{}': {}", fill.alcove, fill.state);
+                if let Some(path) = &fill.fill_path {
+                    let _ = write!(summary, " ({path})");
+                }
+                if let Some(history) = &fill.history_state {
+                    let _ = write!(summary, "; fill history: {history}");
+                }
+                if let Some(identity) = &fill.parent_normalized_definition_identity {
+                    let _ = write!(
+                        summary,
+                        "\n    parent normalized Ritual definition identity: {identity}"
+                    );
+                }
+                if let Some(identity) = &fill.fill_normalized_definition_identity {
+                    let _ = write!(
+                        summary,
+                        "\n    fill normalized Ritual definition identity: {identity}"
+                    );
+                }
+                for difference in &fill.differences {
+                    let _ = write!(summary, "\n    differs: {difference}");
+                }
+                if fill.state == "mismatch" {
+                    let _ = write!(
+                        summary,
+                        "\n    revise the fill contract at the reported path to match the parent, then rerun `giwri ritual status` before invoking it"
+                    );
+                }
+                if let Some(detail) = &fill.detail {
+                    let _ = write!(summary, "\n    {detail}");
+                }
+            }
+            if !alcove_fills.is_empty() {
+                summary.push_str("\n  compared with current working definitions; historical runs keep their recorded composition");
+            }
+            summary
+        },
     )))
+}
+
+fn contract_members(contract: &giwri_grammar::AlcoveContract) -> ContractMembers {
+    let render = |members: &BTreeMap<Name, giwri_grammar::ValueContract>| {
+        members
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.to_string(),
+                    ContractValue {
+                        kind: value.kind.keyword().to_owned(),
+                        shape: value.shape.as_ref().map(json_shape_payload),
+                    },
+                )
+            })
+            .collect()
+    };
+    ContractMembers {
+        inputs: render(&contract.inputs),
+        outputs: render(&contract.outputs),
+        outcomes: contract.outcomes.iter().map(ToString::to_string).collect(),
+    }
+}
+
+fn json_shape_payload(shape: &giwri_grammar::JsonShape) -> serde_json::Value {
+    use giwri_grammar::JsonShape;
+    match shape {
+        JsonShape::Any => serde_json::json!({"type": "any"}),
+        JsonShape::Boolean => serde_json::json!({"type": "boolean"}),
+        JsonShape::Integer { min, max } => {
+            serde_json::json!({"type": "integer", "min": min, "max": max})
+        }
+        JsonShape::String { max_bytes } => {
+            serde_json::json!({"type": "string", "max_bytes": max_bytes})
+        }
+        JsonShape::Enum { values } => serde_json::json!({"type": "enum", "values": values}),
+        JsonShape::Object { fields } => {
+            let fields: BTreeMap<_, _> = fields
+                .iter()
+                .map(|(name, shape)| (name.to_string(), json_shape_payload(shape)))
+                .collect();
+            serde_json::json!({"type": "object", "fields": fields})
+        }
+    }
+}
+
+fn contract_differences(
+    parent: &giwri_grammar::AlcoveContract,
+    fill: &giwri_grammar::AlcoveContract,
+) -> Vec<String> {
+    fn show(value: Option<&giwri_grammar::ValueContract>) -> String {
+        value.map_or_else(
+            || "<absent>".to_owned(),
+            |value| match &value.shape {
+                Some(shape) => format!(
+                    "{} shape {}",
+                    value.kind.keyword(),
+                    json_shape_payload(shape)
+                ),
+                None => value.kind.keyword().to_owned(),
+            },
+        )
+    }
+    let mut differences = Vec::new();
+    for (side, parent_members, fill_members) in [
+        ("input", &parent.inputs, &fill.inputs),
+        ("output", &parent.outputs, &fill.outputs),
+    ] {
+        for member in parent_members
+            .keys()
+            .chain(fill_members.keys())
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            if parent_members.get(member) != fill_members.get(member) {
+                differences.push(format!(
+                    "{side}.{member}: parent {}, fill {}",
+                    show(parent_members.get(member)),
+                    show(fill_members.get(member))
+                ));
+            }
+        }
+    }
+    if parent.outcomes != fill.outcomes {
+        differences.push(format!(
+            "outcomes: parent {:?}, fill {:?}",
+            parent
+                .outcomes
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            fill.outcomes
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        ));
+    }
+    differences
+}
+
+#[allow(clippy::too_many_lines)] // Each per-fill finding is explicit and keeps unavailable state distinct.
+fn current_alcove_fills(
+    project_root: &Path,
+    parent_path: &LogicalPath,
+    parent_file: &Path,
+    config: &ProjectConfig,
+    parent_text: &str,
+) -> Vec<AlcoveFillStatus> {
+    let Ok((parent_identity, parent_document)) =
+        giwri_ritual::DocumentIdentity::compute(parent_text)
+    else {
+        return Vec::new();
+    };
+    let Some(giwri_grammar::CompositionDeclarations::Alcoves(alcoves)) =
+        parent_document.composition()
+    else {
+        return Vec::new();
+    };
+    let binding = config
+        .binding_for_path(parent_path)
+        .map(|(_, binding)| binding);
+    alcoves
+        .iter()
+        .map(|(name, alcove)| {
+            let parent_contract = contract_members(&alcove.contract);
+            let alias = binding.and_then(|binding| binding.fill.get(name));
+            let Some(alias) = alias else {
+                return AlcoveFillStatus {
+                    alcove: name.to_string(),
+                    parent_path: parent_file.display().to_string(),
+                    fill_path: None,
+                    state: if binding.is_some() {
+                        "unselected"
+                    } else {
+                        "untracked"
+                    }
+                    .to_owned(),
+                    history_state: None,
+                    parent_normalized_definition_identity: Some(
+                        parent_identity.normalized_definition().to_string(),
+                    ),
+                    fill_normalized_definition_identity: None,
+                    parent_contract: Some(parent_contract),
+                    fill_contract: None,
+                    differences: Vec::new(),
+                    detail: Some("no fill alias is selected in giwri.toml".to_owned()),
+                };
+            };
+            let Some(fill_binding) = config.rituals.get(alias) else {
+                return AlcoveFillStatus {
+                    alcove: name.to_string(),
+                    parent_path: parent_file.display().to_string(),
+                    fill_path: None,
+                    state: "missing_binding".to_owned(),
+                    history_state: None,
+                    parent_normalized_definition_identity: Some(
+                        parent_identity.normalized_definition().to_string(),
+                    ),
+                    fill_normalized_definition_identity: None,
+                    parent_contract: Some(parent_contract),
+                    fill_contract: None,
+                    differences: Vec::new(),
+                    detail: Some(format!("fill alias '{alias}' is not bound")),
+                };
+            };
+            let fill_path = project_root.join(fill_binding.path.as_str());
+            let path_text = fill_path.display().to_string();
+            let Ok(fill_text) = read_text(&fill_path) else {
+                let state = if fill_path.exists() {
+                    "unavailable"
+                } else {
+                    "missing"
+                };
+                return AlcoveFillStatus {
+                    alcove: name.to_string(),
+                    parent_path: parent_file.display().to_string(),
+                    fill_path: Some(path_text),
+                    state: state.to_owned(),
+                    history_state: None,
+                    parent_normalized_definition_identity: Some(
+                        parent_identity.normalized_definition().to_string(),
+                    ),
+                    fill_normalized_definition_identity: None,
+                    parent_contract: Some(parent_contract),
+                    fill_contract: None,
+                    differences: Vec::new(),
+                    detail: Some(if state == "missing" {
+                        "the selected fill document does not exist".to_owned()
+                    } else {
+                        "the selected fill document cannot be read".to_owned()
+                    }),
+                };
+            };
+            let Ok((identity, document)) = giwri_ritual::DocumentIdentity::compute(&fill_text)
+            else {
+                return AlcoveFillStatus {
+                    alcove: name.to_string(),
+                    parent_path: parent_file.display().to_string(),
+                    fill_path: Some(path_text),
+                    state: "malformed".to_owned(),
+                    history_state: None,
+                    parent_normalized_definition_identity: Some(
+                        parent_identity.normalized_definition().to_string(),
+                    ),
+                    fill_normalized_definition_identity: None,
+                    parent_contract: Some(parent_contract),
+                    fill_contract: None,
+                    differences: Vec::new(),
+                    detail: Some(
+                        "the selected fill document has no valid current definition".to_owned(),
+                    ),
+                };
+            };
+            let fill_model = match document.composition() {
+                Some(giwri_grammar::CompositionDeclarations::Contract(contract)) => {
+                    &contract.contract
+                }
+                _ => {
+                    return AlcoveFillStatus {
+                        alcove: name.to_string(),
+                        parent_path: parent_file.display().to_string(),
+                        fill_path: Some(path_text),
+                        state: "malformed".to_owned(),
+                        history_state: None,
+                        parent_normalized_definition_identity: Some(
+                            parent_identity.normalized_definition().to_string(),
+                        ),
+                        fill_normalized_definition_identity: Some(
+                            identity.normalized_definition().to_string(),
+                        ),
+                        parent_contract: Some(parent_contract),
+                        fill_contract: None,
+                        differences: Vec::new(),
+                        detail: Some(
+                            "the selected Ritual does not restate an imported contract".to_owned(),
+                        ),
+                    };
+                }
+            };
+            let fill_contract = contract_members(fill_model);
+            let differences = contract_differences(&alcove.contract, fill_model);
+            let history_state = if fill_binding.grimoire.is_none() {
+                "untracked".to_owned()
+            } else {
+                match LoreStore::open(project_root).and_then(|store| {
+                    store.status(
+                        Some((alias.as_str(), fill_binding)),
+                        fill_binding.path.as_str(),
+                        &fill_text,
+                    )
+                }) {
+                    Ok(RitualStatus::Tracked { .. }) => "selected".to_owned(),
+                    Ok(RitualStatus::Unselected { .. }) => "unselected".to_owned(),
+                    Ok(RitualStatus::RivalScions { .. }) => "rival".to_owned(),
+                    Ok(RitualStatus::Untracked { .. }) => "untracked".to_owned(),
+                    Err(_) => "unavailable".to_owned(),
+                }
+            };
+            AlcoveFillStatus {
+                alcove: name.to_string(),
+                parent_path: parent_file.display().to_string(),
+                fill_path: Some(path_text),
+                state: if differences.is_empty() {
+                    "matches"
+                } else {
+                    "mismatch"
+                }
+                .to_owned(),
+                history_state: Some(history_state),
+                parent_normalized_definition_identity: Some(
+                    parent_identity.normalized_definition().to_string(),
+                ),
+                fill_normalized_definition_identity: Some(
+                    identity.normalized_definition().to_string(),
+                ),
+                parent_contract: Some(parent_contract),
+                fill_contract: Some(fill_contract),
+                differences,
+                detail: None,
+            }
+        })
+        .collect()
 }
 
 fn run_record(
@@ -1009,6 +1374,178 @@ mod tests {
     use giwri_grammar::vocabulary::project_config::project as project_grammar;
     use serde_json::Value;
     use tempfile::TempDir;
+
+    #[test]
+    fn contract_status_keeps_inputs_outputs_and_outcomes_as_separate_members() {
+        let mut inputs = BTreeMap::new();
+        inputs.insert(
+            Name::new("source").unwrap(),
+            giwri_grammar::ValueContract::opaque(giwri_grammar::SlotKind::Tree),
+        );
+        let contract = giwri_grammar::AlcoveContract {
+            inputs,
+            outputs: BTreeMap::new(),
+            outcomes: [Name::new("pass").unwrap()].into_iter().collect(),
+        };
+        let rendered = contract_members(&contract);
+        assert_eq!(
+            rendered
+                .inputs
+                .get("source")
+                .map(|value| value.kind.as_str()),
+            Some("tree")
+        );
+        assert!(rendered.outputs.is_empty());
+        assert_eq!(rendered.outcomes, ["pass"]);
+    }
+
+    #[test]
+    fn contract_status_explains_every_differing_member() {
+        let parent = giwri_grammar::AlcoveContract {
+            inputs: [(
+                Name::new("source").unwrap(),
+                giwri_grammar::ValueContract::opaque(giwri_grammar::SlotKind::Tree),
+            )]
+            .into_iter()
+            .collect(),
+            outputs: [(
+                Name::new("log").unwrap(),
+                giwri_grammar::ValueContract::opaque(giwri_grammar::SlotKind::File),
+            )]
+            .into_iter()
+            .collect(),
+            outcomes: [Name::new("pass").unwrap()].into_iter().collect(),
+        };
+        let fill = giwri_grammar::AlcoveContract {
+            inputs: [(
+                Name::new("source").unwrap(),
+                giwri_grammar::ValueContract::opaque(giwri_grammar::SlotKind::File),
+            )]
+            .into_iter()
+            .collect(),
+            outputs: [(
+                Name::new("artifact").unwrap(),
+                giwri_grammar::ValueContract::opaque(giwri_grammar::SlotKind::Tree),
+            )]
+            .into_iter()
+            .collect(),
+            outcomes: [Name::new("fail").unwrap()].into_iter().collect(),
+        };
+        let differences = contract_differences(&parent, &fill);
+        assert_eq!(differences.len(), 4);
+        assert!(
+            differences
+                .iter()
+                .any(|difference| difference.starts_with("input.source:"))
+        );
+        assert!(
+            differences
+                .iter()
+                .any(|difference| difference.starts_with("output.artifact:"))
+        );
+        assert!(
+            differences
+                .iter()
+                .any(|difference| difference.starts_with("outcomes:"))
+        );
+    }
+
+    #[test]
+    fn current_parent_status_compares_selected_fill_definitions() {
+        const PARENT: &str =
+            include_str!("../../../examples/composed-feature-loop/rituals/sdlc.ritual.toml");
+        const FILL: &str =
+            include_str!("../../../examples/composed-feature-loop/rituals/build.ritual.toml");
+        const PROJECT: &str = include_str!("../../../examples/composed-feature-loop/giwri.toml");
+        let root = TempDir::new().unwrap();
+        let rituals = root.path().join("rituals");
+        fs::create_dir_all(&rituals).unwrap();
+        let parent_path = rituals.join("sdlc.ritual.toml");
+        let fill_path = rituals.join("build.ritual.toml");
+        fs::write(&parent_path, PARENT).unwrap();
+        fs::write(&fill_path, FILL).unwrap();
+        let config = ProjectConfig::parse(PROJECT).unwrap();
+        let logical_parent = LogicalPath::new("rituals/sdlc.ritual.toml").unwrap();
+
+        let matches =
+            current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
+        let build = matches.iter().find(|fill| fill.alcove == "build").unwrap();
+        assert_eq!(build.state, "matches");
+        assert_eq!(build.history_state.as_deref(), Some("untracked"));
+        assert!(build.parent_contract.is_some());
+        assert!(build.fill_contract.is_some());
+        assert!(build.parent_normalized_definition_identity.is_some());
+        assert!(build.fill_normalized_definition_identity.is_some());
+
+        let unselected_config = ProjectConfig::parse(&PROJECT.replace(
+            "fill = { build = \"build\", test = \"test\" }",
+            "fill = { test = \"test\" }",
+        ))
+        .unwrap();
+        let unselected = current_alcove_fills(
+            root.path(),
+            &logical_parent,
+            &parent_path,
+            &unselected_config,
+            PARENT,
+        );
+        assert_eq!(
+            unselected
+                .iter()
+                .find(|fill| fill.alcove == "build")
+                .unwrap()
+                .state,
+            "unselected"
+        );
+
+        let changed = FILL.replace(
+            "output.log = { kind = \"file\", from = \"compile.log\" }",
+            "output.log = { kind = \"tree\", from = \"compile.log\" }",
+        );
+        fs::write(&fill_path, changed).unwrap();
+        let mismatches =
+            current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
+        let build = mismatches
+            .iter()
+            .find(|fill| fill.alcove == "build")
+            .unwrap();
+        assert_eq!(build.state, "mismatch");
+        assert_eq!(
+            build.fill_path.as_deref(),
+            Some(fill_path.to_str().unwrap())
+        );
+        assert!(
+            build
+                .differences
+                .iter()
+                .any(|difference| difference.contains("output.log"))
+        );
+
+        fs::remove_file(&fill_path).unwrap();
+        let unavailable =
+            current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
+        assert_eq!(
+            unavailable
+                .iter()
+                .find(|fill| fill.alcove == "build")
+                .unwrap()
+                .state,
+            "missing"
+        );
+        assert!(unavailable.iter().any(|fill| fill.alcove == "test"));
+        fs::write(&fill_path, "not a Ritual document").unwrap();
+        let malformed =
+            current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
+        assert_eq!(
+            malformed
+                .iter()
+                .find(|fill| fill.alcove == "build")
+                .unwrap()
+                .state,
+            "malformed"
+        );
+        assert!(malformed.iter().any(|fill| fill.alcove == "test"));
+    }
 
     const BASE: &str = concat!(
         giwri_grammar::schema_line!(),

@@ -190,7 +190,7 @@ These facts can later be selected as analysis dimensions without contaminating t
 
 ### Payload-visible credentials
 
-Effective numeric uid/gid are per-Waking execution provenance, distinct from executor identity and its coarse profile. Sandboxed V1 records the fixed `1000:1000`; unsandboxed execution records the invoking host uid/gid. User names, group names, and supplementary-group inventories are not retained.
+Effective numeric uid/gid are per-Waking execution provenance, distinct from executor identity and its coarse profile. A kernel-sandboxed Waking records `1000:1000` by default or `0:0` when its command Summon expressly declares `identity = "root"`; the latter is confined to the payload's nested user namespace. Unsandboxed execution records the invoking host uid/gid. User names, group names, and supplementary-group inventories are not retained.
 
 Longitudinal analysis often needs to distinguish observations such as:
 

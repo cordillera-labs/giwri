@@ -4,10 +4,29 @@ set -u
 work=$1
 report=$2
 cd "$work" || exit 2
+# This Waking's target directory is bounded scratch, not a reusable host
+# cache. Keep Rust's debug artifacts lean so the full workspace gate fits
+# without trading away test coverage.
+export CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_PROFILE_TEST_DEBUG=0
 cargo build --workspace --all-features > "$report" 2>&1
 status=$?
 if [ "$status" -eq 0 ]; then
-  cargo test --workspace --all-features >> "$report" 2>&1
+  # Nested CLI tests exercise the real Linux sandbox. In this test Waking the
+  # helper must exist at GIWRI's packaged path inside the namespace, where the
+  # host's /usr/lib tree is intentionally absent.
+  if [ -n "${GIWRI_TEST_SANDBOX_HELPER_DEST:-}" ]; then
+    cargo build -p giwri-sandbox --bin giwri-sandbox-helper >> "$report" 2>&1
+    status=$?
+    if [ "$status" -eq 0 ]; then
+      helper="${CARGO_TARGET_DIR:-target}/debug/giwri-sandbox-helper"
+      helper_dir=${GIWRI_TEST_SANDBOX_HELPER_DEST%/*}
+      mkdir -p "$helper_dir" && cp "$helper" "$GIWRI_TEST_SANDBOX_HELPER_DEST" || status=$?
+    fi
+  fi
+fi
+if [ "$status" -eq 0 ]; then
+  cargo test --workspace --all-features -- --test-threads=4 >> "$report" 2>&1
   status=$?
 fi
 case "$status" in

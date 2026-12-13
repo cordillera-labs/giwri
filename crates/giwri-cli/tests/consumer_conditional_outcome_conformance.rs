@@ -71,17 +71,17 @@ entries = ["classify"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.summon.classify]
-command = ["/bin/sh", "-c", "exit 0"]
+command = ["sh", "-c", "exit 0"]
 outcomes.api = { exit = 0 }
 outcomes.auth = { exit = 0 }
 [ritual.summon.api]
-command = ["/bin/sh", "-c", "exit 0"]
+command = ["sh", "-c", "exit 0"]
 when = { producer = "classify", outcome = "api" }
 [ritual.summon.auth]
-command = ["/bin/sh", "-c", "exit 0"]
+command = ["sh", "-c", "exit 0"]
 when = { producer = "classify", outcome = "auth" }
 [ritual.summon.either]
-command = ["/bin/sh", "-c", "exit 0"]
+command = ["sh", "-c", "exit 0"]
 when = { any = [
   { producer = "classify", outcome = "auth" },
   { producer = "classify", outcome = "api" },
@@ -104,11 +104,11 @@ entries = ["classify"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.summon.classify]
-command = ["/bin/sh", "-c", "exit 0"]
+command = ["sh", "-c", "exit 0"]
 outcomes.api = { exit = 2 }
 outcomes.auth = { exit = 3 }
 [ritual.summon.unselected]
-command = ["/bin/sh", "-c", "exit 3"]
+command = ["sh", "-c", "exit 3"]
 when = { producer = "classify", outcome = "auth" }
 "#
     ));
@@ -134,16 +134,16 @@ entries = ["classify"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.summon.classify]
-command = ["/bin/sh", "-c", "exit {exit}"]
+command = ["sh", "-c", "exit {exit}"]
 outcomes.pick = {{ exit = 0 }}
 outcomes.elsewhere = {{ exit = 1 }}
 [ritual.summon.selected]
-command = ["/bin/sh", "-c", "printf 'current' > out/report"]
+command = ["sh", "-c", "printf 'current' > out/report"]
 when = {{ producer = "classify", outcome = "pick" }}
 binding = [{{ kind = "create", path = "/out/" }}]
 slots.report = {{ path = "/out/report", kind = "file" }}
 [ritual.summon.join]
-command = ["/bin/sh", "-c", "if [ -e in/report ]; then test \"$(cat in/report)\" = current; else test ! -e in/report; fi"]
+command = ["sh", "-c", "if [ -e in/report ]; then test \"$(cat in/report)\" = current; else test ! -e in/report; fi"]
 input = [
   {{ from = "selected.report", target = "/in/report", access = "read", when = {{ producer = "classify", outcome = "pick" }} }},
 ]

@@ -397,7 +397,7 @@ fn image_config_user_cannot_choose_the_payload_identity() {
         "the working directory is view semantics, never image configuration"
     );
     assert_eq!(
-        SandboxKind::LinuxNamespaces.effective_identity(),
+        SandboxKind::LinuxNamespaces.effective_identity(giwri_grammar::PayloadIdentity::User),
         (SANDBOX_PAYLOAD_UID, SANDBOX_PAYLOAD_GID),
         "the payload identity is GIWRI's invariant, whatever an image declares"
     );

@@ -120,6 +120,55 @@ impl AmbiguousRetry {
     }
 }
 
+/// The identity a command Summon's payload receives inside its private user
+/// namespace. Root is opt-in and never means host root.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PayloadIdentity {
+    /// The portable unprivileged V1 identity.
+    #[default]
+    User,
+    /// Namespace-local uid/gid 0 with capabilities confined to that user
+    /// namespace.
+    Root,
+}
+
+impl PayloadIdentity {
+    /// The authored spelling of this identity.
+    #[must_use]
+    pub const fn keyword(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Root => "root",
+        }
+    }
+
+    /// Numeric uid selected inside the private user namespace.
+    #[must_use]
+    pub const fn uid(self) -> u32 {
+        match self {
+            Self::User => 1000,
+            Self::Root => 0,
+        }
+    }
+
+    /// Numeric primary gid selected inside the private user namespace.
+    #[must_use]
+    pub const fn gid(self) -> u32 {
+        self.uid()
+    }
+}
+
+impl Keyword for PayloadIdentity {
+    const EXPECTED: &'static str = "\"root\"";
+
+    fn from_keyword(value: &str) -> Option<Self> {
+        match value {
+            "root" => Some(Self::Root),
+            _ => None,
+        }
+    }
+}
+
 impl Keyword for AmbiguousRetry {
     const EXPECTED: &'static str = "\"safe\", \"unsafe\"";
 
@@ -1133,6 +1182,10 @@ pub struct ConsumerSummon {
     /// engine's default applies. The entry half is never authored: it also
     /// bounds what one watchdog poll costs.
     pub scratch: Option<crate::byte_limit::ByteLimit>,
+    /// Explicit payload identity capability; `None` retains the unprivileged
+    /// identity, while `Some(Root)` opts into uid/gid 0 in the private user
+    /// namespace.
+    pub identity: Option<PayloadIdentity>,
     pub diagnostic_capture: Option<DiagnosticCapture>,
     pub control: crate::ConsumerControl,
     pub bindings: Vec<Binding>,
@@ -1214,6 +1267,10 @@ impl ConsumerSummon {
                     .map_err(|source| entry.error(DefinitionErrorKind::InvalidByteLimit(source)))
             })
             .transpose()?;
+        let identity = reader
+            .optional(summon::IDENTITY)
+            .map(|entry| entry.keyword())
+            .transpose()?;
         let diagnostic_capture = reader
             .optional(summon::DIAGNOSTIC_CAPTURE)
             .map(|entry| entry.keyword())
@@ -1248,6 +1305,7 @@ impl ConsumerSummon {
             || runtime.is_some()
             || timeout.is_some()
             || scratch.is_some()
+            || identity.is_some()
             || diagnostic_capture.is_some()
             || control.stdin.is_some()
             || !control.inputs.is_empty()
@@ -1267,6 +1325,7 @@ impl ConsumerSummon {
             runtime,
             timeout,
             scratch,
+            identity,
             diagnostic_capture,
             control,
             bindings,

@@ -14,17 +14,17 @@ entries = ["producer"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.summon.producer]
-command = ["/bin/sh", "-c", "printf 'artifact' > out/value"]
+command = ["sh", "-c", "printf 'artifact' > out/value"]
 binding = [{ kind = "create", path = "/out/" }]
 slots.value = { path = "/out/value", kind = "file" }
 [ritual.summon.first]
-command = ["/bin/sh", "-c", "test \"$(cat in/value)\" = artifact"]
+command = ["sh", "-c", "test \"$(cat in/value)\" = artifact"]
 input = [{ from = "producer.value", target = "/in/value", access = "read" }]
 [ritual.summon.second]
-command = ["/bin/sh", "-c", "test \"$(cat in/value)\" = artifact"]
+command = ["sh", "-c", "test \"$(cat in/value)\" = artifact"]
 input = [{ from = "producer.value", target = "/in/value", access = "read" }]
 [ritual.summon.third]
-command = ["/bin/sh", "-c", "test \"$(cat in/value)\" = artifact"]
+command = ["sh", "-c", "test \"$(cat in/value)\" = artifact"]
 input = [{ from = "producer.value", target = "/in/value", access = "read" }]
 "#
 );
@@ -94,13 +94,13 @@ entries = ["gate"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.summon.gate]
-command = ["/bin/sh", "-c", "printf 'failure report' > out/report; exit 1"]
+command = ["sh", "-c", "printf 'failure report' > out/report; exit 1"]
 binding = [{ kind = "create", path = "/out/" }]
 slots.report = { path = "/out/report", kind = "file" }
 outcomes.pass = { exit = 0 }
 outcomes.fail = { exit = 1 }
 [ritual.summon.diagnose]
-command = ["/bin/sh", "-c", "test \"$(cat in/report)\" = 'failure report'"]
+command = ["sh", "-c", "test \"$(cat in/report)\" = 'failure report'"]
 when = { producer = "gate", outcome = "fail" }
 input = [{ from = "gate.report", target = "/in/report", access = "read" }]
 "#
@@ -130,21 +130,21 @@ entries = ["seed"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.summon.seed]
-command = ["/bin/sh", "-c", "printf seed > out/value"]
+command = ["sh", "-c", "printf seed > out/value"]
 binding = [{ kind = "create", path = "/out/" }]
 slots.value = { path = "/out/value", kind = "file" }
 [ritual.summon.one]
-command = ["/bin/sh", "-c", "exit 0"]
+command = ["sh", "-c", "exit 0"]
 input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 outcomes.approve = { exit = 0 }
 outcomes.changes = { exit = 1 }
 [ritual.summon.two]
-command = ["/bin/sh", "-c", "exit 0"]
+command = ["sh", "-c", "exit 0"]
 input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 outcomes.approve = { exit = 0 }
 outcomes.changes = { exit = 1 }
 [ritual.summon.three]
-command = ["/bin/sh", "-c", "exit 9"]
+command = ["sh", "-c", "exit 9"]
 input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 outcomes.approve = { exit = 0 }
 outcomes.changes = { exit = 1 }
@@ -153,10 +153,10 @@ members = ["one", "two", "three"]
 outcomes.approve = { at-least = 2, of = "approve" }
 outcomes.changes = { fewer-than = 2, of = "approve" }
 [ritual.summon.accept]
-command = ["/bin/sh", "-c", "exit 0"]
+command = ["sh", "-c", "exit 0"]
 when = { producer = "reviewers", outcome = "approve" }
 [ritual.summon.revise]
-command = ["/bin/sh", "-c", "exit 0"]
+command = ["sh", "-c", "exit 0"]
 when = { producer = "reviewers", outcome = "changes" }
 "#
     );
@@ -193,14 +193,14 @@ kind = "json"
 shape = { type = "integer", min = 1, max = 4 }
 default = 3
 [ritual.summon.attempt]
-command = ["/bin/sh", "-c", "if [ \"$ROUND\" -lt 2 ]; then exit 75; else exit 0; fi"]
+command = ["sh", "-c", "if [ \"$ROUND\" -lt 2 ]; then exit 75; else exit 0; fi"]
 max_visits = { from = "invocation.limit" }
 again = { producer = "attempt", outcome = "retry" }
 input = [{ from = "attempt.iteration.number", env = "ROUND" }]
 outcomes.ok = { exit = 0 }
 outcomes.retry = { exit = 75 }
 [ritual.summon.done]
-command = ["/bin/sh", "-c", "exit 0"]
+command = ["sh", "-c", "exit 0"]
 when = { producer = "attempt", outcome = "ok" }
 "#
     );
@@ -239,21 +239,21 @@ entries = ["seed"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.summon.seed]
-command = ["/bin/sh", "-c", "printf seed > out/value"]
+command = ["sh", "-c", "printf seed > out/value"]
 binding = [{ kind = "create", path = "/out/" }]
 slots.value = { path = "/out/value", kind = "file" }
 [ritual.summon.a]
-command = ["/bin/sh", "-c", "exit 1"]
+command = ["sh", "-c", "exit 1"]
 input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 outcomes.pass = { exit = 0 }
 outcomes.fail = { exit = 1 }
 [ritual.summon.b]
-command = ["/bin/sh", "-c", "exit 1"]
+command = ["sh", "-c", "exit 1"]
 input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 outcomes.pass = { exit = 0 }
 outcomes.fail = { exit = 1 }
 [ritual.summon.c]
-command = ["/bin/sh", "-c", "exit 1"]
+command = ["sh", "-c", "exit 1"]
 input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 outcomes.pass = { exit = 0 }
 outcomes.fail = { exit = 1 }
@@ -263,7 +263,7 @@ fail-fast = { stop-on = ["fail"] }
 outcomes.ok = { all = "pass" }
 outcomes.stopped = "stopped"
 [ritual.summon.report]
-command = ["/bin/sh", "-c", "exit 0"]
+command = ["sh", "-c", "exit 0"]
 when = { producer = "suites", outcome = "stopped" }
 "#
     );

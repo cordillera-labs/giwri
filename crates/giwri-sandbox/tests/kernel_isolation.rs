@@ -567,6 +567,43 @@ fn payload_starts_as_the_fixed_non_root_identity_without_construction_capabiliti
     assert_eq!(metadata.gid(), host_owner.gid());
 }
 
+#[test]
+fn an_explicit_root_identity_is_uid_zero_inside_its_user_namespace() {
+    let Some(sandbox) = kernel_sandbox("explicit namespace root") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let spec = fixture
+        .running(
+            "printf 'uid=%s gid=%s name=%s ' \"$(id -u)\" \"$(id -g)\" \"$(id -un)\"; \
+             sed -n 's/^CapEff:[[:space:]]*/CapEff=/p' /proc/self/status; \
+             if echo escaped > /in/input.txt 2>/dev/null; then exit 9; fi; \
+             echo root-namespace > /out/root-proof",
+        )
+        .identifying_payload_as(giwri_grammar::PayloadIdentity::Root);
+
+    assert_eq!(run(&sandbox, &spec), TerminalOutcome::Exited { code: 0 });
+    let said = fixture.said();
+    assert!(said.contains("uid=0 gid=0 name=root"), "{said}");
+    assert!(
+        !said.contains("CapEff=0000000000000000"),
+        "namespace root retains capabilities confined to its own user namespace: {said}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.at("out").join("root-proof")).unwrap(),
+        "root-namespace\n"
+    );
+    let output = std::fs::metadata(fixture.at("out").join("root-proof")).unwrap();
+    let scope_owner = std::fs::metadata(fixture.at("out")).unwrap();
+    assert_eq!(output.uid(), scope_owner.uid());
+    assert_eq!(output.gid(), scope_owner.gid());
+    assert_eq!(
+        std::fs::read_to_string(fixture.at("in").join("input.txt")).unwrap(),
+        "declared\n",
+        "namespace root cannot write through a read-only binding"
+    );
+}
+
 /// An unmapped supplementary host group must never grant payload access merely
 /// because it renders as an overflow group in the nested namespace.
 #[test]

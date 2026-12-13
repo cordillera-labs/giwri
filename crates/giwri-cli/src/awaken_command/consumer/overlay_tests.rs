@@ -46,7 +46,7 @@ fn overlay(root: &Path) -> (Value, String) {
         String::from_utf8_lossy(&bytes)
     );
     let envelope: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(envelope["protocol_version"], 1);
+    assert_eq!(envelope["protocol_version"], 2);
     let text =
         crate::why_execution_command::run_graph_overlay_anchored(false, &held(root), &instance)
             .unwrap();

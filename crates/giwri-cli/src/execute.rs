@@ -42,13 +42,124 @@ use crate::error_code;
 use crate::ritual_command;
 use crate::validate_command::{summary_line, validate_payload};
 use clap::Parser;
-use giwri_protocol::{MachineEnvelope, MachineError, MachineErrorEnvelope, MachineWarning};
+use giwri_protocol::{
+    MachineEnvelope, MachineError, MachineErrorEnvelope, MachineWarning, ProjectContext,
+};
 use serde::Serialize;
 use std::ffi::OsString;
 use std::fmt::Write as FmtWrite;
 use std::io::{BufRead, IsTerminal as _, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+thread_local! {
+    static PROJECT_CONTEXT: std::cell::RefCell<Option<ProjectContext>> = const { std::cell::RefCell::new(None) };
+    static PRESENTATION: std::cell::Cell<PresentationPolicy> = const { std::cell::Cell::new(PresentationPolicy::PLAIN) };
+}
+
+#[derive(Clone, Copy)]
+struct PresentationPolicy {
+    color: bool,
+    unicode: bool,
+}
+
+#[derive(Clone, Copy)]
+#[allow(clippy::struct_excessive_bools)] // These are independent terminal capabilities and opt-outs.
+struct TerminalCapabilities {
+    interactive: bool,
+    no_color: bool,
+    term_dumb: bool,
+    utf8: bool,
+}
+
+impl PresentationPolicy {
+    const PLAIN: Self = Self {
+        color: false,
+        unicode: false,
+    };
+
+    fn process_stdout() -> Self {
+        let interactive = std::io::stdout().is_terminal();
+        let term_dumb =
+            !std::env::var_os("TERM").is_some_and(|term| !term.is_empty() && term != "dumb");
+        let no_color = std::env::var_os("NO_COLOR").is_some();
+        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .map(|value| value.to_string_lossy().to_ascii_lowercase())
+            .any(|value| value.contains("utf-8") || value.contains("utf8"));
+        Self::for_terminal(TerminalCapabilities {
+            interactive,
+            no_color,
+            term_dumb,
+            utf8: locale,
+        })
+    }
+
+    const fn for_terminal(capabilities: TerminalCapabilities) -> Self {
+        Self {
+            color: capabilities.interactive && !capabilities.no_color && !capabilities.term_dumb,
+            unicode: capabilities.interactive && !capabilities.term_dumb && capabilities.utf8,
+        }
+    }
+}
+
+fn present_human(text: &str) -> String {
+    let policy = PRESENTATION.with(std::cell::Cell::get);
+    let context = project_context().map_or_else(String::new, |project| {
+        format!("Project: {} ({})\n", project.root, project.resolution)
+    });
+    let text = format!("{context}{text}");
+    if !policy.color && !policy.unicode {
+        return text;
+    }
+    let mut rendered = String::with_capacity(text.len() + 64);
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let marker = if trimmed.starts_with("Health:") && trimmed.contains("refusals") {
+            Some(("✓ ", "[ok] ", "\x1b[32m"))
+        } else if trimmed.starts_with("warning:")
+            || trimmed.contains("mismatch")
+            || trimmed.contains("unmapped")
+        {
+            Some(("! ", "[!] ", "\x1b[33m"))
+        } else if trimmed.ends_with(':') && !trimmed.is_empty() {
+            Some(("", "", "\x1b[1m"))
+        } else {
+            None
+        };
+        if let Some((unicode, ascii, color)) = marker {
+            if policy.color {
+                rendered.push_str(color);
+            }
+            if policy.unicode {
+                rendered.push_str(unicode);
+            } else {
+                rendered.push_str(ascii);
+            }
+            rendered.push_str(line);
+            if policy.color {
+                rendered.push_str("\x1b[0m");
+            }
+        } else {
+            rendered.push_str(line);
+        }
+    }
+    rendered
+}
+
+pub(crate) fn set_project_context(root: &Path, explicit: bool) {
+    PROJECT_CONTEXT.with(|context| {
+        *context.borrow_mut() = Some(ProjectContext {
+            root: root.to_string_lossy().into_owned(),
+            resolution: if explicit { "explicit" } else { "discovered" }.to_owned(),
+        });
+    });
+}
+
+fn project_context() -> Option<ProjectContext> {
+    PROJECT_CONTEXT.with(|context| context.borrow().clone())
+}
 
 const EXIT_SUCCESS: u8 = 0;
 const EXIT_FAILURE: u8 = 1;
@@ -89,10 +200,11 @@ fn run_os(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
+    PRESENTATION.with(|policy| policy.set(PresentationPolicy::process_stdout()));
     match convert_argv(args_os) {
         Ok(owned) => {
             let args: Vec<&str> = owned.iter().map(String::as_str).collect();
-            execute(&args, out, err)
+            execute_with_policy(&args, out, err)
         }
         Err(error) => {
             let _ = writeln!(err, "{error}");
@@ -130,6 +242,12 @@ fn convert_argv(args_os: impl Iterator<Item = OsString>) -> Result<Vec<String>, 
 /// particular) its own separate instantiation, most of which only a fraction
 /// of this crate's tests could ever reach.
 pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    PRESENTATION.with(|policy| policy.set(PresentationPolicy::PLAIN));
+    execute_with_policy(args, out, err)
+}
+
+fn execute_with_policy(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    PROJECT_CONTEXT.with(|context| *context.borrow_mut() = None);
     let cli = match Cli::try_parse_from(args.iter().copied()) {
         Ok(cli) => cli,
         Err(parse_error) => return report_parse_error(&parse_error, out, err),
@@ -143,30 +261,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
     // nothing downstream of this match ever has to consider `Ritual` again.
     let (file, document_command) = match &cli.command {
         Command::Ritual { action } => return dispatch_ritual(&cli, action, out, err),
-        Command::Awaken {
-            path,
-            entry,
-            argument,
-            max_in_flight,
-            unsandboxed,
-            secret,
-            history_revision,
-            unlinked,
-        } => {
-            return dispatch_awaken(
-                &cli,
-                path.as_deref(),
-                entry,
-                argument,
-                *max_in_flight,
-                *unsandboxed,
-                secret,
-                history_revision.as_deref(),
-                *unlinked,
-                out,
-                err,
-            );
-        }
+        Command::Awaken { .. } => return dispatch_invoke_command(&cli, out, err),
         Command::Resume {
             continuation,
             max_in_flight,
@@ -240,6 +335,54 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
     dispatch_document_command(&cli, file, &document_command, out, err)
 }
 
+fn dispatch_invoke_command(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
+    let Command::Awaken {
+        path,
+        entry,
+        argument,
+        max_in_flight,
+        unsandboxed,
+        retain_scratch_on_limit,
+        secret,
+        history_revision,
+        unlinked,
+    } = &cli.command
+    else {
+        unreachable!("invoke dispatch is selected only for the invoke command")
+    };
+    let Some(path) = path else {
+        if !entry.is_empty()
+            || !argument.is_empty()
+            || *max_in_flight != 2
+            || *unsandboxed
+            || *retain_scratch_on_limit
+            || !secret.is_empty()
+            || history_revision.is_some()
+            || *unlinked
+        {
+            let _ = writeln!(
+                err,
+                "error: invoke options that configure execution require a Ritual path"
+            );
+            return ExitCode::from(EXIT_USAGE);
+        }
+        return dispatch_list(cli, crate::cli::ListTarget::Rituals, out, err);
+    };
+    dispatch_awaken(
+        cli,
+        path,
+        entry,
+        argument,
+        *max_in_flight,
+        *unsandboxed,
+        *retain_scratch_on_limit,
+        secret,
+        history_revision.as_deref(),
+        *unlinked,
+        out,
+        err,
+    )
+}
 /// Resolves one document argument and runs the narrowed static command.
 fn dispatch_document_command(
     cli: &Cli,
@@ -338,6 +481,7 @@ fn report_awaken(
     argument: &[String],
     max_in_flight: u8,
     unsandboxed: bool,
+    retain_scratch_on_limit: bool,
     secret: &[String],
     association_request: crate::history_association::AssociationRequest,
     out: &mut dyn Write,
@@ -374,6 +518,7 @@ fn report_awaken(
         unsandboxed,
         secret,
         usize::from(max_in_flight),
+        retain_scratch_on_limit,
         association_request,
         &mut choose,
         &mut warnings,
@@ -419,7 +564,12 @@ fn dispatch_ritual(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    match ritual_command::run(cli.json, cli.project.as_deref(), action) {
+    let project_root = match crate::project_resolution::resolve_project(cli.project.as_deref()) {
+        Ok(root) => root,
+        Err(error) => return report_error(&error, cli.json, Vec::new(), out, err),
+    };
+    set_project_context(&project_root, cli.project.is_some());
+    match ritual_command::run_resolved(cli.json, &project_root, action) {
         Ok(report) => {
             let _ = writeln!(out, "{}", report.rendered);
             ExitCode::from(if report.sound {
@@ -454,9 +604,9 @@ fn dispatch_capture(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> Exit
     // The project is resolved *and held* once, here, and the anchor is what
     // every stage below receives. See
     // [`crate::project_resolution::resolve_anchored_project`].
-    match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
+    match resolved_project(cli, out, err) {
         Ok(anchored) => report_capture(cli.json, &anchored, out, err),
-        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+        Err(code) => code,
     }
 }
 
@@ -701,6 +851,7 @@ fn dispatch_awaken(
     argument: &[String],
     max_in_flight: u8,
     unsandboxed: bool,
+    retain_scratch_on_limit: bool,
     secret: &[String],
     history_revision: Option<&str>,
     unlinked: bool,
@@ -754,6 +905,7 @@ fn dispatch_awaken(
         argument,
         max_in_flight,
         unsandboxed,
+        retain_scratch_on_limit,
         secret,
         association_request,
         out,
@@ -841,13 +993,16 @@ fn dispatch_recorded_instance(
         Ok(rendered) => {
             if cli.json {
                 let _ = writeln!(out, "{rendered}");
-            } else if graph_instance
-                .parse::<giwri_domain::RecordId>()
-                .is_ok_and(|id| id.kind() == giwri_domain::RecordKind::GraphInstance)
-            {
-                let _ = writeln!(out, "GraphInstance: {graph_instance}\n{rendered}");
             } else {
-                let _ = writeln!(out, "{rendered}");
+                let report = if graph_instance
+                    .parse::<giwri_domain::RecordId>()
+                    .is_ok_and(|id| id.kind() == giwri_domain::RecordKind::GraphInstance)
+                {
+                    format!("GraphInstance: {graph_instance}\n{rendered}")
+                } else {
+                    rendered
+                };
+                let _ = writeln!(out, "{}", present_human(&report));
             }
             ExitCode::from(EXIT_SUCCESS)
         }
@@ -953,14 +1108,14 @@ fn dispatch_reclaim(
     err: &mut dyn Write,
 ) -> ExitCode {
     let (asked, idle_days) = form.asked();
-    match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
+    match resolved_project(cli, out, err) {
         Ok(anchored) => report_rendered(
             crate::reclaim_command::run_anchored(cli.json, &anchored, asked, idle_days),
             cli.json,
             out,
             err,
         ),
-        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+        Err(code) => code,
     }
 }
 
@@ -975,28 +1130,28 @@ fn dispatch_reclaim_objects(
         LocalObjectsForm::Plan => crate::local_cas_reclamation_command::Form::Plan,
         LocalObjectsForm::Apply => crate::local_cas_reclamation_command::Form::Apply,
     };
-    match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
+    match resolved_project(cli, out, err) {
         Ok(anchored) => report_rendered(
             crate::local_cas_reclamation_command::run_anchored(cli.json, &anchored, form),
             cli.json,
             out,
             err,
         ),
-        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+        Err(code) => code,
     }
 }
 
 /// Inspects the current local CAS inventory without opening or creating any
 /// other engine state.
 fn dispatch_store_stats(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
-    match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
+    match resolved_project(cli, out, err) {
         Ok(anchored) => report_rendered(
             crate::store_stats_command::run_anchored(cli.json, &anchored),
             cli.json,
             out,
             err,
         ),
-        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
+        Err(code) => code,
     }
 }
 
@@ -1107,14 +1262,18 @@ fn report_error(
     err: &mut dyn Write,
 ) -> ExitCode {
     if json {
-        let envelope = MachineErrorEnvelope::with_warnings(
+        let mut envelope = MachineErrorEnvelope::with_warnings(
             MachineError::new(error_code::code(error), error.to_string()).in_file(error.file()),
             warnings,
         );
+        envelope.project = project_context();
         let rendered = serde_json::to_string_pretty(&envelope)
             .expect("a machine error envelope always serializes");
         let _ = writeln!(out, "{rendered}");
     } else {
+        if let Some(project) = project_context() {
+            let _ = writeln!(err, "Project: {} ({})", project.root, project.resolution);
+        }
         let _ = writeln!(err, "{error}");
     }
     ExitCode::from(EXIT_FAILURE)
@@ -1207,8 +1366,13 @@ fn resolved_project(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<giwri_engine::ProjectAnchor, ExitCode> {
-    crate::project_resolution::resolve_anchored_project(cli.project.as_deref())
-        .map_err(|error| report_error(&error, cli.json, Vec::new(), out, err))
+    match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
+        Ok(anchored) => {
+            set_project_context(anchored.path(), cli.project.is_some());
+            Ok(anchored)
+        }
+        Err(error) => Err(report_error(&error, cli.json, Vec::new(), out, err)),
+    }
 }
 
 /// Reports a project command whose success is one rendered line: the
@@ -1236,10 +1400,12 @@ pub(crate) fn render_success<T: Serialize>(
     human: impl FnOnce(&T) -> String,
 ) -> String {
     if json {
-        serde_json::to_string_pretty(&MachineEnvelope::with_warnings(payload, warnings))
-            .expect("a machine envelope always serializes")
+        let mut envelope = MachineEnvelope::with_warnings(payload, warnings);
+        envelope.project = project_context();
+        serde_json::to_string_pretty(&envelope).expect("a machine envelope always serializes")
     } else {
-        human(&payload)
+        let rendered = human(&payload);
+        present_human(&rendered)
     }
 }
 
@@ -1273,6 +1439,85 @@ mod tests {
     use super::*;
     use giwri_grammar::WORKED_EXAMPLE;
     use std::io::{Cursor, Error, ErrorKind, Read};
+
+    #[test]
+    fn presentation_policy_honors_terminal_color_and_character_capability() {
+        let caps = |interactive, no_color, term_dumb, utf8| TerminalCapabilities {
+            interactive,
+            no_color,
+            term_dumb,
+            utf8,
+        };
+        assert!(PresentationPolicy::for_terminal(caps(true, false, false, true)).color);
+        assert!(!PresentationPolicy::for_terminal(caps(true, true, false, true)).color);
+        assert!(!PresentationPolicy::for_terminal(caps(true, false, true, true)).color);
+        assert!(!PresentationPolicy::for_terminal(caps(true, false, true, true)).unicode);
+        assert!(!PresentationPolicy::for_terminal(caps(false, false, false, true)).color);
+        assert!(!PresentationPolicy::for_terminal(caps(false, false, false, true)).unicode);
+        assert!(PresentationPolicy::for_terminal(caps(true, false, false, true)).unicode);
+        assert!(!PresentationPolicy::for_terminal(caps(true, false, false, false)).unicode);
+    }
+
+    #[test]
+    fn human_renderer_uses_ascii_or_unicode_markers_only_when_requested() {
+        let text = "Health: no Capture boundary refusals\n";
+        PRESENTATION.with(|policy| {
+            policy.set(PresentationPolicy::for_terminal(TerminalCapabilities {
+                interactive: true,
+                no_color: false,
+                term_dumb: false,
+                utf8: false,
+            }));
+        });
+        let ascii = present_human(text);
+        assert!(ascii.contains("[ok]"));
+        assert!(!ascii.contains('✓'));
+        PRESENTATION.with(|policy| {
+            policy.set(PresentationPolicy::for_terminal(TerminalCapabilities {
+                interactive: true,
+                no_color: false,
+                term_dumb: false,
+                utf8: true,
+            }));
+        });
+        let unicode = present_human(text);
+        assert!(unicode.contains('✓'));
+        PRESENTATION.with(|policy| policy.set(PresentationPolicy::PLAIN));
+        assert_eq!(present_human(text), text);
+    }
+
+    #[test]
+    fn machine_envelope_carries_resolved_project_and_resolution_source() {
+        PROJECT_CONTEXT.with(|context| {
+            *context.borrow_mut() = Some(ProjectContext {
+                root: "/tmp/project".to_owned(),
+                resolution: "discovered".to_owned(),
+            });
+        });
+        let rendered = render_success(true, Vec::<MachineWarning>::new(), "payload", |_| {
+            unreachable!("human renderer is not called for JSON")
+        });
+        assert!(rendered.contains("\"protocol_version\": 2"));
+        assert!(rendered.contains("\"root\": \"/tmp/project\""));
+        assert!(rendered.contains("\"resolution\": \"discovered\""));
+        assert!(!rendered.contains('\u{1b}'));
+        PROJECT_CONTEXT.with(|context| *context.borrow_mut() = None);
+    }
+
+    #[test]
+    fn machine_error_keeps_project_context_after_resolution() {
+        set_project_context(Path::new("/tmp/project"), true);
+        let error = GiwriError::from(CliError::new("test", CliErrorKind::ProjectRootMissing));
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let _ = report_error(&error, true, Vec::new(), &mut out, &mut err);
+        let envelope: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(envelope["protocol_version"], 2);
+        assert_eq!(envelope["project"]["root"], "/tmp/project");
+        assert_eq!(envelope["project"]["resolution"], "explicit");
+        assert_eq!(err, Vec::<u8>::new());
+        PROJECT_CONTEXT.with(|context| *context.borrow_mut() = None);
+    }
 
     struct WriteFails;
 
@@ -1561,6 +1806,44 @@ mod tests {
     }
 
     #[test]
+    fn invoke_accepts_debug_scratch_option_and_keeps_unsandboxed_default_report_clean() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().to_str().unwrap();
+        let ritual = project.path().join("r.toml");
+        let shell = std::env::split_paths(&std::env::var_os("PATH").expect("test PATH"))
+            .map(|directory| directory.join("sh"))
+            .find(|candidate| candidate.is_file())
+            .expect("a POSIX shell is available on PATH");
+        let shell = serde_json::to_string(&shell.display().to_string()).unwrap();
+        std::fs::write(
+            project.path().join("giwri.toml"),
+            concat!(giwri_grammar::schema_line!(), "[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"r.toml\"]\n"),
+        ).unwrap();
+        std::fs::write(
+            &ritual,
+            format!(
+                "{}[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n[ritual.summon.build]\ncommand = [{shell}, \"-c\", \"exit 0\"]\n",
+                giwri_grammar::schema_line!()
+            ),
+        )
+        .unwrap();
+        let (stdout, stderr, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "invoke",
+            ritual.to_str().unwrap(),
+            "--unlinked",
+            "--unsandboxed",
+            "--retain-scratch-on-limit",
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stdout}\n{stderr}");
+        assert!(stdout.contains("\"entries\""), "{stdout}");
+        assert!(!stdout.contains("retained_scratch"), "{stdout}");
+    }
+
+    #[test]
     fn validate_reports_a_human_summary_on_success() {
         let file = fixture(WORKED_EXAMPLE);
         let (stdout, stderr) = run_args(&["giwri", "validate", file.path().to_str().unwrap()]);
@@ -1580,7 +1863,7 @@ mod tests {
         let (stdout, stderr) =
             run_args(&["giwri", "--json", "validate", file.path().to_str().unwrap()]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert_eq!(value["protocol_version"], 1);
+        assert_eq!(value["protocol_version"], 2);
         assert_eq!(value["payload"]["summon_count"], 12);
         assert_eq!(stderr, "");
     }
@@ -1600,7 +1883,7 @@ mod tests {
             run_args(&["giwri", "--json", "validate", file.path().to_str().unwrap()]);
         assert_eq!(stderr, "");
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-        assert_eq!(value["protocol_version"], 1);
+        assert_eq!(value["protocol_version"], 2);
         assert_eq!(value["error"]["code"], "syntax");
     }
 
@@ -2118,6 +2401,7 @@ mod tests {
         ]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["error"]["code"], "project_not_initialized");
+        assert!(value.get("project").is_none());
         assert_eq!(stderr, "");
         assert_eq!(status, ExitCode::from(EXIT_FAILURE));
     }
@@ -2576,6 +2860,7 @@ mod tests {
             entries: vec!["build".to_owned()],
             sandbox: "linux-namespaces".to_owned(),
             visits: Vec::new(),
+            retained_scratch: Vec::new(),
             outcome: crate::awaken_command::OutcomeReport::of_consumer_branches(&[]),
             resume: None,
         };
@@ -4479,6 +4764,8 @@ mod tests {
             run_args_with_status(&["giwri", "--json", "--project", root, "capture", "status"]);
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(stderr, "");
+        assert_eq!(value["project"]["root"], root);
+        assert_eq!(value["project"]["resolution"], "explicit");
         assert_eq!(value["payload"]["unmapped"], serde_json::json!([]));
         assert_eq!(value["payload"]["unmatched"], serde_json::json!([]));
         assert_eq!(

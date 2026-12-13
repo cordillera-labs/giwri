@@ -190,6 +190,7 @@ fn both_boundary_kinds_refuse_every_command_only_field() {
         "runtime = \"local\"\n",
         "timeout = \"90s\"\n",
         "scratch = \"2GiB\"\n",
+        "identity = \"root\"\n",
         "input = [{ from = \"a.b\", target = \"/in\", access = \"read\" }]\n",
         "binding = [{ kind = \"create\", path = \"/out\" }]\n",
     ];
@@ -681,6 +682,21 @@ fn scratch_is_an_authored_byte_ceiling_on_the_summon() {
             "ritual.summon.only.scratch",
             "the refusal names the authored key, for {authored}"
         );
+    }
+}
+
+#[test]
+fn namespace_root_identity_is_an_explicit_command_summon_capability() {
+    let root = summon("identity = \"root\"\n").unwrap();
+    assert_eq!(root.identity, Some(crate::PayloadIdentity::Root));
+    assert_eq!(summon("\n").unwrap().identity, None);
+
+    for authored in [
+        "identity = \"host-root\"\n",
+        "identity = \"user\"\n",
+        "identity = true\n",
+    ] {
+        assert!(summon(authored).is_err(), "{authored} must be refused");
     }
 }
 
@@ -2969,6 +2985,7 @@ fn a_summon_claims_exactly_its_declared_keys() {
             (summon::RUNTIME, "\"local\""),
             (summon::TIMEOUT, "\"30s\""),
             (summon::SCRATCH, "\"1GiB\""),
+            (summon::IDENTITY, "\"root\""),
             (summon::STDIN, "{ from = \"only.out\" }"),
             (summon::DIAGNOSTIC_CAPTURE, "\"never\""),
             (summon::CAPABILITIES, "[]"),

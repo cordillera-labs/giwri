@@ -253,6 +253,7 @@ pub struct ActivationPlan {
     reuse: ReusePolicy,
     ceiling: Option<AuthoredDuration>,
     scratch: Option<ByteLimit>,
+    payload_identity: giwri_grammar::PayloadIdentity,
     coordinates: AttemptCoordinates,
     authority: AttemptAuthority,
     outcome_contract: Option<OutcomeContract>,
@@ -436,6 +437,7 @@ impl ActivationPlan {
             reuse: summon.reuse.unwrap_or_default(),
             ceiling: summon.timeout,
             scratch: summon.scratch,
+            payload_identity: summon.identity.unwrap_or_default(),
             coordinates: AttemptCoordinates::first(),
             authority: AttemptAuthority::Final,
             outcome_contract: None,
@@ -522,6 +524,13 @@ impl ActivationPlan {
     #[must_use]
     pub const fn name_service(&self) -> NameService {
         self.name_service
+    }
+
+    /// The payload identity explicitly selected by this Summon, defaulting to
+    /// the ordinary unprivileged identity.
+    #[must_use]
+    pub const fn payload_identity(&self) -> giwri_grammar::PayloadIdentity {
+        self.payload_identity
     }
 
     /// The selected Runtime's authored non-secret environment (R4).

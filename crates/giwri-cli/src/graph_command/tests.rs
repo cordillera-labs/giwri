@@ -65,7 +65,7 @@ fn bytes(source: &str) -> Vec<u8> {
 
 fn document(source: &str) -> Value {
     let envelope: Value = serde_json::from_slice(&bytes(source)).unwrap();
-    assert_eq!(envelope["protocol_version"], 1);
+    assert_eq!(envelope["protocol_version"], 2);
     envelope["payload"].clone()
 }
 
@@ -730,7 +730,7 @@ fn the_fixtures_match_their_hand_checked_goldens() {
         ),
     ] {
         let golden: Value = serde_json::from_str(golden).unwrap();
-        let envelope = serde_json::json!({ "protocol_version": 1, "payload": golden });
+        let envelope = serde_json::json!({ "protocol_version": 2, "payload": golden });
         let mut expected =
             giwri_domain::CanonicalJson::parse(&serde_json::to_vec(&envelope).unwrap())
                 .unwrap()

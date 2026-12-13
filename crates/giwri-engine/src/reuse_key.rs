@@ -45,13 +45,10 @@
 //! fact twice.
 //!
 //! *`uid`/`gid`, the home facility, and GIWRI's generated `/etc`.*
-//! Process-visible, and safely omitted only because a substitution source must
-//! have been kernel-confined, whose payload identity, home and `/etc` template
-//! are build constants. If that ever stops being true they join the key; when
-//! one of the constants changes, the layout does. What the template yields for
-//! one Waking is fully determined by those constants, the network grant and the
-//! Runtime's `name_service` choice — and the latter two are in the key, through
-//! the envelope.
+//! Process-visible. The home and template remain build constants, while the
+//! Summon's payload identity is explicit and is carried in the envelope. A
+//! substitution therefore cannot cross from unprivileged execution to namespace
+//! root.
 //!
 //! # The layout integer
 //!
@@ -89,8 +86,9 @@ use std::fmt;
 /// directory on disk. The envelope already differs — the footprint's status is
 /// `monitored` and states its poll interval — but the process-visible
 /// filesystem behind `/tmp` and the home changed shape too (`statfs` answers
-/// differently), which is the same reasoning layout 4 bumped on.
-pub const REUSE_KEY_LAYOUT: i32 = 5;
+/// differently), which is the same reasoning layout 4 bumped on. Layout 6
+/// adds the selected payload identity to the envelope.
+pub const REUSE_KEY_LAYOUT: i32 = 6;
 
 /// One resolved input, as the payload could observe it.
 ///
@@ -460,6 +458,22 @@ mod tests {
         )
     }
 
+    #[test]
+    fn namespace_root_and_unprivileged_payloads_have_different_reuse_keys() {
+        let user = body();
+        let mut root = body();
+        root.envelope = root
+            .envelope
+            .clone()
+            .identifying_payload_as(giwri_grammar::PayloadIdentity::Root);
+        assert_ne!(user.key(), root.key());
+        assert!(
+            String::from_utf8(root.to_canonical_bytes())
+                .unwrap()
+                .contains("\"payload_identity\":\"root\"")
+        );
+    }
+
     /// The canonical bytes, pinned member by member — the layout integer
     /// included, so a build computing over a different member set cannot
     /// silently agree with this one.
@@ -480,7 +494,7 @@ mod tests {
                 r#""inputs":[{{"access":"read","target":"/in/source.txt","value":"{}"}}]"#,
                 digest(b"the source")
             ),
-            r#""layout":5"#,
+            r#""layout":6"#,
             r#""runtime":"sha256:abcdef""#,
             r#""secrets":[{"delivery":"file","destination":"token","reference":"agent-api"}]"#,
             r#""slots":{"report":{"adapter":{"kind":"path","path":"/dist/report.txt"},"kind":"file"}}"#,
@@ -495,11 +509,11 @@ mod tests {
             "a payload whose standard input is empty reads nothing, and a null would claim \
              it reads something unnamed"
         );
-        assert_eq!(REUSE_KEY_LAYOUT, 5);
+        assert_eq!(REUSE_KEY_LAYOUT, 6);
         assert!(!rendered.contains("gate_selectors"));
         assert_eq!(
             body().key().to_string(),
-            "reuse-key:b3:e8a7e847f22dca9d73f83106b94bf9e0f74b12e91b46585e17bd413bdd3e7c79"
+            "reuse-key:b3:cae333dbe594044e383701eea6e198573900c0ee370797b1121bc7c567ca63f4"
         );
         assert_eq!(body().key().digest().domain(), DigestDomain::ReuseKey);
         assert_eq!(body(), body().clone());
@@ -651,7 +665,7 @@ mod tests {
         );
         assert_eq!(
             classified.key().to_string(),
-            "reuse-key:b3:aadc4b8b439de79cbb87837098defc6c805974b74d98447d4579e611f1b7c389"
+            "reuse-key:b3:24869148be06c5adfdbe11143cb2658b1b845775b5f31dfb568e09f41b2317b8"
         );
     }
 

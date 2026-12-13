@@ -12,7 +12,7 @@ default-runtime = "local"
 [ritual.runtime.local]
 
 [ritual.summon.gate]
-command = ["/bin/sh", "-c", "__GATE__"]
+command = ["sh", "-c", "__GATE__"]
 __REUSE__
 binding = [{ kind = "create", path = "/out/" }]
 slots.verdict = { path = "/out/verdict.json", kind = "json", shape = { type = "object", fields = { decision = { type = "enum", values = ["go", "hold", "stop"] }, score = { type = "integer", min = 0, max = 100 } } } }
@@ -22,12 +22,12 @@ outcomes.hold = { value = "verdict.decision", eq = "hold", slots = ["report"] }
 outcomes.high = { value = "verdict.score", ge = 80 }
 
 [ritual.summon.on_go]
-command = ["/bin/sh", "-c", "grep -q go in/verdict.json"]
+command = ["sh", "-c", "grep -q go in/verdict.json"]
 when = { producer = "gate", outcome = "go" }
 input = [{ from = "gate.verdict", target = "/in/verdict.json", access = "read" }]
 
 [ritual.summon.on_hold]
-command = ["/bin/sh", "-c", "test -f in/report.txt"]
+command = ["sh", "-c", "test -f in/report.txt"]
 when = { producer = "gate", outcome = "hold" }
 input = [{ from = "gate.report", target = "/in/report.txt", access = "read" }]
 

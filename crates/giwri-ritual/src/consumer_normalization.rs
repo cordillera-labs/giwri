@@ -275,6 +275,7 @@ fn summon_record(summon: &ConsumerSummon) -> CanonicalJson {
         runtime: summon.runtime.as_ref(),
         timeout: summon.timeout.as_ref(),
         scratch: summon.scratch,
+        identity: summon.identity,
         diagnostic_capture: summon.diagnostic_capture,
         bindings: &summon.bindings,
         slots: &summon.slots,

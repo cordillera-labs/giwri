@@ -106,8 +106,8 @@ pub use report_acknowledgement::{Acknowledged, Acknowledgements, ReportKind, Rep
 pub use ritual::{
     AccessMode, Adapter, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability,
     CapabilityClass, CaptureSummon, ConsumerExpansion, ConsumerGather, ConsumerRitual,
-    ConsumerSummon, DiagnosticCapture, Disposition, GatherSlot, NameService, PublishSummon,
-    ReusePolicy, RuntimeDefinition, SlotKind, StreamName, StreamSlot, SummonSlot,
+    ConsumerSummon, DiagnosticCapture, Disposition, GatherSlot, NameService, PayloadIdentity,
+    PublishSummon, ReusePolicy, RuntimeDefinition, SlotKind, StreamName, StreamSlot, SummonSlot,
 };
 pub use runtime_source::{
     MAXIMUM_PACKAGE_PATH, MAXIMUM_PACKAGES, NixAttributePath, NixInstallable, NixInstallableError,

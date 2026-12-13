@@ -602,16 +602,16 @@ entries = ["seed"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.summon.seed]
-command = ["/bin/sh", "-c", "printf seed > out/value"]
+command = ["sh", "-c", "printf seed > out/value"]
 binding = [{{ kind = "create", path = "/out/" }}]
 slots.value = {{ path = "/out/value", kind = "file" }}
 [ritual.summon.fail]
-command = ["/bin/sh", "-c", "while [ ! -e '{ready}' ]; do sleep 0.02; done; exit 1"]
+command = ["sh", "-c", "while [ ! -e '{ready}' ]; do sleep 0.02; done; exit 1"]
 input = [{{ from = "seed.value", target = "/in/value", access = "read" }}]
 outcomes.pass = {{ exit = 0 }}
 outcomes.fail = {{ exit = 1 }}
 [ritual.summon.slow]
-command = ["/bin/sh", "-c", "trap ': > {stopped}; exit 3' TERM; printf partial > out/report; : > '{ready}'; i=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i + 1)); done"]
+command = ["sh", "-c", "trap ': > {stopped}; exit 3' TERM; printf partial > out/report; : > '{ready}'; i=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i + 1)); done"]
 binding = [{{ kind = "create", path = "/out/" }}]
 slots.report = {{ path = "/out/report", kind = "file" }}
 input = [{{ from = "seed.value", target = "/in/value", access = "read" }}]

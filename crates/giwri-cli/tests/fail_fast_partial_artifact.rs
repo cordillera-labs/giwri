@@ -24,16 +24,16 @@ entries = ["seed"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.summon.seed]
-command = ["/bin/sh", "-c", "printf seed > out/value"]
+command = ["sh", "-c", "printf seed > out/value"]
 binding = [{ kind = "create", path = "/out/" }]
 slots.value = { path = "/out/value", kind = "file" }
 [ritual.summon.fail]
-command = ["/bin/sh", "-c", "i=0; while [ \"$i\" -lt 100 ]; do if [ -e '__MARKER__' ]; then exit 1; fi; sleep 0.05; i=$((i + 1)); done; exit 2"]
+command = ["sh", "-c", "i=0; while [ \"$i\" -lt 100 ]; do if [ -e '__MARKER__' ]; then exit 1; fi; sleep 0.05; i=$((i + 1)); done; exit 2"]
 input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 outcomes.pass = { exit = 0 }
 outcomes.fail = { exit = 1 }
 [ritual.summon.slow]
-command = ["/bin/sh", "-c", "printf partial > out/report; : > '__MARKER__'; i=0; while [ \"$i\" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done; exit 0"]
+command = ["sh", "-c", "printf partial > out/report; : > '__MARKER__'; i=0; while [ \"$i\" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done; exit 0"]
 binding = [{ kind = "create", path = "/out/" }]
 slots.report = { path = "/out/report", kind = "file" }
 input = [{ from = "seed.value", target = "/in/value", access = "read" }]
@@ -43,7 +43,7 @@ fail-fast = { stop-on = ["fail"] }
 outcomes.ok = { all = "pass" }
 outcomes.stopped = "stopped"
 [ritual.summon.check_absence]
-command = ["/bin/sh", "-c", "test ! -e in/report"]
+command = ["sh", "-c", "test ! -e in/report"]
 when = { producer = "suites", outcome = "stopped" }
 input = [{ from = "slow.report", target = "/in/report", access = "read", optional = true }]
 "#)

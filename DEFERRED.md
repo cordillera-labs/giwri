@@ -835,12 +835,31 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 
 ## `ritual status` contract digest for Alcove fills (2026-12-05)
 - **Deferred from:** `agent-plans/2026-12-05-alcove-first-slice.md`; owner decision `docs/ritual-composition-and-alcoves.md` §11.4.
-- **What remains:** `ritual status` would show a contract digest for each Alcove and each fill's restated contract, so that a parent revision that changed a contract is legible before anything is composed.
-- **Why deferred:** The first slice already refuses a mismatch at composition (`contract_mismatch`, located in the fill and naming the differing member). No contract has evolved yet, so the digest display waits until one does.
+- **What remains:** Nothing. `ritual status` compares current structured contract members, reports the affected fill path and differences, and labels existing normalized-definition identities by scope. It does not create a contract-only digest.
+- **Why deferred:** Completed by `agent-plans/2026-12-08-human-cli-presentation-and-ritual-contract-status.md`; the implementation follows the later owner decision to compare structured members directly.
+- **Status:** Completed
+
+## Pause a Waking at a Summon boundary (2026-12-08)
+- **Deferred from:** `agent-plans/2026-12-08-human-cli-presentation-and-ritual-contract-status.md` (explicit non-goal).
+- **What remains:** Design and implement an operator-controlled pause at a Summon boundary, including how a paused Waking is represented and resumed without changing recorded execution facts.
+- **Why deferred:** This is lifecycle control, independent of human presentation and read-only Ritual contract reporting.
+- **Status:** Pending
+
+## Retain and resume Waking transcripts (2026-12-08)
+- **Deferred from:** `agent-plans/2026-12-08-human-cli-presentation-and-ritual-contract-status.md` (explicit non-goal).
+- **What remains:** Define bounded transcript retention and an explicit resumption model for retained transcripts, including what evidence is durable and how sensitive output is handled.
+- **Why deferred:** Transcript lifecycle and retention policy are separate from the current CLI presentation and contract-status view.
 - **Status:** Pending
 
 ## Composition-only reports at Alcove fill nodes cannot be acknowledged (2026-12-05)
 - **Deferred from:** `agent-plans/2026-12-05-alcove-first-slice.md` (review 2, N3); `docs/ritual-composition-and-alcoves.md` §8.
 - **What remains:** Placing an Alcove inside a parent loop can produce `side_branch_per_visit` and `continuation_only_on_final_visit` reports at fill nodes, for example a fill Summon that reads a loop member and feeds nothing back. Nobody can acknowledge these reports today, so a composed graph with such fill shapes fails `giwri check --strict` while still validating and running. Fixing it needs an acknowledgement form, such as a parent key `<alcove>` that accepts these report kinds for the whole fill. A test in the first slice pins the current behaviour.
 - **Why deferred:** The owner's rule is YAGNI with refusal preferred, and the dogfood SDLC fills have no side branches. The other report kind that only composition creates, `timing_dependent_input` at fill nodes, is prevented in the first slice by refusing optional `contract.*` reads.
+- **Status:** Pending
+
+## Correlated host diagnostics for failed Wakings (2026-12-10)
+- **Deferred from:** Investigation of `scratch_limit_exceeded` in `graph_instance:01a258b9-0b38-7621-bd04-28eb70f415bc`.
+- **Priority:** Low.
+- **What remains:** When the scratch watchdog reports `scratch_limit_exceeded`, preserve a bounded metadata-only inventory of the scratch tree: relative paths, entry kinds, and file sizes, with enough accounting to show whether bytes or entries crossed the bound or measurement failed. Retain no scratch file contents. Make this diagnostic evidence explicitly available to a recovery Summon through the evidence-input model, and show it in `giwri why waking`. A bounded host-journal/process-log collector may supplement this later, but is not the primary requirement.
+- **Why deferred:** The Waking record currently gives only the generic `scratch_limit_exceeded` detail, and scratch bytes are deliberately never retained. The inventory needs a bounded encoding, explicit incomplete/unreadable states, and a clear evidence-input representation; path metadata can itself be sensitive. Host logs are supplementary, may be unavailable, and can contain unrelated or sensitive machine information.
 - **Status:** Pending

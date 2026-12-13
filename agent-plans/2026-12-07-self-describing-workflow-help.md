@@ -21,3 +21,8 @@ The dogfood session exposed a discoverability failure: command help does not say
 ## Step 3: validation
 
 - [ ] Run repository architecture checks, formatting, pedantic Clippy with warnings denied, the complete workspace test suite as appropriate, and `scripts/coverage.sh`, fixing failures before marking complete.
+
+The overlapping project-state guidance and presentation work is tracked in
+`agent-plans/2026-12-08-human-cli-presentation-and-ritual-contract-status.md`.
+Keep this plan In Progress until its shared repository validation is complete;
+do not duplicate the validation checklist here.

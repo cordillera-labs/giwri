@@ -7205,7 +7205,7 @@ mod tests {
 
         let machine = run(true, root.path(), RecordedQuestion::Waking, &waking).unwrap();
         let value: serde_json::Value = serde_json::from_str(&machine).unwrap();
-        assert_eq!(value["protocol_version"], 1);
+        assert_eq!(value["protocol_version"], 2);
         assert_eq!(value["payload"]["summon"], "report");
 
         let row = run(

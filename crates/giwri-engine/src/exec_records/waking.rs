@@ -117,7 +117,13 @@ impl Waking {
         executor: ExecutorInstanceId,
         authorized_at: ObservationTimestamp,
     ) -> Self {
-        let payload_identity = sandbox.effective_identity();
+        let payload_identity = sandbox.effective_identity(plan.payload_identity());
+        let envelope = match sandbox {
+            SandboxKind::LinuxNamespaces => {
+                envelope.identifying_payload_as(plan.payload_identity())
+            }
+            SandboxKind::Unsandboxed => envelope,
+        };
         Self {
             id,
             attempt: waking,

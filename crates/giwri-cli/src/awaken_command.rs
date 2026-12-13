@@ -552,6 +552,7 @@ pub(crate) fn run_anchored_with_association(
         unsandboxed,
         secret,
         2,
+        false,
         request,
         choose,
         warnings,
@@ -567,6 +568,7 @@ pub(crate) fn run_anchored_with_association_and_pool(
     unsandboxed: bool,
     secret: &[String],
     max_in_flight: usize,
+    retain_scratch_on_limit: bool,
     request: crate::history_association::AssociationRequest,
     choose: &mut dyn FnMut(
         &crate::history_association::AssociationQuestion,
@@ -574,7 +576,7 @@ pub(crate) fn run_anchored_with_association_and_pool(
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     let search = crate::local_config::LocalConfigSearch::of_this_process();
-    run_observed_with_local_config(
+    run_observed_with_local_config_and_scratch_policy(
         anchored,
         ritual_path,
         entry,
@@ -588,6 +590,7 @@ pub(crate) fn run_anchored_with_association_and_pool(
         request,
         choose,
         max_in_flight,
+        retain_scratch_on_limit,
     )
 }
 
@@ -696,6 +699,7 @@ pub fn run_anchored_with_arguments_and_policy(
         unsandboxed,
         secret,
         policy.max_in_flight(),
+        false,
         crate::history_association::AssociationRequest::Unlinked,
         &mut choose,
         warnings,
@@ -919,6 +923,7 @@ fn entry_selection_error(error: giwri_engine::EntrySelectionError) -> GiwriError
 /// the process search above, while a test can state a file without mutating
 /// process-wide environment.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 fn run_observed_with_local_config(
     anchored: &ProjectAnchor,
     ritual_path: &Path,
@@ -938,6 +943,45 @@ fn run_observed_with_local_config(
         String,
     >,
     max_in_flight: usize,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    run_observed_with_local_config_and_scratch_policy(
+        anchored,
+        ritual_path,
+        entry,
+        argument_selections,
+        unsandboxed,
+        secret,
+        observation,
+        workspace_root,
+        warnings,
+        local_config_search,
+        association_request,
+        choose_association,
+        max_in_flight,
+        false,
+    )
+}
+
+fn run_observed_with_local_config_and_scratch_policy(
+    anchored: &ProjectAnchor,
+    ritual_path: &Path,
+    entry: &[String],
+    argument_selections: &[String],
+    unsandboxed: bool,
+    secret: &[String],
+    observation: DurabilityObservation,
+    workspace_root: &Path,
+    warnings: &mut Vec<MachineWarning>,
+    local_config_search: &crate::local_config::LocalConfigSearch,
+    association_request: crate::history_association::AssociationRequest,
+    choose_association: &mut dyn FnMut(
+        &crate::history_association::AssociationQuestion,
+    ) -> Result<
+        crate::history_association::AssociationAnswer,
+        String,
+    >,
+    max_in_flight: usize,
+    retain_scratch_on_limit: bool,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     // The project configuration is read exactly once, here, and the value is
     // carried to every stage that needs it.
@@ -993,6 +1037,7 @@ fn run_observed_with_local_config(
             association: association_request,
             choose_association,
             max_in_flight,
+            retain_scratch_on_limit,
         },
         warnings,
     )

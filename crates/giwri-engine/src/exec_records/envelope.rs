@@ -4,7 +4,7 @@ use crate::execution_view::ExecutionView;
 use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use crate::resource_ceilings::EffectiveResourceCeilings;
 use giwri_domain::CanonicalJson;
-use giwri_grammar::{BindingKind, NameService, ViewPath};
+use giwri_grammar::{BindingKind, NameService, PayloadIdentity, ViewPath};
 use giwri_sandbox::NetworkAuthority;
 
 /// One scope of the process-visible view, as the envelope states it.
@@ -128,6 +128,7 @@ pub struct EnvelopeSummary {
     network: NetworkAuthority,
     ceilings: EffectiveResourceCeilings,
     name_service: Option<NameService>,
+    payload_identity: Option<PayloadIdentity>,
 }
 
 impl EnvelopeSummary {
@@ -149,6 +150,7 @@ impl EnvelopeSummary {
             network,
             ceilings,
             name_service: None,
+            payload_identity: None,
         }
     }
 
@@ -162,6 +164,20 @@ impl EnvelopeSummary {
     pub const fn resolving_names_through(mut self, source: NameService) -> Self {
         self.name_service = Some(source);
         self
+    }
+
+    /// The explicit payload identity selected inside the private user
+    /// namespace. Present only for a kernel-sandboxed Waking.
+    #[must_use]
+    pub const fn identifying_payload_as(mut self, identity: PayloadIdentity) -> Self {
+        self.payload_identity = Some(identity);
+        self
+    }
+
+    /// The selected namespace-local identity, absent for unsandboxed runs.
+    #[must_use]
+    pub const fn payload_identity(&self) -> Option<PayloadIdentity> {
+        self.payload_identity
     }
 
     /// Where the payload's name-service files came from, when GIWRI built its
@@ -187,6 +203,7 @@ impl EnvelopeSummary {
             network,
             ceilings,
             name_service: None,
+            payload_identity: None,
         }
     }
 
@@ -251,6 +268,12 @@ impl EnvelopeSummary {
                 CanonicalJson::string(source.keyword()),
             ));
         }
+        if let Some(identity) = self.payload_identity {
+            members.push(member(
+                "payload_identity",
+                CanonicalJson::string(identity.keyword()),
+            ));
+        }
         CanonicalJson::object_of_distinct_members(members)
     }
 
@@ -267,6 +290,16 @@ impl EnvelopeSummary {
             name_service: reader
                 .optional_member("name_service")
                 .map(|_| reader.named("name_service", NameService::of_keyword))
+                .transpose()?,
+            payload_identity: reader
+                .optional_member("payload_identity")
+                .map(|_| {
+                    reader.named("payload_identity", |value| match value {
+                        "user" => Some(PayloadIdentity::User),
+                        "root" => Some(PayloadIdentity::Root),
+                        _ => None,
+                    })
+                })
                 .transpose()?,
         };
         // The stream members are derived from the ceilings, so a body whose

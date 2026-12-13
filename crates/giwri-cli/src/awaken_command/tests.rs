@@ -2585,7 +2585,7 @@ fn any_sandbox_delegates_a_stoppable_launch_to_the_selected_implementation() {
     let scratch = TempDir::new().unwrap();
     let spec = SandboxSpec::new(
         scratch.path().join("root"),
-        vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit 4".to_owned()],
+        vec!["sh".to_owned(), "-c".to_owned(), "exit 4".to_owned()],
         std::time::Duration::from_secs(5),
     )
     .scratch_in(scratch.path().join("scratch"));

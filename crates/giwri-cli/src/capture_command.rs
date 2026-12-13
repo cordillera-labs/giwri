@@ -526,7 +526,7 @@ mod tests {
         let project = project();
         let rendered = run(true, project.path(), &mut Vec::new()).unwrap();
         let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
-        assert_eq!(value["protocol_version"], 1);
+        assert_eq!(value["protocol_version"], 2);
         assert!(
             value["payload"]["tree"]
                 .as_str()

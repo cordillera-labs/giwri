@@ -291,6 +291,7 @@ pub fn sandbox_spec(
         .delivering(secrets)
         .routing(streams.stdout.clone(), streams.stderr.clone())
         .reading(streams.stdin.clone())
+        .identifying_payload_as(plan.payload_identity())
 }
 
 /// Where one specification routes the payload's three streams.
@@ -402,6 +403,8 @@ pub struct Executor<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandb
     secrets: Option<&'engine dyn SecretSource>,
     ephemeral_root: Option<PathBuf>,
     capture_root: Option<PathBuf>,
+    /// Explicit invocation-local debugging choice; false for ordinary and resumed execution.
+    retain_scratch_on_limit: bool,
     /// What this executor admitted, so that recording a terminal fact does not
     /// re-read the project's whole `Waking` history to find an authorization it
     /// wrote itself. See [`WakingAdmissions`].
@@ -438,9 +441,17 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             secrets: None,
             ephemeral_root: None,
             capture_root: None,
+            retain_scratch_on_limit: false,
             admissions: WakingAdmissions::new(),
             scratch_swept: std::sync::Once::new(),
         }
+    }
+
+    /// Preserve scratch only when its watchdog reports a limit failure.
+    #[must_use]
+    pub const fn retaining_scratch_on_limit(mut self) -> Self {
+        self.retain_scratch_on_limit = true;
+        self
     }
 
     /// The same executor, creating the bootstrap realization's ephemeral secret
@@ -902,7 +913,9 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         // Only the kernel sandbox builds GIWRI's `/etc`; an unsandboxed
         // payload reads the host's own, which no choice here governs.
         Ok(match sandbox {
-            SandboxKind::LinuxNamespaces => envelope.resolving_names_through(plan.name_service()),
+            SandboxKind::LinuxNamespaces => envelope
+                .resolving_names_through(plan.name_service())
+                .identifying_payload_as(plan.payload_identity()),
             SandboxKind::Unsandboxed => envelope,
         })
     }
@@ -1195,9 +1208,13 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             streams: drained,
             capture_directory,
             scratch: verdict,
-            // Removed as soon as the payload is done with it, on every path
-            // that made one, and recorded beside the other removals.
-            scratch_cleanup: scratch.discard(),
+            // Retention is limited to the watchdog's own terminal verdict.
+            scratch_cleanup: if self.retain_scratch_on_limit && verdict == ScratchVerdict::Exceeded
+            {
+                scratch.retain()
+            } else {
+                scratch.discard()
+            },
         }
     }
 
@@ -3470,6 +3487,106 @@ mod tests {
                 waking.path().join("closed"),
                 std::fs::Permissions::from_mode(0o755),
             ));
+        }
+    }
+
+    #[test]
+    fn explicit_debug_retention_keeps_only_scratch_stopped_by_the_watchdog() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let timeline: Timeline = Arc::default();
+        let sandbox = Watched {
+            behaviour: Behaviour::CloseScratch,
+            kind: SandboxKind::LinuxNamespaces,
+            ..Watched::running(&timeline)
+        };
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        )
+        .retaining_scratch_on_limit();
+        let attempt = executor
+            .execute(&shell("exit 0", ""), any_effective_runtime())
+            .expect("execution observed")
+            .expect_attempted();
+        assert_eq!(
+            attempt
+                .result()
+                .classification()
+                .detail()
+                .map(DispositionDetail::code),
+            Some(DetailCode::ScratchLimitExceeded)
+        );
+        assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Retained);
+        let path = engine
+            .root
+            .join(".giwri")
+            .join(crate::scratch_watchdog::SCRATCH_DIRECTORY)
+            .join(attempt.waking().waking().as_uuid().to_string());
+        assert!(path.join("closed").exists(), "scratch remains inspectable");
+        std::fs::set_permissions(path.join("closed"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn debug_retention_still_cleans_non_limit_terminal_outcomes() {
+        let shell = std::env::split_paths(&std::env::var_os("PATH").expect("test PATH"))
+            .map(|directory| directory.join("sh"))
+            .find(|candidate| candidate.is_file())
+            .expect("a POSIX shell is available on PATH");
+        let shell = serde_json::to_string(&shell.display().to_string()).unwrap();
+        let cases = [
+            (
+                format!("command = [{shell}, \"-c\", \"exit 0\"]\n"),
+                Disposition::Resolved,
+            ),
+            (
+                format!("command = [{shell}, \"-c\", \"exit 7\"]\n"),
+                Disposition::ExecutionFailed,
+            ),
+        ];
+        for (body, disposition) in cases {
+            let engine = engine();
+            let registry = MemoryRecordRegistry::new();
+            let plan = resolving(&engine.store, &registry, &body);
+            let timeline: Timeline = Arc::default();
+            // This test exercises cleanup policy, not namespace isolation;
+            // use the direct launcher so it runs on hosts without the helper.
+            let sandbox = Watched::running(&timeline);
+            let executor = Executor::new(
+                &engine.store,
+                &registry,
+                &sandbox,
+                &engine.cache,
+                engine.workspace(),
+                ExecutorInstanceId::generate(),
+            )
+            .retaining_scratch_on_limit();
+            let attempt = executor
+                .execute(&plan, any_effective_runtime())
+                .expect("execution observed")
+                .expect_attempted();
+            assert_ne!(
+                attempt
+                    .result()
+                    .classification()
+                    .detail()
+                    .map(DispositionDetail::code),
+                Some(DetailCode::ScratchLimitExceeded)
+            );
+            assert_eq!(attempt.disposition(), disposition, "{attempt:?}");
+            assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Removed);
+            assert!(
+                sandbox
+                    .last()
+                    .scratch_directory()
+                    .is_none_or(|scratch| !scratch.exists())
+            );
         }
     }
 

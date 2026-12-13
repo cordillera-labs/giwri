@@ -9,7 +9,14 @@ pub use overlay::*;
 pub use topology::*;
 pub use understanding::*;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// Project identity resolved for a command that reached project state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectContext {
+    pub root: String,
+    pub resolution: String,
+}
 
 /// Stable machine-readable warning payload: a located condition that is valid
 /// and therefore never fails a command, but that a caller should still see.
@@ -38,10 +45,14 @@ impl MachineWarning {
 /// Stable envelope around successful machine-readable GIWRI output.
 ///
 /// `warnings` is omitted entirely when empty, so a command that reports none
-/// keeps exactly the shape it had before warnings existed.
+/// keeps exactly the shape it had before warnings existed. `project` is
+/// present when the command resolved a project root, and names its absolute
+/// path and whether discovery or an explicit flag supplied it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineEnvelope<T> {
     pub protocol_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectContext>,
     pub payload: T,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<MachineWarning>,
@@ -52,6 +63,7 @@ impl<T> MachineEnvelope<T> {
     pub const fn new(payload: T) -> Self {
         Self {
             protocol_version: PROTOCOL_VERSION,
+            project: None,
             payload,
             warnings: Vec::new(),
         }
@@ -62,6 +74,7 @@ impl<T> MachineEnvelope<T> {
     pub const fn with_warnings(payload: T, warnings: Vec<MachineWarning>) -> Self {
         Self {
             protocol_version: PROTOCOL_VERSION,
+            project: None,
             payload,
             warnings,
         }
@@ -107,10 +120,13 @@ impl MachineError {
 /// carried: a warning is about the invocation's inputs, not about whether the
 /// command went on to succeed, so a failure must not swallow it. It is
 /// omitted entirely when empty, so an error reported with no warnings keeps
-/// exactly the shape it had before warnings existed.
+/// exactly the shape it had before warnings existed. The resolved project
+/// context remains present when a failure follows project resolution.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineErrorEnvelope {
     pub protocol_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectContext>,
     pub error: MachineError,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<MachineWarning>,
@@ -121,6 +137,7 @@ impl MachineErrorEnvelope {
     pub fn new(error: MachineError) -> Self {
         Self {
             protocol_version: PROTOCOL_VERSION,
+            project: None,
             error,
             warnings: Vec::new(),
         }
@@ -132,6 +149,7 @@ impl MachineErrorEnvelope {
     pub fn with_warnings(error: MachineError, warnings: Vec<MachineWarning>) -> Self {
         Self {
             protocol_version: PROTOCOL_VERSION,
+            project: None,
             error,
             warnings,
         }
@@ -145,15 +163,15 @@ mod tests {
     #[test]
     fn envelope_has_a_fixed_protocol_version_and_stable_shape() {
         let envelope = MachineEnvelope::new("bones");
-        assert_eq!(envelope.protocol_version, 1);
+        assert_eq!(envelope.protocol_version, 2);
         assert_eq!(envelope.payload, "bones");
         assert_eq!(
             serde_json::to_string(&envelope).unwrap(),
-            r#"{"protocol_version":1,"payload":"bones"}"#
+            r#"{"protocol_version":2,"payload":"bones"}"#
         );
         assert_eq!(
             serde_json::from_str::<MachineEnvelope<String>>(
-                r#"{"protocol_version":1,"payload":"bones"}"#
+                r#"{"protocol_version":2,"payload":"bones"}"#
             )
             .unwrap(),
             MachineEnvelope::new("bones".to_owned())
@@ -175,14 +193,14 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&envelope).unwrap(),
             concat!(
-                r#"{"protocol_version":1,"payload":"bones","warnings":["#,
+                r#"{"protocol_version":2,"payload":"bones","warnings":["#,
                 r#"{"code":"exclude_covered_by_exclude","location":"capture.exclude[1]","#,
                 r#""message":"exclude 'docs/x/' is already covered by exclude 'docs/' and removes nothing further"}]}"#
             )
         );
         assert_eq!(
             serde_json::from_str::<MachineEnvelope<String>>(
-                r#"{"protocol_version":1,"payload":"bones"}"#
+                r#"{"protocol_version":2,"payload":"bones"}"#
             )
             .unwrap()
             .warnings,
@@ -203,15 +221,15 @@ mod tests {
         );
 
         let envelope = MachineErrorEnvelope::new(error.clone());
-        assert_eq!(envelope.protocol_version, 1);
+        assert_eq!(envelope.protocol_version, 2);
         assert_eq!(envelope.error, error);
         assert_eq!(
             serde_json::to_string(&envelope).unwrap(),
-            r#"{"protocol_version":1,"error":{"code":"engine_reserved_authority","message":"workflow bindings cannot acquire engine-reserved authority"}}"#
+            r#"{"protocol_version":2,"error":{"code":"engine_reserved_authority","message":"workflow bindings cannot acquire engine-reserved authority"}}"#
         );
         assert_eq!(
             serde_json::from_str::<MachineErrorEnvelope>(
-                r#"{"protocol_version":1,"error":{"code":"engine_reserved_authority","message":"workflow bindings cannot acquire engine-reserved authority"}}"#
+                r#"{"protocol_version":2,"error":{"code":"engine_reserved_authority","message":"workflow bindings cannot acquire engine-reserved authority"}}"#
             )
             .unwrap(),
             envelope
@@ -232,7 +250,7 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&envelope).unwrap(),
             concat!(
-                r#"{"protocol_version":1,"error":{"code":"syntax","#,
+                r#"{"protocol_version":2,"error":{"code":"syntax","#,
                 r#""message":"giwri.toml: invalid TOML"},"warnings":["#,
                 r#"{"code":"exclude_covered_by_exclude","location":"capture.exclude[0]","#,
                 r#""message":"exclude 'docs/x/' is already covered by exclude 'docs/' and removes nothing further"}]}"#
@@ -248,7 +266,7 @@ mod tests {
 
         assert_eq!(
             serde_json::to_string(&MachineErrorEnvelope::with_warnings(error, Vec::new())).unwrap(),
-            r#"{"protocol_version":1,"error":{"code":"syntax","message":"giwri.toml: invalid TOML"}}"#,
+            r#"{"protocol_version":2,"error":{"code":"syntax","message":"giwri.toml: invalid TOML"}}"#,
             "an error reported with no warnings is byte-identical to before"
         );
     }

@@ -1417,9 +1417,36 @@ fn only_the_waking_family_advanced_its_layout() {
     assert_eq!(decoded.id().kind(), RecordKind::Waking);
     assert_eq!(
         (decoded.effective_uid(), decoded.effective_gid()),
-        SandboxKind::Unsandboxed.effective_identity(),
+        SandboxKind::Unsandboxed.effective_identity(giwri_grammar::PayloadIdentity::User),
         "the recorded identity is the one that realization actually presents"
     );
+}
+
+#[test]
+fn an_explicit_root_summon_records_namespace_root_identity() {
+    let plan = ActivationPlan::of_summon(
+        ActivationId::generate(),
+        ExecutionContinuationId::generate(),
+        name("build"),
+        &summon("identity = \"root\"\n"),
+        &runtime_of("identity = \"root\"\n"),
+        None,
+        RecordId::generate(RecordKind::ResolvedInputSet),
+        ViewSpec::new([BoundScope::fresh(BindingKind::Create, view_path("/dist"))]),
+    );
+    let waking = Waking::new(
+        plan.mint_record(RecordKind::Waking),
+        WakingId::generate(),
+        &plan,
+        ReuseOutcome::Miss,
+        None,
+        &any_obtained_runtime(),
+        envelope(),
+        SandboxKind::LinuxNamespaces,
+        ExecutorInstanceId::generate(),
+        ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+    );
+    assert_eq!((waking.effective_uid(), waking.effective_gid()), (0, 0));
 }
 
 /// A kernel-sandboxed Waking records the fixed engine invariant rather than

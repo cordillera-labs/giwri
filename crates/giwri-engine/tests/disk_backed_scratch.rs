@@ -102,6 +102,17 @@ fn attempt_declaring(
     script: &str,
     keys: &str,
 ) -> Attempt {
+    attempt_declaring_with_debug_retention(scratch, sandbox, busybox, script, keys, false)
+}
+
+fn attempt_declaring_with_debug_retention(
+    scratch: &Path,
+    sandbox: &LinuxNamespaceSandbox,
+    busybox: &[u8],
+    script: &str,
+    keys: &str,
+    retain_scratch_on_limit: bool,
+) -> Attempt {
     let document = format!(
         "{}[ritual]\nruntime.local.capabilities = []\n\
          default-runtime = \"local\"\nname = \"r\"\nentries = [\"work\"]\n\
@@ -154,12 +165,54 @@ fn attempt_declaring(
         scratch.join("attempts"),
         ExecutorInstanceId::generate(),
     );
+    let executor = if retain_scratch_on_limit {
+        executor.retaining_scratch_on_limit()
+    } else {
+        executor
+    };
     match executor.execute(&plan, runtime).unwrap() {
         ActivationOutcome::Attempted(attempt) => *attempt,
         other @ ActivationOutcome::Substituted { .. } => {
             panic!("a fresh plan is attempted rather than substituted: {other:?}")
         }
     }
+}
+
+#[test]
+fn debug_option_retains_only_the_watchdog_stopped_scratch_directory() {
+    let scratch = tempfile::tempdir().unwrap();
+    let Some(sandbox) = sandbox(scratch.path()) else {
+        return;
+    };
+    let Some(busybox) = busybox() else {
+        return;
+    };
+    let attempt = attempt_declaring_with_debug_retention(
+        scratch.path(),
+        &sandbox,
+        &busybox,
+        "i=0; while [ $i -lt 70000 ]; do : > /tmp/n$i; i=$((i+1)); done; \\
+         while : ; do /bin/busybox sleep 1; done",
+        "",
+        true,
+    );
+    assert_eq!(
+        attempt
+            .result()
+            .classification()
+            .detail()
+            .map(giwri_engine::DispositionDetail::code),
+        Some(DetailCode::ScratchLimitExceeded)
+    );
+    assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Retained);
+    let retained = project(scratch.path())
+        .join(".giwri/scratch")
+        .join(attempt.waking().waking().as_uuid().to_string());
+    assert!(
+        retained.is_dir(),
+        "retained path is the ordinary per-Waking scratch location"
+    );
+    std::fs::remove_dir_all(retained).unwrap();
 }
 
 fn project(scratch: &Path) -> std::path::PathBuf {

@@ -121,10 +121,16 @@ impl ScratchDirectory {
     /// Removes the directory and everything the payload left in it, as the
     /// recorded cleanup fact.
     pub(crate) fn discard(self) -> CleanupOutcome {
-        match std::fs::remove_dir_all(&self.path) {
+        match crate::execution_view::discard_tree(&self.path) {
             Ok(()) => CleanupOutcome::Removed,
             Err(error) => CleanupOutcome::Failed(format!("{}: {error}", self.path.display())),
         }
+    }
+
+    /// Releases the live lock but leaves the directory for explicit debugging.
+    pub(crate) fn retain(self) -> CleanupOutcome {
+        drop(self);
+        CleanupOutcome::Retained
     }
 }
 
@@ -209,7 +215,9 @@ fn sweep_unheld(engine_root: &Path) -> io::Result<()> {
         if let Ok(child) = parent.descend(&name)
             && let Ok(Some(_unheld)) = child.try_lock_exclusive()
         {
-            drop(std::fs::remove_dir_all(root.path().join(&name)));
+            drop(crate::execution_view::discard_tree(
+                &root.path().join(&name),
+            ));
         }
     }
     Ok(())
@@ -374,6 +382,37 @@ mod tests {
         assert!(!exported.exists());
     }
 
+    #[test]
+    fn retained_scratch_stays_in_place_and_releases_its_live_lock() {
+        let (_project, engine) = engine_root();
+        let id = waking();
+        let scratch = ScratchDirectory::create(&engine, id).expect("created");
+        let path = scratch.exported().to_path_buf();
+        fs::write(path.join("debug.txt"), b"scratch is not harvested").unwrap();
+        assert_eq!(scratch.retain(), crate::CleanupOutcome::Retained);
+        assert_eq!(
+            fs::read(path.join("debug.txt")).unwrap(),
+            b"scratch is not harvested"
+        );
+        sweep(&engine);
+        assert!(!path.exists());
+    }
+
+    /// Namespace root can leave directories unreadable by the host process;
+    /// cleanup restores directory permissions before walking and removing them.
+    #[test]
+    fn a_discarded_scratch_relaxes_closed_directories() {
+        let (_project, engine) = engine_root();
+        let scratch = ScratchDirectory::create(&engine, waking()).expect("created");
+        let exported = scratch.exported().to_path_buf();
+        let closed = exported.join("tmp/closed/deeper");
+        fs::create_dir_all(&closed).unwrap();
+        fs::write(closed.join("kept"), b"left behind").unwrap();
+        fs::set_permissions(exported.join("tmp/closed"), fs::Permissions::from_mode(0o0)).unwrap();
+        assert_eq!(scratch.discard(), crate::CleanupOutcome::Removed);
+        assert!(!exported.exists());
+    }
+
     /// A removal the filesystem refuses is a recorded failure naming the
     /// directory, never a claim that the residue went.
     #[test]
@@ -381,19 +420,11 @@ mod tests {
         let (_project, engine) = engine_root();
         let scratch = ScratchDirectory::create(&engine, waking()).expect("created");
         let exported = scratch.exported().to_path_buf();
-        fs::create_dir_all(exported.join("tmp/closed")).unwrap();
-        fs::write(exported.join("tmp/closed/kept"), b"held").unwrap();
-        fs::set_permissions(
-            exported.join("tmp/closed"),
-            fs::Permissions::from_mode(0o500),
-        )
-        .unwrap();
+        let scratch_parent = engine.join(SCRATCH_DIRECTORY);
+        fs::set_permissions(&scratch_parent, fs::Permissions::from_mode(0o500)).unwrap();
         let cleanup = scratch.discard();
-        fs::set_permissions(
-            exported.join("tmp/closed"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
+        fs::set_permissions(&scratch_parent, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::execution_view::discard_tree(&exported).unwrap();
         assert!(
             matches!(&cleanup, crate::CleanupOutcome::Failed(detail) if detail.contains("scratch")),
             "{cleanup:?}"
@@ -425,8 +456,9 @@ mod tests {
         let leftover = engine
             .join(SCRATCH_DIRECTORY)
             .join(waking().as_uuid().to_string());
-        fs::create_dir_all(leftover.join("tmp")).unwrap();
+        fs::create_dir_all(leftover.join("tmp/closed")).unwrap();
         fs::write(leftover.join("tmp/residue"), b"a crashed Waking's").unwrap();
+        fs::set_permissions(leftover.join("tmp/closed"), fs::Permissions::from_mode(0o0)).unwrap();
 
         sweep(&engine);
 

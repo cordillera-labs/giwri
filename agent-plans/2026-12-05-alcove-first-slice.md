@@ -27,7 +27,7 @@
 - **Anchoring:** implicit anchoring of fill entries. A fill entry that reads no contract input is anchored only by the Alcove's `when` or `after`; without either it is refused.
 - **Strict-cleanliness at fill nodes:** a `side_branch_per_visit` or `continuation_only_on_final_visit` report that exists only once a fill sits in a parent loop cannot be acknowledged by anyone in this slice. It leaves the composed graph unacknowledged under `check --strict` (DEFERRED.md; pinned by a test).
 - **Status and history:**
-  - the `ritual status` contract digest (§11.4; DEFERRED.md);
+  - the `ritual status` structured contract comparison (completed by `2026-12-08-human-cli-presentation-and-ritual-contract-status.md`; no contract-only digest);
   - per-component RitualRevision linking of a run (runs link the parent only);
   - recording each fill text's relation to the admission Capture (the parent's `matches_loaded_text` has no fill counterpart).
 - **Display (second plan):**

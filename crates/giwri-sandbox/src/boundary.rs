@@ -19,18 +19,19 @@ use std::time::Duration;
 /// The portable identity every kernel-sandboxed V1 payload receives.
 ///
 /// This is a sandbox execution invariant rather than anything a Ritual author
-/// or a Runtime provider chooses: there is exactly one V1 sandbox identity, so
-/// there is nothing to author, and an OCI image's `Config.User` cannot move it.
+/// or a Runtime provider chooses. A command Summon may expressly select
+/// namespace-local root; an OCI image's `Config.User` cannot choose or
+/// override either identity.
 /// Construction is a different job done by a different identity — stage 2 builds
 /// the private root as uid 0 of its own user namespace — and this is the
 /// identity that construction root is finally mapped down to, once every
 /// privileged setup step is complete and before any payload code runs.
-pub const SANDBOX_PAYLOAD_UID: u32 = 1000;
+pub const SANDBOX_PAYLOAD_UID: u32 = giwri_grammar::PayloadIdentity::User.uid();
 /// The portable primary group every kernel-sandboxed V1 payload receives.
 ///
 /// The payload namespace maps this one gid and denies `setgroups` before it, so
 /// no host supplementary group is ever mapped into the sandbox identity.
-pub const SANDBOX_PAYLOAD_GID: u32 = 1000;
+pub const SANDBOX_PAYLOAD_GID: u32 = giwri_grammar::PayloadIdentity::User.gid();
 
 #[cfg(target_os = "linux")]
 use crate::capture::CaptureEndpoint;
@@ -134,15 +135,18 @@ impl SandboxKind {
 
     /// Numeric identity the payload actually observes for this realization.
     ///
-    /// Kernel-sandboxed execution is the fixed engine invariant, which is why it
-    /// is a constant rather than a measurement. Unsandboxed execution cannot
+    /// Kernel-sandboxed execution follows the Summon's declared namespace
+    /// identity. Unsandboxed execution cannot
     /// synthesize that identity and does not pretend to: the payload is an
     /// ordinary child of the engine process and observes the invoking host
     /// account, which is one of the reasons that realization stays weak.
     #[must_use]
-    pub fn effective_identity(self) -> (u32, u32) {
+    pub fn effective_identity(self, identity: giwri_grammar::PayloadIdentity) -> (u32, u32) {
         match self {
-            Self::LinuxNamespaces => (SANDBOX_PAYLOAD_UID, SANDBOX_PAYLOAD_GID),
+            Self::LinuxNamespaces => match identity {
+                giwri_grammar::PayloadIdentity::User => (SANDBOX_PAYLOAD_UID, SANDBOX_PAYLOAD_GID),
+                giwri_grammar::PayloadIdentity::Root => (0, 0),
+            },
             Self::Unsandboxed => unsandboxed_identity(),
         }
     }
@@ -615,7 +619,7 @@ mod tests {
     #[test]
     fn each_realization_states_the_identity_its_payload_observes() {
         assert_eq!(
-            SandboxKind::LinuxNamespaces.effective_identity(),
+            SandboxKind::LinuxNamespaces.effective_identity(giwri_grammar::PayloadIdentity::User),
             (SANDBOX_PAYLOAD_UID, SANDBOX_PAYLOAD_GID),
             "the kernel realization's identity is fixed, never read from the host"
         );
@@ -626,12 +630,17 @@ mod tests {
         assert_ne!(SANDBOX_PAYLOAD_GID, 0);
         #[cfg(target_os = "linux")]
         assert_eq!(
-            SandboxKind::Unsandboxed.effective_identity(),
+            SandboxKind::Unsandboxed.effective_identity(giwri_grammar::PayloadIdentity::User),
             (
                 nix::unistd::getuid().as_raw(),
                 nix::unistd::getgid().as_raw()
             ),
             "the development realization observes the invoking account, truthfully"
+        );
+        assert_eq!(
+            SandboxKind::LinuxNamespaces.effective_identity(giwri_grammar::PayloadIdentity::Root),
+            (0, 0),
+            "namespace root is an explicit identity choice"
         );
     }
 

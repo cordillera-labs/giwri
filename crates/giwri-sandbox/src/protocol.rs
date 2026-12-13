@@ -115,8 +115,9 @@ use zeroize::Zeroizing;
 /// engine's watchdog now holds. A helper of revision 8 would mount a bounded
 /// tmpfs where the engine is watching a directory, so the two must not meet:
 /// the version says so at the first line rather than leaving it to the
-/// closed field vocabulary.
-pub const PROTOCOL_VERSION: u32 = 9;
+/// closed field vocabulary. Revision 10 carries the optional namespace-root
+/// payload identity.
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// The build both ends must agree on.
 pub const BUILD_FINGERPRINT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
@@ -540,6 +541,9 @@ pub fn encode_request(
         ));
     }
     lines.push(format!("network {}", spec.network().keyword()));
+    if spec.payload_identity() == giwri_grammar::PayloadIdentity::Root {
+        lines.push("identity root".to_owned());
+    }
     lines.push(format!(
         "timeout-ms {}",
         u64::try_from(spec.timeout().as_millis()).unwrap_or(u64::MAX)
@@ -810,6 +814,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     let mut runtime = Vec::new();
     let mut scopes = Vec::new();
     let mut network = None;
+    let mut identity = giwri_grammar::PayloadIdentity::User;
     let mut timeout = None;
     let mut ceilings = BTreeMap::new();
     let mut scratch = None;
@@ -855,6 +860,13 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
                     NetworkAuthority::from_keyword(value)
                         .ok_or_else(|| field(line, "no such network authority"))?,
                 );
+            }
+            ["identity", value] => {
+                identity = match *value {
+                    "user" => giwri_grammar::PayloadIdentity::User,
+                    "root" => giwri_grammar::PayloadIdentity::Root,
+                    _ => return Err(field(line, "no such payload identity")),
+                };
             }
             ["timeout-ms", value] => {
                 timeout = Some(Duration::from_millis(number(
@@ -918,6 +930,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
             field: "timeout-ms",
         })?,
     )
+    .identifying_payload_as(identity)
     .projecting(runtime)
     .granting(scopes)
     .reaching(network.ok_or(ProtocolError::Missing { field: "network" })?)
@@ -1176,7 +1189,7 @@ mod tests {
     }
 
     #[test]
-    fn the_v6_reader_refuses_v7_and_v6_requests_keep_their_wire_version() {
+    fn the_v10_reader_refuses_stop_frames_as_requests_and_keeps_its_wire_version() {
         let spec = full_spec();
         let v7 = encode_stop_control_request(&spec, SetupStage::RootConstruction).unwrap();
         assert_eq!(
@@ -1187,12 +1200,11 @@ mod tests {
             })
         );
 
-        let v6 = encode_request(&spec, SetupStage::RootConstruction).unwrap();
-        assert!(v6.starts_with(&format!("{REQUEST_HEADER} {PROTOCOL_VERSION} ")));
+        let v10 = encode_request(&spec, SetupStage::RootConstruction).unwrap();
+        assert!(v10.starts_with(&format!("{REQUEST_HEADER} {PROTOCOL_VERSION} ")));
         assert_eq!(
-            PROTOCOL_VERSION, 9,
-            "a disk-backed scratch surface changes what the helper builds; 7 is the \
-             stop-control framing's own revision"
+            PROTOCOL_VERSION, 10,
+            "namespace-root identity changes the helper request; stop control keeps its own revision"
         );
     }
 
@@ -1304,6 +1316,19 @@ mod tests {
             Path::new("/views/w0/app/out dir"),
             "a space inside a path is escaped rather than splitting the field"
         );
+    }
+
+    #[test]
+    fn an_explicit_namespace_root_identity_survives_the_request_round_trip() {
+        let spec = full_spec().identifying_payload_as(giwri_grammar::PayloadIdentity::Root);
+        let text = encode_request(&spec, SetupStage::RootConstruction).unwrap();
+        assert!(text.contains("identity root\n"));
+        let (_, decoded) = decode_request(&text).unwrap();
+        assert_eq!(
+            decoded.payload_identity(),
+            giwri_grammar::PayloadIdentity::Root
+        );
+        assert_eq!(decoded, spec);
     }
 
     /// The generated template is the default and crosses as nothing; the

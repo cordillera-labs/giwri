@@ -252,7 +252,13 @@ through the anchored engine-private creation path so it is always on the state
 directory's own filesystem (a reflink out of it stays possible), held under an
 exclusive advisory lock for the Waking's life, removed on every terminal path as
 part of the recorded cleanup fact, and swept once per executor when no live
-Waking holds it. The watchdog runs on an engine thread for the life of the
+Waking holds it. The explicit, invocation-local `invoke
+--retain-scratch-on-limit` debugging option is the sole exception: when that
+Waking's watchdog reports `scratch_limit_exceeded`, the engine releases the
+lock, leaves the directory at the same path, and records cleanup as `retained`.
+All successes and other terminal outcomes still remove scratch. Retained scratch
+is not harvested into CAS or treated as workflow output; later sweeps may remove
+it once no live Waking holds it. The watchdog runs on an engine thread for the life of the
 payload; the alternative, a helper-side thread, would cost the same walk inside
 the namespace and need a new report kind to say why it stopped, so the engine is
 where it lives.

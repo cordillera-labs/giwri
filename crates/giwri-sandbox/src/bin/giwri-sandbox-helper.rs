@@ -56,11 +56,11 @@ fn main() -> ExitCode {
 mod linux {
     use giwri_sandbox::{
         ETC_FACILITY, HOME_FACILITY, HelperControl, HelperReport, InputRouting, NetworkAuthority,
-        OutputRouting, PIVOT_PARKING, ProjectedEntry, ResourceCeiling, SANDBOX_PAYLOAD_GID,
-        SANDBOX_PAYLOAD_UID, SCRATCH_STAGING, STOP_REQUEST_GRACE, SandboxSpec, ScopeGrant,
-        SecretDelivery, SetupStage, SetupStep, Writability, decode_any_request,
-        encode_control_frame, encode_payload_started, encode_report, encode_request,
-        encode_stop_control_request, projected_entries, read_control_frame,
+        OutputRouting, PIVOT_PARKING, ProjectedEntry, ResourceCeiling, SCRATCH_STAGING,
+        STOP_REQUEST_GRACE, SandboxSpec, ScopeGrant, SecretDelivery, SetupStage, SetupStep,
+        Writability, decode_any_request, encode_control_frame, encode_payload_started,
+        encode_report, encode_request, encode_stop_control_request, projected_entries,
+        read_control_frame,
     };
     use giwri_threshold::process::GroupMember;
     use std::fs::{self, File, OpenOptions};
@@ -973,7 +973,7 @@ mod linux {
         }
 
         at(SetupStep::HostName, sethostname(SANDBOX_HOST_NAME))?;
-        enter_payload_identity()?;
+        enter_payload_identity(spec)?;
         apply_landlock(spec)?;
         at(
             SetupStep::WorkingDirectory,
@@ -983,17 +983,18 @@ mod linux {
     }
 
     /// Separates construction-root from the identity handed to arbitrary payload
-    /// code. Every setup action that spends namespace authority has run by this
-    /// point; the nested map turns stage 2's namespace-local root into the one
-    /// fixed non-root identity while preserving the outer invoking-account
-    /// mapping, so a write through a writable scope still lands owned by the
-    /// invoking host account.
+    /// code. Every setup action that spends construction authority has run by
+    /// this point; the nested map turns stage 2's namespace-local root into the
+    /// explicitly selected identity while preserving the outer
+    /// invoking-account mapping, so a write through a writable scope still
+    /// lands owned by the invoking host account.
     ///
-    /// Only Landlock and the working directory follow, and neither needs
-    /// authority this gives up. The single map line is what makes the residual
-    /// host supplementary groups unmapped: `setgroups` is denied first, so no
-    /// host group is ever mapped into the identity the payload observes.
-    fn enter_payload_identity() -> Staged<()> {
+    /// The ordinary identity drops every capability before Landlock and the
+    /// working directory follow. Namespace root keeps only capabilities of its
+    /// nested user namespace; the mount namespace remains owned by its parent.
+    /// `setgroups` is denied before the single gid map in either case, so no
+    /// host supplementary group is ever mapped into the payload identity.
+    fn enter_payload_identity(spec: &SandboxSpec) -> Staged<()> {
         at(
             SetupStep::PayloadUserNamespace,
             unshare(CloneFlags::CLONE_NEWUSER),
@@ -1004,30 +1005,39 @@ mod linux {
         )?;
         at(
             SetupStep::PayloadUidMap,
-            fs::write("/proc/self/uid_map", format!("{SANDBOX_PAYLOAD_UID} 0 1")),
+            fs::write(
+                "/proc/self/uid_map",
+                format!("{} 0 1", spec.payload_identity().uid()),
+            ),
         )?;
         at(
             SetupStep::PayloadGidMap,
-            fs::write("/proc/self/gid_map", format!("{SANDBOX_PAYLOAD_GID} 0 1")),
+            fs::write(
+                "/proc/self/gid_map",
+                format!("{} 0 1", spec.payload_identity().gid()),
+            ),
         )?;
 
-        // A newly created user namespace grants construction capabilities to
-        // its creator. The payload boundary has no use for any of them, so
-        // every process-visible set is cleared, the bounding ceiling included.
+        // A newly created user namespace grants capabilities to its creator.
+        // The default payload identity has no use for them, so every set is
+        // cleared, bounding included. Explicit namespace root keeps these
+        // capabilities, which are scoped to this nested user namespace.
         //
         // The order within this loop is load-bearing. Clearing the bounding set
         // is `PR_CAPBSET_DROP` once per capability, and the kernel gates each
         // drop on `CAP_SETPCAP` being effective in the current user namespace.
         // The namespace this stage just created still grants it, so the ceiling
         // must fall before Effective and Permitted give that authority up.
-        for set in [
-            caps::CapSet::Bounding,
-            caps::CapSet::Inheritable,
-            caps::CapSet::Ambient,
-            caps::CapSet::Effective,
-            caps::CapSet::Permitted,
-        ] {
-            at(SetupStep::PayloadCapabilities, caps::clear(None, set))?;
+        if spec.payload_identity() == giwri_grammar::PayloadIdentity::User {
+            for set in [
+                caps::CapSet::Bounding,
+                caps::CapSet::Inheritable,
+                caps::CapSet::Ambient,
+                caps::CapSet::Effective,
+                caps::CapSet::Permitted,
+            ] {
+                at(SetupStep::PayloadCapabilities, caps::clear(None, set))?;
+            }
         }
         Ok(())
     }

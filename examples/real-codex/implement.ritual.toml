@@ -36,6 +36,9 @@ chmod -R u+w "$GIWRI_SCOPE_OUT"/work
 cp "$GIWRI_SECRET_FILE_CODEX_AUTH" /tmp/codex/auth.json
 chmod 600 /tmp/codex/auth.json
 export CODEX_HOME=/tmp/codex CARGO_HOME=/tmp/cargo-home CARGO_TARGET_DIR=/tmp/agent-target
+# Agent-side focused builds share bounded scratch with Codex and its session.
+# Keep debug artifacts lean; the root test Waking owns the full suite gate.
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 if [ -f "${GIWRI_SCOPE_IN_FEEDBACK:-/dev/null/absent}" ]; then
   cp "${GIWRI_SCOPE_IN_FEEDBACK:-/dev/null/absent}" /tmp/feedback.txt
   extra='Previous build/test output is in /tmp/feedback.txt. Fix the reported problems.'
@@ -51,9 +54,9 @@ if [ -d "${GIWRI_SCOPE_IN_SESSION:-/dev/null/absent}" ]; then
   mkdir -p /tmp/codex/sessions
   cp -a "$GIWRI_SCOPE_IN_SESSION"/. /tmp/codex/sessions/
   chmod -R u+w /tmp/codex/sessions
-  codex exec resume --last --ignore-user-config --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json --output-last-message "$GIWRI_SCOPE_OUT"/summary.txt "$prompt"
+  codex exec resume --last --model gpt-6-luna --ignore-user-config --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json --output-last-message "$GIWRI_SCOPE_OUT"/summary.txt "$prompt"
 else
-  codex exec --ignore-user-config --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json --output-last-message "$GIWRI_SCOPE_OUT"/summary.txt "$prompt"
+  codex exec --model gpt-6-luna --ignore-user-config --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json --output-last-message "$GIWRI_SCOPE_OUT"/summary.txt "$prompt"
 fi
 mkdir -p "$GIWRI_SCOPE_OUT"/session
 cp -a /tmp/codex/sessions/. "$GIWRI_SCOPE_OUT"/session/
@@ -73,26 +76,48 @@ slots.summary = { path = "/out/summary.txt", kind = "file" }
 slots.session = { path = "/out/session", kind = "tree" }
 slots.transcript = { stream = "stdout", kind = "file", limit = "128MiB" }
 timeout = "2h"
-scratch = "8GiB"
+scratch = "24GiB"
 
 [ritual.summon.build_test]
 command = ["bash", "-c", '''set -eu
 mkdir -p /tmp/work
 cp -a "$GIWRI_SCOPE_IN_WORK"/. /tmp/work/
 chmod -R u+w /tmp/work
+# These tests invoke the local/bootstrap Runtime and intentionally clear its
+# environment. The root sandbox is a Nix userspace without host /bin or
+# /usr/bin, so provide FHS command lookup from every bin directory in this
+# Waking's pinned toolchain PATH, including coreutils for `true`, `cat`, etc.
+IFS=: read -r -a runtime_dirs <<< "$PATH"
+for runtime_dir in "${runtime_dirs[@]}"; do
+  case "$runtime_dir" in /bin|/usr/bin) continue ;; esac
+  [ -d "$runtime_dir" ] || continue
+  cp -an "$runtime_dir"/. /usr/bin/
+done
+ln -sfn "$(command -v bash)" /bin/sh
+for utility in /usr/bin/*; do
+  [ -e "$utility" ] || [ -L "$utility" ] || continue
+  ln -sfn "$utility" "/bin/${utility##*/}"
+done
 export CARGO_TARGET_DIR=/tmp/target
+export GIWRI_TEST_SANDBOX_HELPER_DEST=/usr/lib/giwri/giwri-sandbox-helper
 bash "$GIWRI_SCOPE_IN_ORIGINAL"/examples/real-codex/test-gate.sh /tmp/work "$GIWRI_SCOPE_OUT"/report.txt
 ''']
+identity = "root"
 input = [
   { from = "implement.work", target = "/in/work", access = "read" },
   { from = "project.capture", target = "/in/original", access = "read" },
 ]
-binding = [{ kind = "create", path = "/out/" }]
+binding = [
+  { kind = "create", path = "/out/" },
+  { kind = "create", path = "/bin/" },
+  { kind = "create", path = "/usr/bin/" },
+  { kind = "create", path = "/usr/lib/giwri/" },
+]
 slots.report = { path = "/out/report.txt", kind = "file" }
 outcomes.pass = { exit = 0 }
 outcomes.fail = { exit = 1 }
 timeout = "3h"
-scratch = "30GiB"
+scratch = "64GiB"
 
 [ritual.summon.deliver]
 when = { producer = "build_test", outcome = "pass" }

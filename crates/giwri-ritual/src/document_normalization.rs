@@ -385,6 +385,7 @@ pub(crate) struct ProcessContract<'a> {
     pub(crate) runtime: Option<&'a Name>,
     pub(crate) timeout: Option<&'a giwri_grammar::AuthoredDuration>,
     pub(crate) scratch: Option<giwri_grammar::ByteLimit>,
+    pub(crate) identity: Option<giwri_grammar::PayloadIdentity>,
     pub(crate) diagnostic_capture: Option<giwri_grammar::DiagnosticCapture>,
     pub(crate) bindings: &'a [Binding],
     pub(crate) slots: &'a std::collections::BTreeMap<Name, SummonSlot>,
@@ -435,6 +436,12 @@ pub(crate) fn process_contract_members(
         members.push(member(
             record_members::SCRATCH,
             CanonicalJson::string(scratch.to_string()),
+        ));
+    }
+    if let Some(identity) = contract.identity {
+        members.push(member(
+            record_members::IDENTITY,
+            CanonicalJson::string(identity.keyword()),
         ));
     }
     if let Some(capture) = contract.diagnostic_capture {

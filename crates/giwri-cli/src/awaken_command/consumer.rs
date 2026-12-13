@@ -67,6 +67,7 @@ pub(super) struct ConsumerInvocation<'a> {
             &crate::history_association::AssociationQuestion,
         ) -> Result<crate::history_association::AssociationAnswer, String>,
     pub max_in_flight: usize,
+    pub retain_scratch_on_limit: bool,
 }
 
 fn unsupported(location: &str, what: impl Into<String>) -> GiwriError {
@@ -236,6 +237,11 @@ pub(super) fn run(
         executor_instance,
     )
     .resolving_secrets(&secrets);
+    let executor = if invocation.retain_scratch_on_limit {
+        executor.retaining_scratch_on_limit()
+    } else {
+        executor
+    };
 
     let started_at = ObservationTimestamp::observe(ClockQuality::Unknown);
     let admission = admit_graph_instance(
@@ -354,10 +360,26 @@ pub(super) fn run(
     #[cfg(test)]
     tests::observe_projection(&driver.facts);
     let outcome = driver.outcome();
+    let retained_scratch = driver
+        .attempts
+        .values()
+        .filter_map(|attempt| {
+            (attempt.evidence.cleanup() == &giwri_engine::CleanupOutcome::Retained).then(|| {
+                invocation
+                    .anchored
+                    .path()
+                    .join(".giwri/scratch")
+                    .join(attempt.evidence.waking().to_string())
+                    .display()
+                    .to_string()
+            })
+        })
+        .collect();
     let payload = AwakenPayload {
         entries: entries.iter().map(ToString::to_string).collect(),
         sandbox: sandbox_kind.keyword().to_owned(),
         visits: driver.visits_report,
+        retained_scratch,
         outcome,
         resume: None,
     };
@@ -2503,7 +2525,7 @@ impl PinnedRun {
             .load(&instance.effective_configuration())
             .text()
             .and_then(|bytes| EffectiveConfigurationSnapshot::decode(&bytes).text())
-            .map_err(&refuse)?;
+            .map_err(refuse)?;
         let (text, pins) = (instance.definition_text(), effective.composition());
         let loaded = pinned_definition(content, text, pins, project_root)?;
         let composed = loaded.composed.is_some();
@@ -2613,7 +2635,7 @@ pub(super) fn resume(
         branch.selected_records(),
     )
     .text()
-    .map_err(&refuse)?;
+    .map_err(refuse)?;
     let branch = if recovered.wrote() {
         giwri_engine::reconstruct_branch(
             content,
@@ -2622,7 +2644,7 @@ pub(super) fn resume(
             &giwri_store::Promised::nothing(),
         )
         .text()
-        .map_err(&refuse)?
+        .map_err(refuse)?
     } else {
         branch
     };
@@ -2633,11 +2655,11 @@ pub(super) fn resume(
     let ritual = pinned.validated.ritual();
     let invocation_values = &pinned.invocation_values;
     let invocation_record = &pinned.invocation_record;
-    let scheduler = pinned.scheduler().map_err(&refuse)?;
-    let recovered = recovered_projection(content, branch, plan, ritual).map_err(&refuse)?;
+    let scheduler = pinned.scheduler().map_err(refuse)?;
+    let recovered = recovered_projection(content, branch, plan, ritual).map_err(refuse)?;
     #[cfg(test)]
     tests::observe_projection(&recovered.facts);
-    let decisions = scheduler.decide(&recovered.facts).text().map_err(&refuse)?;
+    let decisions = scheduler.decide(&recovered.facts).text().map_err(refuse)?;
     let entries: Vec<String> = pinned.selected.iter().map(ToString::to_string).collect();
     if decisions.is_empty() && recovered.unsettled.is_empty() {
         let outcome = explain::outcome(
@@ -2651,6 +2673,7 @@ pub(super) fn resume(
             entries,
             sandbox: instance.executor_profile().to_owned(),
             visits: Vec::new(),
+            retained_scratch: Vec::new(),
             outcome: outcome.expect("the resumed projection was just decided without a fault"),
             resume: Some(super::report::ResumeReport {
                 parent: parent.to_string(),
@@ -2771,6 +2794,7 @@ pub(super) fn resume(
         entries,
         sandbox: sandbox_kind.keyword().to_owned(),
         visits: driver.visits_report,
+        retained_scratch: Vec::new(),
         outcome,
         resume: Some(super::report::ResumeReport {
             parent: parent.to_string(),

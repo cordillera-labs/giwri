@@ -45,6 +45,9 @@ pub struct AwakenPayload {
     pub entries: Vec<String>,
     pub sandbox: String,
     pub visits: Vec<AwakenVisit>,
+    /// Project-local scratch paths retained by an explicit invoke debug option.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retained_scratch: Vec<String>,
     pub outcome: OutcomeReport,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub resume: Option<ResumeReport>,
@@ -513,6 +516,13 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
         summary.push_str("; ");
         summary.push_str(&visits.join(", "));
     }
+    for path in &payload.retained_scratch {
+        let quoted = format!("'{}'", path.replace('\'', "'\\''"));
+        let _ = write!(
+            summary,
+            "; retained scratch: {path} (cleanup: rm -rf -- {quoted})"
+        );
+    }
     summary
 }
 
@@ -621,6 +631,7 @@ mod tests {
                 diagnostic: None,
                 created: None,
             }],
+            retained_scratch: Vec::new(),
             outcome: report,
             resume: None,
         });
@@ -629,6 +640,23 @@ mod tests {
             "ritual partially succeeded: 1 successes out of 2 leaves (1 failures; 0 exhausted, 0 blocked); \
              not resolved: review (execution_failed); review visit 2/3"
         );
+    }
+
+    #[test]
+    fn retained_scratch_is_visible_with_a_cleanup_command() {
+        let payload = AwakenPayload {
+            entries: Vec::new(),
+            sandbox: "linux".to_owned(),
+            visits: Vec::new(),
+            retained_scratch: vec!["/project with space/.giwri/scratch/id".to_owned()],
+            outcome: outcome(OutcomeFrontier::Closed, 0, 1, 0, 0, Some("0/1"), None),
+            resume: None,
+        };
+        let rendered = summary_line(&payload);
+        assert!(rendered.contains("retained scratch: /project with space/.giwri/scratch/id"));
+        assert!(rendered.contains("cleanup: rm -rf -- '/project with space/.giwri/scratch/id'"));
+        let json = serde_json::to_string(&payload).unwrap();
+        assert!(json.contains("/project with space/.giwri/scratch/id"));
     }
 
     /// An outcome counts §6's leaves, and says so.
@@ -642,6 +670,7 @@ mod tests {
                 entries: Vec::new(),
                 sandbox: "linux".to_owned(),
                 visits: Vec::new(),
+                retained_scratch: Vec::new(),
                 outcome: report,
                 resume: None,
             })
@@ -688,6 +717,7 @@ mod tests {
                 diagnostic: None,
                 created: None,
             }],
+            retained_scratch: Vec::new(),
             outcome: outcome(OutcomeFrontier::Closed, 1, 0, 0, 0, Some("1/1"), None),
             resume: None,
         };
@@ -731,6 +761,7 @@ mod tests {
                     created: None,
                 },
             ],
+            retained_scratch: Vec::new(),
             outcome: pulled,
             ..resolved
         };
@@ -756,6 +787,7 @@ mod tests {
             entries: Vec::new(),
             sandbox: "linux".to_owned(),
             visits: Vec::new(),
+            retained_scratch: Vec::new(),
             outcome: outcome(OutcomeFrontier::Closed, 1, 0, 0, 0, Some("1/1"), None),
             resume: Some(resume),
         };
@@ -783,6 +815,7 @@ mod tests {
             entries: Vec::new(),
             sandbox: "linux".to_owned(),
             visits: Vec::new(),
+            retained_scratch: Vec::new(),
             outcome: outcome(OutcomeFrontier::Open, 0, 0, 0, 2, None, None),
             resume: None,
         };
@@ -804,6 +837,7 @@ mod tests {
             entries: Vec::new(),
             sandbox: "linux".to_owned(),
             visits: Vec::new(),
+            retained_scratch: Vec::new(),
             outcome: report,
             resume: None,
         };

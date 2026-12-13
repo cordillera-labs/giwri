@@ -141,6 +141,9 @@ pub enum Command {
         /// be removed before a later milestone.
         #[arg(long)]
         unsandboxed: bool,
+        /// Keep scratch only when the scratch watchdog stops a Waking for its limit.
+        #[arg(long)]
+        retain_scratch_on_limit: bool,
         /// Resolve one declared payload-secret requirement from the named
         /// variable of the invocation environment `giwri` itself was run
         /// with: `<reference>=<VARIABLE>`. Repeatable, one per declared
@@ -386,10 +389,10 @@ pub enum RitualCommand {
         #[arg(long)]
         note: Option<String>,
     },
-    /// Show whether the working definition matches the revision its
-    /// continuation currently selects.
+    /// Show working-definition divergence and current Alcove fill contracts.
     Status {
-        /// The Ritual root document to report on.
+        /// The Ritual root document to report on; for a parent, also inspect
+        /// each selected fill's restated contract and name differing members.
         path: PathBuf,
     },
     /// Record a new revision and, separately, select it.
@@ -1030,6 +1033,26 @@ mod tests {
     }
 
     #[test]
+    fn invoke_parses_debug_scratch_retention_flag() {
+        let cli = Cli::try_parse_from(["giwri", "invoke", "r.toml", "--retain-scratch-on-limit"])
+            .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Awaken {
+                retain_scratch_on_limit: true,
+                ..
+            }
+        ));
+        let help = Cli::try_parse_from(["giwri", "invoke", "--help"])
+            .unwrap_err()
+            .to_string();
+        assert!(help.contains("--retain-scratch-on-limit"));
+        assert!(
+            Cli::try_parse_from(["giwri", "resume", "x", "--retain-scratch-on-limit"]).is_err()
+        );
+    }
+
+    #[test]
     fn invoke_parses_a_path_repeated_entries_and_the_unsandboxed_flag() {
         let cli = Cli::try_parse_from([
             "giwri",
@@ -1051,6 +1074,7 @@ mod tests {
                 argument: Vec::new(),
                 max_in_flight: 2,
                 unsandboxed: true,
+                retain_scratch_on_limit: false,
                 secret: Vec::new(),
                 history_revision: None,
                 unlinked: false,
@@ -1126,6 +1150,7 @@ mod tests {
                 argument: Vec::new(),
                 max_in_flight: 2,
                 unsandboxed: false,
+                retain_scratch_on_limit: false,
                 secret: Vec::new(),
                 history_revision: Some(revision.to_owned()),
                 unlinked: false,
@@ -1177,6 +1202,7 @@ mod tests {
                 argument: Vec::new(),
                 max_in_flight: 2,
                 unsandboxed: false,
+                retain_scratch_on_limit: false,
                 secret: vec![
                     "agent-api=OPENAI_API_KEY".to_owned(),
                     "github=GITHUB_TOKEN".to_owned(),

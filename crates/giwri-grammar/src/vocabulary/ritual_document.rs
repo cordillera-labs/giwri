@@ -135,6 +135,8 @@ pub mod summon {
     pub const TIMEOUT: &str = "timeout";
     /// The authored byte ceiling of the Waking's engine-provided scratch.
     pub const SCRATCH: &str = "scratch";
+    /// The payload identity admitted inside its private user namespace.
+    pub const IDENTITY: &str = "identity";
     /// The standard-input declaration.
     pub const STDIN: &str = "stdin";
     /// The per-Summon diagnostic-capture setting: the same reserved word the
@@ -173,6 +175,7 @@ pub mod summon {
         RUNTIME,
         TIMEOUT,
         SCRATCH,
+        IDENTITY,
         STDIN,
         DIAGNOSTIC_CAPTURE,
         CAPABILITIES,

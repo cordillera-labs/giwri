@@ -95,6 +95,11 @@ impl Sandbox for Unsandboxed {
     }
 
     fn launch(&self, spec: &SandboxSpec) -> Result<SandboxHandle, SandboxError> {
+        if spec.payload_identity() == giwri_grammar::PayloadIdentity::Root {
+            return Err(SandboxError::Refused(
+                "namespace-root identity requires the kernel sandbox".to_owned(),
+            ));
+        }
         let supervised = Self::supervised(spec)?;
         Ok(SandboxHandle::of_payload(supervised, spec.timeout()))
     }
@@ -189,6 +194,14 @@ mod tests {
             .refusal()
             .expect("an unrealizable specification is refused, never approximated")
             .to_owned()
+    }
+
+    #[test]
+    fn an_unsandboxed_backend_refuses_an_explicit_namespace_root_request() {
+        let scratch = tempfile::tempdir().unwrap();
+        let request = spec(scratch.path(), "true")
+            .identifying_payload_as(giwri_grammar::PayloadIdentity::Root);
+        assert!(refusal(&request).contains("requires the kernel sandbox"));
     }
 
     fn spec(root: &Path, script: &str) -> SandboxSpec {
