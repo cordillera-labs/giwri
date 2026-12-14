@@ -266,3 +266,26 @@ fn render_content(report: &mut String, content: &FileDiff) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncated_empty_diff_has_a_clean_terminal_line() {
+        let payload = DiffPayload {
+            version: 1,
+            before: "tree:b3:before".to_owned(),
+            after: "tree:b3:after".to_owned(),
+            limits: LIMITS,
+            changes: Vec::new(),
+            omitted_paths: 1,
+            omitted_details: 0,
+            truncated: true,
+        };
+
+        let report = render(&payload);
+        assert!(report.starts_with("Diff truncated (1 paths"));
+        assert!(!report.ends_with('\n'));
+    }
+}

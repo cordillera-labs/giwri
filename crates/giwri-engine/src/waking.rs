@@ -3579,10 +3579,8 @@ mod tests {
             assert_eq!(attempt.disposition(), disposition, "{attempt:?}");
             assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Removed);
             assert!(
-                sandbox
-                    .last()
-                    .scratch_directory()
-                    .is_none_or(|scratch| !scratch.exists())
+                sandbox.last().scratch_directory().is_none(),
+                "the direct unsandboxed launcher has no mounted scratch directory"
             );
         }
     }
