@@ -1664,6 +1664,53 @@ mod tests {
         assert!(rendered.contains("revise the fill contract at the reported path"));
         fs::write(&parent_path, PARENT).unwrap();
 
+        let mut history = LoreStore::open(root.path()).unwrap();
+        let fill_registration = history
+            .track(
+                &authority,
+                &Name::new("build").unwrap(),
+                "rituals/build.ritual.toml",
+                FILL,
+            )
+            .unwrap();
+        let unselected_bloodline = giwri_history::BloodlineId::generate();
+        history
+            .admit(&giwri_history::HistoryRecord::Bloodline(
+                giwri_history::Bloodline::new(
+                    unselected_bloodline,
+                    fill_registration.grimoire.clone(),
+                    giwri_history::HistoryName::new("build", "unselected-status").unwrap(),
+                    authority.clone(),
+                ),
+            ))
+            .unwrap();
+        drop(history);
+        let tracked_fill_project = tracked_project.replace(
+            "[ritual.build]\npath = \"rituals/build.ritual.toml\"",
+            &format!(
+                "[ritual.build]\npath = \"rituals/build.ritual.toml\"\ngrimoire = \"{}\"\ndefault_bloodline = \"{}\"",
+                fill_registration.grimoire,
+                unselected_bloodline.as_record_id(),
+            ),
+        );
+        let tracked_fill_config = ProjectConfig::parse(&tracked_fill_project).unwrap();
+        let unselected_history = current_alcove_fills(
+            root.path(),
+            &logical_parent,
+            &parent_path,
+            &tracked_fill_config,
+            PARENT,
+        );
+        assert_eq!(
+            unselected_history
+                .iter()
+                .find(|fill| fill.alcove == "build")
+                .unwrap()
+                .history_state
+                .as_deref(),
+            Some("unselected")
+        );
+
         let unselected_config = ProjectConfig::parse(&PROJECT.replace(
             "fill = { build = \"build\", test = \"test\" }",
             "fill = { test = \"test\" }",

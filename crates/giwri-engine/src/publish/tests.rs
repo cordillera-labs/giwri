@@ -3889,6 +3889,71 @@ fn every_displacing_outcome_round_trips_and_maps_to_one_disposition() {
     );
 }
 
+/// A malformed nested member aborts each outcome's fallible list collection.
+#[test]
+fn malformed_outcome_list_members_are_refused() {
+    let record = |outcome| {
+        PublishAttempt::new(
+            PublishAttemptId::generate(),
+            ContentDigest::compute(DigestDomain::Tree, b"source"),
+            DestinationEvidence::new(PathBuf::from("out"), NodeState::Directory),
+            PublicationMode::Force,
+            outcome,
+            authority(),
+        )
+    };
+    let cases = [
+        (
+            record(PublishAttemptOutcome::RefusedCollision {
+                collisions: vec![Collision::new(
+                    PathBuf::from("out/occupied"),
+                    NodeState::File,
+                    NodeState::Directory,
+                )],
+            }),
+            r#""found":"file""#,
+            r#""found":"unknown""#,
+        ),
+        (
+            record(PublishAttemptOutcome::MergeConflicted {
+                conflicts: vec![MergeConflict::restored(
+                    PathBuf::from("out/conflict"),
+                    NodeState::File,
+                    NodeState::Directory,
+                    NodeState::Symlink,
+                )],
+            }),
+            r#""base":"file""#,
+            r#""base":"unknown""#,
+        ),
+        (
+            record(PublishAttemptOutcome::Ambiguous {
+                refusal: Refusal::at(PathBuf::from("out/primary"), "primary".to_owned()),
+                unresolved: vec![Refusal::at(
+                    PathBuf::from("out/nested"),
+                    "nested".to_owned(),
+                )],
+                displaced: Vec::new(),
+            }),
+            r#""message":"nested""#,
+            r#""message":7"#,
+        ),
+    ];
+
+    for (record, valid_member, malformed_member) in cases {
+        let bytes = record
+            .to_canonical_bytes()
+            .expect("the valid record encodes");
+        let text = String::from_utf8(bytes).expect("canonical JSON is UTF-8");
+        let malformed = text.replace(valid_member, malformed_member);
+        assert_ne!(malformed, text, "the selected nested member is present");
+        assert!(
+            PublishAttempt::decode(malformed.as_bytes()).is_err(),
+            "the nested list member must be validated"
+        );
+    }
+}
+
 /// A recorded member that names something no build admits is refused
 /// rather than read generously — the two optional digests included.
 #[test]

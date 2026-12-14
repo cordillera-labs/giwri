@@ -1981,6 +1981,17 @@ mod tests {
             GraphInstanceRecord::decode(&associated.to_canonical_bytes()).unwrap(),
             associated
         );
+        let malformed_revision = rewrite_member(
+            &associated.to_canonical_bytes(),
+            "ritual_revision",
+            Some(CanonicalJson::string(
+                record_id(RecordKind::Grimoire).to_string(),
+            )),
+        );
+        assert!(
+            GraphInstanceRecord::decode(&malformed_revision).is_err(),
+            "an optional Ritual revision reference must retain its family"
+        );
         assert_eq!(
             associated.definition_text(),
             digest(DigestDomain::DefinitionText)

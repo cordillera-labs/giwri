@@ -45,9 +45,9 @@ bash "$(dirname "${BASH_SOURCE[0]}")/require-git-floor.sh"
 # Capture error/refusal branches, and two lines in one test's mismatch arm.
 # Those were covered before this gate passed.
 # The exporter also emits zero-count DA records for lines containing only a
-# closing brace. Those are structural delimiters, not executable statements,
-# and cannot be independently exercised. Ignore only such lines; every
-# code-bearing line with a zero count still fails the gate and is printed.
+# closing brace or comments. Those are not executable statements and cannot be
+# independently exercised. Ignore only blank, brace-only, and comment-only
+# lines; every code-bearing line with a zero count still fails the gate.
 # Revisit this comparison if the LLVM exporter changes its line semantics.
 cargo llvm-cov \
   --workspace \
@@ -85,7 +85,10 @@ uncovered="$(awk -F: '
         current = source_line++
       }
     }
-    if (text !~ /^[[:space:]}]+$/) print file ":" hit[1]
+    if (text !~ /^[[:space:]}]+$/ \
+        && text !~ /^[[:space:]]*\/\// \
+        && text !~ /^[[:space:]]*\/\*/ \
+        && text !~ /^[[:space:]]*\*([[:space:]]|\/|$)/) print file ":" hit[1]
   }
 ' "$lcov_export")"
 if [ -n "$uncovered" ]; then

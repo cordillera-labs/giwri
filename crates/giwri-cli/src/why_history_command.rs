@@ -7,7 +7,7 @@ use crate::why_execution_command::typed_id;
 use giwri_domain::{Assurance, PrincipalRef, RecordId};
 use giwri_engine::ProjectAnchor;
 use giwri_history::{
-    Ancestry, AuthorshipEvidence, BloodlineId, GrimoireDerivation, GrimoireDerivationId,
+    Ancestry, AuthorshipEvidence, Bloodline, BloodlineId, GrimoireDerivation, GrimoireDerivationId,
     GrimoireId, HistoryClosure, HistoryError, HistoryErrorKind, HistoryIdentity, RitualRevision,
     RitualRevisionId, Selection, advance_frontier, effective_parents, grimoire_root, scion,
     scion_claimants, tethered,
@@ -217,8 +217,8 @@ fn explain_grimoire(closure: &HistoryClosure, id: GrimoireId) -> Result<WhyGrimo
     let bloodlines = closure
         .bloodlines_of(id)
         .into_iter()
-        .map(|bloodline| workflow_bloodline(closure, bloodline.id()))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|bloodline| workflow_bloodline_record(closure, bloodline))
+        .collect();
     let derivations = closure
         .revisions_of(id)
         .into_iter()
@@ -323,6 +323,11 @@ fn workflow_bloodline(
     let record = closure
         .bloodline(id)
         .ok_or_else(|| unknown("bloodline", id))?;
+    Ok(workflow_bloodline_record(closure, record))
+}
+
+fn workflow_bloodline_record(closure: &HistoryClosure, record: &Bloodline) -> WorkflowBloodline {
+    let id = record.id();
     let resolved = scion(closure, id);
     let frontier = advance_frontier(closure, id)
         .into_iter()
@@ -362,14 +367,14 @@ fn workflow_bloodline(
                 .collect(),
         })
         .collect();
-    Ok(WorkflowBloodline {
+    WorkflowBloodline {
         id: id.to_string(),
         grimoire: record.grimoire().to_string(),
         name: record.name().to_string(),
         authority: record.authority().clone(),
         selection,
         advances,
-    })
+    }
 }
 
 fn workflow_derivation(record: &GrimoireDerivation) -> WorkflowDerivation {

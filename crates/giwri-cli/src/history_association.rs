@@ -892,6 +892,32 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_configured_bloodline_refuses_automatic_candidate_selection() {
+        let fixture = Fixture::new();
+        let duplicate = fixture.add_matching_revision(BYTE_DIFFERENT_SOURCE);
+        let missing_bloodline = BloodlineId::generate().as_record_id();
+        write_manifest(
+            &fixture.directory,
+            fixture.project_id,
+            Some(fixture.grimoire),
+            Some(missing_bloodline),
+        );
+        let config = ProjectConfig::parse(
+            &std::fs::read_to_string(fixture.directory.path().join("giwri.toml")).unwrap(),
+        )
+        .unwrap();
+        let (project, ritual) = project_path(&fixture);
+        let (alias, binding) = binding_for_path(project, &ritual, &config).unwrap();
+        let store = LoreStore::open(project).unwrap();
+
+        assert!(
+            automatic_candidate(&store, alias, binding, &[fixture.root_revision, duplicate],)
+                .is_err(),
+            "a configured but absent Bloodline is a history error"
+        );
+    }
+
+    #[test]
     fn an_unselected_configured_bloodline_does_not_suppress_ambiguity_clarification() {
         let fixture = Fixture::new();
         let duplicate = fixture.add_matching_revision(BYTE_DIFFERENT_SOURCE);

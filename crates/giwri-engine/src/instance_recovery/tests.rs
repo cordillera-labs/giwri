@@ -2269,6 +2269,53 @@ fn typed_branch_requires_one_matching_root_invocation_fact() {
     admitted
         .recover(admitted_root)
         .expect("the matching invocation fact permits recovery");
+
+    let malformed = BranchFixture::new();
+    let (graph_id, malformed_root) =
+        malformed.graph_and_root_with_configuration(&configuration, false);
+    let registered = malformed.registry.enumerate(None).unwrap();
+    let body_for = |id| {
+        let record = registered.iter().find(|record| record.id() == id).unwrap();
+        malformed.content.load(&record.digest()).unwrap()
+    };
+    let graph = GraphInstanceRecord::decode(&body_for(graph_id)).unwrap();
+    let root = ExecutionContinuationRecord::decode(&body_for(malformed_root)).unwrap();
+    let invocation = crate::InvocationValuesRecord::new(
+        RecordId::generate(RecordKind::InvocationValues),
+        &graph,
+        &root,
+        &configuration,
+    )
+    .unwrap();
+    let valid = CanonicalJson::parse(&invocation.to_canonical_bytes()).unwrap();
+    let malformed_body = CanonicalJson::object_of_distinct_members(
+        valid
+            .members()
+            .unwrap()
+            .iter()
+            .map(|(name, value)| {
+                if name == "arguments" {
+                    (
+                        name.clone(),
+                        CanonicalJson::array(vec![CanonicalJson::string("not-an-argument")]),
+                    )
+                } else {
+                    (name.clone(), value.clone())
+                }
+            })
+            .collect(),
+    )
+    .to_canonical_bytes();
+    malformed.admit(
+        invocation.id(),
+        crate::InvocationValuesRecord::DOMAIN,
+        &malformed_body,
+    );
+    malformed.activation(malformed_root);
+    assert!(
+        malformed.recover(malformed_root).is_err(),
+        "a malformed admitted InvocationValues body is refused during recovery"
+    );
 }
 
 #[test]

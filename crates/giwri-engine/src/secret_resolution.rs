@@ -1689,6 +1689,15 @@ mod tests {
             .expect("an unresolved requirement decodes");
         assert!(!unresolved_recorded.secrets()[0].resolved());
 
+        let malformed_secret = CanonicalJson::object_of_distinct_members(vec![member(
+            "secret",
+            CanonicalJson::array(vec![CanonicalJson::string("not-an-object")]),
+        )]);
+        let malformed_secret_reader =
+            BodyReader::test_item("secret_delivery", &malformed_secret).expect("an object");
+        RecordedSecretDelivery::decode(&malformed_secret_reader)
+            .expect_err("each recorded secret entry must have its declared shape");
+
         let failed_body = failed.to_canonical_value();
         let failed_reader =
             BodyReader::test_item("secret_delivery", &failed_body).expect("an object");

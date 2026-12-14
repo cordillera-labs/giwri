@@ -138,12 +138,9 @@ fn is_staging(name: &OsStr) -> bool {
 /// staging-name grammar tests.
 #[cfg(test)]
 fn staging_owner(name: &OsStr) -> Option<u32> {
-    name.to_string_lossy()
-        .strip_prefix(STAGING)?
-        .split('.')
-        .next()?
-        .parse()
-        .ok()
+    let suffix = name.to_string_lossy();
+    let owner = suffix.strip_prefix(STAGING)?;
+    owner.split_once('.')?.0.parse().ok()
 }
 
 /// Puts an acquisition back where it was found, and says what could not be.

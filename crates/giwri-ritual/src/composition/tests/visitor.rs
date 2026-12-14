@@ -13,7 +13,7 @@ const VISITED: &str = concat!(
     "max_visits = { from = \"invocation.n\" }\n",
     "after = [\"p\"]\n",
     "when = { producer = \"g\", outcome = \"x\" }\n",
-    "again = { all = [{ producer = \"g\", outcome = \"x\" }, { value = \"s.v.ok\", eq = true }, { exhausted = \"s\" }] }\n",
+    "again = { all = [{ producer = \"g\", outcome = \"x\" }, { value = \"s.v.ok\", eq = true }, { any = [{ exhausted = \"s\" }] }] }\n",
     "state.t = { kind = \"tree\", initial = \"contract.source\", previous = \"s.out\" }\n",
     "input = [\n",
     "  { evidence-from = \"s.out\", target = \"/e\", access = \"read\" },\n",
