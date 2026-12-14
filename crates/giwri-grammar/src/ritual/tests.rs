@@ -700,6 +700,21 @@ fn namespace_root_identity_is_an_explicit_command_summon_capability() {
     }
 }
 
+#[test]
+fn payload_identity_has_stable_namespace_local_uid_and_gid() {
+    use crate::PayloadIdentity::{Root, User};
+
+    assert_eq!(User.keyword(), "user");
+    assert_eq!(User.uid(), 1000);
+    assert_eq!(User.gid(), 1000);
+    assert_eq!(Root.keyword(), "root");
+    assert_eq!(Root.uid(), 0);
+    assert_eq!(Root.gid(), 0);
+    assert_eq!(<PayloadIdentity as Keyword>::from_keyword("root"), Some(Root));
+    assert_eq!(<PayloadIdentity as Keyword>::from_keyword("user"), None);
+    assert_eq!(<PayloadIdentity as Keyword>::from_keyword("admin"), None);
+}
+
 /// §2.1: the two members of the retired per-Summon `runtime` table
 /// separate by nature. `timeout` is one attempt's ceiling and stays on the
 /// Summon; `capabilities` describe the reusable environment and may be
