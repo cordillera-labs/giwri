@@ -140,3 +140,14 @@ impl fmt::Display for AdmissionValuePath {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::AdmissionValuePath;
+
+    #[test]
+    fn a_path_without_a_source_and_value_has_a_stable_diagnostic() {
+        let error = AdmissionValuePath::parse("review").expect_err("a source needs a value");
+        assert_eq!(error.to_string(), "reference requires a source and value");
+    }
+}

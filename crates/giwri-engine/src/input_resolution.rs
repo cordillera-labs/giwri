@@ -862,6 +862,14 @@ mod tests {
             "legacy bodies remain readable"
         );
 
+        let malformed_member = String::from_utf8(set.to_canonical_bytes())
+            .expect("canonical JSON is UTF-8")
+            .replace("\"access\":\"read\"", "\"access\":\"not-an-access-mode\"");
+        assert!(
+            ResolvedInputSet::decode(malformed_member.as_bytes()).is_err(),
+            "a malformed member inside the inputs array refuses the whole record"
+        );
+
         let continuation = ExecutionContinuationId::generate();
         let owned = set.clone().in_continuation(continuation);
         let owned_bytes = owned.to_canonical_bytes();

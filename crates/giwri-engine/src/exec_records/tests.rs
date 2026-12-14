@@ -435,6 +435,41 @@ fn result_of(
     )
 }
 
+#[test]
+fn waking_result_reclamation_references_satisfied_candidates_and_harvested_content() {
+    let plan = planned();
+    let candidate_digest = digest(b"candidate");
+    let harvested_digest = digest(b"harvested");
+    let result = WakingResult::new(
+        plan.mint_record(RecordKind::WakingResult),
+        WakingId::generate(),
+        plan.activation(),
+        TerminalClassification::detailed(DispositionDetail::nonzero_exit(3)),
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 3 }),
+        vec![candidate("report", b"candidate")],
+        StdioFacts::undrained(),
+        EvidenceRetention::Always,
+        vec![HarvestedValue {
+            scope: view_path("/dist"),
+            path: view_path("/dist/result.txt"),
+            change: HarvestedChange::Added {
+                kind: TreeEntryKind::File,
+                value: Some(harvested_digest),
+            },
+        }],
+        CleanupOutcome::Removed,
+        SecretDeliveryProvenance::default(),
+        ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+        ObservationDuration::from_millis(4),
+    );
+
+    let (id, references) = WakingResult::content_references_from_body(&result.to_canonical_bytes())
+        .expect("reclamation validates the whole body before collecting references");
+    assert_eq!(id, result.id());
+    assert!(references.contains(&candidate_digest));
+    assert!(references.contains(&harvested_digest));
+}
+
 /// An observer that stops the first registry transaction it sees at one
 /// named boundary, which is how a crash there is reproduced without one.
 #[derive(Debug)]
