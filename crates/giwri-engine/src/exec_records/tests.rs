@@ -3437,6 +3437,54 @@ fn the_envelope_reads_its_stream_members_back_and_refuses_an_unknown_mode() {
     assert!(format!("{refused}").contains("stdout is recorded uncaptured"));
 }
 
+#[test]
+fn the_envelope_round_trips_both_payload_identities_and_refuses_unknown_identity() {
+    for identity in [
+        giwri_grammar::PayloadIdentity::User,
+        giwri_grammar::PayloadIdentity::Root,
+    ] {
+        let envelope = EnvelopeSummary::new(
+            Vec::new(),
+            NetworkAuthority::Denied,
+            EffectiveResourceCeilings::resolved(
+                Duration::from_secs(5),
+                None,
+                None,
+                giwri_sandbox::SandboxKind::LinuxNamespaces,
+            ),
+        )
+        .identifying_payload_as(identity);
+
+        assert_eq!(envelope.payload_identity(), Some(identity));
+        let bytes = envelope.to_canonical_value().to_canonical_bytes();
+        let body = giwri_domain::CanonicalJson::parse(&bytes).expect("the body parses");
+        let decoded = BodyReader::item("envelope", &body, EnvelopeSummary::decode)
+            .expect("each declared identity reads back");
+        assert_eq!(decoded.payload_identity(), Some(identity));
+    }
+
+    let envelope = EnvelopeSummary::new(
+        Vec::new(),
+        NetworkAuthority::Denied,
+        EffectiveResourceCeilings::resolved(
+            Duration::from_secs(5),
+            None,
+            None,
+            giwri_sandbox::SandboxKind::LinuxNamespaces,
+        ),
+    )
+    .identifying_payload_as(giwri_grammar::PayloadIdentity::Root);
+    let bytes = envelope.to_canonical_value().to_canonical_bytes();
+    let rendered = String::from_utf8(bytes).expect("canonical UTF-8");
+    let malformed = rendered.replace(
+        r#""payload_identity":"root"#,
+        r#""payload_identity":"other"#,
+    );
+    let body = giwri_domain::CanonicalJson::parse(malformed.as_bytes())
+        .expect("the altered body remains JSON");
+    assert!(BodyReader::item("envelope", &body, EnvelopeSummary::decode).is_err());
+}
+
 /// One attempt now owns two ephemeral directories, and the record carries
 /// one cleanup fact. The join keeps the worse of the two, because "removed"
 /// beside a failure would claim residue was cleared when some of it was

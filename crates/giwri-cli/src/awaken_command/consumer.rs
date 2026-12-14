@@ -16,7 +16,7 @@ use crate::content_substrate::open_content_substrate_anchored;
 use crate::exec_error::{ExecError, ExecErrorKind};
 use giwri_domain::{
     ActivationId, CanonicalJson, ClockQuality, ContentDigest, Disposition, ExecutionContinuationId,
-    ExecutorInstanceId, ObservationTimestamp, RecordId, RecordKind,
+    ExecutorInstanceId, ObservationTimestamp, RecordId, RecordKind, WakingId,
 };
 use giwri_engine::consumer_admission::{
     AdmissionProjection, ConsumerDecision, ConsumerScheduler, FactFamily, PinnedInput,
@@ -25,7 +25,7 @@ use giwri_engine::consumer_admission::{
 use giwri_engine::{
     ActivationOutcome, ActivationPlan, ActivationRecord, AdmissionKind, AdmissionParts,
     AdmissionRecord, AdmissionRecordKey, AdmittedCondition, AdmittedEvidence, AdmittedInput,
-    BoundInput, BoundaryCrossing, ConsumerAdmissionWrite, ConsumerFactWrite,
+    BoundInput, BoundaryCrossing, CleanupOutcome, ConsumerAdmissionWrite, ConsumerFactWrite,
     EffectiveConfigurationSnapshot, ExecutionContinuationRecord, Executor, ExhaustionRecord,
     GraphInstanceRecord, GroupResultRecord, GroupStopKey, GroupStopRecord, ImmutableValue,
     InputGuardProof, InvocationValues, InvocationValuesRecord, LoopVisitRecord,
@@ -363,15 +363,12 @@ pub(super) fn run(
     let retained_scratch = driver
         .attempts
         .values()
-        .filter(|attempt| attempt.evidence.cleanup() == &giwri_engine::CleanupOutcome::Retained)
-        .map(|attempt| {
-            invocation
-                .anchored
-                .path()
-                .join(".giwri/scratch")
-                .join(attempt.evidence.waking().to_string())
-                .display()
-                .to_string()
+        .filter_map(|attempt| {
+            retained_scratch_path(
+                invocation.anchored.path(),
+                attempt.evidence.cleanup(),
+                attempt.evidence.waking(),
+            )
         })
         .collect();
     let payload = AwakenPayload {
@@ -1881,6 +1878,20 @@ struct Governing {
     evidence: giwri_engine::WakingResultEvidence,
 }
 
+fn retained_scratch_path(
+    project_root: &Path,
+    cleanup: &CleanupOutcome,
+    waking: WakingId,
+) -> Option<String> {
+    (*cleanup == CleanupOutcome::Retained).then(|| {
+        project_root
+            .join(".giwri/scratch")
+            .join(waking.to_string())
+            .display()
+            .to_string()
+    })
+}
+
 impl Governing {
     fn decode(bytes: &[u8]) -> Result<Self, String> {
         Ok(Self {
@@ -2799,14 +2810,12 @@ pub(super) fn resume(
     let retained_scratch = driver
         .attempts
         .values()
-        .filter(|attempt| attempt.evidence.cleanup() == &giwri_engine::CleanupOutcome::Retained)
-        .map(|attempt| {
-            anchored
-                .path()
-                .join(".giwri/scratch")
-                .join(attempt.evidence.waking().to_string())
-                .display()
-                .to_string()
+        .filter_map(|attempt| {
+            retained_scratch_path(
+                anchored.path(),
+                attempt.evidence.cleanup(),
+                attempt.evidence.waking(),
+            )
         })
         .collect();
     let payload = AwakenPayload {

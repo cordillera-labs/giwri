@@ -4,14 +4,31 @@ use super::super::test_support::held;
 use super::super::tests::{project, write_ritual};
 use super::super::{AwakenPayload, default_workspace_root, unlinked_association_answer};
 use crate::cli_error::GiwriError;
-use giwri_domain::{ExecutionContinuationId, RecordKind};
-use giwri_engine::ExecutionContinuationRecord;
+use giwri_domain::{ExecutionContinuationId, RecordKind, WakingId};
+use giwri_engine::{CleanupOutcome, ExecutionContinuationRecord};
 use giwri_store::{
     ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore, RecordRegistry,
     RecordTransaction,
 };
 use std::path::Path;
 use std::sync::Arc;
+
+#[test]
+fn retained_scratch_paths_name_only_explicitly_retained_attempts() {
+    let waking = WakingId::generate();
+    assert_eq!(
+        super::retained_scratch_path(
+            Path::new("/project with space"),
+            &CleanupOutcome::Retained,
+            waking,
+        ),
+        Some(format!("/project with space/.giwri/scratch/{waking}"))
+    );
+    assert_eq!(
+        super::retained_scratch_path(Path::new("/project"), &CleanupOutcome::Removed, waking),
+        None
+    );
+}
 
 pub(super) fn awaken_with(
     root: &Path,
@@ -97,6 +114,20 @@ pub(super) fn resume(root: &Path) -> Result<(AwakenPayload, bool), GiwriError> {
         &[],
         &mut Vec::new(),
         DurabilityObservation::unobserved(),
+    )
+}
+
+pub(super) fn resume_with_scratch_policy(
+    root: &Path,
+    retain_scratch_on_limit: bool,
+) -> Result<(AwakenPayload, bool), GiwriError> {
+    super::super::resume::run_resume_anchored_impl_with_policy(
+        &held(root),
+        root_continuation(root),
+        &[],
+        1,
+        retain_scratch_on_limit,
+        &mut Vec::new(),
     )
 }
 

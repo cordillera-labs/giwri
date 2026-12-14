@@ -9,7 +9,10 @@
 use super::super::test_support::held;
 use super::super::tests::{project, write_ritual};
 use super::super::{AwakenPayload, default_workspace_root, unlinked_association_answer};
-use super::tests::{CrashOnceMarked, attempted, awaken, awaken_with, leaves, message, resume};
+use super::tests::{
+    CrashOnceMarked, attempted, awaken, awaken_with, leaves, message, resume,
+    resume_with_scratch_policy,
+};
 use crate::cli_error::GiwriError;
 use crate::history_association::{AssociationAnswer, AssociationQuestion, AssociationRequest};
 use giwri_domain::{ExecutionContinuationId, RecordId, RecordKind};
@@ -174,7 +177,8 @@ fn resume_continues_exactly_the_unsettled_frontier_once() {
 
     // The file on disk is not what resumes: the pinned DefinitionText is.
     write_ritual(project.path(), &text.replace("printf two", "printf other"));
-    let (resumed, sound) = resume(project.path()).expect("the frontier resumes");
+    let (resumed, sound) = resume_with_scratch_policy(project.path(), true)
+        .expect("the frontier resumes with scratch retention enabled");
     assert!(sound, "{resumed:?}");
     assert_eq!(attempted(&resumed, "seed").len(), 0, "settled work stays");
     assert_eq!(attempted(&resumed, "first"), ["resolved"]);

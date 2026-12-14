@@ -710,7 +710,10 @@ fn payload_identity_has_stable_namespace_local_uid_and_gid() {
     assert_eq!(Root.keyword(), "root");
     assert_eq!(Root.uid(), 0);
     assert_eq!(Root.gid(), 0);
-    assert_eq!(<PayloadIdentity as Keyword>::from_keyword("root"), Some(Root));
+    assert_eq!(
+        <PayloadIdentity as Keyword>::from_keyword("root"),
+        Some(Root)
+    );
     assert_eq!(<PayloadIdentity as Keyword>::from_keyword("user"), None);
     assert_eq!(<PayloadIdentity as Keyword>::from_keyword("admin"), None);
 }
