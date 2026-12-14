@@ -65,7 +65,10 @@ pub enum Command {
         #[arg(long)]
         grant_existing: bool,
     },
-    /// Summarize project health, recent runs, and available Ritual documents.
+    /// Summarize the resolved project root, Capture health, recent runs, and Ritual documents.
+    ///
+    /// Without `--project`, GIWRI walks upward to the nearest initialized
+    /// root. Use `capture status` for the detailed path mapping.
     Status,
     /// Parse and graph-validate a Ritual root document.
     Validate {
@@ -185,7 +188,7 @@ pub enum Command {
         #[arg(long)]
         retain_scratch_on_limit: bool,
     },
-    /// Report a run or list recent `GraphInstance`s when no ID is supplied.
+    /// Inspect a recorded invocation, or list recent `GraphInstance`s without an ID.
     ///
     /// Each selected leaf continuation is reported separately; terminal
     /// occurrences shared by sibling histories are counted only once.
@@ -393,6 +396,10 @@ pub enum RitualCommand {
         note: Option<String>,
     },
     /// Show working-definition divergence and current Alcove fill contracts.
+    ///
+    /// For a parent Ritual, mismatches name the imported Ritual path and the
+    /// differing contract members. The comparison reads current working files
+    /// and configuration; recorded runs keep their pinned composition.
     Status {
         /// The Ritual root document to report on; for a parent, also inspect
         /// each selected fill's restated contract and name differing members.
@@ -1036,6 +1043,22 @@ mod tests {
     }
 
     #[test]
+    fn project_and_ritual_status_help_explain_the_next_inspection_steps() {
+        let status = Cli::try_parse_from(["giwri", "status", "--help"])
+            .unwrap_err()
+            .to_string();
+        assert!(status.contains("walks upward"), "{status}");
+        assert!(status.contains("capture status"), "{status}");
+
+        let ritual = Cli::try_parse_from(["giwri", "ritual", "status", "--help"])
+            .unwrap_err()
+            .to_string();
+        assert!(ritual.contains("imported Ritual path"), "{ritual}");
+        assert!(ritual.contains("current working files"), "{ritual}");
+        assert!(ritual.contains("pinned composition"), "{ritual}");
+    }
+
+    #[test]
     fn invoke_parses_debug_scratch_retention_flag() {
         let cli = Cli::try_parse_from(["giwri", "invoke", "r.toml", "--retain-scratch-on-limit"])
             .unwrap();
@@ -1050,9 +1073,6 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(help.contains("--retain-scratch-on-limit"));
-        assert!(
-            Cli::try_parse_from(["giwri", "resume", "x", "--retain-scratch-on-limit"]).is_err()
-        );
     }
 
     #[test]

@@ -834,7 +834,9 @@ pub(crate) fn run_from(
     action: &RitualCommand,
 ) -> Result<RitualReport, GiwriError> {
     let root = crate::project_resolution::resolve_project_from(project, invoked_from)?;
-    run_resolved(json, &root, action)
+    crate::execute::with_project_context(&root, project.is_some(), || {
+        run_resolved(json, &root, action)
+    })
 }
 
 /// Runs one `ritual` action under a root the CLI already resolved for
@@ -1108,7 +1110,7 @@ fn current_alcove_fills(
                     parent_contract: Some(parent_contract),
                     fill_contract: None,
                     differences: Vec::new(),
-                    detail: Some("no fill alias is selected in giwri.toml".to_owned()),
+                    detail: Some(format!("no fill alias is selected in {PROJECT_MANIFEST}")),
                 };
             };
             let Some(fill_binding) = config.rituals.get(alias) else {
@@ -1451,6 +1453,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This integration-style fixture exercises every distinct per-fill status in one parent report."
+    )]
     fn current_parent_status_compares_selected_fill_definitions() {
         const PARENT: &str =
             include_str!("../../../examples/composed-feature-loop/rituals/sdlc.ritual.toml");
@@ -1477,6 +1483,27 @@ mod tests {
         assert!(build.parent_normalized_definition_identity.is_some());
         assert!(build.fill_normalized_definition_identity.is_some());
 
+        let changed_parent = PARENT.replace(
+            "output.log = { kind = \"file\" }",
+            "output.log = { kind = \"tree\" }",
+        );
+        assert_ne!(changed_parent, PARENT, "the fixture contract must be found");
+        let parent_changed = current_alcove_fills(
+            root.path(),
+            &logical_parent,
+            &parent_path,
+            &config,
+            &changed_parent,
+        );
+        let build = parent_changed
+            .iter()
+            .find(|fill| fill.alcove == "build")
+            .unwrap();
+        assert_eq!(build.state, "mismatch");
+        assert!(build.differences.iter().any(|difference| {
+            difference.starts_with("output.log:") && difference.contains("parent tree")
+        }));
+
         let unselected_config = ProjectConfig::parse(&PROJECT.replace(
             "fill = { build = \"build\", test = \"test\" }",
             "fill = { test = \"test\" }",
@@ -1496,6 +1523,16 @@ mod tests {
                 .unwrap()
                 .state,
             "unselected"
+        );
+        assert_eq!(
+            unselected
+                .iter()
+                .find(|fill| fill.alcove == "test")
+                .unwrap()
+                .history_state
+                .as_deref(),
+            None,
+            "an unselected Alcove has no fill history to classify"
         );
 
         let changed = FILL.replace(
@@ -1545,6 +1582,65 @@ mod tests {
             "malformed"
         );
         assert!(malformed.iter().any(|fill| fill.alcove == "test"));
+
+        let authority = invocation_authority(None, config.project.id).unwrap();
+        let mut lore = LoreStore::initialize(root.path()).unwrap();
+        let registration = lore
+            .track(
+                &authority,
+                &Name::new("build").unwrap(),
+                "rituals/build.ritual.toml",
+                FILL,
+            )
+            .unwrap();
+        let continuation = registration.continuation.as_ref().unwrap();
+        let bound = BoundRitual {
+            alias: "build".to_owned(),
+            grimoire: registration.grimoire,
+            bloodline: continuation.bloodline,
+        };
+        let root_scion = registration.root_revision.id();
+        lore.record(
+            &authority,
+            &bound,
+            "rituals/build.ritual.toml",
+            &format!("{FILL}\n# selected revision\n"),
+            &RecordIntent::ordinary(),
+        )
+        .unwrap();
+        lore.record(
+            &authority,
+            &bound,
+            "rituals/build.ritual.toml",
+            &format!("{FILL}\n# rival revision\n"),
+            &RecordIntent {
+                expected: Some(root_scion),
+                identical: IdenticalContentPolicy::Refuse,
+                rivals: RivalPolicy::Accept,
+            },
+        )
+        .unwrap();
+        drop(lore);
+        fs::write(&fill_path, FILL).unwrap();
+        let tracked_config = ProjectConfig::parse(&PROJECT.replace(
+            "[ritual.build]\npath = \"rituals/build.ritual.toml\"",
+            &format!(
+                "[ritual.build]\npath = \"rituals/build.ritual.toml\"\ngrimoire = \"{}\"\ndefault_bloodline = \"{}\"",
+                bound.grimoire, bound.bloodline
+            ),
+        ))
+        .unwrap();
+        let rival = current_alcove_fills(
+            root.path(),
+            &logical_parent,
+            &parent_path,
+            &tracked_config,
+            PARENT,
+        );
+        let build = rival.iter().find(|fill| fill.alcove == "build").unwrap();
+        assert_eq!(build.state, "matches");
+        assert_eq!(build.history_state.as_deref(), Some("rival"));
+        assert!(rival.iter().any(|fill| fill.alcove == "test"));
     }
 
     const BASE: &str = concat!(
@@ -1573,12 +1669,22 @@ mod tests {
         (stdout, stderr)
     }
 
+    fn strip_project_context(stdout: String) -> String {
+        if stdout.starts_with("Project: ") {
+            stdout
+                .split_once('\n')
+                .map_or(stdout.clone(), |(_, report)| report.to_owned())
+        } else {
+            stdout
+        }
+    }
+
     fn run_args_with_status(args: &[&str]) -> (String, String, std::process::ExitCode) {
         let mut out = Vec::new();
         let mut err = Vec::new();
         let status = execute(args, &mut out, &mut err);
         (
-            String::from_utf8(out).unwrap(),
+            strip_project_context(String::from_utf8(out).unwrap()),
             String::from_utf8(err).unwrap(),
             status,
         )
@@ -2484,7 +2590,17 @@ mod tests {
             .expect("the walk finds the enclosing initialized project");
         assert!(report.sound, "{}", report.rendered);
         assert!(
-            report.rendered.starts_with("verified:"),
+            report
+                .rendered
+                .starts_with(&format!("Project: {} (discovered)\n", project.root())),
+            "discovery is identified in the human report: {}",
+            report.rendered
+        );
+        assert!(
+            report
+                .rendered
+                .split_once('\n')
+                .is_some_and(|(_, body)| body.starts_with("verified:")),
             "{}",
             report.rendered
         );

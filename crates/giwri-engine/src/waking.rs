@@ -3442,8 +3442,8 @@ mod tests {
     /// past its bound, because whatever it holds would otherwise go
     /// uncounted; the Waking's exit is the engine's doing, so it is recorded
     /// under the watchdog's own detail rather than the payload's status. A
-    /// directory the engine cannot enter it cannot remove either, and the
-    /// cleanup fact says so rather than claiming the scratch is gone.
+    /// directory the watchdog cannot enter is stopped, while cleanup restores
+    /// owner permissions and removes the execution tree.
     #[test]
     fn a_scratch_the_watchdog_cannot_measure_is_stopped_as_past_its_bound() {
         let engine = engine();
@@ -3473,10 +3473,7 @@ mod tests {
             classification.detail().map(DispositionDetail::code),
             Some(DetailCode::ScratchLimitExceeded)
         );
-        assert!(matches!(
-            attempt.result().cleanup(),
-            CleanupOutcome::Failed(_)
-        ));
+        assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Removed);
         // Reopened so the test's own directory can be removed.
         let scratch = engine
             .cache

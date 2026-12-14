@@ -79,6 +79,12 @@ fn definition_document(root: &Path, digest: &str) -> (ExitCode, Vec<u8>, Vec<u8>
         }
         args.extend(["--project", root.to_str().unwrap(), "graph", digest]);
         let code = crate::execute(&args, &mut stdout, &mut stderr);
+        if !json
+            && stdout.starts_with(b"Project: ")
+            && let Some(newline) = stdout.iter().position(|byte| *byte == b'\n')
+        {
+            stdout.drain(..=newline);
+        }
         (code, stdout)
     };
     let ((code, json), (_, text)) = (run(true), run(false));

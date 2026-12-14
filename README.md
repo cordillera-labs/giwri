@@ -92,11 +92,22 @@ summary prints the retained path and an `rm -rf --` cleanup command; `--json`
 includes the paths in `retained_scratch`. Scratch remains private debugging
 residue and is never harvested as workflow evidence.
 
+Use `giwri list rituals` or bare `giwri invoke` to discover project Rituals;
+pass the chosen document path to `giwri invoke`. The invocation prints a typed
+`GraphInstance` ID; inspect it with `giwri report <graph-instance-id>`. To
+start tracking a document's definition history, run
+`giwri ritual track <path> --name <alias>` and add the reported stanza to
+`giwri.toml` yourself. `giwri ritual status <path>` shows its current history
+selection and, for a parent, the current contract state of each selected
+Alcove fill.
+
 `giwri ritual status <parent>` compares each selected imported Ritual's current
 restated contract with the parent's current Alcove contract. A mismatch names
 the affected fill path and differing members; revise the fill or parent before
 composing them. The report describes working files and configuration. Existing
-runs remain pinned to the composition they recorded.
+runs remain pinned to the composition they recorded. Untracked, unselected,
+rival, missing, and malformed fills have distinct findings; one unavailable
+fill does not hide the status of the others.
 
 For presentation rules, terminal detection, and the versioned `--json`
 project-resolution context, see [the CLI contract](docs/cli-presentation-and-machine-contract.md).

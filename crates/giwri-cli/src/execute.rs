@@ -57,6 +57,14 @@ thread_local! {
     static PRESENTATION: std::cell::Cell<PresentationPolicy> = const { std::cell::Cell::new(PresentationPolicy::PLAIN) };
 }
 
+struct ClearProjectContext;
+
+impl Drop for ClearProjectContext {
+    fn drop(&mut self) {
+        PROJECT_CONTEXT.with(|context| *context.borrow_mut() = None);
+    }
+}
+
 #[derive(Clone, Copy)]
 struct PresentationPolicy {
     color: bool,
@@ -106,18 +114,23 @@ impl PresentationPolicy {
 
 fn present_human(text: &str) -> String {
     let policy = PRESENTATION.with(std::cell::Cell::get);
-    let context = project_context().map_or_else(String::new, |project| {
+    let project_label = project_context().map_or_else(String::new, |project| {
         format!("Project: {} ({})\n", project.root, project.resolution)
     });
-    let text = format!("{context}{text}");
+    let text = format!("{project_label}{text}");
     if !policy.color && !policy.unicode {
         return text;
     }
     let mut rendered = String::with_capacity(text.len() + 64);
     for line in text.split_inclusive('\n') {
-        let trimmed = line.trim_start();
+        let trimmed = line.trim();
         let marker = if trimmed.starts_with("Health:") && trimmed.contains("refusals") {
             Some(("✓ ", "[ok] ", "\x1b[32m"))
+        } else if trimmed.starts_with("error:")
+            || trimmed.starts_with("refused:")
+            || trimmed.contains("execution_failed")
+        {
+            Some(("× ", "[x] ", "\x1b[31m"))
         } else if trimmed.starts_with("warning:")
             || trimmed.contains("mismatch")
             || trimmed.contains("unmapped")
@@ -128,6 +141,18 @@ fn present_human(text: &str) -> String {
         } else {
             None
         };
+        let identifier_line = [
+            "GraphInstance:",
+            "graph_instance:",
+            "activation:",
+            "waking:",
+            "ritual_revision:",
+            "grimoire:",
+            "bloodline:",
+            "execution_continuation:",
+        ]
+        .iter()
+        .any(|family| trimmed.contains(family));
         if let Some((unicode, ascii, color)) = marker {
             if policy.color {
                 rendered.push_str(color);
@@ -137,10 +162,26 @@ fn present_human(text: &str) -> String {
             } else {
                 rendered.push_str(ascii);
             }
-            rendered.push_str(line);
+            let (line_body, newline) = line
+                .strip_suffix('\n')
+                .map_or((line, ""), |body| (body, "\n"));
+            rendered.push_str(line_body);
             if policy.color {
                 rendered.push_str("\x1b[0m");
             }
+            rendered.push_str(newline);
+        } else if identifier_line {
+            if policy.color {
+                rendered.push_str("\x1b[36m");
+            }
+            let (line_body, newline) = line
+                .strip_suffix('\n')
+                .map_or((line, ""), |body| (body, "\n"));
+            rendered.push_str(line_body);
+            if policy.color {
+                rendered.push_str("\x1b[0m");
+            }
+            rendered.push_str(newline);
         } else {
             rendered.push_str(line);
         }
@@ -155,6 +196,31 @@ pub(crate) fn set_project_context(root: &Path, explicit: bool) {
             resolution: if explicit { "explicit" } else { "discovered" }.to_owned(),
         });
     });
+}
+
+pub(crate) fn with_project_context<T>(
+    root: &Path,
+    explicit: bool,
+    action: impl FnOnce() -> T,
+) -> T {
+    struct RestoreProjectContext(Option<ProjectContext>);
+
+    impl Drop for RestoreProjectContext {
+        fn drop(&mut self) {
+            PROJECT_CONTEXT.with(|context| {
+                *context.borrow_mut() = self.0.take();
+            });
+        }
+    }
+
+    let previous = PROJECT_CONTEXT.with(|context| {
+        context.replace(Some(ProjectContext {
+            root: root.to_string_lossy().into_owned(),
+            resolution: if explicit { "explicit" } else { "discovered" }.to_owned(),
+        }))
+    });
+    let _restore = RestoreProjectContext(previous);
+    action()
 }
 
 fn project_context() -> Option<ProjectContext> {
@@ -248,6 +314,7 @@ pub fn execute(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
 
 fn execute_with_policy(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
     PROJECT_CONTEXT.with(|context| *context.borrow_mut() = None);
+    let _clear_project_context = ClearProjectContext;
     let cli = match Cli::try_parse_from(args.iter().copied()) {
         Ok(cli) => cli,
         Err(parse_error) => return report_parse_error(&parse_error, out, err),
@@ -641,7 +708,7 @@ fn dispatch_status(
         Ok((payload, sound)) => {
             let rendered =
                 render_success(cli.json, Vec::<MachineWarning>::new(), payload, |payload| {
-                    let mut report = format!("Project: {}\n", payload.project_root);
+                    let mut report = String::new();
                     report.push_str(if sound {
                         "Health: no Capture boundary refusals\n"
                     } else {
@@ -1498,6 +1565,41 @@ mod tests {
     }
 
     #[test]
+    fn human_renderer_styles_failures_sections_and_typed_identifiers() {
+        let text = concat!(
+            "Health: Capture boundary has unmapped paths under refuse policy\n",
+            "warning: capture.exclude[0] is inert\n",
+            "error: invocation was refused\n",
+            "Recent runs:\n",
+            "GraphInstance: graph_instance:01920000-0000-7000-8000-000000000001\n",
+        );
+        PRESENTATION.with(|policy| {
+            policy.set(PresentationPolicy::for_terminal(TerminalCapabilities {
+                interactive: true,
+                no_color: false,
+                term_dumb: false,
+                utf8: true,
+            }));
+        });
+
+        let rendered = present_human(text);
+        assert!(rendered.contains("\x1b[33m! Health:"), "{rendered}");
+        assert!(rendered.contains("\x1b[33m! warning:"), "{rendered}");
+        assert!(rendered.contains("\x1b[31m× error:"), "{rendered}");
+        assert!(
+            rendered.contains("\x1b[1mRecent runs:\x1b[0m"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("\x1b[36mGraphInstance:"), "{rendered}");
+        assert!(
+            rendered.contains("graph_instance:01920000-0000-7000-8000-000000000001"),
+            "identifiers remain complete and copyable: {rendered}"
+        );
+
+        PRESENTATION.with(|policy| policy.set(PresentationPolicy::PLAIN));
+    }
+
+    #[test]
     fn machine_envelope_carries_resolved_project_and_resolution_source() {
         PROJECT_CONTEXT.with(|context| {
             *context.borrow_mut() = Some(ProjectContext {
@@ -1594,6 +1696,16 @@ mod tests {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         file.write_all(text.as_bytes()).unwrap();
         file
+    }
+
+    fn strip_project_context(stdout: String) -> String {
+        if stdout.starts_with("Project: ") {
+            stdout
+                .split_once('\n')
+                .map_or(stdout.clone(), |(_, report)| report.to_owned())
+        } else {
+            stdout
+        }
     }
 
     fn run_args(args: &[&str]) -> (String, String) {
@@ -2109,6 +2221,17 @@ mod tests {
         let mut err = Vec::new();
         let status = execute(args, &mut out, &mut err);
         (
+            strip_project_context(String::from_utf8(out).unwrap()),
+            String::from_utf8(err).unwrap(),
+            status,
+        )
+    }
+
+    fn run_raw_args_with_status(args: &[&str]) -> (String, String, ExitCode) {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let status = execute(args, &mut out, &mut err);
+        (
             String::from_utf8(out).unwrap(),
             String::from_utf8(err).unwrap(),
             status,
@@ -2544,16 +2667,27 @@ mod tests {
     /// tiny two-Summon Ritual document, both used by `invoke`/`capture`.
     fn awaken_project() -> (tempfile::TempDir, String) {
         let directory = tempfile::TempDir::new().unwrap();
+        let path_directories = std::env::var_os("PATH")
+            .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let shell = path_directories
+            .into_iter()
+            .map(|directory| directory.join("sh"))
+            .find(|candidate| candidate.is_file())
+            .expect("the test process has the configured shell on PATH");
         std::fs::write(
             directory.path().join("giwri.toml"),
             concat!(giwri_grammar::schema_line!(), "\n[project]\nid = \"01920000-0000-7000-8000-000000000001\"\nname = \"p\"\n[capture]\ninclude = [\"absent.toml\", \"out\", \"r.toml\"]\n"),
         )
         .unwrap();
-        let ritual = concat!(
-            giwri_grammar::schema_line!(),
-            "\n",
-            "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
-            "[ritual.summon.build]\ncommand = [\"true\"]\n",
+        let ritual = format!(
+            concat!(
+                giwri_grammar::schema_line!(),
+                "\n",
+                "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
+                "[ritual.summon.build]\ncommand = [\"{}\", \"-c\", \"true\"]\n",
+            ),
+            shell.display()
         );
         let path = directory.path().join("r.toml");
         std::fs::write(&path, ritual).unwrap();
@@ -3958,17 +4092,24 @@ mod tests {
         let human = |args: &[&str]| {
             let mut all = vec!["giwri", "--project", root];
             all.extend_from_slice(args);
-            let (stdout, stderr, status) = run_args_with_status(&all);
+            let (stdout, stderr, status) = run_raw_args_with_status(&all);
             assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{args:?}: {stderr}");
             assert_eq!(stderr, "", "{args:?}");
-            stdout
+            assert!(
+                stdout.starts_with(&format!("Project: {root} (explicit)\n")),
+                "{args:?} must label the explicit root: {stdout}"
+            );
+            strip_project_context(stdout)
         };
         let machine = |args: &[&str]| {
             let mut all = vec!["giwri", "--json", "--project", root];
             all.extend_from_slice(args);
             let (stdout, stderr, status) = run_args_with_status(&all);
             assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{args:?}: {stderr}");
-            serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["payload"].clone()
+            let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(envelope["project"]["root"], root, "{args:?}");
+            assert_eq!(envelope["project"]["resolution"], "explicit", "{args:?}");
+            envelope["payload"].clone()
         };
 
         assert_eq!(human(&["list", "runs"]).trim(), "No recorded runs.");
@@ -3977,10 +4118,32 @@ mod tests {
             human(&["list", "rituals"]).trim(),
             "No Ritual documents found."
         );
+        assert!(human(&["capture", "status"]).contains("Included:"));
+        let _ = machine(&["capture", "status"]);
         assert!(
             !project.path().join(".giwri").exists(),
             "listing creates no state"
         );
+        let (_, ritual_error, status_code) =
+            run_raw_args_with_status(&["giwri", "--project", root, "ritual", "status", &ritual]);
+        assert_eq!(status_code, ExitCode::from(EXIT_FAILURE));
+        assert!(
+            ritual_error.starts_with(&format!("Project: {root} (explicit)\n")),
+            "a post-resolution Ritual status error names its root: {ritual_error}"
+        );
+        let (ritual_machine_error, _, status_code) = run_raw_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "status",
+            &ritual,
+        ]);
+        assert_eq!(status_code, ExitCode::from(EXIT_FAILURE));
+        let error: serde_json::Value = serde_json::from_str(&ritual_machine_error).unwrap();
+        assert_eq!(error["project"]["root"], root);
+        assert_eq!(error["project"]["resolution"], "explicit");
 
         // `out` is inside the fixture's Capture grant, so the document is
         // neither unmapped nor warned about when the project is invoked.

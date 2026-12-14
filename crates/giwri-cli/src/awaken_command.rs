@@ -981,6 +981,10 @@ fn run_observed_with_local_config(
     )
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "This boundary explicitly carries invocation policy and the user-facing association callback through the run."
+)]
 fn run_observed_with_local_config_and_scratch_policy(
     anchored: &ProjectAnchor,
     ritual_path: &Path,

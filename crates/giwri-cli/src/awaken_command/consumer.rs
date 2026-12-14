@@ -363,16 +363,15 @@ pub(super) fn run(
     let retained_scratch = driver
         .attempts
         .values()
-        .filter_map(|attempt| {
-            (attempt.evidence.cleanup() == &giwri_engine::CleanupOutcome::Retained).then(|| {
-                invocation
-                    .anchored
-                    .path()
-                    .join(".giwri/scratch")
-                    .join(attempt.evidence.waking().to_string())
-                    .display()
-                    .to_string()
-            })
+        .filter(|attempt| attempt.evidence.cleanup() == &giwri_engine::CleanupOutcome::Retained)
+        .map(|attempt| {
+            invocation
+                .anchored
+                .path()
+                .join(".giwri/scratch")
+                .join(attempt.evidence.waking().to_string())
+                .display()
+                .to_string()
         })
         .collect();
     let payload = AwakenPayload {
@@ -2800,15 +2799,14 @@ pub(super) fn resume(
     let retained_scratch = driver
         .attempts
         .values()
-        .filter_map(|attempt| {
-            (attempt.evidence.cleanup() == &giwri_engine::CleanupOutcome::Retained).then(|| {
-                anchored
-                    .path()
-                    .join(".giwri/scratch")
-                    .join(attempt.evidence.waking().to_string())
-                    .display()
-                    .to_string()
-            })
+        .filter(|attempt| attempt.evidence.cleanup() == &giwri_engine::CleanupOutcome::Retained)
+        .map(|attempt| {
+            anchored
+                .path()
+                .join(".giwri/scratch")
+                .join(attempt.evidence.waking().to_string())
+                .display()
+                .to_string()
         })
         .collect();
     let payload = AwakenPayload {
