@@ -1,7 +1,7 @@
 # Plan: Human-facing CLI presentation and Ritual contract status
 
 **Date:** 2026-12-08
-**Status:** Implementation complete; repository-wide validation remains incomplete
+**Status:** Implementation complete; repository-wide coverage remains incomplete
 **Scope:** Make GIWRI's human-facing workflow and project-state output easy to scan, self-describing, and actionable, while versioning the resolved-project context added to machine-readable output and preserving the established command behavior for project discovery and recent activity.
 **Consumes:** `agent-plans/2026-12-07-project-overview-and-discovery.md`, `agent-plans/2026-12-07-self-describing-workflow-help.md`, `agent-plans/2026-12-05-alcove-first-slice.md`, `docs/ritual-composition-and-alcoves.md` §11, `docs/workflow-definition-lineage.md`, and the existing CLI command and protocol contracts.
 **Does not implement:** Changes to Ritual composition or execution semantics, automatic approval/reconciliation of contract mismatches, a new contract identity or digest, ANSI styling in JSON, new durable records, pause-at-Summon-boundary controls, transcript retention/resumption, or compatibility aliases for `awaken`.
@@ -74,7 +74,9 @@ The implementation attempt's initial host lacked Git metadata and coverage tooli
 - `cargo fmt --all --check` passed.
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings` passed after moving the project-context cleanup guard to module scope and simplifying a nested test condition.
 - `cargo test --workspace --all-features` passed, including all CLI unit and integration tests, the 378 Ritual tests, and doctests.
-- `bash scripts/coverage.sh` ran the workspace library tests but failed the repository-wide thresholds: 98.76% regions against 99%, and 99.92% functions against 100% (1,787 uncovered regions and 10 uncovered functions across the workspace). The threshold was not lowered. Focused behavior tests for this plan pass, but repository-wide coverage remains unsatisfied.
+- After the coverage follow-up tests, all 671 `giwri-cli` library tests passed under LLVM instrumentation. The CLI package measured 99.17% regions, 99.90% functions, and 99.83% lines.
+- `bash scripts/coverage.sh` ran the instrumented library suites, including 378 Ritual tests, but the workspace thresholds remain unmet: 98.85% regions against 99%, 99.95% functions against 100%, and 99.85% LLVM-reported line coverage. The script did not lower any threshold. Its uncovered-line report lists 104 individual lines; the line gate follows the earlier function/region check and was not reached.
+- Compared with the preceding full-workspace coverage run (98.76% regions, 99.92% functions, 99.77% lines), this follow-up raised workspace regions by 0.09 percentage points, functions by 0.03 points, and lines by 0.08 points. The remaining gaps are spread across CLI, engine, grammar, Ritual, sandbox, and threshold crates, mostly outside this plan's implementation.
 - Corrected a stale Waking cleanup test expectation exposed by the full suite. Scratch watchdog cleanup restores owner permissions before deleting the execution tree, so cleanup is recorded as `Removed` even when the watchdog could not enter the closed scratch directory.
 
 The implementation and requested behavior are complete. The plan remains In Progress until its repository-wide coverage gate passes; the shortfall is not reported as a passing check.

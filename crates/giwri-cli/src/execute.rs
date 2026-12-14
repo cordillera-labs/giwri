@@ -446,7 +446,7 @@ fn dispatch_invoke_command(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) 
     };
     dispatch_awaken(
         cli,
-        Some(path),
+        path,
         entry,
         argument,
         *max_in_flight,
@@ -922,7 +922,7 @@ fn dispatch_workflow_why(
 )]
 fn dispatch_awaken(
     cli: &Cli,
-    path: Option<&Path>,
+    path: &Path,
     entry: &[String],
     argument: &[String],
     max_in_flight: u8,
@@ -934,23 +934,6 @@ fn dispatch_awaken(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    let Some(path) = path else {
-        if !entry.is_empty()
-            || !argument.is_empty()
-            || max_in_flight != 2
-            || unsandboxed
-            || !secret.is_empty()
-            || history_revision.is_some()
-            || unlinked
-        {
-            let _ = writeln!(
-                err,
-                "error: invoke options that configure execution require a Ritual path"
-            );
-            return ExitCode::from(EXIT_USAGE);
-        }
-        return dispatch_list(cli, crate::cli::ListTarget::Rituals, out, err);
-    };
     let anchored = match resolved_project(cli, out, err) {
         Ok(anchored) => anchored,
         Err(reported) => return reported,
@@ -1600,6 +1583,29 @@ mod tests {
     }
 
     #[test]
+    fn human_renderer_handles_unstyled_and_unterminated_lines() {
+        PRESENTATION.with(|policy| {
+            policy.set(PresentationPolicy::for_terminal(TerminalCapabilities {
+                interactive: true,
+                no_color: true,
+                term_dumb: false,
+                utf8: true,
+            }));
+        });
+
+        let rendered = present_human(
+            "warning: no color\nactivation:01920000-0000-7000-8000-000000000001\nplain line\n",
+        );
+        assert!(rendered.contains("! warning: no color\n"));
+        assert!(rendered.contains("activation:01920000-0000-7000-8000-000000000001\n"));
+        assert!(rendered.contains("plain line\n"));
+        assert!(!rendered.contains('\u{1b}'));
+
+        PRESENTATION.with(|policy| policy.set(PresentationPolicy::PLAIN));
+        assert_eq!(present_human("plain line\n"), "plain line\n");
+    }
+
+    #[test]
     fn machine_envelope_carries_resolved_project_and_resolution_source() {
         PROJECT_CONTEXT.with(|context| {
             *context.borrow_mut() = Some(ProjectContext {
@@ -1607,14 +1613,29 @@ mod tests {
                 resolution: "discovered".to_owned(),
             });
         });
-        let rendered = render_success(true, Vec::<MachineWarning>::new(), "payload", |_| {
-            unreachable!("human renderer is not called for JSON")
-        });
+        let called = std::cell::Cell::new(false);
+        let human = |payload: &&str| {
+            called.set(true);
+            format!("human: {payload}")
+        };
+        let rendered = render_success(true, Vec::<MachineWarning>::new(), "payload", human);
         assert!(rendered.contains("\"protocol_version\": 2"));
         assert!(rendered.contains("\"root\": \"/tmp/project\""));
         assert!(rendered.contains("\"resolution\": \"discovered\""));
         assert!(!rendered.contains('\u{1b}'));
+        assert!(!called.get(), "JSON rendering must skip the human renderer");
+        let human_rendered = render_success(false, Vec::<MachineWarning>::new(), "payload", human);
+        assert!(called.get());
+        assert!(human_rendered.contains("human: payload"));
         PROJECT_CONTEXT.with(|context| *context.borrow_mut() = None);
+    }
+
+    #[test]
+    #[should_panic(expected = "invoke dispatch is selected only for the invoke command")]
+    fn invoke_dispatch_rejects_a_different_command() {
+        let cli = Cli::try_parse_from(["giwri", "status"]).unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let _ = dispatch_invoke_command(&cli, &mut out, &mut err);
     }
 
     #[test]

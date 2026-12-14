@@ -1404,10 +1404,16 @@ mod tests {
     #[test]
     fn contract_status_explains_every_differing_member() {
         let parent = giwri_grammar::AlcoveContract {
-            inputs: [(
-                Name::new("source").unwrap(),
-                giwri_grammar::ValueContract::opaque(giwri_grammar::SlotKind::Tree),
-            )]
+            inputs: [
+                (
+                    Name::new("source").unwrap(),
+                    giwri_grammar::ValueContract::opaque(giwri_grammar::SlotKind::Tree),
+                ),
+                (
+                    Name::new("config").unwrap(),
+                    giwri_grammar::ValueContract::json(Some(giwri_grammar::JsonShape::Boolean)),
+                ),
+            ]
             .into_iter()
             .collect(),
             outputs: [(
@@ -1419,10 +1425,19 @@ mod tests {
             outcomes: [Name::new("pass").unwrap()].into_iter().collect(),
         };
         let fill = giwri_grammar::AlcoveContract {
-            inputs: [(
-                Name::new("source").unwrap(),
-                giwri_grammar::ValueContract::opaque(giwri_grammar::SlotKind::File),
-            )]
+            inputs: [
+                (
+                    Name::new("source").unwrap(),
+                    giwri_grammar::ValueContract::opaque(giwri_grammar::SlotKind::File),
+                ),
+                (
+                    Name::new("config").unwrap(),
+                    giwri_grammar::ValueContract::json(Some(giwri_grammar::JsonShape::Integer {
+                        min: 0,
+                        max: 10,
+                    })),
+                ),
+            ]
             .into_iter()
             .collect(),
             outputs: [(
@@ -1434,7 +1449,7 @@ mod tests {
             outcomes: [Name::new("fail").unwrap()].into_iter().collect(),
         };
         let differences = contract_differences(&parent, &fill);
-        assert_eq!(differences.len(), 4);
+        assert_eq!(differences.len(), 5);
         assert!(
             differences
                 .iter()
@@ -1449,6 +1464,45 @@ mod tests {
             differences
                 .iter()
                 .any(|difference| difference.starts_with("outcomes:"))
+        );
+        assert!(differences.iter().any(|difference| {
+            difference.starts_with("input.config:") && difference.contains("shape")
+        }));
+    }
+
+    #[test]
+    fn every_json_shape_has_a_machine_status_representation() {
+        use giwri_grammar::JsonShape;
+
+        assert_eq!(
+            json_shape_payload(&JsonShape::Any),
+            serde_json::json!({"type": "any"})
+        );
+        assert_eq!(
+            json_shape_payload(&JsonShape::Boolean),
+            serde_json::json!({"type": "boolean"})
+        );
+        assert_eq!(
+            json_shape_payload(&JsonShape::Integer { min: 1, max: 8 }),
+            serde_json::json!({"type": "integer", "min": 1, "max": 8})
+        );
+        assert_eq!(
+            json_shape_payload(&JsonShape::String { max_bytes: 16 }),
+            serde_json::json!({"type": "string", "max_bytes": 16})
+        );
+        assert_eq!(
+            json_shape_payload(&JsonShape::Enum {
+                values: ["a".to_owned(), "b".to_owned()].into_iter().collect(),
+            }),
+            serde_json::json!({"type": "enum", "values": ["a", "b"]})
+        );
+        assert_eq!(
+            json_shape_payload(&JsonShape::Object {
+                fields: [(Name::new("enabled").unwrap(), JsonShape::Boolean)]
+                    .into_iter()
+                    .collect(),
+            }),
+            serde_json::json!({"type": "object", "fields": {"enabled": {"type": "boolean"}}})
         );
     }
 
@@ -1470,8 +1524,99 @@ mod tests {
         let fill_path = rituals.join("build.ritual.toml");
         fs::write(&parent_path, PARENT).unwrap();
         fs::write(&fill_path, FILL).unwrap();
-        let config = ProjectConfig::parse(PROJECT).unwrap();
+        let base_config = ProjectConfig::parse(PROJECT).unwrap();
+        let authority = invocation_authority(None, base_config.project.id).unwrap();
+        let mut parent_history = LoreStore::initialize(root.path()).unwrap();
+        let parent_registration = parent_history
+            .track(
+                &authority,
+                &Name::new("sdlc").unwrap(),
+                "rituals/sdlc.ritual.toml",
+                PARENT,
+            )
+            .unwrap();
+        let parent_continuation = parent_registration.continuation.as_ref().unwrap();
+        let tracked_project = PROJECT.replace(
+            "[ritual.sdlc]\npath = \"rituals/sdlc.ritual.toml\"",
+            &format!(
+                "[ritual.sdlc]\npath = \"rituals/sdlc.ritual.toml\"\ngrimoire = \"{}\"\ndefault_bloodline = \"{}\"",
+                parent_registration.grimoire, parent_continuation.bloodline
+            ),
+        );
+        fs::write(root.path().join(PROJECT_MANIFEST), &tracked_project).unwrap();
+        drop(parent_history);
+        let config = ProjectConfig::parse(&tracked_project).unwrap();
         let logical_parent = LogicalPath::new("rituals/sdlc.ritual.toml").unwrap();
+
+        let rendered = run(
+            false,
+            Some(root.path()),
+            &RitualCommand::Status {
+                path: parent_path.clone(),
+            },
+        )
+        .unwrap()
+        .rendered;
+        assert!(rendered.contains("Alcove 'build': matches"), "{rendered}");
+        assert!(rendered.contains("fill history: untracked"), "{rendered}");
+        assert!(
+            rendered.contains("parent normalized Ritual definition identity:"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("fill normalized Ritual definition identity:"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("compared with current working definitions"));
+
+        let untracked_parent_config = ProjectConfig::parse(&PROJECT.replace(
+            "[ritual.sdlc]\npath = \"rituals/sdlc.ritual.toml\"\nfill = { build = \"build\", test = \"test\" }\n",
+            "",
+        ))
+        .unwrap();
+        let untracked_parent = current_alcove_fills(
+            root.path(),
+            &logical_parent,
+            &parent_path,
+            &untracked_parent_config,
+            PARENT,
+        );
+        assert_eq!(
+            untracked_parent
+                .iter()
+                .find(|fill| fill.alcove == "build")
+                .unwrap()
+                .state,
+            "untracked"
+        );
+        assert_eq!(
+            current_alcove_fills(
+                root.path(),
+                &logical_parent,
+                &parent_path,
+                &config,
+                "not a Ritual document",
+            ),
+            Vec::<AlcoveFillStatus>::new()
+        );
+
+        let mut missing_alias_config = ProjectConfig::parse(&tracked_project).unwrap();
+        missing_alias_config.rituals.remove("build");
+        let missing_alias = current_alcove_fills(
+            root.path(),
+            &logical_parent,
+            &parent_path,
+            &missing_alias_config,
+            PARENT,
+        );
+        assert_eq!(
+            missing_alias
+                .iter()
+                .find(|fill| fill.alcove == "build")
+                .unwrap()
+                .state,
+            "missing_binding"
+        );
 
         let matches =
             current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
@@ -1503,6 +1648,21 @@ mod tests {
         assert!(build.differences.iter().any(|difference| {
             difference.starts_with("output.log:") && difference.contains("parent tree")
         }));
+        fs::write(&parent_path, changed_parent).unwrap();
+        fs::write(&fill_path, FILL).unwrap();
+        let rendered = run(
+            false,
+            Some(root.path()),
+            &RitualCommand::Status {
+                path: parent_path.clone(),
+            },
+        )
+        .unwrap()
+        .rendered;
+        assert!(rendered.contains("Alcove 'build': mismatch"), "{rendered}");
+        assert!(rendered.contains("differs: output.log:"), "{rendered}");
+        assert!(rendered.contains("revise the fill contract at the reported path"));
+        fs::write(&parent_path, PARENT).unwrap();
 
         let unselected_config = ProjectConfig::parse(&PROJECT.replace(
             "fill = { build = \"build\", test = \"test\" }",
@@ -1534,6 +1694,29 @@ mod tests {
             None,
             "an unselected Alcove has no fill history to classify"
         );
+        fs::write(
+            root.path().join(PROJECT_MANIFEST),
+            tracked_project.replace(
+                "fill = { build = \"build\", test = \"test\" }",
+                "fill = { test = \"test\" }",
+            ),
+        )
+        .unwrap();
+        let rendered = run(
+            false,
+            Some(root.path()),
+            &RitualCommand::Status {
+                path: parent_path.clone(),
+            },
+        )
+        .unwrap()
+        .rendered;
+        assert!(
+            rendered.contains("Alcove 'build': unselected"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("no fill alias is selected"), "{rendered}");
+        fs::write(root.path().join(PROJECT_MANIFEST), &tracked_project).unwrap();
 
         let changed = FILL.replace(
             "output.log = { kind = \"file\", from = \"compile.log\" }",
@@ -1569,7 +1752,44 @@ mod tests {
                 .state,
             "missing"
         );
+        let rendered = run(
+            false,
+            Some(root.path()),
+            &RitualCommand::Status {
+                path: parent_path.clone(),
+            },
+        )
+        .unwrap()
+        .rendered;
+        assert!(rendered.contains("Alcove 'build': missing"), "{rendered}");
+        assert!(rendered.contains("selected fill document does not exist"));
         assert!(unavailable.iter().any(|fill| fill.alcove == "test"));
+        fs::create_dir(&fill_path).unwrap();
+        let unreadable =
+            current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
+        assert_eq!(
+            unreadable
+                .iter()
+                .find(|fill| fill.alcove == "build")
+                .unwrap()
+                .state,
+            "unavailable"
+        );
+        let rendered = run(
+            false,
+            Some(root.path()),
+            &RitualCommand::Status {
+                path: parent_path.clone(),
+            },
+        )
+        .unwrap()
+        .rendered;
+        assert!(
+            rendered.contains("Alcove 'build': unavailable"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("the selected fill document cannot be read"));
+        fs::remove_dir(&fill_path).unwrap();
         fs::write(&fill_path, "not a Ritual document").unwrap();
         let malformed =
             current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
@@ -1582,6 +1802,31 @@ mod tests {
             "malformed"
         );
         assert!(malformed.iter().any(|fill| fill.alcove == "test"));
+        fs::write(&fill_path, BASE).unwrap();
+        let non_contract =
+            current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
+        assert_eq!(
+            non_contract
+                .iter()
+                .find(|fill| fill.alcove == "build")
+                .unwrap()
+                .state,
+            "malformed"
+        );
+        let rendered = run(
+            false,
+            Some(root.path()),
+            &RitualCommand::Status {
+                path: parent_path.clone(),
+            },
+        )
+        .unwrap()
+        .rendered;
+        assert!(rendered.contains("the selected Ritual does not restate an imported contract"));
+        assert!(
+            rendered.contains("fill normalized Ritual definition identity:"),
+            "{rendered}"
+        );
 
         let authority = invocation_authority(None, config.project.id).unwrap();
         let mut lore = LoreStore::initialize(root.path()).unwrap();
@@ -1593,6 +1838,7 @@ mod tests {
                 FILL,
             )
             .unwrap();
+        fs::write(&fill_path, FILL).unwrap();
         let continuation = registration.continuation.as_ref().unwrap();
         let bound = BoundRitual {
             alias: "build".to_owned(),
@@ -1600,6 +1846,32 @@ mod tests {
             bloodline: continuation.bloodline,
         };
         let root_scion = registration.root_revision.id();
+        let selected_binding = tracked_project.replace(
+            "[ritual.build]\npath = \"rituals/build.ritual.toml\"",
+            &format!(
+                "[ritual.build]\npath = \"rituals/build.ritual.toml\"\ngrimoire = \"{}\"\ndefault_bloodline = \"{}\"",
+                bound.grimoire, bound.bloodline
+            ),
+        );
+        let selected_config = ProjectConfig::parse(&selected_binding).unwrap();
+        let held_history = current_alcove_fills(
+            root.path(),
+            &logical_parent,
+            &parent_path,
+            &selected_config,
+            PARENT,
+        );
+        assert_eq!(
+            held_history
+                .iter()
+                .find(|fill| fill.alcove == "build")
+                .unwrap()
+                .history_state
+                .as_deref(),
+            Some("unavailable")
+        );
+        drop(lore);
+        let mut lore = LoreStore::initialize(root.path()).unwrap();
         lore.record(
             &authority,
             &bound,
@@ -1608,6 +1880,24 @@ mod tests {
             &RecordIntent::ordinary(),
         )
         .unwrap();
+        drop(lore);
+        let selected = current_alcove_fills(
+            root.path(),
+            &logical_parent,
+            &parent_path,
+            &selected_config,
+            PARENT,
+        );
+        assert_eq!(
+            selected
+                .iter()
+                .find(|fill| fill.alcove == "build")
+                .unwrap()
+                .history_state
+                .as_deref(),
+            Some("selected")
+        );
+        let mut lore = LoreStore::initialize(root.path()).unwrap();
         lore.record(
             &authority,
             &bound,
