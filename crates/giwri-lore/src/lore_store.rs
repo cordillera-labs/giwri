@@ -911,9 +911,10 @@ impl LoreStore {
         source: Option<SourceEvidence>,
     ) -> LoreResult<RitualRegistration> {
         let grimoire_id = GrimoireId::generate();
-        let label = label
-            .map(|name| HistoryName::new(grimoire_id.to_string(), name.as_str()))
-            .transpose()?;
+        let label = label.map(|name| {
+            HistoryName::new(grimoire_id.to_string(), name.as_str())
+                .expect("a validated Ritual name satisfies the history-name constraints")
+        });
         let grimoire = Grimoire::new(grimoire_id, authority.clone(), label.clone());
         let root = self.build_revision(
             grimoire_id,

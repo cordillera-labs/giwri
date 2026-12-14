@@ -89,6 +89,7 @@ mod tests {
     fn rejects_non_json_and_out_of_shape_defaults_at_the_authored_key() {
         for text in [
             "kind = 'file'",
+            "kind = 'json'\nshape = { type = 'unknown' }",
             "kind = 'json'\nshape = { type = 'boolean' }\ndefault = 'true'",
             "kind = 'json'\ndefault = 9007199254740992",
             "kind = 'json'\ndefault = 2026-10-03",

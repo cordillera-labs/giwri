@@ -1329,6 +1329,21 @@ mod tests {
             giwri_grammar::PayloadIdentity::Root
         );
         assert_eq!(decoded, spec);
+
+        let user_text = text.replace("identity root", "identity user");
+        let (_, user) = decode_request(&user_text).expect("the explicit default is accepted");
+        assert_eq!(
+            user.payload_identity(),
+            giwri_grammar::PayloadIdentity::User
+        );
+
+        let unknown_text = text.replace("identity root", "identity robot");
+        assert!(
+            decode_request(&unknown_text)
+                .expect_err("unknown payload identities are rejected")
+                .to_string()
+                .contains("no such payload identity")
+        );
     }
 
     /// The generated template is the default and crosses as nothing; the

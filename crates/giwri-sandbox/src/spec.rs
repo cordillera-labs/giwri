@@ -2348,6 +2348,17 @@ mod tests {
             files(&granted),
             [group.clone(), account.clone(), hosts, nsswitch, resolver]
         );
+
+        let root_identity = spec().identifying_payload_as(PayloadIdentity::Root);
+        let root_files = files(&root_identity);
+        assert!(root_files.iter().any(|(name, contents)| {
+            name == "passwd" && contents.starts_with("root:x:0:0:root:/home/giwri:/bin/sh\n")
+        }));
+        assert!(
+            root_files
+                .iter()
+                .any(|(name, contents)| name == "group" && contents.starts_with("root:x:0:\n"))
+        );
         assert_eq!(
             files(
                 &spec()

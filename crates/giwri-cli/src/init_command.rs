@@ -57,9 +57,7 @@ const INIT_EXCLUDED_BUILD_DIRS: [&str; 6] = [
 /// Returns the [`std::io::Error`] the listing failed with. The opt-in mapping
 /// is never written if its listing could not be derived.
 fn capture_block(root: &Path) -> Result<String, std::io::Error> {
-    let mut names: Vec<std::ffi::OsString> = std::fs::read_dir(root)?
-        .map(|entry| entry.map(|entry| entry.file_name()))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut names = entry_names(std::fs::read_dir(root)?)?;
     names.sort();
 
     let mut include = Vec::new();
@@ -141,6 +139,15 @@ fn capture_block(root: &Path) -> Result<String, std::io::Error> {
         "# unmapped = \"warn\"\n",
     ));
     Ok(block)
+}
+
+/// Collects directory entry names while preserving an iterator's first error.
+fn entry_names(
+    entries: impl Iterator<Item = Result<std::fs::DirEntry, std::io::Error>>,
+) -> Result<Vec<std::ffi::OsString>, std::io::Error> {
+    entries
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect()
 }
 
 /// The safe default `[capture]` block: a new project grants no root content
@@ -389,6 +396,15 @@ mod tests {
             fs::write(root.path().join(name), b"x").unwrap();
         }
         root
+    }
+
+    #[test]
+    fn entry_listing_propagates_an_iterator_error() {
+        let error = entry_names(std::iter::once(Err::<std::fs::DirEntry, _>(
+            std::io::Error::other("entry disappeared"),
+        )))
+        .expect_err("a failed directory entry prevents a partial grant");
+        assert_eq!(error.to_string(), "entry disappeared");
     }
 
     #[test]

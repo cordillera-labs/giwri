@@ -215,12 +215,55 @@ mod tests {
     use giwri_grammar::Name;
     use giwri_store::{
         AssumedDurable, Continue, DurabilityObservation, DurabilityObserver, MemoryObjectStore,
-        MemoryRecordRegistry, RegistryFailPoint,
+        MemoryRecordRegistry, ObjectStat, ObjectStoreCapabilities, PhysicalObjectStore, PutOutcome,
+        RegistryFailPoint, StoreError, StoreErrorKind,
     };
     use std::sync::atomic::{AtomicBool, Ordering};
 
     #[derive(Debug)]
     struct CrashMidTransaction(AtomicBool);
+
+    #[derive(Debug)]
+    struct RefusesObjectWrites(MemoryObjectStore);
+
+    impl PhysicalObjectStore for RefusesObjectWrites {
+        fn put_if_absent(
+            &self,
+            _id: &giwri_domain::StorageObjectId,
+            _bytes: &[u8],
+        ) -> giwri_store::StoreResult<PutOutcome> {
+            Err(StoreError::new(
+                "objects/test",
+                StoreErrorKind::UnwritableObjectStore("fixture refusal".to_owned()),
+            ))
+        }
+
+        fn get(
+            &self,
+            id: &giwri_domain::StorageObjectId,
+        ) -> giwri_store::StoreResult<Option<Vec<u8>>> {
+            self.0.get(id)
+        }
+
+        fn contains(&self, id: &giwri_domain::StorageObjectId) -> giwri_store::StoreResult<bool> {
+            self.0.contains(id)
+        }
+
+        fn stat(
+            &self,
+            id: &giwri_domain::StorageObjectId,
+        ) -> giwri_store::StoreResult<Option<ObjectStat>> {
+            self.0.stat(id)
+        }
+
+        fn remove(&self, id: &giwri_domain::StorageObjectId) -> giwri_store::StoreResult<bool> {
+            self.0.remove(id)
+        }
+
+        fn capabilities(&self) -> ObjectStoreCapabilities {
+            self.0.capabilities()
+        }
+    }
 
     impl DurabilityObserver for CrashMidTransaction {
         fn reach_registry(&self, point: RegistryFailPoint) -> Continue {
@@ -335,6 +378,33 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_content_preserve_failure_admits_no_consumer_records() {
+        let objects = RefusesObjectWrites(MemoryObjectStore::new());
+        let probe = giwri_domain::StorageObjectId::new("probe")
+            .expect("a fixture object identity is valid");
+        assert_eq!(objects.get(&probe).unwrap(), None);
+        assert!(!objects.contains(&probe).unwrap());
+        assert_eq!(objects.stat(&probe).unwrap(), None);
+        assert!(!objects.remove(&probe).unwrap());
+        assert_eq!(objects.capabilities(), objects.0.capabilities());
+
+        let content = ContentStore::new(AssumedDurable::new(objects));
+        let registry = MemoryRecordRegistry::new();
+        let (decision, activation, inputs) = admission();
+        let write = ConsumerAdmissionWrite {
+            decision: &decision,
+            activation: &activation,
+            inputs: &inputs,
+            visit: None,
+        };
+
+        let error = record_consumer_admission(&content, &registry, &write)
+            .expect_err("content must be preserved before any consumer authority is admitted");
+        assert!(error.to_string().contains("fixture refusal"), "{error}");
+        assert!(registry.enumerate(None).unwrap().is_empty());
     }
 
     #[test]

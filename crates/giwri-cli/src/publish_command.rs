@@ -683,6 +683,18 @@ mod tests {
             "the message should name the operand that failed to parse, not the \
              positional content-ref: {error}"
         );
+
+        let error = run(
+            false,
+            source.path(),
+            &tree.to_string(),
+            destination.path(),
+            PublicationMode::Force,
+            Some("not-a-content-ref!"),
+        )
+        .expect_err("a force base is resolved before touching the destination");
+        assert_eq!(crate::error_code::code(&error), "malformed_content_ref");
+        assert!(error.to_string().contains("--base"), "{error}");
     }
 
     /// Force reports what it created, replaced and removed, names the preserved

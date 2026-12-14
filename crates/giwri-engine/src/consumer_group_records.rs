@@ -699,16 +699,26 @@ mod tests {
                 GroupResultRecord::new(result, owner, key(), vec![member], unsorted, None).is_err()
             );
         }
+        let stop = id(RecordKind::GroupStop);
         let record = GroupResultRecord::new(
             result,
             owner,
             key(),
             vec![member],
             names(&["broken", "ok"]),
-            Some(id(RecordKind::GroupStop)),
+            Some(stop),
         )
         .unwrap();
         let text = String::from_utf8(record.to_canonical_bytes()).unwrap();
+        let wrong_stop = text.replace(
+            &format!("\"stop\":\"{stop}\""),
+            &format!("\"stop\":\"{member}\""),
+        );
+        assert_ne!(wrong_stop, text);
+        assert!(
+            GroupResultRecord::decode(wrong_stop.as_bytes()).is_err(),
+            "the optional stop reference is typed"
+        );
         for (from, to) in [
             ("[\"broken\",\"ok\"]", "[\"not a name\"]"),
             ("[\"broken\",\"ok\"]", "[\"ok\",\"broken\"]"),

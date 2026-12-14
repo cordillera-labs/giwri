@@ -2934,6 +2934,14 @@ mod tests {
         );
     }
 
+    #[test]
+    fn lexical_path_normalization_removes_a_parent_after_a_normal_component() {
+        assert_eq!(
+            lexically_normalized(Path::new("/project/nested/../ritual.toml")),
+            PathBuf::from("/project/ritual.toml")
+        );
+    }
+
     /// The project root is not a document, and naming it leaves nothing for a
     /// tracked path to be.
     #[test]

@@ -82,6 +82,21 @@ fn an_alcove_admission_when_is_parsed() {
 }
 
 #[test]
+fn malformed_optional_alcove_predicates_and_predecessors_are_refused() {
+    let malformed_when = PARENT.replace(
+        "after = [\"implement\"]\n",
+        "when = \"not a predicate table\"\n",
+    );
+    assert!(refused(&malformed_when).to_string().contains("when"));
+
+    let malformed_after = PARENT.replace(
+        "after = [\"implement\"]\n",
+        "after = [\"not a valid name\"]\n",
+    );
+    assert!(refused(&malformed_after).to_string().contains("after"));
+}
+
+#[test]
 fn a_contract_parses_beside_the_ritual() {
     let document = parsed(FILL);
     let Some(CompositionDeclarations::Contract(contract)) = document.composition() else {

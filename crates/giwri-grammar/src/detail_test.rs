@@ -106,6 +106,7 @@ mod tests {
             "code = 'not_registered'",
             "code = 'timeout'\nexit_code = 2",
             "code = 'signalled'\nexit_code = 9",
+            "code = 'signalled'\nsignal = 2147483648",
             "code = 'nonzero_exit'\nexit_code = 2147483648",
             "code = 'slot_missing'\nslot = 'bad name'",
         ] {
