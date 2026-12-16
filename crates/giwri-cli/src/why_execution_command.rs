@@ -8256,6 +8256,10 @@ mod tests {
                 admission: None,
             },
         };
+        let mut without_observation_time = admitted.clone();
+        without_observation_time.clock_quality = None;
+        let rendered_without_time = render_graph_instance(&answer(vec![without_observation_time]));
+        assert!(!rendered_without_time.contains("observed at 1724700000001"));
         let rendered = render_graph_instance(&answer(vec![admitted]));
         assert!(rendered.contains("  Activations:"), "{rendered}");
         assert!(

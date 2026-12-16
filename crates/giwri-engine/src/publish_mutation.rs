@@ -2361,6 +2361,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn staging_names_preserve_unparseable_and_non_utf8_destination_names() {
+        use std::os::unix::ffi::OsStrExt;
+
+        for bytes in [b".giwri-publish.incomplete".as_slice(), b"file-\xff"] {
+            let original = OsStr::from_bytes(bytes);
+            let staged = staging_name(original, "replacement");
+            assert_eq!(destination_name(&staged), original);
+            assert_eq!(staging_owner(&staged), Some(std::process::id()));
+        }
+        let malformed = OsStr::new(".giwri-publish.incomplete");
+        assert_eq!(destination_name(malformed), malformed);
+    }
+
     /// Which refusal the rollback treats as the displacement race is a typed
     /// question, asked of the signal the refusal was raised with.
     ///

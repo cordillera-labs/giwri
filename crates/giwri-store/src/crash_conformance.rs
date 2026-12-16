@@ -948,6 +948,21 @@ mod tests {
         assert!(format!("{reopened:?}").contains("OpenProject"));
     }
 
+    #[test]
+    fn recovery_reports_an_existing_registry_lock_and_succeeds_after_release() {
+        let root = TempDir::new().expect("a temporary directory");
+        let project = CrashProject::at(root.path());
+        let held = project.opened().expect("the project opens");
+
+        assert!(project.recover(&Promised::nothing()).is_err());
+        drop(held);
+        let (report, state) = project
+            .recover(&Promised::nothing())
+            .expect("the released project reopens");
+        assert!(report.is_clean());
+        assert!(state.is_valid());
+    }
+
     /// A case body that does nothing but open its project, so both the
     /// could-not-run and the nowhere-to-run paths are driven by one function
     /// rather than by two closures only one of which is ever called.

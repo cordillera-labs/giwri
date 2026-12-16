@@ -928,28 +928,6 @@ impl<'r> Driver<'r, '_> {
     /// The evidence one condition was evaluated on: the fact, its settling
     /// fate, and for a detail or attempt test the governing `WakingResult`
     /// it read (which such a test needs in order to hold).
-    fn evidence(
-        &self,
-        condition: &giwri_ritual::AdmissionCondition,
-        fact: RecordId,
-    ) -> Result<AdmittedEvidence, GiwriError> {
-        let observed = matches!(
-            condition,
-            giwri_ritual::AdmissionCondition::Disposition { detail, attempt, .. }
-                if detail.is_some() || attempt.is_some()
-        );
-        let made = match (fact.kind(), observed) {
-            (RecordKind::Activation, true) => AdmittedEvidence::observed(
-                fact,
-                self.fates[&fact].0,
-                self.attempts[&fact].conditions.id(),
-            ),
-            (RecordKind::Activation, false) => AdmittedEvidence::settled(fact, self.fates[&fact].0),
-            _ => AdmittedEvidence::recorded(fact),
-        };
-        made.at("Ritual")
-    }
-
     #[expect(
         clippy::too_many_lines,
         reason = "one admission's records are built and admitted together, in the freeze document's order"
@@ -1022,12 +1000,12 @@ impl<'r> Driver<'r, '_> {
         let conditions = conditions
             .filter(|conditions| conditions.len() == admission.evidence.len())
             .expect("the scheduler admits only on the outcome, disposition and exhaustion atoms it holds evidence for");
-        let evidence = alternative
-            .conditions
-            .iter()
-            .zip(&admission.evidence)
-            .map(|(condition, fact)| self.evidence(condition, *fact))
-            .collect::<Result<Vec<_>, _>>()?;
+        let evidence = admission_evidence(
+            &alternative.conditions,
+            &admission.evidence,
+            &self.fates,
+            &self.attempts,
+        )?;
         let record_key = AdmissionRecordKey::new(
             self.scope,
             node.name.clone(),
@@ -1731,10 +1709,10 @@ impl<'r> Driver<'r, '_> {
         let location = self.location(node);
         // A member whose stop claim won is `cancelled` however its attempt
         // ended — even one the engine could not finish observing.
-        let stopped = self
-            .fail_fast_occurrence(fact)
-            .map(|(group, scope, anchors)| self.occurrence_key(group, &scope, &anchors))
-            .transpose()?
+        let stopped =
+            stop_key_for_occurrence(self.fail_fast_occurrence(fact), |group, scope, anchors| {
+                self.occurrence_key(group, &scope, &anchors)
+            })?
             .and_then(|key| self.arbiter.stopped_fate(&key, fact));
         let outcome = match member_end(outcome, stopped).at(&location)? {
             MemberEnd::Stopped { fate, attempted } => {
@@ -2105,7 +2083,7 @@ struct Unsettled {
 /// visit named by its path in the pinned plan rather than by its record.
 fn pinned_input(
     recorded: &AdmittedInput,
-    path_of: impl Fn(RecordId) -> Result<VisitPath, String>,
+    path_of: &impl Fn(RecordId) -> Result<VisitPath, String>,
 ) -> Result<PinnedInput, String> {
     let guard = |proof: &InputGuardProof| giwri_engine::consumer_admission::GuardProof {
         classifier: proof.classifier,
@@ -2132,6 +2110,57 @@ fn pinned_input(
         },
         AdmittedInput::VisitLimit(limit) => PinnedInput::VisitLimit(*limit),
     })
+}
+
+fn pinned_inputs(
+    recorded: &[AdmittedInput],
+    path_of: &impl Fn(RecordId) -> Result<VisitPath, String>,
+) -> Result<Vec<PinnedInput>, String> {
+    recorded
+        .iter()
+        .map(|pin| pinned_input(pin, path_of))
+        .collect()
+}
+
+/// Rebuild an admission's settled evidence, preserving malformed identity
+/// failures instead of silently dropping a condition's evidence.
+fn admission_evidence(
+    conditions: &[giwri_ritual::AdmissionCondition],
+    facts: &[RecordId],
+    fates: &HashMap<RecordId, (RecordId, Option<ResolvedValues>)>,
+    attempts: &HashMap<RecordId, Governing>,
+) -> Result<Vec<AdmittedEvidence>, GiwriError> {
+    conditions
+        .iter()
+        .zip(facts)
+        .map(|(condition, fact)| {
+            let observed = matches!(
+                condition,
+                giwri_ritual::AdmissionCondition::Disposition { detail, attempt, .. }
+                    if detail.is_some() || attempt.is_some()
+            );
+            let made = match (fact.kind(), observed) {
+                (RecordKind::Activation, true) => {
+                    AdmittedEvidence::observed(*fact, fates[fact].0, attempts[fact].conditions.id())
+                }
+                (RecordKind::Activation, false) => AdmittedEvidence::settled(*fact, fates[fact].0),
+                _ => AdmittedEvidence::recorded(*fact),
+            };
+            made.at("Ritual")
+        })
+        .collect()
+}
+
+/// Resolve the stop key only when the member belongs to a fail-fast
+/// occurrence. Keeping the fallible optional mapping explicit makes a
+/// malformed occurrence scope a normal recovery error.
+fn stop_key_for_occurrence(
+    occurrence: Option<(usize, VisitPath, Vec<RecordId>)>,
+    key: impl FnOnce(usize, VisitPath, Vec<RecordId>) -> Result<GroupStopKey, GiwriError>,
+) -> Result<Option<GroupStopKey>, GiwriError> {
+    occurrence
+        .map(|(group, scope, anchors)| key(group, scope, anchors))
+        .transpose()
 }
 
 /// The projection a recovered consumer-declared branch states, rebuilt from
@@ -2236,12 +2265,7 @@ fn recovered_projection(
             "an AdmissionDecision is admitted in one transaction with the ResolvedInputSet it names, under one owner",
         );
         // The positions are the inputs, stdin, then a loop entry's states.
-        let positions = set
-            .admission()
-            .unwrap_or_default()
-            .iter()
-            .map(|pin| pinned_input(pin, path_of))
-            .collect::<Result<Vec<_>, _>>()?;
+        let positions = pinned_inputs(set.admission().unwrap_or_default(), &path_of)?;
         let declared = plan.nodes()[node].states.len();
         let split = positions.len().saturating_sub(declared);
         let states = positions[split..].iter().map(PinnedInput::fact).collect();
@@ -2873,5 +2897,186 @@ mod reuse_tests;
 mod revision_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod malformed_projection_tests {
+    use super::*;
+    use giwri_domain::RecordKind;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn admission_evidence_rejects_a_fate_from_the_wrong_record_family() {
+        let activation = RecordId::generate(RecordKind::Activation);
+        let invalid_fate = RecordId::generate(RecordKind::WakingResult);
+        let conditions = [giwri_ritual::AdmissionCondition::Outcome {
+            producer: Name::new("producer").unwrap(),
+            any_of: BTreeSet::new(),
+        }];
+        let fates = HashMap::from([(activation, (invalid_fate, None))]);
+
+        let result = admission_evidence(&conditions, &[activation], &fates, &HashMap::new());
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn stop_key_propagates_malformed_anchor_families() {
+        let continuation = RecordId::generate(RecordKind::ExecutionContinuation);
+        let invalid_anchor = RecordId::generate(RecordKind::ExpansionInstance);
+
+        let result = stop_key_for_occurrence(
+            Some((0, Vec::new(), vec![invalid_anchor])),
+            |_, _, anchors| {
+                GroupStopKey::new(
+                    continuation,
+                    Name::new("review").unwrap(),
+                    Vec::new(),
+                    anchors,
+                )
+                .at("Ritual")
+            },
+        );
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn pinning_inputs_rejects_a_visit_reference_missing_from_history() {
+        let missing_visit = RecordId::generate(RecordKind::LoopVisit);
+        let inputs = [AdmittedInput::VisitNumber {
+            number: 1,
+            visit: missing_visit,
+        }];
+
+        let result = pinned_inputs(&inputs, &|visit| Err(format!("missing LoopVisit {visit}")));
+
+        assert!(result.unwrap_err().contains("missing LoopVisit"));
+    }
+
+    #[test]
+    fn pinning_inputs_preserves_guard_selection_for_values_and_absences() {
+        let classifier = RecordId::generate(RecordKind::Activation);
+        let visit = RecordId::generate(RecordKind::LoopVisit);
+        let proof = InputGuardProof {
+            classifier,
+            classification: RecordId::generate(RecordKind::ActivationResolution),
+            label: Name::new("accepted").unwrap(),
+            selected: true,
+        };
+        let inputs = [
+            AdmittedInput::Value {
+                fact: RecordId::generate(RecordKind::Activation),
+                resolution: giwri_engine::consumer_admission::InputResolution::PreviousVisit,
+                guard: Some(proof.clone()),
+            },
+            AdmittedInput::Absent { guard: Some(proof) },
+            AdmittedInput::VisitNumber { number: 2, visit },
+        ];
+        let pins = pinned_inputs(&inputs, &|id| {
+            assert_eq!(id, visit);
+            Ok(vec![(0, 2)])
+        })
+        .unwrap();
+        assert!(matches!(
+            pins[2],
+            PinnedInput::VisitNumber { number: 2, .. }
+        ));
+        for pin in &pins[..2] {
+            let guard = match pin {
+                PinnedInput::Fact { guard, .. } | PinnedInput::Absent { guard } => {
+                    guard.as_ref().unwrap()
+                }
+                _ => panic!("the recorded pin must keep its guard"),
+            };
+            assert_eq!(guard.classifier, classifier);
+            assert_eq!(guard.label.as_str(), "accepted");
+            assert!(guard.selected);
+        }
+    }
+
+    #[test]
+    fn pinning_inputs_projects_every_unconditional_input_form() {
+        let visit = RecordId::generate(RecordKind::LoopVisit);
+        let recorded = [
+            AdmittedInput::Value {
+                fact: RecordId::generate(RecordKind::Activation),
+                resolution: giwri_engine::consumer_admission::InputResolution::SameVisit,
+                guard: None,
+            },
+            AdmittedInput::Absent { guard: None },
+            AdmittedInput::Given,
+            AdmittedInput::VisitNumber { number: 2, visit },
+            AdmittedInput::VisitLimit(4),
+        ];
+
+        let pinned = pinned_inputs(&recorded, &|id| {
+            assert_eq!(id, visit);
+            Ok(vec![(1, 2)])
+        })
+        .expect("every valid historical pin projects");
+
+        assert_eq!(pinned.len(), recorded.len());
+        assert!(matches!(pinned[0], PinnedInput::Fact { .. }));
+        assert!(matches!(pinned[1], PinnedInput::Absent { guard: None }));
+        assert!(matches!(pinned[2], PinnedInput::Given));
+        assert!(matches!(
+            pinned[3],
+            PinnedInput::VisitNumber { number: 2, .. }
+        ));
+        assert!(matches!(pinned[4], PinnedInput::VisitLimit(4)));
+    }
+
+    #[test]
+    fn settled_evidence_distinguishes_activation_and_recorded_fates() {
+        let activation = RecordId::generate(RecordKind::Activation);
+        let resolution = RecordId::generate(RecordKind::ActivationResolution);
+        let group = RecordId::generate(RecordKind::GroupResult);
+        let producer = Name::new("producer").unwrap();
+        let conditions = [
+            giwri_ritual::AdmissionCondition::Outcome {
+                producer: producer.clone(),
+                any_of: BTreeSet::new(),
+            },
+            giwri_ritual::AdmissionCondition::Disposition {
+                producer,
+                disposition: Disposition::Resolved,
+                detail: None,
+                attempt: None,
+            },
+        ];
+        let fates = HashMap::from([(activation, (resolution, None))]);
+
+        let projected =
+            admission_evidence(&conditions, &[activation, group], &fates, &HashMap::new())
+                .expect("settled values retain their authoritative record identities");
+
+        assert_eq!(projected.len(), 2);
+    }
+
+    #[test]
+    fn absent_fail_fast_occurrence_produces_no_stop_key() {
+        let continuation = RecordId::generate(RecordKind::ExecutionContinuation);
+        let key = |_, _, anchors| {
+            GroupStopKey::new(
+                continuation,
+                Name::new("review").unwrap(),
+                Vec::new(),
+                anchors,
+            )
+            .at("Ritual")
+        };
+
+        assert!(
+            stop_key_for_occurrence(None, &key)
+                .expect("an ordinary member has no stop key")
+                .is_none()
+        );
+        assert!(
+            stop_key_for_occurrence(Some((0, Vec::new(), Vec::new())), &key)
+                .expect("an occurrence builds its key")
+                .is_some()
+        );
+    }
+}
 #[cfg(test)]
 mod understanding_tests;

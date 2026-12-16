@@ -912,6 +912,64 @@ fn a_runtime_with_no_source_declares_none() {
     assert_eq!(declared.runtimes[&name("local")].source, None);
 }
 
+/// Malformed Runtime members are rejected at their own grammar boundary. Keep
+/// these shape errors covered alongside the vocabulary errors below: accepting
+/// the wrong TOML container would otherwise move failures into later stages.
+#[test]
+fn runtime_and_secret_members_reject_wrong_toml_shapes() {
+    for (body, location) in [
+        ("capabilities = 1", "ritual.runtime.agent.capabilities"),
+        ("env = []", "ritual.runtime.agent.env"),
+        ("secrets = 1", "ritual.runtime.agent.secrets"),
+        ("secrets = [1]", "ritual.runtime.agent.secrets[0]"),
+        (
+            "secrets = [{ ref = \"token\", env = 1 }]",
+            "ritual.runtime.agent.secrets[0].env",
+        ),
+        (
+            "secrets = [{ ref = \"token\", file = 1 }]",
+            "ritual.runtime.agent.secrets[0].file",
+        ),
+    ] {
+        let error = agent_runtime(body).expect_err("the member has the wrong TOML shape");
+        assert_eq!(error.location(), location, "{body}");
+        assert!(
+            matches!(error.kind(), DefinitionErrorKind::UnexpectedType { .. }),
+            "{body}: {error}"
+        );
+    }
+}
+
+#[test]
+fn ritual_argument_tables_are_parsed_and_keyed_by_valid_names() {
+    let parsed = bare_ritual(concat!(
+        "name = \"r\"\n",
+        "entries = [\"only\"]\n",
+        "[ritual.argument.mode]\n",
+        "kind = \"json\"\n",
+        "default = \"safe\"\n",
+        "[ritual.summon.only]\n",
+        "command = [\"true\"]\n",
+    ))
+    .expect("a named JSON invocation argument parses through the Ritual root");
+    let argument = &parsed.arguments[&name("mode")];
+    assert_eq!(
+        argument.default,
+        Some(giwri_domain::CanonicalJson::string("safe"))
+    );
+
+    let invalid = ConsumerRitualDocument::parse(&format!(
+        "giwri_schema = \"{}\"\n[ritual]\nname = \"r\"\nentries = [\"only\"]\n[ritual.argument.\"bad key\"]\nkind = \"json\"\n",
+        giwri_grammar::SCHEMA_VERSION,
+    ))
+    .expect_err("a declaration name is validated at the Ritual boundary");
+    assert_eq!(invalid.location(), "ritual.argument.bad key");
+    assert!(matches!(
+        invalid.kind(),
+        DefinitionErrorKind::InvalidName(_)
+    ));
+}
+
 /// `name_service` chooses where a sandboxed payload's name-service files come
 /// from: GIWRI's generated template (the default, whether omitted or spelled)
 /// or the realization's own files, untouched. Nothing else is a value.

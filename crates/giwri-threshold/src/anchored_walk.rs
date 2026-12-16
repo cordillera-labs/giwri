@@ -2599,6 +2599,63 @@ mod tests {
         fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).expect("restored");
     }
 
+    /// A NUL cannot be part of one filesystem component. Every operation that
+    /// resolves a caller supplied name must preserve that refusal rather than
+    /// treating it as absence or reaching a different path.
+    #[test]
+    fn a_nul_component_is_refused_by_every_name_operation() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = TempDir::new().expect("a temporary root");
+        let anchor = Directory::open(root.path()).expect("the anchor opens");
+        let invalid = OsStr::from_bytes(b"bad\0name");
+
+        assert!(anchor.observe(invalid).is_err());
+        assert!(anchor.entry_identity(invalid).is_err());
+        assert!(anchor.inspect(invalid).is_err());
+        assert!(anchor.descend(invalid).is_err());
+        assert!(anchor.access_state(invalid).is_err());
+        assert!(anchor.set_group(invalid, 0).is_err());
+        assert!(
+            anchor
+                .rename_within(invalid, OsStr::new("elsewhere"))
+                .is_err()
+        );
+        assert!(anchor.remove(invalid, false).is_err());
+        assert!(anchor.read_file(invalid).is_err());
+        assert!(anchor.read_symlink(invalid).is_err());
+        assert!(anchor.hold(invalid).is_err());
+
+        assert!(
+            !anchor
+                .create_directory(invalid)
+                .expect_err("a NUL is refused before creation")
+                .created()
+        );
+        assert!(
+            !anchor
+                .create_file(invalid, b"x", 0o644)
+                .expect_err("a NUL is refused before creation")
+                .created()
+        );
+        assert!(anchor.create_symlink(invalid, b"target").is_err());
+    }
+
+    #[test]
+    fn an_exported_path_refuses_a_directory_removed_after_opening() {
+        let root = TempDir::new().expect("a temporary root");
+        let path = root.path().join("held");
+        fs::create_dir(&path).unwrap();
+        let held = Directory::open(&path).unwrap();
+        fs::remove_dir(&path).unwrap();
+
+        let error = held
+            .exported_path()
+            .expect_err("the held directory no longer has a usable name");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("no longer reachable"));
+    }
+
     /// The per-component descent is the only production path resolver, and this
     /// pins that it decides the same way the kernel's own beneath-and-no-links
     /// resolver does.

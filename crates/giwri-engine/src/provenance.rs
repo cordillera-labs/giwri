@@ -2025,6 +2025,63 @@ mod tests {
     }
 
     #[test]
+    fn graph_instance_decoder_rejects_each_malformed_required_field() {
+        let record = graph_instance(GraphInstanceSource::ExternalLocalPath(PathBuf::from(
+            "/fixture/ritual.toml",
+        )));
+        let bytes = record.to_canonical_bytes();
+        let malformed = [
+            (
+                "id",
+                CanonicalJson::string(record_id(RecordKind::Capture).to_string()),
+            ),
+            (
+                "definition_text",
+                CanonicalJson::string(digest(DigestDomain::Tree).to_string()),
+            ),
+            (
+                "normalized_ritual",
+                CanonicalJson::string(digest(DigestDomain::Tree).to_string()),
+            ),
+            (
+                "normalized_fault_overlay",
+                CanonicalJson::string(digest(DigestDomain::Tree).to_string()),
+            ),
+            (
+                "normalized_run_metadata",
+                CanonicalJson::string(digest(DigestDomain::Tree).to_string()),
+            ),
+            (
+                "effective_configuration",
+                CanonicalJson::string(digest(DigestDomain::Tree).to_string()),
+            ),
+            (
+                "admission_capture",
+                CanonicalJson::string(record_id(RecordKind::Waking).to_string()),
+            ),
+            (
+                "admission_tree",
+                CanonicalJson::string(digest(DigestDomain::DefinitionText).to_string()),
+            ),
+            ("source", CanonicalJson::integer(1)),
+            ("started_at", CanonicalJson::integer(1)),
+            ("executor_profile", CanonicalJson::integer(1)),
+            ("giwri_version", CanonicalJson::integer(1)),
+            (
+                "ritual_revision",
+                CanonicalJson::string(record_id(RecordKind::Grimoire).to_string()),
+            ),
+        ];
+
+        for (member, value) in malformed {
+            assert!(
+                GraphInstanceRecord::decode(&rewrite_member(&bytes, member, Some(value))).is_err(),
+                "the GraphInstance decoder accepted malformed {member}"
+            );
+        }
+    }
+
+    #[test]
     fn graph_instance_decode_refuses_corrupt_or_noncanonical_source_paths() {
         let external = graph_instance(GraphInstanceSource::ExternalLocalPath(PathBuf::from(
             "/tmp/ritual.toml",

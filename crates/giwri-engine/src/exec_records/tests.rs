@@ -37,6 +37,14 @@ fn without_record_member(bytes: &[u8], name: &str) -> Vec<u8> {
     CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
 }
 
+fn with_record_member(bytes: &[u8], name: &str, value: CanonicalJson) -> Vec<u8> {
+    let parsed = CanonicalJson::parse(bytes).expect("record body parses");
+    let mut members = parsed.members().expect("record body is an object").to_vec();
+    members.retain(|(member, _)| member != name);
+    members.push((name.to_owned(), value));
+    CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
+}
+
 /// One `WakingResult` body stating `candidate` and `cleanup`, and the
 /// ordinary exact members beside them.
 ///
@@ -3053,6 +3061,84 @@ fn a_waking_result_body_is_validated_whole_before_any_projection_is_believed() {
     // projections stopped being projections.
     assert!(WakingResultEvidence::decode(unheard_of.as_bytes()).is_ok());
     assert!(WakingResultFacts::decode(unheard_of.as_bytes()).is_ok());
+}
+
+#[test]
+fn waking_result_projections_refuse_malformed_members_they_read() {
+    let plan = planned();
+    let result = WakingResult::new(
+        plan.mint_record(RecordKind::WakingResult),
+        WakingId::generate(),
+        plan.activation(),
+        TerminalClassification::resolved(),
+        AttemptOutcome::Ended(TerminalOutcome::Exited { code: 0 }),
+        Vec::new(),
+        StdioFacts::undrained(),
+        EvidenceRetention::Always,
+        Vec::new(),
+        CleanupOutcome::Removed,
+        SecretDeliveryProvenance::default(),
+        ObservationTimestamp::new(1_724_700_009_000, ClockQuality::Synchronized),
+        ObservationDuration::from_millis(4),
+    );
+    let written = result.to_canonical_bytes();
+
+    for (member, malformed) in [
+        (
+            "id",
+            CanonicalJson::string(RecordId::generate(RecordKind::Waking).to_string()),
+        ),
+        ("waking", CanonicalJson::string("not-a-waking-id")),
+        ("activation", CanonicalJson::string("not-an-activation-id")),
+        ("disposition", CanonicalJson::string("unknown-disposition")),
+        ("disposition_detail", CanonicalJson::integer(1)),
+        ("outcome", CanonicalJson::string("unknown-outcome")),
+        ("candidate", CanonicalJson::string("not-an-object")),
+        ("stdio", CanonicalJson::string("not-an-object")),
+        ("retention", CanonicalJson::string("unknown-retention")),
+        ("harvested", CanonicalJson::string("not-an-array")),
+        ("cleanup", CanonicalJson::string("not-an-object")),
+        ("secret_delivery", CanonicalJson::string("not-an-object")),
+        ("observed_at", CanonicalJson::string("not-a-timestamp")),
+        ("elapsed_ms", CanonicalJson::string("not-a-count")),
+    ] {
+        let malformed = with_record_member(&written, member, malformed);
+        assert!(
+            WakingResult::validate_body(&malformed).is_err(),
+            "whole-body validation accepted malformed {member}"
+        );
+    }
+
+    for (member, malformed) in [
+        ("id", CanonicalJson::string("not-a-record-id")),
+        ("waking", CanonicalJson::string("not-a-waking-id")),
+        ("activation", CanonicalJson::string("not-an-activation-id")),
+        ("disposition", CanonicalJson::string("unknown-disposition")),
+    ] {
+        let malformed = with_record_member(&written, member, malformed);
+        assert!(
+            WakingResultFacts::decode(&malformed).is_err(),
+            "condition facts accepted malformed {member}"
+        );
+    }
+
+    for (member, malformed) in [
+        ("id", CanonicalJson::string("not-a-record-id")),
+        ("waking", CanonicalJson::string("not-a-waking-id")),
+        ("disposition", CanonicalJson::string("unknown-disposition")),
+        ("elapsed_ms", CanonicalJson::string("not-a-count")),
+        ("observed_at", CanonicalJson::string("not-a-timestamp")),
+        ("candidate", CanonicalJson::string("not-an-object")),
+        ("stdio", CanonicalJson::string("not-an-object")),
+        ("cleanup", CanonicalJson::string("not-an-object")),
+        ("secret_delivery", CanonicalJson::string("not-an-object")),
+    ] {
+        let malformed = with_record_member(&written, member, malformed);
+        assert!(
+            WakingResultEvidence::decode(&malformed).is_err(),
+            "attempt evidence accepted malformed {member}"
+        );
+    }
 }
 
 #[test]
