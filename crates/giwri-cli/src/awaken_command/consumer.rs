@@ -925,9 +925,6 @@ impl<'r> Driver<'r, '_> {
         self.settle_cancelled(member, fate, attempted)
     }
 
-    /// The evidence one condition was evaluated on: the fact, its settling
-    /// fate, and for a detail or attempt test the governing `WakingResult`
-    /// it read (which such a test needs in order to hold).
     #[expect(
         clippy::too_many_lines,
         reason = "one admission's records are built and admitted together, in the freeze document's order"
@@ -1005,7 +1002,8 @@ impl<'r> Driver<'r, '_> {
             &admission.evidence,
             &self.fates,
             &self.attempts,
-        )?;
+        )
+        .at(&location)?;
         let record_key = AdmissionRecordKey::new(
             self.scope,
             node.name.clone(),
@@ -2122,14 +2120,15 @@ fn pinned_inputs(
         .collect()
 }
 
-/// Rebuild an admission's settled evidence, preserving malformed identity
-/// failures instead of silently dropping a condition's evidence.
+/// The evidence each condition was evaluated on: the fact, its settling fate,
+/// and for a detail or attempt test the governing `WakingResult` it read
+/// (which such a test needs in order to hold).
 fn admission_evidence(
     conditions: &[giwri_ritual::AdmissionCondition],
     facts: &[RecordId],
     fates: &HashMap<RecordId, (RecordId, Option<ResolvedValues>)>,
     attempts: &HashMap<RecordId, Governing>,
-) -> Result<Vec<AdmittedEvidence>, GiwriError> {
+) -> Result<Vec<AdmittedEvidence>, giwri_engine::RecordDecodeError> {
     conditions
         .iter()
         .zip(facts)
@@ -2139,14 +2138,13 @@ fn admission_evidence(
                 giwri_ritual::AdmissionCondition::Disposition { detail, attempt, .. }
                     if detail.is_some() || attempt.is_some()
             );
-            let made = match (fact.kind(), observed) {
+            match (fact.kind(), observed) {
                 (RecordKind::Activation, true) => {
                     AdmittedEvidence::observed(*fact, fates[fact].0, attempts[fact].conditions.id())
                 }
                 (RecordKind::Activation, false) => AdmittedEvidence::settled(*fact, fates[fact].0),
                 _ => AdmittedEvidence::recorded(*fact),
-            };
-            made.at("Ritual")
+            }
         })
         .collect()
 }
@@ -3071,12 +3069,12 @@ mod malformed_projection_tests {
         };
 
         assert!(
-            stop_key_for_occurrence(None, &key)
+            stop_key_for_occurrence(None, key)
                 .expect("an ordinary member has no stop key")
                 .is_none()
         );
         assert!(
-            stop_key_for_occurrence(Some((0, Vec::new(), Vec::new())), &key)
+            stop_key_for_occurrence(Some((0, Vec::new(), Vec::new())), key)
                 .expect("an occurrence builds its key")
                 .is_some()
         );
