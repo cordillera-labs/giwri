@@ -655,18 +655,29 @@ policy, or modify host-wide security configuration. The runner choice for this
 archive-construction step is operational, not part of GIWRI's execution
 semantics.
 
-### Construction runs on release refs, not on every change
+### Construction runs on main and release refs, not on every change
 
-The `package-deb` job builds and uploads the `.deb` only for a push to a
-`release/**` branch, a `v*` tag, or a manual `workflow_dispatch`; pull requests
-and pushes to `main` run the quality and coverage gates alone. `release/latest`
-is the default release channel, and a maintenance line is another
-`release/<line>` branch with no workflow change. The job still requires those
-gates to pass on the same revision, so a release build is never less checked than
-a merge — it is only built less often. The trade this accepts is that a
-packaging defect surfaces when a release is cut rather than on the change that
-introduced it, which is where packaging is exercised anyway; a contributor who
-wants the artifact for an unreleased ref dispatches the workflow by hand.
+The `package-deb` job builds the `.deb` for the refs below and publishes it to
+a GitHub Release. Pull requests run the quality and coverage gates alone.
+
+| Ref | Release | Replaced by |
+|---|---|---|
+| push to `main` | `continuous`, a prerelease | the next `main` build |
+| push to `release/<line>` | `release-<line>`, marked latest | the next build of that line |
+| `v<version>` tag | the tag's own | nothing: a published version is refused |
+
+`continuous` is for trying what is on `main`. The `release/**` branches are the
+ones intended for distribution, and a new line needs no workflow change. A
+rolling release's tag moves to the revision its package was built from, and
+rerunning an older build does not put an older package back.
+
+The job requires the quality, test and coverage gates to pass on the same
+revision. A packaging defect therefore surfaces on `main`, one merge after the
+change that introduced it. To package another ref, dispatch the workflow by
+hand; that package is an Actions artifact kept for seven days.
+
+Packages are release files because Actions artifacts share one storage quota
+across every repository on the account, and a full quota fails their uploads.
 
 ### Privileged package validation requires a disposable clean host
 

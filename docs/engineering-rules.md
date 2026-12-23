@@ -569,7 +569,7 @@ if `test` is not itself listed in the required checks; the result of the
 dedicated `test` job is now a mandatory input to `quality`.
 Docs-only changes run repository-rule preflight and explicitly require that
 smoke and expensive jobs were skipped; they still publish the `quality`
-verdict. `package-deb` retains its release/dispatch guard and explicit
+verdict. `package-deb` retains its main/release/dispatch guard and explicit
 full-quality, test and coverage dependencies.
 
 `scripts/ci-smoke-graph.test.py` rejects missing graph edges and a duplicate
