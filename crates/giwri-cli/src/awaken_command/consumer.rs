@@ -2981,13 +2981,17 @@ mod malformed_projection_tests {
             pins[2],
             PinnedInput::VisitNumber { number: 2, .. }
         ));
-        for pin in &pins[..2] {
-            let guard = match pin {
-                PinnedInput::Fact { guard, .. } | PinnedInput::Absent { guard } => {
-                    guard.as_ref().unwrap()
-                }
-                _ => panic!("the recorded pin must keep its guard"),
-            };
+        assert!(matches!(pins[0], PinnedInput::Fact { .. }));
+        assert!(matches!(pins[1], PinnedInput::Absent { .. }));
+        let guards: Vec<_> = pins
+            .iter()
+            .filter_map(|pin| match pin {
+                PinnedInput::Fact { guard, .. } | PinnedInput::Absent { guard } => guard.as_ref(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(guards.len(), 2);
+        for guard in guards {
             assert_eq!(guard.classifier, classifier);
             assert_eq!(guard.label.as_str(), "accepted");
             assert!(guard.selected);

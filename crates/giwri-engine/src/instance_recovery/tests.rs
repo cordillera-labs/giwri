@@ -3951,8 +3951,14 @@ fn branch_recovery_keeps_an_outcome_free_substitution_without_its_hit_or_source(
 }
 
 #[test]
-fn branch_ownership_refuses_undecodable_group_results_and_member_claims() {
-    for kind in [RecordKind::GroupResult, RecordKind::MemberClaim] {
+fn branch_ownership_refuses_undecodable_execution_records() {
+    for kind in [
+        RecordKind::Activation,
+        RecordKind::Waking,
+        RecordKind::RuntimeResolution,
+        RecordKind::GroupResult,
+        RecordKind::MemberClaim,
+    ] {
         let fixture = BranchFixture::new();
         let (_graph, _root) = fixture.graph_and_root();
         let malformed = RecordId::generate(kind);
@@ -3966,6 +3972,122 @@ fn branch_ownership_refuses_undecodable_group_results_and_member_claims() {
             Err(RecoveryFailure::Undecodable { record, .. }) if record == malformed
         ));
     }
+}
+
+#[test]
+fn branch_ownership_refuses_an_activation_body_admitted_under_another_identity() {
+    let fixture = BranchFixture::new();
+    let (_, root) = fixture.graph_and_root();
+    let actual = loop_scoped_activation(root, "review", RecordId::generate(RecordKind::LoopVisit));
+    let admitted = RecordId::generate(RecordKind::Activation);
+    fixture.admit(
+        admitted,
+        ActivationRecord::DOMAIN,
+        &actual.to_canonical_bytes(),
+    );
+    let admissions = fixture.registry.enumerate(None).unwrap();
+    let failure = BranchOwnership::read(&fixture.content, &admissions)
+        .expect_err("an admission must name the identity in its body");
+    assert!(
+        failure
+            .to_string()
+            .contains("contains a body stating identity"),
+        "{failure}"
+    );
+}
+
+#[test]
+fn branch_ownership_refuses_waking_and_runtime_bodies_with_foreign_identities() {
+    let source = BranchFixture::new();
+    let (_, root) = source.graph_and_root();
+    let activation = source.activation(root);
+    admit_attempt_resolution(
+        &source,
+        activation,
+        root,
+        TerminalOutcome::Exited { code: 0 },
+        crate::OutcomeSelectionEvidence::Exit { exit_code: 0 },
+    );
+    for (kind, domain) in [
+        (RecordKind::Waking, Waking::DOMAIN),
+        (RecordKind::RuntimeResolution, RuntimeResolution::DOMAIN),
+    ] {
+        let registered = source.registry.enumerate(Some(kind)).unwrap()[0];
+        let body = source.content.load(&registered.digest()).unwrap();
+        let fixture = BranchFixture::new();
+        let foreign = RecordId::generate(kind);
+        fixture.admit(foreign, domain, &body);
+        let admissions = fixture.registry.enumerate(None).unwrap();
+        let failure = BranchOwnership::read(&fixture.content, &admissions)
+            .expect_err("a valid body cannot be admitted under a foreign identity");
+        assert!(
+            failure
+                .to_string()
+                .contains("contains a body stating identity"),
+            "{kind:?}: {failure}"
+        );
+    }
+}
+
+#[test]
+fn branch_pin_reader_refuses_damaged_and_misattributed_root_bodies() {
+    let fixture = BranchFixture::new();
+    let (graph, root) = fixture.graph_and_root();
+    let snapshot = fixture.registry.enumerate(None).unwrap();
+    let mut by_id: HashMap<_, _> = snapshot
+        .iter()
+        .map(|record| (record.id(), *record))
+        .collect();
+    let root_body = fixture.content.load(&by_id[&root].digest()).unwrap();
+    let continuation = ExecutionContinuationRecord::decode(&root_body).unwrap();
+    let continuations = HashMap::from([(root, continuation)]);
+    let graph_body = fixture.content.load(&by_id[&graph].digest()).unwrap();
+    let graph_record = GraphInstanceRecord::decode(&graph_body).unwrap();
+
+    let malformed_graph = fixture
+        .content
+        .preserve(GraphInstanceRecord::DOMAIN, b"{}")
+        .unwrap()
+        .digest();
+    by_id.insert(graph, RegisteredRecord::new(graph, malformed_graph));
+    assert!(
+        matches!(read_branch_pins(&fixture.content, root, &continuations, &by_id), Err(RecoveryFailure::Undecodable { record, .. }) if record == graph)
+    );
+
+    let other = BranchFixture::new();
+    let (other_graph, _) = other.graph_and_root();
+    let other_record = other.registry.lookup(other_graph).unwrap().unwrap();
+    let other_body = other.content.load(&other_record.digest()).unwrap();
+    let foreign = fixture
+        .content
+        .preserve(GraphInstanceRecord::DOMAIN, &other_body)
+        .unwrap()
+        .digest();
+    by_id.insert(graph, RegisteredRecord::new(graph, foreign));
+    assert!(
+        read_branch_pins(&fixture.content, root, &continuations, &by_id)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("contains a body stating identity")
+    );
+
+    let valid_graph = fixture
+        .content
+        .preserve(GraphInstanceRecord::DOMAIN, &graph_body)
+        .unwrap()
+        .digest();
+    by_id.insert(graph, RegisteredRecord::new(graph, valid_graph));
+    let capture = graph_record.admission_capture();
+    let malformed_capture = fixture
+        .content
+        .preserve(CaptureRecord::DOMAIN, b"{}")
+        .unwrap()
+        .digest();
+    by_id.insert(capture, RegisteredRecord::new(capture, malformed_capture));
+    assert!(
+        matches!(read_branch_pins(&fixture.content, root, &continuations, &by_id), Err(RecoveryFailure::Undecodable { record, .. }) if record == capture)
+    );
 }
 
 #[test]

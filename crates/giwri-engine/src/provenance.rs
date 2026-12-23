@@ -1737,6 +1737,47 @@ mod tests {
     };
     use std::path::PathBuf;
 
+    #[derive(Debug)]
+    struct RefusePreserve {
+        remaining: std::sync::atomic::AtomicUsize,
+    }
+
+    impl giwri_store::DurabilityObserver for RefusePreserve {
+        fn reach(&self, point: giwri_store::FailPoint) -> giwri_store::Continue {
+            if point == giwri_store::FailPoint::BeforeAcknowledgement
+                && self
+                    .remaining
+                    .fetch_sub(1, std::sync::atomic::Ordering::SeqCst)
+                    == 0
+            {
+                giwri_store::Continue::Abort
+            } else {
+                giwri_store::Continue::Proceed
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct RefuseAdmission {
+        point: giwri_store::RegistryFailPoint,
+        remaining: std::sync::atomic::AtomicUsize,
+    }
+
+    impl giwri_store::DurabilityObserver for RefuseAdmission {
+        fn reach_registry(&self, point: giwri_store::RegistryFailPoint) -> giwri_store::Continue {
+            if point == self.point
+                && self
+                    .remaining
+                    .fetch_sub(1, std::sync::atomic::Ordering::SeqCst)
+                    == 0
+            {
+                giwri_store::Continue::Abort
+            } else {
+                giwri_store::Continue::Proceed
+            }
+        }
+    }
+
     fn record_id(kind: RecordKind) -> RecordId {
         RecordId::generate(kind)
     }
@@ -1841,6 +1882,70 @@ mod tests {
             .is_err()
         );
         assert!(registry.is_empty());
+
+        // Every preserve is a distinct admission boundary. In particular, an
+        // InvocationValues body that cannot be retained must never leave a
+        // root or continuation admitted without it.
+        for boundary in 0..6 {
+            let observer = std::sync::Arc::new(RefusePreserve {
+                remaining: std::sync::atomic::AtomicUsize::new(boundary),
+            });
+            let refusing_content = ContentStore::observed_by(
+                AssumedDurable::new(MemoryObjectStore::new()),
+                giwri_store::DurabilityObservation::by(observer),
+            );
+            let refusing_registry = MemoryRecordRegistry::new();
+            let result = super::admit_execution_root_with_invocation(
+                &refusing_content,
+                &refusing_registry,
+                &instance,
+                &root,
+                b"provenance fixture",
+                &configuration,
+                &values,
+                &invocation,
+                &std::collections::BTreeMap::new(),
+            );
+            assert!(
+                result.is_err(),
+                "preserve boundary {boundary} must be reached"
+            );
+            assert!(
+                refusing_registry.is_empty(),
+                "boundary {boundary} admitted a partial root"
+            );
+        }
+
+        for (point, skip) in [
+            (giwri_store::RegistryFailPoint::BeforeTransaction, 0),
+            (giwri_store::RegistryFailPoint::MidTransaction, 0),
+            (giwri_store::RegistryFailPoint::MidTransaction, 1),
+            (giwri_store::RegistryFailPoint::MidTransaction, 2),
+            (giwri_store::RegistryFailPoint::BeforeFinalizationBarrier, 0),
+        ] {
+            let observer = std::sync::Arc::new(RefuseAdmission {
+                point,
+                remaining: std::sync::atomic::AtomicUsize::new(skip),
+            });
+            let refusing_registry =
+                MemoryRecordRegistry::observed_by(giwri_store::DurabilityObservation::by(observer));
+            let result = super::admit_execution_root_with_invocation(
+                &content,
+                &refusing_registry,
+                &instance,
+                &root,
+                b"provenance fixture",
+                &configuration,
+                &values,
+                &invocation,
+                &std::collections::BTreeMap::new(),
+            );
+            assert!(result.is_err(), "registry boundary {point:?}, skip {skip}");
+            assert!(
+                refusing_registry.is_empty(),
+                "the admission must remain atomic"
+            );
+        }
 
         super::admit_execution_root_with_invocation(
             &content,
@@ -2613,6 +2718,65 @@ mod tests {
     }
 
     #[test]
+    fn continuation_decoder_rejects_malformed_parent_frontier_and_timestamp() {
+        let child = ExecutionContinuationRecord::child(
+            record_id(RecordKind::ExecutionContinuation),
+            record_id(RecordKind::GraphInstance),
+            record_id(RecordKind::ExecutionContinuation),
+            vec![record_id(RecordKind::Activation)],
+        )
+        .unwrap();
+        let bytes = child.to_canonical_bytes();
+        for (field, invalid) in [
+            ("parent", CanonicalJson::integer(3)),
+            (
+                "parent",
+                CanonicalJson::string(record_id(RecordKind::Activation).to_string()),
+            ),
+            ("frontier", CanonicalJson::integer(3)),
+            (
+                "frontier",
+                CanonicalJson::array([CanonicalJson::boolean(true)]),
+            ),
+            ("observed_at", CanonicalJson::integer(3)),
+        ] {
+            assert!(
+                ExecutionContinuationRecord::decode(&rewrite_member(&bytes, field, Some(invalid)))
+                    .is_err(),
+                "{field}"
+            );
+        }
+        for (id, graph, parent) in [
+            (
+                record_id(RecordKind::Activation),
+                record_id(RecordKind::GraphInstance),
+                record_id(RecordKind::ExecutionContinuation),
+            ),
+            (
+                record_id(RecordKind::ExecutionContinuation),
+                record_id(RecordKind::Activation),
+                record_id(RecordKind::ExecutionContinuation),
+            ),
+            (
+                record_id(RecordKind::ExecutionContinuation),
+                record_id(RecordKind::GraphInstance),
+                record_id(RecordKind::Activation),
+            ),
+        ] {
+            assert!(ExecutionContinuationRecord::child(id, graph, parent, vec![]).is_err());
+        }
+        assert!(
+            ExecutionContinuationRecord::child(
+                record_id(RecordKind::ExecutionContinuation),
+                record_id(RecordKind::GraphInstance),
+                record_id(RecordKind::ExecutionContinuation),
+                vec![record_id(RecordKind::GraphInstance)],
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn a_root_continuation_rejects_missing_unknown_ill_typed_and_wrong_family_fields() {
         let continuation = ExecutionContinuationRecord::root(
             record_id(RecordKind::ExecutionContinuation),
@@ -3004,6 +3168,49 @@ mod tests {
                 member: "visit".to_owned(),
                 value: "not-an-id".to_owned(),
             })
+        );
+    }
+
+    #[test]
+    fn activation_decoder_rejects_malformed_required_fields() {
+        let record = ActivationRecord::admitted(
+            record_id(RecordKind::Activation),
+            record_id(RecordKind::ExecutionContinuation),
+            Name::new("build").unwrap(),
+            record_id(RecordKind::AdmissionDecision),
+            None,
+            crate::record_encoding::current_timestamp(),
+        )
+        .unwrap();
+        let bytes = record.to_canonical_bytes();
+        for (field, invalid) in [
+            (
+                "id",
+                CanonicalJson::string(record_id(RecordKind::Capture).to_string()),
+            ),
+            ("observed_at", CanonicalJson::integer(1)),
+            (
+                "continuation",
+                CanonicalJson::string(record_id(RecordKind::Capture).to_string()),
+            ),
+            ("summon", CanonicalJson::string("invalid name")),
+            ("visit", CanonicalJson::integer(1)),
+        ] {
+            assert!(
+                ActivationRecord::decode(&rewrite_member(&bytes, field, Some(invalid))).is_err(),
+                "{field}"
+            );
+        }
+        assert!(
+            ActivationRecord::admitted(
+                record_id(RecordKind::Capture),
+                record_id(RecordKind::ExecutionContinuation),
+                Name::new("build").unwrap(),
+                record_id(RecordKind::AdmissionDecision),
+                None,
+                crate::record_encoding::current_timestamp(),
+            )
+            .is_err()
         );
     }
 

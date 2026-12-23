@@ -941,6 +941,38 @@ fn runtime_and_secret_members_reject_wrong_toml_shapes() {
 }
 
 #[test]
+fn nested_runtime_sources_and_boundary_fields_reject_wrong_types() {
+    for body in [
+        "source = 1",
+        "source = { oci = 1 }",
+        "source = { nix = 1 }",
+        "source = { nix = { nixpkgs = 1, packages = [\"git\"] } }",
+        "env = { KEY = 1 }",
+        "secrets = [{ ref = 1, env = \"TOKEN\" }]",
+    ] {
+        let error = agent_runtime(body).expect_err("malformed runtime must be rejected");
+        assert!(
+            matches!(error.kind(), DefinitionErrorKind::UnexpectedType { .. }),
+            "{body}: {error}"
+        );
+    }
+
+    for body in [
+        "capture = 1",
+        "capture = { source = \"src\", include = 1 }",
+        "capture = { source = \"src\", exclude = 1 }",
+        "publish = 1",
+        "publish = { from = 1, destination = \"out\" }",
+    ] {
+        let error = kindless_summon(body).expect_err("malformed boundary must be rejected");
+        assert!(
+            matches!(error.kind(), DefinitionErrorKind::UnexpectedType { .. }),
+            "{body}: {error}"
+        );
+    }
+}
+
+#[test]
 fn ritual_argument_tables_are_parsed_and_keyed_by_valid_names() {
     let parsed = bare_ritual(concat!(
         "name = \"r\"\n",

@@ -1065,6 +1065,17 @@ fn contract_differences(
     differences
 }
 
+/// Describe the history status of an alcove fill for the status payload.
+fn fill_history_state(status: Option<&RitualStatus>) -> &'static str {
+    match status {
+        Some(RitualStatus::Tracked { .. }) => "selected",
+        Some(RitualStatus::Unselected { .. }) => "unselected",
+        Some(RitualStatus::RivalScions { .. }) => "rival",
+        Some(RitualStatus::Untracked { .. }) => "untracked",
+        None => "unavailable",
+    }
+}
+
 #[allow(clippy::too_many_lines)] // Each per-fill finding is explicit and keeps unavailable state distinct.
 fn current_alcove_fills(
     project_root: &Path,
@@ -1209,19 +1220,14 @@ fn current_alcove_fills(
             let history_state = if fill_binding.grimoire.is_none() {
                 "untracked".to_owned()
             } else {
-                match LoreStore::open(project_root).and_then(|store| {
+                let status = LoreStore::open(project_root).and_then(|store| {
                     store.status(
                         Some((alias.as_str(), fill_binding)),
                         fill_binding.path.as_str(),
                         &fill_text,
                     )
-                }) {
-                    Ok(RitualStatus::Tracked { .. }) => "selected".to_owned(),
-                    Ok(RitualStatus::Unselected { .. }) => "unselected".to_owned(),
-                    Ok(RitualStatus::RivalScions { .. }) => "rival".to_owned(),
-                    Ok(RitualStatus::Untracked { .. }) => "untracked".to_owned(),
-                    Err(_) => "unavailable".to_owned(),
-                }
+                });
+                fill_history_state(status.as_ref().ok()).to_owned()
             };
             AlcoveFillStatus {
                 alcove: name.to_string(),
@@ -1376,6 +1382,19 @@ mod tests {
     use giwri_grammar::vocabulary::project_config::project as project_grammar;
     use serde_json::Value;
     use tempfile::TempDir;
+
+    #[test]
+    fn fill_history_distinguishes_untracked_from_unavailable() {
+        let untracked = RitualStatus::Untracked {
+            content_matches: Vec::new(),
+            definition_text: giwri_domain::ContentDigest::compute(
+                giwri_domain::DigestDomain::DefinitionText,
+                b"ritual",
+            ),
+        };
+        assert_eq!(fill_history_state(Some(&untracked)), "untracked");
+        assert_eq!(fill_history_state(None), "unavailable");
+    }
 
     #[test]
     fn contract_status_keeps_inputs_outputs_and_outcomes_as_separate_members() {

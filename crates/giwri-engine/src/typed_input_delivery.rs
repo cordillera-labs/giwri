@@ -1017,6 +1017,136 @@ mod tests {
         ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()))
     }
 
+    #[derive(Debug)]
+    struct RefusePreserve(std::sync::atomic::AtomicUsize);
+
+    impl giwri_store::DurabilityObserver for RefusePreserve {
+        fn reach(&self, point: giwri_store::FailPoint) -> giwri_store::Continue {
+            if point == giwri_store::FailPoint::BeforeAcknowledgement
+                && self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 0
+            {
+                giwri_store::Continue::Abort
+            } else {
+                giwri_store::Continue::Proceed
+            }
+        }
+    }
+
+    #[test]
+    fn typed_materialization_propagates_storage_refusals_without_delivering_partial_inputs() {
+        let source = source("invocation.payload");
+        let declaration = typed_input(
+            "from = 'invocation.payload'\ntarget = '/in/payload.json'\naccess = 'read'",
+        );
+        let json = VerifiedTypedValue::json(
+            source.clone(),
+            invocation_record(),
+            CanonicalJson::string("payload"),
+            JsonShape::Any,
+        )
+        .unwrap();
+        let collection = VerifiedTypedValue::collection(
+            source.clone(),
+            invocation_record(),
+            CanonicalJson::array(Vec::new()),
+        )
+        .unwrap();
+        for value in [json, collection] {
+            for skip in 0..2 {
+                let observer =
+                    std::sync::Arc::new(RefusePreserve(std::sync::atomic::AtomicUsize::new(skip)));
+                let content = ContentStore::observed_by(
+                    AssumedDurable::new(MemoryObjectStore::new()),
+                    giwri_store::DurabilityObservation::by(observer),
+                );
+                let result = prepare_typed_inputs(
+                    &content,
+                    std::slice::from_ref(&declaration),
+                    std::slice::from_ref(&value),
+                    &BTreeMap::new(),
+                    &[],
+                    &[],
+                );
+                assert!(
+                    matches!(result, Err(TypedInputDeliveryError::Storage(_))),
+                    "preserve {skip}"
+                );
+            }
+        }
+
+        let missing = TypedDeliveryProvenance {
+            source,
+            record: invocation_record(),
+            semantic_content: ContentDigest::compute(DigestDomain::JsonValue, b"missing"),
+            target: TypedDeliveryTarget::View(ViewPath::new("/in/payload.json").unwrap()),
+            encoding: TypedDeliveryEncoding::CanonicalJsonFile,
+        };
+        assert!(matches!(
+            materialize_recorded_typed_inputs(&store(), &[missing]),
+            Err(TypedInputDeliveryError::Storage(_))
+        ));
+    }
+
+    #[test]
+    fn replay_refuses_bad_provenance_unrepresentable_environment_and_failed_file_preservation() {
+        let source = source("invocation.payload");
+        let recorded = |record, digest, target, encoding| TypedDeliveryProvenance {
+            source: source.clone(),
+            record,
+            semantic_content: digest,
+            target,
+            encoding,
+        };
+        let target = TypedDeliveryTarget::View(ViewPath::new("/in/payload").unwrap());
+        let wrong = recorded(
+            activation_resolution_record(),
+            ContentDigest::compute(DigestDomain::JsonValue, b"null"),
+            target.clone(),
+            TypedDeliveryEncoding::CanonicalJsonFile,
+        );
+        assert!(matches!(
+            materialize_recorded_typed_inputs(&store(), &[wrong]),
+            Err(TypedInputDeliveryError::WrongProvenance { .. })
+        ));
+
+        let content = store();
+        let json = CanonicalJson::array(Vec::new());
+        let digest = content
+            .preserve(DigestDomain::JsonValue, &json.to_canonical_bytes())
+            .unwrap()
+            .digest();
+        let environment = recorded(
+            invocation_record(),
+            digest,
+            TypedDeliveryTarget::Environment(EnvironmentVariableName::new("PAYLOAD").unwrap()),
+            TypedDeliveryEncoding::JsonEnvironmentUtf8,
+        );
+        assert!(matches!(
+            materialize_recorded_typed_inputs(&content, &[environment]),
+            Err(TypedInputDeliveryError::EnvironmentEncoding(_))
+        ));
+
+        let observer = std::sync::Arc::new(RefusePreserve(std::sync::atomic::AtomicUsize::new(1)));
+        let refusing = ContentStore::observed_by(
+            AssumedDurable::new(MemoryObjectStore::new()),
+            giwri_store::DurabilityObservation::by(observer),
+        );
+        let digest = refusing
+            .preserve(DigestDomain::JsonValue, b"null")
+            .unwrap()
+            .digest();
+        let file = recorded(
+            invocation_record(),
+            digest,
+            target,
+            TypedDeliveryEncoding::CanonicalJsonFile,
+        );
+        assert!(matches!(
+            materialize_recorded_typed_inputs(&refusing, &[file]),
+            Err(TypedInputDeliveryError::Storage(_))
+        ));
+    }
+
     fn source(text: &str) -> ValueSource {
         ValueSource::parse(text).expect("typed source parses")
     }
@@ -1162,6 +1292,15 @@ mod tests {
         .to_canonical_value();
 
         let invalid_cases = [
+            replace_member(&valid, "source", &CanonicalJson::boolean(true)),
+            replace_member(&valid, "provenance", &CanonicalJson::string("not-a-record")),
+            replace_member(
+                &valid,
+                "semantic_content",
+                &CanonicalJson::string("not-a-digest"),
+            ),
+            replace_member(&valid, "target_kind", &CanonicalJson::boolean(true)),
+            replace_member(&valid, "target", &CanonicalJson::boolean(true)),
             replace_member(&valid, "target", &CanonicalJson::string("/in/../escape")),
             replace_member(&valid, "target_kind", &CanonicalJson::string("mystery")),
             replace_member(&valid, "target_kind", &CanonicalJson::string("environment")),
@@ -1191,6 +1330,24 @@ mod tests {
         let invocation = source("invocation.tier");
         let invocation_record = invocation_record();
         let wrong_family = activation_resolution_record();
+        let bytes = ContentDigest::compute(DigestDomain::FileContent, b"file");
+        let tree = ContentDigest::compute(DigestDomain::Tree, b"tree");
+        assert!(matches!(
+            VerifiedTypedValue::file(invocation.clone(), wrong_family, bytes),
+            Err(TypedInputDeliveryError::WrongProvenance { .. })
+        ));
+        assert!(matches!(
+            VerifiedTypedValue::tree(invocation.clone(), wrong_family, tree),
+            Err(TypedInputDeliveryError::WrongProvenance { .. })
+        ));
+        assert!(matches!(
+            VerifiedTypedValue::collection(
+                invocation.clone(),
+                wrong_family,
+                CanonicalJson::array(Vec::new())
+            ),
+            Err(TypedInputDeliveryError::WrongProvenance { .. })
+        ));
         assert!(matches!(
             VerifiedTypedValue::json(
                 invocation.clone(),

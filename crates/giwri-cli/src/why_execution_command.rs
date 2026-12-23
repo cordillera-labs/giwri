@@ -2045,10 +2045,7 @@ pub fn explain_graph_instance(
         &Promised::nothing(),
     )
     .map_err(|error| unreadable(location, &error))?;
-    let branches = branch_recoveries
-        .iter()
-        .map(|branch| graph_instance_branch(recorded, branch))
-        .collect::<Result<Vec<_>, _>>()?;
+    let branches = graph_instance_branches(recorded, &branch_recoveries)?;
     let continuations = graph_instance_continuations(recorded, id, &branches);
     // Preserve the existing compact field for an unbranched, root-only run.
     // Once a child exists, an Activation's lifecycle is a property of a
@@ -2385,6 +2382,16 @@ fn pinned_instance_text(
     let configuration_text = String::from_utf8(configuration)
         .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
     Ok((definition_text, configuration_text))
+}
+
+fn graph_instance_branches(
+    recorded: &Recorded,
+    branches: &[giwri_engine::BranchRecovery],
+) -> Result<Vec<WhyGraphInstanceBranch>, GiwriError> {
+    branches
+        .iter()
+        .map(|branch| graph_instance_branch(recorded, branch))
+        .collect()
 }
 
 fn graph_instance_branch(
@@ -8150,6 +8157,29 @@ mod tests {
             error
                 .to_string()
                 .contains("continuation names no GraphInstance")
+        );
+    }
+
+    #[test]
+    fn graph_instance_branch_projection_refuses_missing_activation_provenance() {
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let mut recorded = reopen(root.path());
+        let id = recorded.graph_instances[0].id();
+        let branches = giwri_engine::reconstruct_branches_from_snapshot(
+            recorded.content.as_ref(),
+            &recorded.snapshot,
+            id,
+            &Promised::nothing(),
+        )
+        .unwrap();
+        assert!(graph_instance_branches(&recorded, &branches).is_ok());
+        recorded.continuations.clear();
+        let error = graph_instance_branches(&recorded, &branches).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Activation names no continuation")
         );
     }
 

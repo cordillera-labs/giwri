@@ -6547,6 +6547,52 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_claimed_stream_that_cannot_be_preserved_is_an_observation_failure() {
+        let engine = engine();
+        let plan = shell(
+            "printf captured",
+            "slots.said = { stream = \"stdout\", limit = \"1MiB\", kind = \"file\" }\n",
+        );
+        let endpoint = CaptureEndpoint::create(engine.root.join("stdout.fifo")).unwrap();
+        let spec = SandboxSpec::new(
+            engine.root.clone(),
+            vec![
+                "/bin/sh".to_owned(),
+                "-c".to_owned(),
+                "printf captured".to_owned(),
+            ],
+            std::time::Duration::from_secs(5),
+        )
+        .routing(
+            OutputRouting::Pipe(endpoint.path().to_path_buf()),
+            OutputRouting::Discard,
+        );
+        let routing = CaptureRouting::none().draining(
+            StreamName::Stdout,
+            endpoint,
+            plan.capture_mode(StreamName::Stdout),
+        );
+        let (_, mut streams) = Unsandboxed::new()
+            .launch(&spec)
+            .unwrap()
+            .draining(routing)
+            .wait_draining()
+            .unwrap();
+        let observer = std::sync::Arc::new(giwri_store::RecordingDurability::aborting_at(
+            giwri_store::FailPoint::BeforeAcknowledgement,
+        ));
+        let refusing = ContentStore::observed_by(
+            AssumedDurable::new(MemoryObjectStore::new()),
+            DurabilityObservation::by(observer),
+        );
+        let result = Executor::<AssumedDurable<MemoryObjectStore>, MemoryRecordRegistry, Unsandboxed>::observe_streams(&refusing, &plan, &mut streams);
+        assert!(
+            result.is_err(),
+            "a failed preserve cannot become a stream candidate"
+        );
+    }
+
     // ---------------------------------------------------------------- reuse
 
     /// A realization the provider can identify exactly, so that the half of

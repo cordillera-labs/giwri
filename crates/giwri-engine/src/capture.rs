@@ -1813,6 +1813,68 @@ mod tests {
         );
     }
 
+    #[test]
+    fn capture_decoder_refuses_malformed_authority_members_at_the_trust_boundary() {
+        let store = store();
+        let registry = MemoryRecordRegistry::new();
+        let root = project();
+        let outcome = capture(
+            root.path(),
+            &config(""),
+            UnmappedPolicy::Warn,
+            authority(),
+            &store,
+            &registry,
+        )
+        .unwrap();
+        let bytes = outcome.record().to_canonical_bytes().unwrap();
+        let valid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let cases = [
+            ("/authority", serde_json::json!(1)),
+            ("/authority/timestamp", serde_json::json!(1)),
+            ("/authority/timestamp/utc_ms", serde_json::json!("later")),
+            ("/authority/timestamp/clock", serde_json::json!(1)),
+            ("/authority/principal", serde_json::json!(1)),
+            ("/authority/principal/principal", serde_json::json!(1)),
+            ("/authority/principal/principal/kind", serde_json::json!(1)),
+            (
+                "/authority/principal/principal/stable_id",
+                serde_json::json!(1),
+            ),
+            ("/authority/principal/principal/label", serde_json::json!(1)),
+            (
+                "/authority/principal/selection_source",
+                serde_json::json!(1),
+            ),
+            ("/authority/principal/assurance", serde_json::json!(1)),
+            ("/authority/invocation", serde_json::json!(1)),
+            ("/authority/invocation/cause", serde_json::json!(1)),
+            (
+                "/authority/invocation/interface",
+                serde_json::json!("unknown-interface"),
+            ),
+            ("/authority/executor", serde_json::json!(1)),
+            ("/authority/message", serde_json::json!(1)),
+        ];
+        for (path, value) in cases {
+            let mut malformed = valid.clone();
+            if let Some(member) = malformed.pointer_mut(path) {
+                *member = value;
+            } else {
+                let (parent, name) = path.rsplit_once('/').unwrap();
+                malformed
+                    .pointer_mut(parent)
+                    .unwrap()
+                    .as_object_mut()
+                    .unwrap()
+                    .insert(name.to_owned(), value);
+            }
+            let bytes = serde_json::to_vec(&malformed).unwrap();
+            let canonical = CanonicalJson::parse(&bytes).unwrap().to_canonical_bytes();
+            assert!(CaptureRecord::decode(&canonical).is_err(), "{path}");
+        }
+    }
+
     /// Invariants 4 and 5, and the standalone requirement: a Capture with no
     /// execution identity anywhere preserves its content, records one
     /// observation, and leaves a store that verifies.
