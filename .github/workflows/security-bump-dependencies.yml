@@ -44,7 +44,7 @@ jobs:
         with:
           node-version: '22'
       - uses: pnpm/action-setup@v4
-        # Reads the exact pnpm@12.3.4 pin from root package.json.
+        # Reads the exact pnpm@12.29.0 pin from root package.json.
       - name: Test security updater against mocked audit responses
         run: bash ./scripts/security-bump-pnpm.test.sh
       - name: Install the audited graph without dependency scripts

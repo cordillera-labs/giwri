@@ -4,7 +4,7 @@
   "private": true,
   "description": "Pinned host tooling for repository checks that are not Rust crates. Currently only the jscpd copy-paste detector behind scripts/duplication.sh.",
   "license": "UNLICENSED",
-  "packageManager": "pnpm@12.3.4",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "desktop:check": "pnpm --filter giwri-desktop check",
     "desktop:build": "pnpm --filter giwri-desktop build",
