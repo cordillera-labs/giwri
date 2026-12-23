@@ -1812,37 +1812,83 @@ mod tests {
         .unwrap()
     }
 
+    /// A typed root and everything its admission names: one declared argument,
+    /// its resolved values, and the invocation fact that records them.
+    struct TypedRoot {
+        declarations: std::collections::BTreeMap<Name, crate::ArgumentDeclaration>,
+        values: crate::InvocationValues,
+        configuration: EffectiveConfigurationSnapshot,
+        instance: GraphInstanceRecord,
+        root: ExecutionContinuationRecord,
+        invocation: crate::InvocationValuesRecord,
+    }
+
+    impl TypedRoot {
+        fn new() -> Self {
+            let declarations = std::collections::BTreeMap::from([(
+                Name::new("tier").unwrap(),
+                crate::ArgumentDeclaration::new(None, Some(CanonicalJson::string("mid"))).unwrap(),
+            )]);
+            let values =
+                crate::InvocationValues::resolve(&declarations, &std::collections::BTreeMap::new())
+                    .unwrap();
+            let configuration = EffectiveConfigurationSnapshot::with_invocation_values(
+                &[],
+                EntrySelectionSource::AutomaticSoleEntry,
+                &values,
+                None,
+            );
+            let instance = graph_instance_with_configuration(
+                GraphInstanceSource::ExternalLocalPath(PathBuf::from("/fixture/ritual.toml")),
+                configuration.digest(),
+            );
+            let root = ExecutionContinuationRecord::root(
+                record_id(RecordKind::ExecutionContinuation),
+                instance.id(),
+            )
+            .unwrap();
+            let invocation = crate::InvocationValuesRecord::new(
+                record_id(RecordKind::InvocationValues),
+                &instance,
+                &root,
+                &configuration,
+            )
+            .unwrap();
+            Self {
+                declarations,
+                values,
+                configuration,
+                instance,
+                root,
+                invocation,
+            }
+        }
+
+        /// Whether the root was admitted with `values` as its invocation.
+        fn admits(
+            &self,
+            content: &ContentStore<AssumedDurable<MemoryObjectStore>>,
+            registry: &MemoryRecordRegistry,
+            values: &crate::InvocationValues,
+        ) -> bool {
+            super::admit_execution_root_with_invocation(
+                content,
+                registry,
+                &self.instance,
+                &self.root,
+                b"provenance fixture",
+                &self.configuration,
+                values,
+                &self.invocation,
+                &std::collections::BTreeMap::new(),
+            )
+            .is_ok()
+        }
+    }
+
     #[test]
-    fn typed_root_requires_and_atomically_admits_matching_invocation_fact() {
-        let declarations = std::collections::BTreeMap::from([(
-            Name::new("tier").unwrap(),
-            crate::ArgumentDeclaration::new(None, Some(CanonicalJson::string("mid"))).unwrap(),
-        )]);
-        let values =
-            crate::InvocationValues::resolve(&declarations, &std::collections::BTreeMap::new())
-                .unwrap();
-        let configuration = EffectiveConfigurationSnapshot::with_invocation_values(
-            &[],
-            EntrySelectionSource::AutomaticSoleEntry,
-            &values,
-            None,
-        );
-        let instance = graph_instance_with_configuration(
-            GraphInstanceSource::ExternalLocalPath(PathBuf::from("/fixture/ritual.toml")),
-            configuration.digest(),
-        );
-        let root = ExecutionContinuationRecord::root(
-            record_id(RecordKind::ExecutionContinuation),
-            instance.id(),
-        )
-        .unwrap();
-        let invocation = crate::InvocationValuesRecord::new(
-            record_id(RecordKind::InvocationValues),
-            &instance,
-            &root,
-            &configuration,
-        )
-        .unwrap();
+    fn typed_root_requires_and_admits_matching_invocation_fact() {
+        let typed = TypedRoot::new();
         let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         let registry = MemoryRecordRegistry::new();
 
@@ -1850,72 +1896,65 @@ mod tests {
             super::admit_execution_root(
                 &content,
                 &registry,
-                &instance,
-                &root,
+                &typed.instance,
+                &typed.root,
                 b"provenance fixture",
-                &configuration,
+                &typed.configuration,
             )
             .is_err()
         );
         assert!(registry.is_empty());
 
         let mismatched_values = crate::InvocationValues::resolve(
-            &declarations,
+            &typed.declarations,
             &std::collections::BTreeMap::from([(
                 Name::new("tier").unwrap(),
                 CanonicalJson::string("high"),
             )]),
         )
         .unwrap();
-        assert!(
-            super::admit_execution_root_with_invocation(
-                &content,
-                &registry,
-                &instance,
-                &root,
-                b"provenance fixture",
-                &configuration,
-                &mismatched_values,
-                &invocation,
-                &std::collections::BTreeMap::new(),
-            )
-            .is_err()
-        );
+        assert!(!typed.admits(&content, &registry, &mismatched_values));
         assert!(registry.is_empty());
 
-        // Every preserve is a distinct admission boundary. In particular, an
-        // InvocationValues body that cannot be retained must never leave a
-        // root or continuation admitted without it.
+        assert!(typed.admits(&content, &registry, &typed.values));
+        assert_eq!(registry.len(), 3);
+        let admitted = registry
+            .enumerate(Some(RecordKind::InvocationValues))
+            .unwrap();
+        assert_eq!(admitted.len(), 1);
+        assert_eq!(admitted[0].id(), typed.invocation.id());
+    }
+
+    /// Every preserve is a distinct admission boundary. In particular, an
+    /// `InvocationValues` body that cannot be retained must never leave a
+    /// root or continuation admitted without it.
+    #[test]
+    fn typed_root_is_not_admitted_when_a_body_cannot_be_preserved() {
+        let typed = TypedRoot::new();
         for boundary in 0..6 {
             let observer = std::sync::Arc::new(RefusePreserve {
                 remaining: std::sync::atomic::AtomicUsize::new(boundary),
             });
-            let refusing_content = ContentStore::observed_by(
+            let content = ContentStore::observed_by(
                 AssumedDurable::new(MemoryObjectStore::new()),
                 giwri_store::DurabilityObservation::by(observer),
             );
-            let refusing_registry = MemoryRecordRegistry::new();
-            let result = super::admit_execution_root_with_invocation(
-                &refusing_content,
-                &refusing_registry,
-                &instance,
-                &root,
-                b"provenance fixture",
-                &configuration,
-                &values,
-                &invocation,
-                &std::collections::BTreeMap::new(),
-            );
+            let registry = MemoryRecordRegistry::new();
             assert!(
-                result.is_err(),
+                !typed.admits(&content, &registry, &typed.values),
                 "preserve boundary {boundary} must be reached"
             );
             assert!(
-                refusing_registry.is_empty(),
+                registry.is_empty(),
                 "boundary {boundary} admitted a partial root"
             );
         }
+    }
 
+    #[test]
+    fn typed_root_admission_is_atomic_at_every_registry_boundary() {
+        let typed = TypedRoot::new();
+        let content = ContentStore::new(AssumedDurable::new(MemoryObjectStore::new()));
         for (point, skip) in [
             (giwri_store::RegistryFailPoint::BeforeTransaction, 0),
             (giwri_store::RegistryFailPoint::MidTransaction, 0),
@@ -1927,44 +1966,14 @@ mod tests {
                 point,
                 remaining: std::sync::atomic::AtomicUsize::new(skip),
             });
-            let refusing_registry =
+            let registry =
                 MemoryRecordRegistry::observed_by(giwri_store::DurabilityObservation::by(observer));
-            let result = super::admit_execution_root_with_invocation(
-                &content,
-                &refusing_registry,
-                &instance,
-                &root,
-                b"provenance fixture",
-                &configuration,
-                &values,
-                &invocation,
-                &std::collections::BTreeMap::new(),
-            );
-            assert!(result.is_err(), "registry boundary {point:?}, skip {skip}");
             assert!(
-                refusing_registry.is_empty(),
-                "the admission must remain atomic"
+                !typed.admits(&content, &registry, &typed.values),
+                "registry boundary {point:?}, skip {skip}"
             );
+            assert!(registry.is_empty(), "the admission must remain atomic");
         }
-
-        super::admit_execution_root_with_invocation(
-            &content,
-            &registry,
-            &instance,
-            &root,
-            b"provenance fixture",
-            &configuration,
-            &values,
-            &invocation,
-            &std::collections::BTreeMap::new(),
-        )
-        .unwrap();
-        assert_eq!(registry.len(), 3);
-        let admitted = registry
-            .enumerate(Some(RecordKind::InvocationValues))
-            .unwrap();
-        assert_eq!(admitted.len(), 1);
-        assert_eq!(admitted[0].id(), invocation.id());
     }
 
     #[derive(Clone)]

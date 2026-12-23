@@ -412,41 +412,6 @@ fn position_of(ritual: &ConsumerRitual, consumer: &Name, input: &OverlayInput) -
     position
 }
 
-#[cfg(test)]
-mod position_tests {
-    use super::*;
-
-    #[test]
-    fn an_absent_input_is_explained_as_absent_at_its_authored_source() {
-        let authored = format!(
-            "giwri_schema = \"{}\"\n\
-             [ritual]\nname = 'r'\nentries = ['consume']\n\
-             [ritual.summon.produce]\ncommand = ['true']\n\
-             slots.result = {{ kind = 'file', path = '/out/result' }}\n\
-             [ritual.summon.consume]\ncommand = ['true']\n\
-             input = [{{ from = 'produce.result', target = '/in/result', access = 'read' }}]\n\
-             outcomes.ok = {{ exit = 0 }}\n",
-            giwri_grammar::SCHEMA_VERSION
-        );
-        let document: toml::Value = toml::from_str(&authored).expect("the Ritual TOML parses");
-        let ritual = ConsumerRitual::from_authored(&document["ritual"], "ritual")
-            .expect("the authored consumer shape parses");
-        let input = OverlayInput {
-            position: 0,
-            kind: "absent".to_owned(),
-            fact: None,
-            resolution: None,
-            guard: None,
-            number: None,
-            visit: None,
-        };
-
-        let position = position_of(&ritual, &Name::new("consume").unwrap(), &input);
-        assert_eq!(position.source, "produce.result");
-        assert_eq!(position.root, Some("absent"));
-    }
-}
-
 fn name(text: &str) -> Name {
     Name::new(text).expect("an overlay node is a pinned plan's name")
 }
@@ -1502,4 +1467,39 @@ pub fn group_stop_text(answer: &GroupStopExplanation) -> String {
         }
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod position_tests {
+    use super::*;
+
+    #[test]
+    fn an_absent_input_is_explained_as_absent_at_its_authored_source() {
+        let authored = format!(
+            "giwri_schema = \"{}\"\n\
+             [ritual]\nname = 'r'\nentries = ['consume']\n\
+             [ritual.summon.produce]\ncommand = ['true']\n\
+             slots.result = {{ kind = 'file', path = '/out/result' }}\n\
+             [ritual.summon.consume]\ncommand = ['true']\n\
+             input = [{{ from = 'produce.result', target = '/in/result', access = 'read' }}]\n\
+             outcomes.ok = {{ exit = 0 }}\n",
+            giwri_grammar::SCHEMA_VERSION
+        );
+        let document: toml::Value = toml::from_str(&authored).expect("the Ritual TOML parses");
+        let ritual = ConsumerRitual::from_authored(&document["ritual"], "ritual")
+            .expect("the authored consumer shape parses");
+        let input = OverlayInput {
+            position: 0,
+            kind: "absent".to_owned(),
+            fact: None,
+            resolution: None,
+            guard: None,
+            number: None,
+            visit: None,
+        };
+
+        let position = position_of(&ritual, &Name::new("consume").unwrap(), &input);
+        assert_eq!(position.source, "produce.result");
+        assert_eq!(position.root, Some("absent"));
+    }
 }
