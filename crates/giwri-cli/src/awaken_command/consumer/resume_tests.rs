@@ -71,6 +71,7 @@ pub(super) fn interrupted_with(
         association,
         &mut choose,
         1,
+        false,
     );
     assert!(marker.exists(), "the payload reached the cut: {crashed:?}");
     assert!(crashed.is_err(), "the cut stops the run");
@@ -468,6 +469,7 @@ pub(super) fn awaken_choosing(
         request,
         choose,
         1,
+        false,
     )
 }
 

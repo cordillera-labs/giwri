@@ -89,7 +89,7 @@ a command-vocabulary decision — see `src/lib/host/bridge.ts` and
 
 ## Host requirements
 
-- Node 22, pnpm 12.3.4 (`corepack enable`, or `npm install -g pnpm@12.3.4`).
+- Node 22, pnpm 12.29.0 (`corepack enable`, or `npm install -g pnpm@12.29.0`).
 - To run the desktop host (`pnpm tauri dev`) or compile-check the Tauri
   crate on Linux, the webkit2gtk development libraries:
 

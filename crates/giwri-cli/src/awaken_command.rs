@@ -595,7 +595,7 @@ pub(crate) fn run_anchored_with_association_and_pool(
     warnings: &mut Vec<MachineWarning>,
 ) -> Result<(AwakenPayload, bool), GiwriError> {
     let search = crate::local_config::LocalConfigSearch::of_this_process();
-    run_observed_with_local_config_and_scratch_policy(
+    run_observed_with_local_config(
         anchored,
         ritual_path,
         entry,
@@ -905,6 +905,7 @@ fn run_observed(
         crate::history_association::AssociationRequest::Unlinked,
         &mut choose,
         1,
+        false,
     )
 }
 
@@ -941,51 +942,11 @@ fn entry_selection_error(error: giwri_engine::EntrySelectionError) -> GiwriError
 /// This is a value seam, not a second environment reader: production passes
 /// the process search above, while a test can state a file without mutating
 /// process-wide environment.
-#[allow(clippy::too_many_arguments)]
-#[cfg(test)]
-fn run_observed_with_local_config(
-    anchored: &ProjectAnchor,
-    ritual_path: &Path,
-    entry: &[String],
-    argument_selections: &[String],
-    unsandboxed: bool,
-    secret: &[String],
-    observation: DurabilityObservation,
-    workspace_root: &Path,
-    warnings: &mut Vec<MachineWarning>,
-    local_config_search: &crate::local_config::LocalConfigSearch,
-    association_request: crate::history_association::AssociationRequest,
-    choose_association: &mut dyn FnMut(
-        &crate::history_association::AssociationQuestion,
-    ) -> Result<
-        crate::history_association::AssociationAnswer,
-        String,
-    >,
-    max_in_flight: usize,
-) -> Result<(AwakenPayload, bool), GiwriError> {
-    run_observed_with_local_config_and_scratch_policy(
-        anchored,
-        ritual_path,
-        entry,
-        argument_selections,
-        unsandboxed,
-        secret,
-        observation,
-        workspace_root,
-        warnings,
-        local_config_search,
-        association_request,
-        choose_association,
-        max_in_flight,
-        false,
-    )
-}
-
 #[allow(
     clippy::too_many_arguments,
     reason = "This boundary explicitly carries invocation policy and the user-facing association callback through the run."
 )]
-fn run_observed_with_local_config_and_scratch_policy(
+fn run_observed_with_local_config(
     anchored: &ProjectAnchor,
     ritual_path: &Path,
     entry: &[String],

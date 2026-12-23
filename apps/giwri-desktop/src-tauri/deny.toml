@@ -11,40 +11,14 @@
 # Fail on any RustSec advisory, yanked crate, unmaintained crate, or unsound
 # crate anywhere in the graph. The root policy leaves `unsound` at cargo-deny's
 # default, which looks only at workspace members; here the GTK stack makes the
-# transitive case real (RUSTSEC-2024-0429 below).
+# transitive case real (glib and tao have each carried one).
 version = 2
 yanked = "deny"
 unmaintained = "all"
 unsound = "all"
-# Six unmaintained-crate advisories, every one of them reached only through
-# Tauri's own graph and none of them a vulnerability: RustSec classes them as
-# unmaintained, not as a defect with an exploit. None has a safe upgrade
-# available at tauri 2.11.5 / tauri-build 2.6.3, and this crate cannot patch
-# what it does not depend on directly. They are recorded here with the path
-# that brings each in, so a Tauri upgrade that drops one is visible as an
-# unmatched ignore rather than as silence.
+# scripts/security-bump-cargo.sh reads this list too, so the daily remediation
+# run accepts what this gate accepts.
 ignore = [
-    # unic-*: the whole open-i18n/rust-unic family, reached through
-    # urlpattern -> tauri-utils. Recommended replacements are `icu_properties`
-    # and `unicode-ident`; that migration is urlpattern's to make.
-    { id = "RUSTSEC-2025-0075", reason = "unic-char-range, via urlpattern -> tauri-utils -> tauri; no upgrade exists" },
-    { id = "RUSTSEC-2025-0080", reason = "unic-common, via unic-ucd-version -> unic-ucd-ident -> urlpattern -> tauri-utils; no upgrade exists" },
-    { id = "RUSTSEC-2025-0081", reason = "unic-char-property, via unic-ucd-ident -> urlpattern -> tauri-utils; no upgrade exists" },
-    { id = "RUSTSEC-2025-0098", reason = "unic-ucd-version, via unic-ucd-ident -> urlpattern -> tauri-utils; no upgrade exists" },
-    { id = "RUSTSEC-2025-0100", reason = "unic-ucd-ident, via urlpattern -> tauri-utils; no upgrade exists" },
-    # proc-macro-error 1.0.4, a build-time proc-macro dependency only, reached
-    # through glib-macros -> glib -> the gtk3 bindings. Superseded upstream by
-    # proc-macro-error2; the gtk-rs 0.18 line has not moved.
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error, build-time only, via glib-macros -> glib -> gtk/webkit2gtk bindings" },
-    # glib 0.18.5 is unsound in `VariantStrIter`'s iterator impls (fixed in
-    # 0.20). Tauri's Linux backend is the gtk-rs 0.18 (GTK3) stack -- gtk, atk,
-    # webkit2gtk, wry, tao, muda -- which requires glib 0.18, so no lockfile
-    # update reaches the fix; this crate calls no glib API itself. Listed with
-    # `unsound = "all"` above so the gate sees it, and so the move off GTK3
-    # surfaces this entry as an unmatched ignore. scripts/security-bump-cargo.sh
-    # reads this list too, so the daily remediation run accepts what this
-    # gate accepts.
-    { id = "RUSTSEC-2024-0429", reason = "glib 0.18 VariantStrIter unsoundness, via the gtk-rs 0.18 stack Tauri's Linux backend requires; fixed only in glib 0.20" },
     { id = "RUSTSEC-2026-0543", reason = "chrono, unmaintained and not a vulnerability, via oci-client 0.17 -> giwri-engine; oci-client 0.18 still requires it" },
 ]
 

@@ -87,20 +87,23 @@ impl PresentationPolicy {
     };
 
     fn process_stdout() -> Self {
-        let interactive = std::io::stdout().is_terminal();
-        let term_dumb =
-            !std::env::var_os("TERM").is_some_and(|term| !term.is_empty() && term != "dumb");
-        let no_color = std::env::var_os("NO_COLOR").is_some();
-        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-            .into_iter()
-            .filter_map(std::env::var_os)
-            .map(|value| value.to_string_lossy().to_ascii_lowercase())
-            .any(|value| value.contains("utf-8") || value.contains("utf8"));
+        Self::from_environment(std::io::stdout().is_terminal(), &|name| {
+            std::env::var_os(name)
+        })
+    }
+
+    /// The policy `variable` describes, looked up by name so that a test can
+    /// state an environment instead of inheriting its host's.
+    fn from_environment(interactive: bool, variable: &dyn Fn(&str) -> Option<OsString>) -> Self {
         Self::for_terminal(TerminalCapabilities {
             interactive,
-            no_color,
-            term_dumb,
-            utf8: locale,
+            no_color: variable("NO_COLOR").is_some(),
+            term_dumb: !variable("TERM").is_some_and(|term| !term.is_empty() && term != "dumb"),
+            utf8: ["LC_ALL", "LC_CTYPE", "LANG"]
+                .into_iter()
+                .filter_map(variable)
+                .map(|value| value.to_string_lossy().to_ascii_lowercase())
+                .any(|value| value.contains("utf-8") || value.contains("utf8")),
         })
     }
 
@@ -153,27 +156,14 @@ fn present_human(text: &str) -> String {
         ]
         .iter()
         .any(|family| trimmed.contains(family));
-        if let Some((unicode, ascii, color)) = marker {
+        let style = marker
+            .map(|(unicode, ascii, color)| (if policy.unicode { unicode } else { ascii }, color))
+            .or(identifier_line.then_some(("", "\x1b[36m")));
+        if let Some((prefix, color)) = style {
             if policy.color {
                 rendered.push_str(color);
             }
-            if policy.unicode {
-                rendered.push_str(unicode);
-            } else {
-                rendered.push_str(ascii);
-            }
-            let (line_body, newline) = line
-                .strip_suffix('\n')
-                .map_or((line, ""), |body| (body, "\n"));
-            rendered.push_str(line_body);
-            if policy.color {
-                rendered.push_str("\x1b[0m");
-            }
-            rendered.push_str(newline);
-        } else if identifier_line {
-            if policy.color {
-                rendered.push_str("\x1b[36m");
-            }
+            rendered.push_str(prefix);
             let (line_body, newline) = line
                 .strip_suffix('\n')
                 .map_or((line, ""), |body| (body, "\n"));
@@ -1500,6 +1490,35 @@ mod tests {
     use super::*;
     use giwri_grammar::WORKED_EXAMPLE;
     use std::io::{Cursor, Error, ErrorKind, Read};
+
+    #[test]
+    fn presentation_follows_the_stated_environment_only() {
+        let policy = |variables: &[(&str, &str)]| {
+            let policy = PresentationPolicy::from_environment(true, &|name| {
+                variables
+                    .iter()
+                    .find(|(stated, _)| *stated == name)
+                    .map(|(_, value)| OsString::from(value))
+            });
+            (policy.color, policy.unicode)
+        };
+        assert_eq!(policy(&[]), (false, false), "no TERM is a dumb terminal");
+        assert_eq!(policy(&[("TERM", "")]), (false, false));
+        assert_eq!(
+            policy(&[("TERM", "dumb"), ("LANG", "C.UTF-8")]),
+            (false, false)
+        );
+        assert_eq!(policy(&[("TERM", "xterm")]), (true, false));
+        assert_eq!(policy(&[("TERM", "xterm"), ("LANG", "C")]), (true, false));
+        assert_eq!(
+            policy(&[("TERM", "xterm"), ("LC_CTYPE", "en_CA.utf8")]),
+            (true, true)
+        );
+        assert_eq!(
+            policy(&[("TERM", "xterm"), ("NO_COLOR", "1"), ("LANG", "C.UTF-8")]),
+            (false, true)
+        );
+    }
 
     #[test]
     fn presentation_policy_honors_terminal_color_and_character_capability() {

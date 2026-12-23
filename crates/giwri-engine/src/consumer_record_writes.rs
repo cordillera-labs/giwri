@@ -404,7 +404,10 @@ mod tests {
         let error = record_consumer_admission(&content, &registry, &write)
             .expect_err("content must be preserved before any consumer authority is admitted");
         assert!(error.to_string().contains("fixture refusal"), "{error}");
-        assert!(registry.enumerate(None).unwrap().is_empty());
+        assert_eq!(
+            registry.enumerate(None).unwrap(),
+            [] as [giwri_store::RegisteredRecord; 0]
+        );
     }
 
     #[test]

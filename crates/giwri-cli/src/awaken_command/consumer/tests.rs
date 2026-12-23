@@ -65,6 +65,7 @@ pub(super) fn awaken_in_flight(
         association,
         &mut choose,
         max_in_flight,
+        false,
     )
 }
 
@@ -732,6 +733,7 @@ pub(super) fn crashed_after_a_stop(root: &Path) {
         crate::history_association::AssociationRequest::Unlinked,
         &mut choose,
         2,
+        false,
     );
     assert!(crashed.is_err(), "the cut stops the run");
     assert!(stopped.exists(), "the running member was stopped for real");
