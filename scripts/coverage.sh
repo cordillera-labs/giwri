@@ -32,11 +32,10 @@ bash "$(dirname "${BASH_SOURCE[0]}")/require-git-floor.sh"
 # code. If a future LLVM/cargo-llvm-cov release resolves the instrumentation
 # artifact, restore --fail-under-regions to 100.
 #
-# LINE GATE: enforced at exactly zero uncovered executable lines, but measured
-# through the lcov export below rather than `--fail-under-lines`. LLVM's text
-# summary counts a source line as missed when any coverage region on it is
-# missed; LCOV's DA record answers whether the line itself was executed at all.
-# Those can differ:
+# LINE GATE: enforced at exactly zero uncovered lines, but measured through the
+# lcov export below rather than `--fail-under-lines`. LLVM's text summary counts
+# a source line as missed when any coverage region on it is missed; LCOV's DA
+# record answers whether the line itself was executed at all. Those can differ:
 # on rustc 1.98.0 / cargo-llvm-cov 0.9.0, this workspace's summary reported 21
 # missed lines, while `--show-missing-lines` listed none and the LCOV export had
 # no `DA:<line>,0` records. The report's JSON segment columns locate the
@@ -44,11 +43,9 @@ bash "$(dirname "${BASH_SOURCE[0]}")/require-git-floor.sh"
 # LCOV found seven genuinely uncovered lines: one local-config error path, four
 # Capture error/refusal branches, and two lines in one test's mismatch arm.
 # Those were covered before this gate passed.
-# The exporter also emits zero-count DA records for lines containing only a
-# closing brace or comments. Those are not executable statements and cannot be
-# independently exercised. Ignore only blank, brace-only, and comment-only
-# lines; every code-bearing line with a zero count still fails the gate.
-# Revisit this comparison if the LLVM exporter changes its line semantics.
+# Keep the property enforced here: any genuinely unexecuted line has a `DA:<line>,0`
+# record, which fails the gate and is printed. Revisit this comparison if the
+# LLVM exporter changes its line semantics.
 cargo llvm-cov \
   --workspace \
   --all-features \
@@ -65,32 +62,7 @@ cargo llvm-cov report --lcov >"$lcov_export"
 # when the exporter is asked for one — so the count is matched as its own field
 # rather than as the end of the record. Anchoring on the end would make a
 # checksum-bearing export report zero uncovered lines whatever it held.
-uncovered="$(awk -F: '
-  /^SF:/ {
-    file = substr($0, 4)
-    source_line = 1
-    current = 0
-    text = ""
-    close(file)
-  }
-  /^DA:[0-9]+,0(,|$)/ {
-    split($2, hit, ",")
-    while (source_line <= hit[1] && (getline text < file) > 0) {
-      current = source_line++
-    }
-    if (current != hit[1]) {
-      close(file)
-      source_line = 1
-      while (source_line <= hit[1] && (getline text < file) > 0) {
-        current = source_line++
-      }
-    }
-    if (text !~ /^[[:space:]}]+$/ \
-        && text !~ /^[[:space:]]*\/\// \
-        && text !~ /^[[:space:]]*\/\*/ \
-        && text !~ /^[[:space:]]*\*([[:space:]]|\/|$)/) print file ":" hit[1]
-  }
-' "$lcov_export")"
+uncovered="$(awk -F: '/^SF:/ { file = $2 } /^DA:[0-9]+,0(,|$)/ { split($2, hit, ","); print file ":" hit[1] }' "$lcov_export")"
 if [ -n "$uncovered" ]; then
   echo "LINE GATE FAILED: uncovered line(s) in the lcov export:" >&2
   echo "$uncovered" >&2
