@@ -153,27 +153,14 @@ fn present_human(text: &str) -> String {
         ]
         .iter()
         .any(|family| trimmed.contains(family));
-        if let Some((unicode, ascii, color)) = marker {
+        let style = marker
+            .map(|(unicode, ascii, color)| (if policy.unicode { unicode } else { ascii }, color))
+            .or(identifier_line.then_some(("", "\x1b[36m")));
+        if let Some((prefix, color)) = style {
             if policy.color {
                 rendered.push_str(color);
             }
-            if policy.unicode {
-                rendered.push_str(unicode);
-            } else {
-                rendered.push_str(ascii);
-            }
-            let (line_body, newline) = line
-                .strip_suffix('\n')
-                .map_or((line, ""), |body| (body, "\n"));
-            rendered.push_str(line_body);
-            if policy.color {
-                rendered.push_str("\x1b[0m");
-            }
-            rendered.push_str(newline);
-        } else if identifier_line {
-            if policy.color {
-                rendered.push_str("\x1b[36m");
-            }
+            rendered.push_str(prefix);
             let (line_body, newline) = line
                 .strip_suffix('\n')
                 .map_or((line, ""), |body| (body, "\n"));

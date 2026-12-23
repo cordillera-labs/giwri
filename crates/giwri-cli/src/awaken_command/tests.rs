@@ -302,6 +302,7 @@ fn invocation_typed_env_and_canonical_json_file_reach_a_real_payload() {
         crate::history_association::AssociationRequest::Unlinked,
         &mut choose,
         2,
+        false,
     )
     .expect("the invocation-typed payload runs");
     assert!(sound);
@@ -387,6 +388,7 @@ fn a_real_payload_resolves_a_shape_checked_json_output_slot() {
         crate::history_association::AssociationRequest::Unlinked,
         &mut choose,
         2,
+        false,
     )
     .expect("the shape-valid JSON output is resolved");
     assert!(sound);
@@ -846,6 +848,7 @@ fn an_unreadable_machine_config_stops_awaken_before_loading_the_ritual() {
         crate::history_association::AssociationRequest::Unlinked,
         &mut super::unlinked_association_answer,
         2,
+        false,
     )
     .expect_err("an explicitly named but absent machine config is a refusal");
 
