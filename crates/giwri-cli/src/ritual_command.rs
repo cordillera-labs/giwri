@@ -259,19 +259,92 @@ pub struct RitualStatusPayload {
     pub alcove_fills: Vec<AlcoveFillStatus>,
 }
 
+/// One Alcove of the current parent, and what its fill turned out to be.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlcoveFillStatus {
     pub alcove: String,
-    pub parent_path: String,
-    pub fill_path: Option<String>,
-    pub state: String,
-    pub history_state: Option<String>,
-    pub parent_normalized_definition_identity: Option<String>,
-    pub fill_normalized_definition_identity: Option<String>,
-    pub parent_contract: Option<ContractMembers>,
-    pub fill_contract: Option<ContractMembers>,
-    pub differences: Vec<String>,
-    pub detail: Option<String>,
+    pub parent: ContractSide,
+    pub fill: FillState,
+}
+
+/// One side of a contract comparison: a readable definition and the contract
+/// it states.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractSide {
+    pub path: String,
+    pub normalized_definition_identity: String,
+    pub contract: ContractMembers,
+}
+
+/// What a parent's Alcove currently resolves to. Each state carries exactly
+/// what was established before it was reached.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum FillState {
+    /// The project does not bind the parent, so nothing selects a fill.
+    Untracked,
+    /// The parent is bound but selects no fill for this Alcove.
+    Unselected,
+    /// The selected alias names no bound Ritual.
+    MissingBinding { alias: String },
+    /// The selected fill document does not exist.
+    Missing { path: String },
+    /// The selected fill document exists but cannot be read.
+    Unavailable { path: String },
+    /// The selected fill document states no contract to compare.
+    Malformed {
+        path: String,
+        #[serde(flatten)]
+        reason: MalformedFill,
+    },
+    /// The fill restates the parent's contract.
+    Matches {
+        #[serde(flatten)]
+        fill: ContractSide,
+        history: FillHistory,
+    },
+    /// The fill's contract differs from the parent's.
+    Mismatch {
+        #[serde(flatten)]
+        fill: ContractSide,
+        history: FillHistory,
+        differences: Vec<String>,
+    },
+}
+
+/// Why a readable fill document has no contract to compare.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum MalformedFill {
+    /// The document is not a valid current definition.
+    InvalidDefinition,
+    /// The definition is valid but restates no imported contract.
+    NoContract {
+        normalized_definition_identity: String,
+    },
+}
+
+/// What the fill's own Ritual history says of its working text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FillHistory {
+    Selected,
+    Unselected,
+    Rival,
+    Untracked,
+    Unavailable,
+}
+
+impl FillHistory {
+    const fn keyword(self) -> &'static str {
+        match self {
+            Self::Selected => "selected",
+            Self::Unselected => "unselected",
+            Self::Rival => "rival",
+            Self::Untracked => "untracked",
+            Self::Unavailable => "unavailable",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -928,37 +1001,7 @@ fn run_status(json: bool, project_root: &Path, path: &Path) -> Result<RitualRepo
         |_| {
             let mut summary = status_summary_line(&status);
             for fill in &alcove_fills {
-                let _ = write!(summary, "\n  Alcove '{}': {}", fill.alcove, fill.state);
-                if let Some(path) = &fill.fill_path {
-                    let _ = write!(summary, " ({path})");
-                }
-                if let Some(history) = &fill.history_state {
-                    let _ = write!(summary, "; fill history: {history}");
-                }
-                if let Some(identity) = &fill.parent_normalized_definition_identity {
-                    let _ = write!(
-                        summary,
-                        "\n    parent normalized Ritual definition identity: {identity}"
-                    );
-                }
-                if let Some(identity) = &fill.fill_normalized_definition_identity {
-                    let _ = write!(
-                        summary,
-                        "\n    fill normalized Ritual definition identity: {identity}"
-                    );
-                }
-                for difference in &fill.differences {
-                    let _ = write!(summary, "\n    differs: {difference}");
-                }
-                if fill.state == "mismatch" {
-                    let _ = write!(
-                        summary,
-                        "\n    revise the fill contract at the reported path to match the parent, then rerun `giwri ritual status` before invoking it"
-                    );
-                }
-                if let Some(detail) = &fill.detail {
-                    let _ = write!(summary, "\n    {detail}");
-                }
+                render_alcove_fill(&mut summary, fill);
             }
             if !alcove_fills.is_empty() {
                 summary.push_str("\n  compared with current working definitions; historical runs keep their recorded composition");
@@ -966,6 +1009,99 @@ fn run_status(json: bool, project_root: &Path, path: &Path) -> Result<RitualRepo
             summary
         },
     )))
+}
+
+/// Append one Alcove's fill to the human status summary.
+fn render_alcove_fill(summary: &mut String, status: &AlcoveFillStatus) {
+    let no_alias = format!("no fill alias is selected in {PROJECT_MANIFEST}");
+    let (state, path, compared, identity, detail) = match &status.fill {
+        FillState::Untracked => ("untracked", None, None, None, Some(no_alias)),
+        FillState::Unselected => ("unselected", None, None, None, Some(no_alias)),
+        FillState::MissingBinding { alias } => (
+            "missing_binding",
+            None,
+            None,
+            None,
+            Some(format!("fill alias '{alias}' is not bound")),
+        ),
+        FillState::Missing { path } => (
+            "missing",
+            Some(path),
+            None,
+            None,
+            Some("the selected fill document does not exist".to_owned()),
+        ),
+        FillState::Unavailable { path } => (
+            "unavailable",
+            Some(path),
+            None,
+            None,
+            Some("the selected fill document cannot be read".to_owned()),
+        ),
+        FillState::Malformed { path, reason } => {
+            let (identity, detail) = match reason {
+                MalformedFill::InvalidDefinition => (
+                    None,
+                    "the selected fill document has no valid current definition",
+                ),
+                MalformedFill::NoContract {
+                    normalized_definition_identity,
+                } => (
+                    Some(normalized_definition_identity),
+                    "the selected Ritual does not restate an imported contract",
+                ),
+            };
+            (
+                "malformed",
+                Some(path),
+                None,
+                identity,
+                Some(detail.to_owned()),
+            )
+        }
+        FillState::Matches { fill, history } => (
+            "matches",
+            Some(&fill.path),
+            Some((*history, &[][..])),
+            Some(&fill.normalized_definition_identity),
+            None,
+        ),
+        FillState::Mismatch {
+            fill,
+            history,
+            differences,
+        } => (
+            "mismatch",
+            Some(&fill.path),
+            Some((*history, differences.as_slice())),
+            Some(&fill.normalized_definition_identity),
+            Some("revise the fill contract at the reported path to match the parent, then rerun `giwri ritual status` before invoking it".to_owned()),
+        ),
+    };
+    let _ = write!(summary, "\n  Alcove '{}': {state}", status.alcove);
+    if let Some(path) = path {
+        let _ = write!(summary, " ({path})");
+    }
+    if let Some((history, _)) = compared {
+        let _ = write!(summary, "; fill history: {}", history.keyword());
+    }
+    let _ = write!(
+        summary,
+        "\n    parent normalized Ritual definition identity: {}",
+        status.parent.normalized_definition_identity
+    );
+    if let Some(identity) = identity {
+        let _ = write!(
+            summary,
+            "\n    fill normalized Ritual definition identity: {identity}"
+        );
+    }
+    for difference in compared.map_or(&[][..], |(_, differences)| differences) {
+        let _ = write!(summary, "\n    differs: {difference}");
+    }
+    if let Some(detail) = detail {
+        let _ = write!(summary, "\n    {detail}");
+    }
 }
 
 fn contract_members(contract: &giwri_grammar::AlcoveContract) -> ContractMembers {
@@ -1065,18 +1201,17 @@ fn contract_differences(
     differences
 }
 
-/// Describe the history status of an alcove fill for the status payload.
-fn fill_history_state(status: Option<&RitualStatus>) -> &'static str {
+/// The history state of a tracked fill, from its status when one was read.
+fn fill_history(status: Option<&RitualStatus>) -> FillHistory {
     match status {
-        Some(RitualStatus::Tracked { .. }) => "selected",
-        Some(RitualStatus::Unselected { .. }) => "unselected",
-        Some(RitualStatus::RivalScions { .. }) => "rival",
-        Some(RitualStatus::Untracked { .. }) => "untracked",
-        None => "unavailable",
+        Some(RitualStatus::Tracked { .. }) => FillHistory::Selected,
+        Some(RitualStatus::Unselected { .. }) => FillHistory::Unselected,
+        Some(RitualStatus::RivalScions { .. }) => FillHistory::Rival,
+        Some(RitualStatus::Untracked { .. }) => FillHistory::Untracked,
+        None => FillHistory::Unavailable,
     }
 }
 
-#[allow(clippy::too_many_lines)] // Each per-fill finding is explicit and keeps unavailable state distinct.
 fn current_alcove_fills(
     project_root: &Path,
     parent_path: &LogicalPath,
@@ -1099,160 +1234,85 @@ fn current_alcove_fills(
         .map(|(_, binding)| binding);
     alcoves
         .iter()
-        .map(|(name, alcove)| {
-            let parent_contract = contract_members(&alcove.contract);
-            let alias = binding.and_then(|binding| binding.fill.get(name));
-            let Some(alias) = alias else {
-                return AlcoveFillStatus {
-                    alcove: name.to_string(),
-                    parent_path: parent_file.display().to_string(),
-                    fill_path: None,
-                    state: if binding.is_some() {
-                        "unselected"
-                    } else {
-                        "untracked"
-                    }
-                    .to_owned(),
-                    history_state: None,
-                    parent_normalized_definition_identity: Some(
-                        parent_identity.normalized_definition().to_string(),
-                    ),
-                    fill_normalized_definition_identity: None,
-                    parent_contract: Some(parent_contract),
-                    fill_contract: None,
-                    differences: Vec::new(),
-                    detail: Some(format!("no fill alias is selected in {PROJECT_MANIFEST}")),
-                };
-            };
-            let Some(fill_binding) = config.rituals.get(alias) else {
-                return AlcoveFillStatus {
-                    alcove: name.to_string(),
-                    parent_path: parent_file.display().to_string(),
-                    fill_path: None,
-                    state: "missing_binding".to_owned(),
-                    history_state: None,
-                    parent_normalized_definition_identity: Some(
-                        parent_identity.normalized_definition().to_string(),
-                    ),
-                    fill_normalized_definition_identity: None,
-                    parent_contract: Some(parent_contract),
-                    fill_contract: None,
-                    differences: Vec::new(),
-                    detail: Some(format!("fill alias '{alias}' is not bound")),
-                };
-            };
-            let fill_path = project_root.join(fill_binding.path.as_str());
-            let path_text = fill_path.display().to_string();
-            let Ok(fill_text) = read_text(&fill_path) else {
-                let state = if fill_path.exists() {
-                    "unavailable"
-                } else {
-                    "missing"
-                };
-                return AlcoveFillStatus {
-                    alcove: name.to_string(),
-                    parent_path: parent_file.display().to_string(),
-                    fill_path: Some(path_text),
-                    state: state.to_owned(),
-                    history_state: None,
-                    parent_normalized_definition_identity: Some(
-                        parent_identity.normalized_definition().to_string(),
-                    ),
-                    fill_normalized_definition_identity: None,
-                    parent_contract: Some(parent_contract),
-                    fill_contract: None,
-                    differences: Vec::new(),
-                    detail: Some(if state == "missing" {
-                        "the selected fill document does not exist".to_owned()
-                    } else {
-                        "the selected fill document cannot be read".to_owned()
+        .map(|(name, alcove)| AlcoveFillStatus {
+            alcove: name.to_string(),
+            parent: ContractSide {
+                path: parent_file.display().to_string(),
+                normalized_definition_identity: parent_identity.normalized_definition().to_string(),
+                contract: contract_members(&alcove.contract),
+            },
+            fill: match binding {
+                None => FillState::Untracked,
+                Some(binding) => binding
+                    .fill
+                    .get(name)
+                    .map_or(FillState::Unselected, |alias| {
+                        selected_fill(project_root, config, alias, &alcove.contract)
                     }),
-                };
-            };
-            let Ok((identity, document)) = giwri_ritual::DocumentIdentity::compute(&fill_text)
-            else {
-                return AlcoveFillStatus {
-                    alcove: name.to_string(),
-                    parent_path: parent_file.display().to_string(),
-                    fill_path: Some(path_text),
-                    state: "malformed".to_owned(),
-                    history_state: None,
-                    parent_normalized_definition_identity: Some(
-                        parent_identity.normalized_definition().to_string(),
-                    ),
-                    fill_normalized_definition_identity: None,
-                    parent_contract: Some(parent_contract),
-                    fill_contract: None,
-                    differences: Vec::new(),
-                    detail: Some(
-                        "the selected fill document has no valid current definition".to_owned(),
-                    ),
-                };
-            };
-            let fill_model = match document.composition() {
-                Some(giwri_grammar::CompositionDeclarations::Contract(contract)) => {
-                    &contract.contract
-                }
-                _ => {
-                    return AlcoveFillStatus {
-                        alcove: name.to_string(),
-                        parent_path: parent_file.display().to_string(),
-                        fill_path: Some(path_text),
-                        state: "malformed".to_owned(),
-                        history_state: None,
-                        parent_normalized_definition_identity: Some(
-                            parent_identity.normalized_definition().to_string(),
-                        ),
-                        fill_normalized_definition_identity: Some(
-                            identity.normalized_definition().to_string(),
-                        ),
-                        parent_contract: Some(parent_contract),
-                        fill_contract: None,
-                        differences: Vec::new(),
-                        detail: Some(
-                            "the selected Ritual does not restate an imported contract".to_owned(),
-                        ),
-                    };
-                }
-            };
-            let fill_contract = contract_members(fill_model);
-            let differences = contract_differences(&alcove.contract, fill_model);
-            let history_state = if fill_binding.grimoire.is_none() {
-                "untracked".to_owned()
-            } else {
-                let status = LoreStore::open(project_root).and_then(|store| {
-                    store.status(
-                        Some((alias.as_str(), fill_binding)),
-                        fill_binding.path.as_str(),
-                        &fill_text,
-                    )
-                });
-                fill_history_state(status.as_ref().ok()).to_owned()
-            };
-            AlcoveFillStatus {
-                alcove: name.to_string(),
-                parent_path: parent_file.display().to_string(),
-                fill_path: Some(path_text),
-                state: if differences.is_empty() {
-                    "matches"
-                } else {
-                    "mismatch"
-                }
-                .to_owned(),
-                history_state: Some(history_state),
-                parent_normalized_definition_identity: Some(
-                    parent_identity.normalized_definition().to_string(),
-                ),
-                fill_normalized_definition_identity: Some(
-                    identity.normalized_definition().to_string(),
-                ),
-                parent_contract: Some(parent_contract),
-                fill_contract: Some(fill_contract),
-                differences,
-                detail: None,
-            }
+            },
         })
         .collect()
+}
+
+/// Compare the fill document `alias` selects with the parent's `contract`.
+fn selected_fill(
+    project_root: &Path,
+    config: &ProjectConfig,
+    alias: &str,
+    contract: &giwri_grammar::AlcoveContract,
+) -> FillState {
+    let Some(binding) = config.rituals.get(alias) else {
+        return FillState::MissingBinding {
+            alias: alias.to_string(),
+        };
+    };
+    let document_path = project_root.join(binding.path.as_str());
+    let path = document_path.display().to_string();
+    let Ok(text) = read_text(&document_path) else {
+        return if document_path.exists() {
+            FillState::Unavailable { path }
+        } else {
+            FillState::Missing { path }
+        };
+    };
+    let Ok((identity, document)) = giwri_ritual::DocumentIdentity::compute(&text) else {
+        return FillState::Malformed {
+            path,
+            reason: MalformedFill::InvalidDefinition,
+        };
+    };
+    let normalized_definition_identity = identity.normalized_definition().to_string();
+    let Some(giwri_grammar::CompositionDeclarations::Contract(stated)) = document.composition()
+    else {
+        return FillState::Malformed {
+            path,
+            reason: MalformedFill::NoContract {
+                normalized_definition_identity,
+            },
+        };
+    };
+    let history = if binding.grimoire.is_none() {
+        FillHistory::Untracked
+    } else {
+        let status = LoreStore::open(project_root)
+            .and_then(|store| store.status(Some((alias, binding)), binding.path.as_str(), &text));
+        fill_history(status.as_ref().ok())
+    };
+    let fill = ContractSide {
+        path,
+        normalized_definition_identity,
+        contract: contract_members(&stated.contract),
+    };
+    let differences = contract_differences(contract, &stated.contract);
+    if differences.is_empty() {
+        FillState::Matches { fill, history }
+    } else {
+        FillState::Mismatch {
+            fill,
+            history,
+            differences,
+        }
+    }
 }
 
 fn run_record(
@@ -1392,8 +1452,8 @@ mod tests {
                 b"ritual",
             ),
         };
-        assert_eq!(fill_history_state(Some(&untracked)), "untracked");
-        assert_eq!(fill_history_state(None), "unavailable");
+        assert_eq!(fill_history(Some(&untracked)), FillHistory::Untracked);
+        assert_eq!(fill_history(None), FillHistory::Unavailable);
     }
 
     #[test]
@@ -1525,6 +1585,87 @@ mod tests {
         );
     }
 
+    /// The JSON of one Alcove's fill, as a reader of `ritual status` sees it.
+    fn fill_json(fills: &[AlcoveFillStatus], alcove: &str) -> Value {
+        let status = fills.iter().find(|fill| fill.alcove == alcove).unwrap();
+        serde_json::to_value(&status.fill).unwrap()
+    }
+
+    fn differs(fill: &Value, member: &str) -> bool {
+        fill["differences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|difference| difference.as_str().unwrap().starts_with(member))
+    }
+
+    #[test]
+    fn a_fill_state_without_a_document_states_only_what_is_known() {
+        for (state, json, human) in [
+            (
+                FillState::Untracked,
+                serde_json::json!({"state": "untracked"}),
+                "untracked\n",
+            ),
+            (
+                FillState::MissingBinding {
+                    alias: "gone".to_owned(),
+                },
+                serde_json::json!({"state": "missing_binding", "alias": "gone"}),
+                "missing_binding\n",
+            ),
+            (
+                FillState::Malformed {
+                    path: "f".to_owned(),
+                    reason: MalformedFill::InvalidDefinition,
+                },
+                serde_json::json!({"state": "malformed", "path": "f", "reason": "invalid_definition"}),
+                "malformed (f)\n",
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&state).unwrap(), json);
+            assert_eq!(
+                serde_json::from_value::<FillState>(json).unwrap(),
+                state,
+                "a reader recovers the state"
+            );
+            let mut summary = String::new();
+            render_alcove_fill(
+                &mut summary,
+                &AlcoveFillStatus {
+                    alcove: "build".to_owned(),
+                    parent: ContractSide {
+                        path: "p".to_owned(),
+                        normalized_definition_identity: "id".to_owned(),
+                        contract: ContractMembers {
+                            inputs: BTreeMap::new(),
+                            outputs: BTreeMap::new(),
+                            outcomes: Vec::new(),
+                        },
+                    },
+                    fill: state,
+                },
+            );
+            assert!(
+                summary.starts_with(&format!("\n  Alcove 'build': {human}")),
+                "{summary}"
+            );
+        }
+    }
+
+    #[test]
+    fn fill_history_keywords_agree_with_the_json() {
+        for history in [
+            FillHistory::Selected,
+            FillHistory::Unselected,
+            FillHistory::Rival,
+            FillHistory::Untracked,
+            FillHistory::Unavailable,
+        ] {
+            assert_eq!(serde_json::to_value(history).unwrap(), history.keyword());
+        }
+    }
+
     #[test]
     #[allow(
         clippy::too_many_lines,
@@ -1600,14 +1741,7 @@ mod tests {
             &untracked_parent_config,
             PARENT,
         );
-        assert_eq!(
-            untracked_parent
-                .iter()
-                .find(|fill| fill.alcove == "build")
-                .unwrap()
-                .state,
-            "untracked"
-        );
+        assert_eq!(fill_json(&untracked_parent, "build")["state"], "untracked");
         assert_eq!(
             current_alcove_fills(
                 root.path(),
@@ -1629,23 +1763,23 @@ mod tests {
             PARENT,
         );
         assert_eq!(
-            missing_alias
-                .iter()
-                .find(|fill| fill.alcove == "build")
-                .unwrap()
-                .state,
+            fill_json(&missing_alias, "build")["state"],
             "missing_binding"
         );
 
         let matches =
             current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
-        let build = matches.iter().find(|fill| fill.alcove == "build").unwrap();
-        assert_eq!(build.state, "matches");
-        assert_eq!(build.history_state.as_deref(), Some("untracked"));
-        assert!(build.parent_contract.is_some());
-        assert!(build.fill_contract.is_some());
-        assert!(build.parent_normalized_definition_identity.is_some());
-        assert!(build.fill_normalized_definition_identity.is_some());
+        let build = fill_json(&matches, "build");
+        assert_eq!(build["state"], "matches");
+        assert_eq!(build["history"], "untracked");
+        assert_eq!(build["path"], fill_path.to_str().unwrap());
+        assert!(build["contract"]["outputs"]["log"].is_object());
+        assert!(build["normalized_definition_identity"].is_string());
+        assert!(build.get("differences").is_none());
+        let parent = serde_json::to_value(&matches[0].parent).unwrap();
+        assert_eq!(parent["path"], parent_path.to_str().unwrap());
+        assert!(parent["normalized_definition_identity"].is_string());
+        assert!(parent["contract"]["outputs"].is_object());
 
         let changed_parent = PARENT.replace(
             "output.log = { kind = \"file\" }",
@@ -1659,14 +1793,9 @@ mod tests {
             &config,
             &changed_parent,
         );
-        let build = parent_changed
-            .iter()
-            .find(|fill| fill.alcove == "build")
-            .unwrap();
-        assert_eq!(build.state, "mismatch");
-        assert!(build.differences.iter().any(|difference| {
-            difference.starts_with("output.log:") && difference.contains("parent tree")
-        }));
+        let build = fill_json(&parent_changed, "build");
+        assert_eq!(build["state"], "mismatch");
+        assert!(differs(&build, "output.log: parent tree"), "{build}");
         fs::write(&parent_path, changed_parent).unwrap();
         fs::write(&fill_path, FILL).unwrap();
         let rendered = run(
@@ -1697,7 +1826,7 @@ mod tests {
             .admit(&giwri_history::HistoryRecord::Bloodline(
                 giwri_history::Bloodline::new(
                     unselected_bloodline,
-                    fill_registration.grimoire.clone(),
+                    fill_registration.grimoire,
                     giwri_history::HistoryName::new("build", "unselected-status").unwrap(),
                     authority.clone(),
                 ),
@@ -1721,13 +1850,8 @@ mod tests {
             PARENT,
         );
         assert_eq!(
-            unselected_history
-                .iter()
-                .find(|fill| fill.alcove == "build")
-                .unwrap()
-                .history_state
-                .as_deref(),
-            Some("unselected")
+            fill_json(&unselected_history, "build")["history"],
+            "unselected"
         );
 
         let unselected_config = ProjectConfig::parse(&PROJECT.replace(
@@ -1742,22 +1866,9 @@ mod tests {
             &unselected_config,
             PARENT,
         );
-        assert_eq!(
-            unselected
-                .iter()
-                .find(|fill| fill.alcove == "build")
-                .unwrap()
-                .state,
-            "unselected"
-        );
-        assert_eq!(
-            unselected
-                .iter()
-                .find(|fill| fill.alcove == "test")
-                .unwrap()
-                .history_state
-                .as_deref(),
-            None,
+        assert_eq!(fill_json(&unselected, "build")["state"], "unselected");
+        assert!(
+            fill_json(&unselected, "build").get("history").is_none(),
             "an unselected Alcove has no fill history to classify"
         );
         fs::write(
@@ -1791,33 +1902,15 @@ mod tests {
         fs::write(&fill_path, changed).unwrap();
         let mismatches =
             current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
-        let build = mismatches
-            .iter()
-            .find(|fill| fill.alcove == "build")
-            .unwrap();
-        assert_eq!(build.state, "mismatch");
-        assert_eq!(
-            build.fill_path.as_deref(),
-            Some(fill_path.to_str().unwrap())
-        );
-        assert!(
-            build
-                .differences
-                .iter()
-                .any(|difference| difference.contains("output.log"))
-        );
+        let build = fill_json(&mismatches, "build");
+        assert_eq!(build["state"], "mismatch");
+        assert_eq!(build["path"], fill_path.to_str().unwrap());
+        assert!(differs(&build, "output.log"), "{build}");
 
         fs::remove_file(&fill_path).unwrap();
         let unavailable =
             current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
-        assert_eq!(
-            unavailable
-                .iter()
-                .find(|fill| fill.alcove == "build")
-                .unwrap()
-                .state,
-            "missing"
-        );
+        assert_eq!(fill_json(&unavailable, "build")["state"], "missing");
         let rendered = run(
             false,
             Some(root.path()),
@@ -1833,14 +1926,7 @@ mod tests {
         fs::create_dir(&fill_path).unwrap();
         let unreadable =
             current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
-        assert_eq!(
-            unreadable
-                .iter()
-                .find(|fill| fill.alcove == "build")
-                .unwrap()
-                .state,
-            "unavailable"
-        );
+        assert_eq!(fill_json(&unreadable, "build")["state"], "unavailable");
         let rendered = run(
             false,
             Some(root.path()),
@@ -1860,25 +1946,21 @@ mod tests {
         let malformed =
             current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
         assert_eq!(
-            malformed
-                .iter()
-                .find(|fill| fill.alcove == "build")
-                .unwrap()
-                .state,
-            "malformed"
+            fill_json(&malformed, "build"),
+            serde_json::json!({
+                "state": "malformed",
+                "path": fill_path,
+                "reason": "invalid_definition",
+            })
         );
         assert!(malformed.iter().any(|fill| fill.alcove == "test"));
         fs::write(&fill_path, BASE).unwrap();
         let non_contract =
             current_alcove_fills(root.path(), &logical_parent, &parent_path, &config, PARENT);
-        assert_eq!(
-            non_contract
-                .iter()
-                .find(|fill| fill.alcove == "build")
-                .unwrap()
-                .state,
-            "malformed"
-        );
+        let build = fill_json(&non_contract, "build");
+        assert_eq!(build["state"], "malformed");
+        assert_eq!(build["reason"], "no_contract");
+        assert!(build["normalized_definition_identity"].is_string());
         let rendered = run(
             false,
             Some(root.path()),
@@ -1927,15 +2009,7 @@ mod tests {
             &selected_config,
             PARENT,
         );
-        assert_eq!(
-            held_history
-                .iter()
-                .find(|fill| fill.alcove == "build")
-                .unwrap()
-                .history_state
-                .as_deref(),
-            Some("unavailable")
-        );
+        assert_eq!(fill_json(&held_history, "build")["history"], "unavailable");
         drop(lore);
         let mut lore = LoreStore::initialize(root.path()).unwrap();
         lore.record(
@@ -1954,15 +2028,7 @@ mod tests {
             &selected_config,
             PARENT,
         );
-        assert_eq!(
-            selected
-                .iter()
-                .find(|fill| fill.alcove == "build")
-                .unwrap()
-                .history_state
-                .as_deref(),
-            Some("selected")
-        );
+        assert_eq!(fill_json(&selected, "build")["history"], "selected");
         let mut lore = LoreStore::initialize(root.path()).unwrap();
         lore.record(
             &authority,
@@ -1993,9 +2059,9 @@ mod tests {
             &tracked_config,
             PARENT,
         );
-        let build = rival.iter().find(|fill| fill.alcove == "build").unwrap();
-        assert_eq!(build.state, "matches");
-        assert_eq!(build.history_state.as_deref(), Some("rival"));
+        let build = fill_json(&rival, "build");
+        assert_eq!(build["state"], "matches");
+        assert_eq!(build["history"], "rival");
         assert!(rival.iter().any(|fill| fill.alcove == "test"));
     }
 

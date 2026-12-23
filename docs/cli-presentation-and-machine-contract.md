@@ -36,3 +36,17 @@ reported with the affected fill path. Existing definition identities identify
 whole definitions; they are not contract digests. This view is read-only and
 does not change the composition refusal. Historical runs remain pinned to
 their recorded composition.
+
+Each `alcove_fills` entry names its `alcove`, the `parent` (`path`,
+`normalized_definition_identity`, `contract`), and the `fill`. The fill's
+`state` decides its other members; a member that does not apply is absent, not
+null:
+
+| `state` | Other members |
+|---|---|
+| `untracked`, `unselected` | none |
+| `missing_binding` | `alias` |
+| `missing`, `unavailable` | `path` |
+| `malformed` | `path`, `reason` (`invalid_definition`, or `no_contract` with `normalized_definition_identity`) |
+| `matches` | `path`, `normalized_definition_identity`, `contract`, `history` |
+| `mismatch` | as `matches`, and `differences` |
