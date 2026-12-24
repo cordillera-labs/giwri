@@ -65,33 +65,6 @@ fn parse_kind_shape(
     Ok((kind, shape))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn table(text: &str) -> toml::Value {
-        toml::Value::Table(toml::from_str(text).unwrap())
-    }
-
-    #[test]
-    fn visit_budget_names_only_an_invocation_value() {
-        let parsed = MaxVisitsDeclaration::from_authored(
-            &table("from = 'invocation.rounds'"),
-            "ritual.summon.review.max_visits",
-        )
-        .unwrap();
-        assert_eq!(parsed.argument.as_str(), "rounds");
-        for from in ["visit.number", "review.count", "invocation.rounds.extra"] {
-            let error = MaxVisitsDeclaration::from_authored(
-                &table(&format!("from = '{from}'")),
-                "ritual.summon.review.max_visits",
-            )
-            .unwrap_err();
-            assert_eq!(error.location(), "ritual.summon.review.max_visits.from");
-        }
-    }
-}
-
 /// A loop entry's declared cross-round memory slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateDeclaration {
@@ -168,4 +141,31 @@ fn invalid_state_source(entry: &ValueReader<'_>, message: &str) -> DefinitionErr
     entry.error(DefinitionErrorKind::InvalidRecurrenceAnnotation(
         message.to_owned(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(text: &str) -> toml::Value {
+        toml::Value::Table(toml::from_str(text).unwrap())
+    }
+
+    #[test]
+    fn visit_budget_names_only_an_invocation_value() {
+        let parsed = MaxVisitsDeclaration::from_authored(
+            &table("from = 'invocation.rounds'"),
+            "ritual.summon.review.max_visits",
+        )
+        .unwrap();
+        assert_eq!(parsed.argument.as_str(), "rounds");
+        for from in ["visit.number", "review.count", "invocation.rounds.extra"] {
+            let error = MaxVisitsDeclaration::from_authored(
+                &table(&format!("from = '{from}'")),
+                "ritual.summon.review.max_visits",
+            )
+            .unwrap_err();
+            assert_eq!(error.location(), "ritual.summon.review.max_visits.from");
+        }
+    }
 }
