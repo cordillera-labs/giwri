@@ -1,7 +1,7 @@
 # Plan: Reusable cache mount binding
 
 **Date:** 2026-12-08
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Add a `cache` binding: a named, persistent directory under `.giwri/cache/<name>` that a Summon sees as a private copy-on-write view and that is republished as a new generation when the Summon exits normally. Cache state is shared and persistent but deliberately outside the CAS, Capture, and the result graph. The CLI tool that uses the cache (Cargo, a package manager, `sccache`) stays responsible for choosing valid entries from it.
 
 **Consumes:** [`docs/storage-and-execution-view-semantics.md`](../docs/storage-and-execution-view-semantics.md); [`docs/waking-host-filesystem-boundary.md`](../docs/waking-host-filesystem-boundary.md); [`docs/execution-sandbox-isolation.md`](../docs/execution-sandbox-isolation.md); [`docs/authored-surface-schema.md`](../docs/authored-surface-schema.md); [`docs/crash-and-power-loss-durability-contract.md`](../docs/crash-and-power-loss-durability-contract.md); the exact-reuse decisions; the sandbox helper's existing mount setup.
@@ -151,7 +151,7 @@ None of these touch the CAS or history, and `giwri reclaim` is unchanged.
 
 This is evidence gathering, not implementation. It changes no code and no example Ritual.
 
-- [ ] Run the `build_test` Summon of `examples/real-codex/implement.ritual.toml` twice with a manually persisted target directory, and twice with `sccache` (`RUSTC_WRAPPER`, `CARGO_INCREMENTAL=0`).
+- [ ] Run the `build_test` Summon of `examples/real-codex/implement.ritual.toml` twice with a manually persisted target directory, and twice with `sccache` (`RUSTC_WRAPPER`, `CARGO_INCREMENTAL=0`). _(deferred)_
   - Record cold and warm wall time, and which crates rebuilt.
   - Source files in an execution view get fresh modification times, because timestamps are outside tree identity. A warm `target/` may therefore rebuild every workspace crate. Do **not** materialize files with a fixed timestamp: Cargo would then treat changed sources as older than their outputs and silently produce stale builds.
   - The result picks the cache the example uses in Step 3: a `target/` cache, an `sccache` cache, or a registry-only `CARGO_HOME` cache.
@@ -249,8 +249,8 @@ This is evidence gathering, not implementation. It changes no code and no exampl
 
 ### 4. Validate
 
-- [ ] Run `scripts/check.sh`, `scripts/portable-check.sh` and `scripts/dylint.sh`. _(2026-12-10 at 2c6069e9: portable-check and dylint pass; check.sh fails only at the coverage gate, below.)_
+- [x] Run `scripts/check.sh`, `scripts/portable-check.sh` and `scripts/dylint.sh`. _(2026-12-24, on the branch rebased onto 7cb42abd: all pass.)_
 - [x] Run `cargo fmt --check` and pedantic Clippy with warnings denied.
 - [x] Run the full workspace tests, with sandbox conformance under `GIWRI_REQUIRE_SANDBOX`.
-- [ ] Meet the `scripts/coverage.sh` gate. _(Blocked, not by this branch: every remaining uncovered line and function is in code that reached `main` uncovered — `project_overview.rs`, `dispatch_list` and the diff dispatch in `execute.rs`, `diff_command`, `tree_comparison.rs`, `project_resolution.rs:125`, `durable_registry.rs:223` — files this branch does not change. Every cache-mount line and function is covered.)_
-- [ ] Fix every failure and rerun the affected checks until all pass, then run `cargo clean`.
+- [x] Meet the `scripts/coverage.sh` gate. _(2026-12-24: zero uncovered lines and functions; regions 99.11%.)_
+- [x] Fix every failure and rerun the affected checks until all pass, then run `cargo clean`.
