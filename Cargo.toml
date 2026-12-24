@@ -118,6 +118,11 @@ caps = "0.5"
 redb = "4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Extended attributes through the safe `*xattr` calls, which `nix` does not
+# wrap: an overlay's upper layer marks whiteouts, opaque directories and
+# copy-up origins in `user.overlay.*`, and the cache replay must read and
+# strip them. Already in the lockfile through `tar`.
+xattr = "1"
 tempfile = "3"
 toml = "1"
 unicode-normalization = "0.1"

@@ -101,6 +101,45 @@ impl ResolvedScope {
     }
 }
 
+/// One cache binding's mount point in the assembled view.
+///
+/// Not a scope: nothing is materialized into it and nothing is harvested from
+/// it. The directory is empty and writable — the mount point a sandbox mounts
+/// the cache's overlay over, and the empty, unpublished cache a Waking gets
+/// where no overlay can be mounted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedCache {
+    name: giwri_grammar::CacheName,
+    path: ViewPath,
+    host: PathBuf,
+}
+
+impl ResolvedCache {
+    /// The cache `name`, mounted at `path`, whose mount point is `host`.
+    #[must_use]
+    pub const fn new(name: giwri_grammar::CacheName, path: ViewPath, host: PathBuf) -> Self {
+        Self { name, path, host }
+    }
+
+    /// Which cache this is.
+    #[must_use]
+    pub const fn name(&self) -> &giwri_grammar::CacheName {
+        &self.name
+    }
+
+    /// Where the payload sees it.
+    #[must_use]
+    pub const fn view_path(&self) -> &ViewPath {
+        &self.path
+    }
+
+    /// The empty mount-point directory inside the view.
+    #[must_use]
+    pub fn host_path(&self) -> &Path {
+        &self.host
+    }
+}
+
 /// One filesystem entry as observed, without preserving anything.
 ///
 /// The content identity is computed from the bytes that are there; nothing is
@@ -362,6 +401,7 @@ pub struct ExecutionView {
     root: PathBuf,
     scopes: Vec<ResolvedScope>,
     harvest_roots: Vec<HarvestRoot>,
+    caches: Vec<ResolvedCache>,
 }
 
 impl ExecutionView {
@@ -380,7 +420,21 @@ impl ExecutionView {
             root,
             scopes,
             harvest_roots,
+            caches: Vec::new(),
         }
+    }
+
+    /// The same view, with `caches` mounted over it.
+    #[must_use]
+    pub fn with_caches(mut self, caches: Vec<ResolvedCache>) -> Self {
+        self.caches = caches;
+        self
+    }
+
+    /// Every cache binding's mount point, in declaration order.
+    #[must_use]
+    pub fn caches(&self) -> &[ResolvedCache] {
+        &self.caches
     }
 
     /// The directory the Waking's view is rooted at.

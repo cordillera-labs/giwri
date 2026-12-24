@@ -74,7 +74,7 @@ pub use admission::{
 };
 pub(crate) use admission::{first_absent, misadmitted};
 pub use cleanup::CleanupOutcome;
-pub use envelope::{EnvelopeScope, EnvelopeSummary, StreamEnvelope};
+pub use envelope::{EnvelopeCache, EnvelopeScope, EnvelopeSummary, StreamEnvelope};
 #[cfg(test)]
 use harvest_evidence::preserve_leaf;
 pub use harvest_evidence::{

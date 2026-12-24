@@ -55,12 +55,12 @@ fn main() -> ExitCode {
 #[cfg(target_os = "linux")]
 mod linux {
     use giwri_sandbox::{
-        ETC_FACILITY, HOME_FACILITY, HelperControl, HelperReport, InputRouting, NetworkAuthority,
-        OutputRouting, PIVOT_PARKING, ProjectedEntry, ResourceCeiling, SCRATCH_STAGING,
-        STOP_REQUEST_GRACE, SandboxSpec, ScopeGrant, SecretDelivery, SetupStage, SetupStep,
-        Writability, decode_any_request, encode_control_frame, encode_payload_started,
-        encode_report, encode_request, encode_stop_control_request, projected_entries,
-        read_control_frame,
+        CacheFallback, CacheMount, ETC_FACILITY, HOME_FACILITY, HelperControl, HelperReport,
+        InputRouting, NetworkAuthority, OutputRouting, PIVOT_PARKING, ProjectedEntry,
+        ResourceCeiling, SCRATCH_STAGING, STOP_REQUEST_GRACE, SandboxSpec, ScopeGrant,
+        SecretDelivery, SetupStage, SetupStep, Writability, decode_any_request,
+        encode_control_frame, encode_payload_started, encode_report_noting, encode_request,
+        encode_stop_control_request, projected_entries, read_control_frame,
     };
     use giwri_threshold::process::GroupMember;
     use std::fs::{self, File, OpenOptions};
@@ -186,13 +186,18 @@ mod linux {
     }
 
     fn report(report: &HelperReport) -> ExitCode {
+        report_noting(report, &[])
+    }
+
+    /// Reports `report`, noting every cache that fell back ahead of it.
+    fn report_noting(report: &HelperReport, fallbacks: &[CacheFallback]) -> ExitCode {
         let mut out = std::io::stdout().lock();
         // justification: the report write is the helper's last act on its only
         // channel; a failure here leaves the engine reading an absent or truncated
         // report, which it already classifies as staging ambiguity, and there is
         // no second channel on which the helper could report the write failure.
         #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
-        let _ = out.write_all(encode_report(report).as_bytes());
+        let _ = out.write_all(encode_report_noting(report, fallbacks).as_bytes());
         #[cfg_attr(dylint_lib = "giwri_lints", allow(discarded_storage_result))]
         let _ = out.flush();
         // A setup failure is a staging failure rather than a Waking, so the exit
@@ -396,8 +401,8 @@ mod linux {
     // ---------------------------------------------------------------------------
 
     fn construct_root(spec: &SandboxSpec, control: Option<Control>) -> ExitCode {
-        let streams = match build(spec) {
-            Ok(streams) => streams,
+        let (streams, fallbacks) = match build(spec) {
+            Ok(built) => built,
             Err(failure) => return failed(SetupStage::RootConstruction, failure),
         };
         let stop = Arc::new(AtomicBool::new(false));
@@ -405,7 +410,7 @@ mod linux {
             let stopped = Arc::clone(&stop);
             on_stop(control, move || stopped.store(true, Ordering::SeqCst));
         }
-        report(&run_payload(spec, streams, &stop))
+        report_noting(&run_payload(spec, streams, &stop), &fallbacks)
     }
 
     /// Where the payload's own streams go, opened while the paths still resolve.
@@ -447,7 +452,7 @@ mod linux {
         }
     }
 
-    fn build(spec: &SandboxSpec) -> Staged<Streams> {
+    fn build(spec: &SandboxSpec) -> Staged<(Streams, Vec<CacheFallback>)> {
         at(SetupStep::DeathSignal, set_pdeathsig(Signal::SIGKILL))?;
 
         let streams = Streams {
@@ -501,6 +506,15 @@ mod linux {
         for scope in spec.scopes() {
             bind_scope(root, scope)?;
         }
+        // A cache is its own mount and overlaps no scope, so where it goes
+        // among the scopes changes nothing; before the read-only pass keeps
+        // its mount point creatable whatever that pass seals.
+        let mut fallbacks = Vec::new();
+        for cache in spec.caches() {
+            if let Some(fallback) = mount_cache(root, cache)? {
+                fallbacks.push(fallback);
+            }
+        }
         for scope in spec.scopes() {
             if scope.writability() == Writability::ReadOnly {
                 remount_read_only(root, scope)?;
@@ -525,7 +539,134 @@ mod linux {
 
         pivot(root)?;
         confine(spec)?;
-        Ok(streams)
+        Ok((streams, fallbacks))
+    }
+
+    /// The overlay options every cache is mounted with.
+    ///
+    /// `userxattr` because the namespace cannot write `trusted.*`;
+    /// `redirect_dir=nofollow` because it is the only redirect mode the kernel
+    /// accepts beside `userxattr`, and it still never follows a redirect;
+    /// `metacopy=off` and `index=off` so the upper layer holds whole files the
+    /// engine can replay without any overlay-private indirection.
+    const CACHE_OVERLAY_OPTIONS: &str = "userxattr,redirect_dir=nofollow,metacopy=off,index=off";
+
+    /// Mounts one cache's overlay at its view path, or — when the kernel
+    /// refuses it or it reads back with other options — binds the cache's
+    /// empty fallback directory there instead and says why.
+    ///
+    /// A fallback is never a setup failure: the payload runs against an empty
+    /// cache, and the engine publishes nothing it wrote. Only a mount point
+    /// that cannot be made, or a fallback that cannot be bound, fails setup.
+    fn mount_cache(root: &Path, cache: &CacheMount) -> Staged<Option<CacheFallback>> {
+        let target = root.join(cache.view_path().as_node().trim_start_matches('/'));
+        at(SetupStep::BindTarget, fs::create_dir_all(&target))?;
+        let options = format!(
+            "lowerdir={},upperdir={},workdir={},{CACHE_OVERLAY_OPTIONS}",
+            overlay_path(cache.lower()),
+            overlay_path(cache.upper()),
+            overlay_path(cache.work()),
+        );
+        let reason = match mount::<str, Path, str, str>(
+            Some("overlay"),
+            &target,
+            Some("overlay"),
+            MsFlags::empty(),
+            Some(&options),
+        ) {
+            Err(error) => format!("the kernel refused the overlay: {error}"),
+            Ok(()) => match read_back(&target) {
+                None => return Ok(None),
+                Some(reason) => {
+                    at(SetupStep::Bind, umount2(&target, MntFlags::MNT_DETACH))?;
+                    reason
+                }
+            },
+        };
+        at(
+            SetupStep::Bind,
+            mount::<Path, Path, str, str>(
+                Some(cache.fallback()),
+                &target,
+                None,
+                MsFlags::MS_BIND | MsFlags::MS_REC,
+                None,
+            ),
+        )?;
+        Ok(Some(CacheFallback::new(cache.cache().clone(), reason)))
+    }
+
+    /// One directory as an overlay option value: `\`, `,` and `:` are the
+    /// option parser's own separators and are escaped.
+    fn overlay_path(path: &Path) -> String {
+        let mut escaped = String::new();
+        for character in path.to_string_lossy().chars() {
+            if matches!(character, '\\' | ',' | ':') {
+                escaped.push('\\');
+            }
+            escaped.push(character);
+        }
+        escaped
+    }
+
+    /// Why the overlay at `target` is not the one asked for, or `None` when
+    /// its super options say what [`CACHE_OVERLAY_OPTIONS`] asked.
+    ///
+    /// A kernel that silently ignored an option — or one whose defaults
+    /// differ — would otherwise hand the engine an upper layer holding
+    /// redirects or metacopy stubs it cannot replay.
+    fn read_back(target: &Path) -> Option<String> {
+        let mountinfo = match fs::read_to_string("/proc/self/mountinfo") {
+            Ok(text) => text,
+            Err(error) => return Some(format!("the overlay's options could not be read: {error}")),
+        };
+        let wanted = target.to_string_lossy();
+        let Some(options) = mountinfo
+            .lines()
+            .filter_map(|line| {
+                let (mounted, rest) = line.split_once(" - ")?;
+                let point = mounted.split(' ').nth(4)?;
+                (unescape_octal(point) == wanted)
+                    .then(|| rest.split(' ').nth(2).unwrap_or_default().to_owned())
+            })
+            .next_back()
+        else {
+            return Some("the overlay does not appear among this namespace's mounts".to_owned());
+        };
+        let options: Vec<&str> = options.split(',').collect();
+        if !options.contains(&"redirect_dir=nofollow") {
+            return Some("the overlay did not read back redirect_dir=nofollow".to_owned());
+        }
+        for refused in ["metacopy=on", "index=on"] {
+            if options.contains(&refused) {
+                return Some(format!("the overlay read back {refused}"));
+            }
+        }
+        None
+    }
+
+    /// A mountinfo field with its `\ooo` octal escapes decoded.
+    fn unescape_octal(field: &str) -> String {
+        let bytes = field.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut index = 0;
+        while index < bytes.len() {
+            let octal = bytes
+                .get(index + 1..index + 4)
+                .and_then(|digits| std::str::from_utf8(digits).ok())
+                .and_then(|digits| u8::from_str_radix(digits, 8).ok());
+            match (bytes[index], octal) {
+                (b'\\', Some(byte)) => {
+                    out.push(byte);
+                    index += 4;
+                }
+                (byte, _) => {
+                    out.push(byte);
+                    index += 1;
+                }
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
     }
 
     /// Reproduces one region of the resolved Runtime realization inside the
@@ -1076,6 +1217,13 @@ mod linux {
                 .iter()
                 .filter(|scope| scope.writability() == Writability::Writable)
                 .map(|scope| PathBuf::from(scope.view_path().as_node())),
+        );
+        // Whatever stands at a cache's path — its overlay or its fallback —
+        // is writable by the payload, and nothing beside it is.
+        writable.extend(
+            spec.caches()
+                .iter()
+                .map(|cache| PathBuf::from(cache.view_path().as_node())),
         );
         for path in writable {
             let rule = at(

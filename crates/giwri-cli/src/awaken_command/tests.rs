@@ -2647,3 +2647,38 @@ fn graph_instance_admission_construction_errors_keep_the_source_location() {
     assert_eq!(crate::error_code::code(&error), "graph_instance_admission");
     assert!(error.to_string().contains("fixture construction failure"));
 }
+
+/// A Summon binding a cache, run where no overlay can be mounted.
+const BINDS_A_CACHE: &str = concat!(
+    giwri_grammar::schema_line!(),
+    "\n",
+    "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\n",
+    "name = \"ci\"\nentries = [\"build\"]\n\n",
+    "[ritual.summon.build]\ncommand = [\"sh\", \"-c\", \"echo x > \\\"$GIWRI_SCOPE_CACHE_TARGET/x\\\"\"]\n",
+    "binding = [{ kind = \"cache\", name = \"target\", path = \"/cache/target\" }]\n",
+);
+
+/// The unsandboxed path gives a cache binding an empty private directory it
+/// never publishes, and says so beside the visit rather than failing it.
+#[test]
+fn an_unsandboxed_cache_binding_runs_empty_and_says_why() {
+    let project = project();
+    let path = write_ritual(project.path(), BINDS_A_CACHE);
+    let (payload, sound) = run(project.path(), &path, &[], true, &[], &mut Vec::new()).unwrap();
+    assert!(sound, "{payload:?}");
+    let caches = &payload.visits[0].caches;
+    assert_eq!(caches.len(), 1, "{payload:?}");
+    assert!(
+        caches[0].contains("cache 'target'") && caches[0].contains("unsandboxed"),
+        "{caches:?}"
+    );
+    assert!(
+        render_summary(&payload).contains("cache 'target'"),
+        "{}",
+        render_summary(&payload)
+    );
+    assert!(
+        !project.path().join(".giwri/cache/target/current").exists(),
+        "nothing was published"
+    );
+}

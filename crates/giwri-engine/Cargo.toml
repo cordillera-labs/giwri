@@ -39,6 +39,9 @@ ocirender.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 giwri-threshold = { path = "../giwri-threshold" }
+# The cache store reads and strips the overlay's control xattrs when it
+# replays an upper layer into a new generation.
+xattr.workspace = true
 
 # Three things this crate needs from the platform, named here rather than
 # borrowed from another crate's feature selection: a workspace build unions

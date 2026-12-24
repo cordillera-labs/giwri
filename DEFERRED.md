@@ -10,6 +10,12 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Status:** Pending | Completed | Cancelled
 -->
 
+## Warm cache binding in the real-codex implement Ritual (2026-12-10)
+- **Deferred from:** `agent-plans/2026-12-08-reusable-cache-mount-binding.md` Step 3 (dogfood).
+- **What remains:** Bind a `cache` in `examples/real-codex/implement.ritual.toml` (Cargo's target directory, `CARGO_HOME`, or both, whichever the measurement shows is effective) and record the warm-visit time.
+- **Why deferred:** It depends on the plan's prerequisite Cargo measurement, which was not run: it needs the example's Nix runtimes and four cold or warm workspace builds. The binding itself is implemented and conformance-tested; only the choice of example binding waits on the number.
+- **Status:** Pending
+
 ## Supply-chain cooldown for nixpkgs package-set revisions (2026-12-04)
 - **Deferred from:** `agent-plans/2026-12-04-nix-runtime-definitions.md` §2.6.
 - **What remains:** Moving a package-set Runtime's `nixpkgs` pin to a very fresh revision can pull in a compromised package. A cooldown would refuse or warn on revisions younger than N days, as the repository's pnpm minimum-release-age policy does for JavaScript dependencies. It can attach at either of two points without changing anything slice A records: a `giwri check` warning computed from the revision's date, or a pin-selection helper that proposes the newest revision older than N days.

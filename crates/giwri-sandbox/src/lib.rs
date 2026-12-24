@@ -106,20 +106,21 @@ pub use installation::{
     HelperTrust, InstalledHelper, PACKAGED_HELPER_PATH, ShadowedHelper, installed_helper,
 };
 pub use protocol::{
-    BUILD_FINGERPRINT, HelperControl, HelperReport, PROTOCOL_VERSION, ProtocolError,
+    BUILD_FINGERPRINT, CacheFallback, HelperControl, HelperReport, PROTOCOL_VERSION, ProtocolError,
     STOP_CONTROL_PROTOCOL_VERSION, STOP_REQUEST_GRACE, STOP_REQUEST_MAX_BYTES, decode_any_request,
-    decode_report, decode_request, decode_stop_control_request, encode_control_frame,
-    encode_payload_started, encode_report, encode_request, encode_stop_control_request,
-    payload_started, read_control_frame,
+    decode_cache_fallbacks, decode_report, decode_request, decode_stop_control_request,
+    encode_control_frame, encode_payload_started, encode_report, encode_report_noting,
+    encode_request, encode_stop_control_request, payload_started, read_control_frame,
 };
 pub use runtime_projection::{
     PIVOT_PARKING, ProjectedEntry, ProjectionFailure, SCRATCH_STAGING, projected_entries,
 };
 pub use spec::{
-    CAPTURE_BUDGET_BYTES, CaptureMode, CapturedBytes, DIAGNOSTIC_HEAD_BYTES, DIAGNOSTIC_TAIL_BYTES,
-    DeliveredSecret, ETC_FACILITY, GENERATED_NAMESERVERS, GIWRI_FACILITIES, HOME_FACILITY,
-    InputRouting, NAME_SERVICE_FILES, NetworkAuthority, OutputRouting, ResourceCeiling,
-    RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, StreamCapture, Writability,
+    CAPTURE_BUDGET_BYTES, CacheMount, CaptureMode, CapturedBytes, DIAGNOSTIC_HEAD_BYTES,
+    DIAGNOSTIC_TAIL_BYTES, DeliveredSecret, ETC_FACILITY, GENERATED_NAMESERVERS, GIWRI_FACILITIES,
+    HOME_FACILITY, InputRouting, NAME_SERVICE_FILES, NetworkAuthority, OutputRouting,
+    ResourceCeiling, RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, StreamCapture,
+    Writability,
 };
 
 #[cfg(target_os = "linux")]

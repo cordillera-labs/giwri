@@ -26,7 +26,7 @@
 
 use crate::boundary::{SANDBOX_PAYLOAD_GID, SANDBOX_PAYLOAD_UID};
 use crate::failure::SandboxError;
-use giwri_grammar::{BindingKind, Capability, NameService, PayloadIdentity, ViewPath};
+use giwri_grammar::{BindingKind, CacheName, Capability, NameService, PayloadIdentity, ViewPath};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -50,7 +50,9 @@ impl Writability {
     pub const fn of_binding(kind: BindingKind) -> Self {
         match kind {
             BindingKind::Read => Self::ReadOnly,
-            BindingKind::Edit | BindingKind::Create | BindingKind::Scratch => Self::Writable,
+            BindingKind::Edit | BindingKind::Create | BindingKind::Scratch | BindingKind::Cache => {
+                Self::Writable
+            }
         }
     }
 
@@ -115,6 +117,84 @@ impl ScopeGrant {
     #[must_use]
     pub const fn writability(&self) -> Writability {
         self.writability
+    }
+}
+
+/// One reusable cache, mounted over the view as an overlay of its own.
+///
+/// Four host directories compose it. `lower` is the immutable generation the
+/// Waking reads from; `upper` and `work` are this Waking's private overlay
+/// layers, which the engine publishes or discards once it ends; and
+/// `fallback` is the empty directory the helper binds instead when the
+/// kernel refuses the overlay — an empty cache the engine never publishes.
+/// The helper mounts it with `userxattr,redirect_dir=nofollow,metacopy=off,
+/// index=off` and refuses an overlay that reads back otherwise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheMount {
+    cache: CacheName,
+    view_path: ViewPath,
+    lower: PathBuf,
+    upper: PathBuf,
+    work: PathBuf,
+    fallback: PathBuf,
+}
+
+impl CacheMount {
+    /// The cache `cache`, mounted at `view_path` over `lower`, writing into
+    /// `upper` through `work`, or binding `fallback` when no overlay mounts.
+    #[must_use]
+    pub const fn new(
+        cache: CacheName,
+        view_path: ViewPath,
+        lower: PathBuf,
+        upper: PathBuf,
+        work: PathBuf,
+        fallback: PathBuf,
+    ) -> Self {
+        Self {
+            cache,
+            view_path,
+            lower,
+            upper,
+            work,
+            fallback,
+        }
+    }
+
+    /// Which cache this is.
+    #[must_use]
+    pub const fn cache(&self) -> &CacheName {
+        &self.cache
+    }
+
+    /// Where the payload sees it.
+    #[must_use]
+    pub const fn view_path(&self) -> &ViewPath {
+        &self.view_path
+    }
+
+    /// The immutable generation read through.
+    #[must_use]
+    pub fn lower(&self) -> &Path {
+        &self.lower
+    }
+
+    /// This Waking's private write layer.
+    #[must_use]
+    pub fn upper(&self) -> &Path {
+        &self.upper
+    }
+
+    /// The overlay's work directory, on the upper layer's filesystem.
+    #[must_use]
+    pub fn work(&self) -> &Path {
+        &self.work
+    }
+
+    /// The empty directory bound when the overlay cannot be mounted.
+    #[must_use]
+    pub fn fallback(&self) -> &Path {
+        &self.fallback
     }
 }
 
@@ -790,6 +870,7 @@ pub struct SandboxSpec {
     sandbox_root: PathBuf,
     runtime: Vec<RuntimeProjection>,
     scopes: Vec<ScopeGrant>,
+    caches: Vec<CacheMount>,
     network: NetworkAuthority,
     timeout: Duration,
     ceilings: BTreeMap<ResourceCeiling, u64>,
@@ -823,6 +904,7 @@ impl SandboxSpec {
             sandbox_root,
             runtime: Vec::new(),
             scopes: Vec::new(),
+            caches: Vec::new(),
             network: NetworkAuthority::Denied,
             timeout,
             ceilings: BTreeMap::new(),
@@ -872,6 +954,13 @@ impl SandboxSpec {
     #[must_use]
     pub fn granting(mut self, scopes: Vec<ScopeGrant>) -> Self {
         self.scopes = scopes;
+        self
+    }
+
+    /// The same sandbox, mounting `caches` over its view.
+    #[must_use]
+    pub fn mounting_caches(mut self, caches: Vec<CacheMount>) -> Self {
+        self.caches = caches;
         self
     }
 
@@ -969,6 +1058,12 @@ impl SandboxSpec {
     #[must_use]
     pub fn scopes(&self) -> &[ScopeGrant] {
         &self.scopes
+    }
+
+    /// Every cache mounted over the view, in the order the helper mounts them.
+    #[must_use]
+    pub fn caches(&self) -> &[CacheMount] {
+        &self.caches
     }
 
     /// Every path inside the private root that GIWRI creates itself, in the
@@ -1133,6 +1228,8 @@ impl SandboxSpec {
             self.validate_scope_placement(node)?;
         }
 
+        self.validate_caches()?;
+
         for (name, value) in &self.environment {
             if name.is_empty() || name.contains('=') || name.contains('\0') {
                 return Err(refused(format!(
@@ -1292,6 +1389,44 @@ impl SandboxSpec {
         // top-level name the scope sits under, which validation cannot see and
         // must not guess; [`crate::projected_entries`] refuses that pair once
         // the tree has been read, with the same reason and the same locus.
+        Ok(())
+    }
+
+    /// Refuses a cache that could not be its own mount: at `/`, over or
+    /// beneath a facility, overlapping a scope or another cache, or composed
+    /// from a directory the helper could not resolve.
+    ///
+    /// The overlap rules are the definition layer's, checked again where the
+    /// mounts are made: a cache mounted inside a scope would hide part of it,
+    /// and a scope inside a cache would be hidden by the overlay.
+    fn validate_caches(&self) -> Result<(), SandboxError> {
+        let mut seen: Vec<&str> = Vec::new();
+        for cache in &self.caches {
+            let node = cache.view_path.as_node();
+            if node == "/" {
+                return Err(refused(
+                    "a cache at / has no mount point: the sandbox root is the engine-owned \
+                     tmpfs the pivot is performed from",
+                ));
+            }
+            for directory in [&cache.lower, &cache.upper, &cache.work, &cache.fallback] {
+                absolute_utf8(directory, &format!("a directory of the cache at {node}"))?;
+            }
+            self.validate_scope_placement(node)?;
+            if let Some(other) = self
+                .scopes
+                .iter()
+                .map(|scope| scope.view_path.as_node())
+                .chain(seen.iter().copied())
+                .find(|other| covers(other, node) || covers(node, other))
+            {
+                return Err(refused(format!(
+                    "the cache at {node} overlaps {other}; a cache is its own mount, and \
+                     nothing else may equal, contain, or lie inside it"
+                )));
+            }
+            seen.push(node);
+        }
         Ok(())
     }
 
@@ -1482,7 +1617,12 @@ mod tests {
             Writability::of_binding(BindingKind::Read),
             Writability::ReadOnly
         );
-        for kind in [BindingKind::Edit, BindingKind::Create, BindingKind::Scratch] {
+        for kind in [
+            BindingKind::Edit,
+            BindingKind::Create,
+            BindingKind::Scratch,
+            BindingKind::Cache,
+        ] {
             assert_eq!(
                 Writability::of_binding(kind),
                 Writability::Writable,
@@ -1497,6 +1637,58 @@ mod tests {
             assert_eq!(writability.to_string(), writability.keyword());
         }
         assert_eq!(Writability::from_keyword("maybe"), None);
+    }
+
+    fn path(value: &str) -> ViewPath {
+        ViewPath::new(value).expect("a view path")
+    }
+
+    fn cache(name: &str, view: &str, upper: &str) -> CacheMount {
+        CacheMount::new(
+            giwri_grammar::CacheName::new(name).unwrap(),
+            path(view),
+            PathBuf::from("/engine/cache/gen"),
+            PathBuf::from(upper),
+            PathBuf::from("/engine/cache/work"),
+            PathBuf::from("/views/w0/c"),
+        )
+    }
+
+    /// A cache is mounted where nothing else is: not over a facility GIWRI
+    /// creates, not beside a scope it overlaps, not twice, and composed only
+    /// from absolute host directories.
+    #[test]
+    fn a_cache_mount_is_refused_where_it_cannot_be_its_own_mount() {
+        let with = |caches: Vec<CacheMount>| {
+            spec()
+                .granting(vec![ScopeGrant::new(
+                    path("/out"),
+                    PathBuf::from("/views/w0/out"),
+                    Writability::Writable,
+                )])
+                .mounting_caches(caches)
+        };
+        assert!(with(vec![cache("c", "/cache/c", "/u")]).validate().is_ok());
+        for (caches, why) in [
+            (vec![cache("c", "/tmp/c", "/u")], "/tmp"),
+            (vec![cache("c", "/out/c", "/u")], "/out"),
+            (vec![cache("c", "/", "/u")], "/"),
+            (
+                vec![cache("c", "/cache", "/u"), cache("d", "/cache/d", "/v")],
+                "/cache",
+            ),
+            (vec![cache("c", "/cache/c", "relative")], "relative"),
+        ] {
+            let refusal = with(caches).validate().expect_err(why);
+            assert!(
+                refusal.refusal().is_some_and(|text| text.contains(why)),
+                "{refusal}"
+            );
+        }
+        let mounted = with(vec![cache("c", "/cache/c", "/u")]);
+        assert_eq!(mounted.caches().len(), 1);
+        assert_eq!(mounted.caches()[0].cache().as_str(), "c");
+        assert!(format!("{:?}", mounted.caches()[0]).contains("CacheMount"));
     }
 
     #[test]

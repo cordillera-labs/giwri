@@ -82,6 +82,8 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::UnsupportedSchemaVersion(_) => "unsupported_schema_version",
         DefinitionErrorKind::EmptyList => "empty_list",
         DefinitionErrorKind::InvalidName(_) => "invalid_name",
+        DefinitionErrorKind::InvalidCacheName(_) => "invalid_cache_name",
+        DefinitionErrorKind::DuplicateCacheName(_) => "duplicate_cache_name",
         DefinitionErrorKind::ReservedConsumerName(_) => "reserved_producer_name",
         DefinitionErrorKind::ReservedConsumerSlot(_) => "reserved_slot_name",
         DefinitionErrorKind::DuplicateProducerName => "duplicate_producer_name",
@@ -164,6 +166,7 @@ fn admission_code(code: ConsumerRefusalCode) -> &'static str {
         ConsumerRefusalCode::DuplicateInput => "duplicate_input",
         ConsumerRefusalCode::DeclaredScopeConflict => "declared_scope_conflict",
         ConsumerRefusalCode::OverlappingInputTargets => "overlapping_input_targets",
+        ConsumerRefusalCode::OverlappingCacheScope => "overlapping_cache_scope",
         ConsumerRefusalCode::InvalidBoundary => "invalid_boundary",
         ConsumerRefusalCode::InvalidEntry => "invalid_entry",
         ConsumerRefusalCode::InvalidExpansion => "invalid_expansion",
@@ -293,6 +296,9 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::InputResolution(_) => "input_resolution_failed",
         ExecErrorKind::BoundaryTerminal(_) => "boundary_terminal_unrecorded",
         ExecErrorKind::SandboxUnavailable(_) => "sandbox_unavailable",
+        ExecErrorKind::CacheNotFound(_) => "cache_not_found",
+        ExecErrorKind::CacheMalformed { .. } => "cache_malformed",
+        ExecErrorKind::InvalidCacheName { .. } => "invalid_cache_name",
         ExecErrorKind::SandboxHelperUnauthenticated(_) => "sandbox_helper_unauthenticated",
         ExecErrorKind::SandboxHelperUnconfined { .. } => "sandbox_helper_unconfined",
         ExecErrorKind::CaptureRefinement(_) => "capture_refinement_refused",
@@ -526,6 +532,14 @@ mod tests {
                 "unsupported_schema_version",
             ),
             (DefinitionErrorKind::EmptyList, "empty_list"),
+            (
+                DefinitionErrorKind::InvalidCacheName(giwri_grammar::CacheNameError::PathSeparator),
+                "invalid_cache_name",
+            ),
+            (
+                DefinitionErrorKind::DuplicateCacheName("target".to_owned()),
+                "duplicate_cache_name",
+            ),
             (
                 DefinitionErrorKind::InvalidName(giwri_grammar::NameError::Empty),
                 "invalid_name",
@@ -806,6 +820,10 @@ mod tests {
             (
                 ConsumerRefusalCode::OverlappingInputTargets,
                 "overlapping_input_targets",
+            ),
+            (
+                ConsumerRefusalCode::OverlappingCacheScope,
+                "overlapping_cache_scope",
             ),
             (ConsumerRefusalCode::InvalidBoundary, "invalid_boundary"),
             (ConsumerRefusalCode::InvalidEntry, "invalid_entry"),
@@ -1295,6 +1313,24 @@ mod tests {
             (
                 ExecErrorKind::SandboxUnavailable(String::new()),
                 "sandbox_unavailable",
+            ),
+            (
+                ExecErrorKind::CacheNotFound(String::new()),
+                "cache_not_found",
+            ),
+            (
+                ExecErrorKind::CacheMalformed {
+                    name: String::new(),
+                    reason: String::new(),
+                },
+                "cache_malformed",
+            ),
+            (
+                ExecErrorKind::InvalidCacheName {
+                    value: String::new(),
+                    reason: String::new(),
+                },
+                "invalid_cache_name",
             ),
             (
                 ExecErrorKind::SandboxHelperUnauthenticated(String::new()),

@@ -450,7 +450,7 @@ fn closed_vocabularies_reject_unknown_spellings() {
         kind_of("binding = [{ kind = \"delete\", path = \"/x\" }]\n"),
         DefinitionErrorKind::UnknownValue {
             value: "delete".to_owned(),
-            expected: "\"read\", \"edit\", \"create\", \"scratch\"",
+            expected: "\"read\", \"edit\", \"create\", \"scratch\", \"cache\"",
         }
     );
     assert_eq!(
@@ -3128,8 +3128,12 @@ fn a_binding_entry_claims_exactly_its_declared_keys() {
     closed_table(
         "summon binding entry",
         binding::KEYS,
-        &[(binding::KIND, "\"scratch\""), (binding::PATH, "\"/held\"")],
-        &[binding::KIND, binding::PATH],
+        &[
+            (binding::KIND, "\"cache\""),
+            (binding::PATH, "\"/held\""),
+            (binding::NAME, "\"held\""),
+        ],
+        &[binding::KIND, binding::PATH, binding::NAME],
         |entries| {
             document_kind(&format!(
                 "{CONSTRUCT_BASE}binding = [{{ {} }}]\n",
@@ -3337,4 +3341,65 @@ fn the_open_levels_admit_any_authored_name() {
             "{level} refused an authored name"
         );
     }
+}
+
+#[test]
+fn a_cache_binding_names_the_cache_it_selects() {
+    let parsed = summon(concat!(
+        "binding = [\n",
+        "  { kind = \"create\", path = \"/out/\" },\n",
+        "  { kind = \"cache\", name = \"cargo-target\", path = \"/cache/target\" },\n",
+        "]\n"
+    ))
+    .unwrap();
+    assert_eq!(parsed.bindings[0].cache, None);
+    assert_eq!(parsed.bindings[1].kind, BindingKind::Cache);
+    assert_eq!(
+        parsed.bindings[1].cache,
+        Some(crate::CacheName::new("cargo-target").unwrap())
+    );
+    assert_eq!(parsed.bindings[1].path.as_node(), "/cache/target");
+    assert_eq!(BindingKind::of_keyword("cache"), Some(BindingKind::Cache));
+    assert_eq!(BindingKind::Cache.to_string(), "cache");
+}
+
+#[test]
+fn a_cache_binding_without_a_valid_unique_name_is_refused() {
+    assert_eq!(
+        kind_of("binding = [{ kind = \"cache\", path = \"/c\" }]\n"),
+        DefinitionErrorKind::MissingKey,
+        "a cache binding names its cache"
+    );
+    assert_eq!(
+        kind_of("binding = [{ kind = \"cache\", name = \"a/b\", path = \"/c\" }]\n"),
+        DefinitionErrorKind::InvalidCacheName(crate::CacheNameError::PathSeparator)
+    );
+    assert_eq!(
+        kind_of("binding = [{ kind = \"cache\", name = \"..\", path = \"/c\" }]\n"),
+        DefinitionErrorKind::InvalidCacheName(crate::CacheNameError::Name(
+            NameError::DottedSeparator
+        ))
+    );
+    assert_eq!(
+        kind_of("binding = [{ kind = \"create\", name = \"x\", path = \"/c\" }]\n"),
+        DefinitionErrorKind::UnknownKey("name".to_owned()),
+        "only a cache binding names a cache"
+    );
+    assert_eq!(
+        kind_of(concat!(
+            "binding = [\n",
+            "  { kind = \"cache\", name = \"same\", path = \"/c1\" },\n",
+            "  { kind = \"cache\", name = \"same\", path = \"/c2\" },\n",
+            "]\n"
+        )),
+        DefinitionErrorKind::DuplicateCacheName("same".to_owned())
+    );
+    let error = summon(concat!(
+        "binding = [\n",
+        "  { kind = \"cache\", name = \"same\", path = \"/c1\" },\n",
+        "  { kind = \"cache\", name = \"same\", path = \"/c2\" },\n",
+        "]\n"
+    ))
+    .unwrap_err();
+    assert!(error.to_string().contains("'same'"), "{error}");
 }

@@ -675,6 +675,51 @@ fn an_envelope_records_its_name_service_source_only_when_giwri_built_etc() {
     assert!(!encoded(silent.to_canonical_bytes()).contains("name_service"));
 }
 
+/// A Waking whose view declared a cache records the declared contract —
+/// name and path, sorted — and reads back as itself. A malformed cache
+/// member is refused rather than read as some other contract.
+#[test]
+fn an_envelope_records_its_declared_caches_and_reads_them_back() {
+    let plan = planned();
+    let cache = |name: &str, path: &str| {
+        crate::exec_records::EnvelopeCache::new(
+            giwri_grammar::CacheName::new(name).unwrap(),
+            giwri_grammar::ViewPath::new(path).unwrap(),
+        )
+    };
+    let waking = Waking::new(
+        plan.mint_record(RecordKind::Waking),
+        WakingId::generate(),
+        &plan,
+        ReuseOutcome::Miss,
+        None,
+        &any_obtained_runtime(),
+        envelope().with_caches(vec![cache("npm", "/b"), cache("cargo", "/a")]),
+        SandboxKind::LinuxNamespaces,
+        ExecutorInstanceId::generate(),
+        ObservationTimestamp::new(1_724_700_000_000, ClockQuality::Synchronized),
+    );
+    let bytes = waking.to_canonical_bytes();
+    let rendered = encoded(bytes.clone());
+    assert!(
+        rendered.contains(r#""cache":[{"name":"cargo","path":"/a"},{"name":"npm","path":"/b"}]"#),
+        "{rendered}"
+    );
+    let decoded = Waking::decode(&bytes).expect("reads back");
+    assert_eq!(decoded, waking);
+    assert_eq!(decoded.to_canonical_bytes(), bytes);
+
+    for corrupted in [
+        rendered.replace(r#""name":"cargo""#, r#""name":"a/b""#),
+        rendered.replace(r#""path":"/a""#, r#""path":"relative""#),
+    ] {
+        assert!(Waking::decode(corrupted.as_bytes()).is_err(), "{corrupted}");
+    }
+    assert!(
+        !encoded(waking_of(&plan, WakingId::generate()).to_canonical_bytes()).contains("\"cache\"")
+    );
+}
+
 /// A reuse keyword this build does not record is refused naming the
 /// member, through the same reader every recorded outcome arrives by.
 #[test]
@@ -1615,7 +1660,11 @@ fn the_envelope_states_the_view_and_never_where_it_lives() {
         &ViewSpec::new([
             BoundScope::fresh(BindingKind::Create, view_path("/dist")),
             BoundScope::fresh(BindingKind::Scratch, view_path("/scratch")),
-        ]),
+        ])
+        .with_caches(vec![crate::view_assembly::CacheBinding::new(
+            giwri_grammar::CacheName::new("cargo").unwrap(),
+            view_path("/cache/cargo"),
+        )]),
         &store,
         &cache,
         &scratch.path().join("view"),
@@ -1649,7 +1698,8 @@ fn the_envelope_states_the_view_and_never_where_it_lives() {
     assert_eq!(
         rendered,
         concat!(
-            r#"{"ceilings":{"core_file_bytes":0,"core_file_status":"enforced","#,
+            r#"{"cache":[{"name":"cargo","path":"/cache/cargo"}],"#,
+            r#""ceilings":{"core_file_bytes":0,"core_file_status":"enforced","#,
             r#""scratch_bytes":1073741824,"scratch_entries":65536,"scratch_poll_ms":500,"#,
             r#""scratch_status":"monitored","wall_clock_ms":5000},"#,
             r#""network":"granted","scope":"#,

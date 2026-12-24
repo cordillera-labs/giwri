@@ -5,7 +5,8 @@
 //! does not model, which are refused here rather than analyzed wrongly.
 
 use crate::view_scopes::{
-    DeclaredScope, RuntimeRequest, check_scope_composition, delivery_scopes, resolve_runtimes,
+    DeclaredScope, RuntimeRequest, check_scope_composition, check_slots_outside_caches,
+    delivery_scopes, resolve_runtimes,
 };
 use crate::{ConsumerRefusal, ConsumerRefusalCode as Code, GraphErrorKind};
 use giwri_grammar::{
@@ -300,13 +301,25 @@ fn check_declared_scopes(name: &Name, summon: &ConsumerSummon) -> Result<(), Con
         summon.control.inputs.iter().map(|input| &input.delivery),
         &summon.bindings,
     );
-    check_scope_composition(&scopes).map_err(|error| {
-        let code = match error.kind() {
-            GraphErrorKind::OverlappingInputTargets { .. } => Code::OverlappingInputTargets,
-            _ => Code::DeclaredScopeConflict,
-        };
-        ConsumerRefusal::new(code, error.location(), error.kind().to_string())
-    })
+    check_scope_composition(&scopes)
+        .and_then(|()| {
+            check_slots_outside_caches(
+                name,
+                &scopes,
+                summon
+                    .slots
+                    .iter()
+                    .filter_map(|(slot, declared)| declared.path().map(|path| (slot, path))),
+            )
+        })
+        .map_err(|error| {
+            let code = match error.kind() {
+                GraphErrorKind::OverlappingInputTargets { .. } => Code::OverlappingInputTargets,
+                GraphErrorKind::OverlappingCacheScope { .. } => Code::OverlappingCacheScope,
+                _ => Code::DeclaredScopeConflict,
+            };
+            ConsumerRefusal::new(code, error.location(), error.kind().to_string())
+        })
 }
 
 /// A template is admitted only by its site, so it has no admission of its own.

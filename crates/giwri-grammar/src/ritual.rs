@@ -693,18 +693,29 @@ impl Keyword for AccessMode {
     }
 }
 
-/// The closed four filesystem binding kinds.
+/// The closed filesystem binding kinds.
+///
+/// `cache` is the one kind that is not a scope of the execution view: it
+/// names a reusable cache outside the CAS, mounted over the view at its path
+/// and never harvested from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BindingKind {
     Read,
     Edit,
     Create,
     Scratch,
+    Cache,
 }
 
 impl BindingKind {
     /// Every declarable binding kind, in the order the vocabulary is stated.
-    const ALL: [Self; 4] = [Self::Read, Self::Edit, Self::Create, Self::Scratch];
+    const ALL: [Self; 5] = [
+        Self::Read,
+        Self::Edit,
+        Self::Create,
+        Self::Scratch,
+        Self::Cache,
+    ];
 
     /// The authored `kind` keyword this binding is written as, and the
     /// spelling every canonical record carries.
@@ -715,6 +726,7 @@ impl BindingKind {
             Self::Edit => "edit",
             Self::Create => "create",
             Self::Scratch => "scratch",
+            Self::Cache => "cache",
         }
     }
 
@@ -729,7 +741,7 @@ impl BindingKind {
 }
 
 impl Keyword for BindingKind {
-    const EXPECTED: &'static str = "\"read\", \"edit\", \"create\", \"scratch\"";
+    const EXPECTED: &'static str = "\"read\", \"edit\", \"create\", \"scratch\", \"cache\"";
 
     fn from_keyword(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.keyword() == value)
@@ -743,10 +755,14 @@ impl fmt::Display for BindingKind {
 }
 
 /// One declared filesystem binding of a Summon's execution view.
+///
+/// `cache` is `Some` exactly for a [`BindingKind::Cache`] binding: the parser
+/// requires the name there and refuses it as an unknown key everywhere else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding {
     pub kind: BindingKind,
     pub path: ViewPath,
+    pub cache: Option<crate::CacheName>,
 }
 
 impl Binding {
@@ -754,8 +770,17 @@ impl Binding {
         let mut reader = value.table()?;
         let kind = reader.required(binding::KIND)?.keyword()?;
         let path = reader.required(binding::PATH)?.view_path()?;
+        let cache = if kind == BindingKind::Cache {
+            let name = reader.required(binding::NAME)?;
+            Some(
+                crate::CacheName::new(name.string()?)
+                    .map_err(|error| name.error(DefinitionErrorKind::InvalidCacheName(error)))?,
+            )
+        } else {
+            None
+        };
         reader.finish()?;
-        Ok(Self { kind, path })
+        Ok(Self { kind, path, cache })
     }
 }
 
@@ -1282,10 +1307,21 @@ impl ConsumerSummon {
         let bindings = reader
             .optional(summon::BINDING)
             .map(|entry| {
+                let mut caches = BTreeSet::new();
                 entry
                     .array()?
                     .iter()
-                    .map(Binding::parse)
+                    .map(|value| {
+                        let binding = Binding::parse(value)?;
+                        if let Some(cache) = &binding.cache
+                            && !caches.insert(cache.clone())
+                        {
+                            return Err(value.error(DefinitionErrorKind::DuplicateCacheName(
+                                cache.to_string(),
+                            )));
+                        }
+                        Ok(binding)
+                    })
                     .collect::<Result<Vec<_>>>()
             })
             .transpose()?

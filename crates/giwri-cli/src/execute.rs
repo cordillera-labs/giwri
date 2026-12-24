@@ -384,6 +384,7 @@ fn execute_with_policy(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) 
         Command::Store {
             action: StoreCommand::Stats,
         } => return dispatch_store_stats(&cli, out, err),
+        Command::Cache { action } => return dispatch_cache(&cli, action, out, err),
         Command::Validate { file } => (file, DocumentCommand::Validate),
         Command::Graph { file, summon } => match file.record_id() {
             Some(recorded) => {
@@ -1189,6 +1190,24 @@ fn dispatch_reclaim_objects(
             err,
         ),
         Err(code) => code,
+    }
+}
+
+/// Lists, prunes, or clears the project's reusable caches.
+fn dispatch_cache(
+    cli: &Cli,
+    action: &crate::cli::CacheCommand,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    match crate::project_resolution::resolve_anchored_project(cli.project.as_deref()) {
+        Ok(anchored) => report_rendered(
+            crate::cache_command::run(cli.json, anchored.path(), action),
+            cli.json,
+            out,
+            err,
+        ),
+        Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
     }
 }
 
@@ -2342,6 +2361,30 @@ mod tests {
             "plan",
         ]);
         assert!(uninitialized.contains("giwri init"), "{uninitialized}");
+    }
+
+    #[test]
+    fn cache_dispatches_against_the_resolved_project_and_refuses_without_one() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("giwri.toml"), "").unwrap();
+        let root = project.path().to_str().unwrap();
+
+        let (listed, stderr, status) =
+            run_args_with_status(&["giwri", "--project", root, "cache", "list"]);
+        assert!(stderr.is_empty(), "{stderr}");
+        assert!(listed.contains("no caches"), "{listed}");
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS));
+
+        let elsewhere = tempfile::tempdir().unwrap();
+        let (_, refused, status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            elsewhere.path().to_str().unwrap(),
+            "cache",
+            "list",
+        ]);
+        assert_ne!(refused, "");
+        assert_ne!(status, ExitCode::from(EXIT_SUCCESS));
     }
 
     #[test]

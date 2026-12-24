@@ -1139,3 +1139,80 @@ fn a_consumer_of_an_overlapping_cohort_pair_is_accepted() {
         &summon("e", crash),
     ]);
 }
+
+/// A cache binding is its own mount, so no other declared node of the view
+/// may equal it, contain it, or lie inside it — another cache included —
+/// and no slot may read a value out of it: cache contents never enter the
+/// result graph.
+#[test]
+fn a_cache_path_overlaps_nothing_else_the_view_declares() {
+    let cache = |path: &str| format!("{{ kind = \"cache\", name = \"c\", path = \"{path}\" }}");
+    for (bindings, location) in [
+        (
+            format!(
+                "[{{ kind = \"create\", path = \"/out/\" }}, {}]",
+                cache("/out/")
+            ),
+            "ritual.summon.b.binding[1].path",
+        ),
+        (
+            format!(
+                "[{}, {{ kind = \"create\", path = \"/out/\" }}]",
+                cache("/out/c")
+            ),
+            "ritual.summon.b.binding[1].path",
+        ),
+        (
+            format!(
+                "[{{ kind = \"scratch\", path = \"/out/c/tmp\" }}, {}]",
+                cache("/out/c")
+            ),
+            "ritual.summon.b.binding[1].path",
+        ),
+        (
+            format!(
+                "[{}, {{ kind = \"cache\", name = \"d\", path = \"/c/inner\" }}]",
+                cache("/c")
+            ),
+            "ritual.summon.b.binding[1].path",
+        ),
+    ] {
+        assert_refused(
+            Code::OverlappingCacheScope,
+            location,
+            &[&summon("b", &format!("binding = {bindings}\n"))],
+        );
+    }
+    assert_refused(
+        Code::OverlappingCacheScope,
+        "ritual.summon.b.binding[0].path",
+        &[
+            &summon("a", FILE),
+            &summon(
+                "b",
+                &format!(
+                    "input = [{{ from = \"a.f\", target = \"/c/in\", access = \"read\" }}]\nbinding = [{}]\n",
+                    cache("/c")
+                ),
+            ),
+        ],
+    );
+    assert_refused(
+        Code::OverlappingCacheScope,
+        "ritual.summon.b.slots.f",
+        &[&summon(
+            "b",
+            &format!(
+                "binding = [{}]\nslots.f = {{ path = \"/c/f\", kind = \"file\" }}\n",
+                cache("/c")
+            ),
+        )],
+    );
+    assert_accepted(&[&summon(
+        "a",
+        &format!(
+            "binding = [{{ kind = \"create\", path = \"/out/\" }}, {}, {{ kind = \"cache\", name = \"d\", path = \"/d\" }}]\nslots.f = {{ path = \"/out/f\", kind = \"file\" }}\n",
+            cache("/c")
+        ),
+    )]);
+}

@@ -208,6 +208,12 @@ pub enum Command {
         #[command(subcommand)]
         action: StoreCommand,
     },
+    /// Inspect and reclaim the project's reusable caches beneath
+    /// `.giwri/cache/`, which live outside the content store.
+    Cache {
+        #[command(subcommand)]
+        action: CacheCommand,
+    },
     /// Compare two retained tree identities without Git or mutable project reads.
     Diff {
         /// The earlier tree's canonical digest or bare content id.
@@ -330,6 +336,24 @@ pub enum LocalObjectsForm {
 pub enum StoreCommand {
     /// Report currently retained object count and payload bytes.
     Stats,
+}
+
+/// What `giwri cache` does.
+#[derive(Debug, PartialEq, Subcommand)]
+pub enum CacheCommand {
+    /// Report each cache's size, generations, and whether a Waking holds it.
+    List,
+    /// Remove every generation that is neither current nor held, and every
+    /// abandoned Waking directory.
+    Prune {
+        /// Prune only this cache.
+        name: Option<String>,
+    },
+    /// Move a whole cache away, so its next Waking starts empty.
+    Clear {
+        /// The cache to clear.
+        name: String,
+    },
 }
 
 /// Whether a runtime-cache invocation reports or acts.
@@ -671,6 +695,14 @@ mod tests {
             Command::Store {
                 action: StoreCommand::Stats,
             } => "store.stats".to_owned(),
+            Command::Cache { action } => format!(
+                "cache.{}",
+                match action {
+                    CacheCommand::List => "list",
+                    CacheCommand::Prune { .. } => "prune",
+                    CacheCommand::Clear { .. } => "clear",
+                }
+            ),
             Command::Diff { .. } => "diff".to_owned(),
         }
     }
@@ -685,6 +717,55 @@ mod tests {
                 target: ReclaimTarget::RuntimeCache { form },
             } => Some(form.asked()),
             _ => None,
+        }
+    }
+
+    /// `giwri cache` takes exactly one of its three actions; `clear` needs a
+    /// name and `prune` takes one optionally.
+    #[test]
+    fn the_cache_verb_lists_prunes_and_clears() {
+        let parsed = |args: &[&str]| Cli::try_parse_from(args).map(|cli| cli.command);
+        assert_eq!(
+            parsed(&["giwri", "cache", "list"]).unwrap(),
+            Command::Cache {
+                action: CacheCommand::List
+            }
+        );
+        assert_eq!(
+            parsed(&["giwri", "cache", "prune"]).unwrap(),
+            Command::Cache {
+                action: CacheCommand::Prune { name: None }
+            }
+        );
+        assert_eq!(
+            parsed(&["giwri", "cache", "prune", "cargo"]).unwrap(),
+            Command::Cache {
+                action: CacheCommand::Prune {
+                    name: Some("cargo".to_owned())
+                }
+            }
+        );
+        assert_eq!(
+            parsed(&["giwri", "cache", "clear", "cargo"]).unwrap(),
+            Command::Cache {
+                action: CacheCommand::Clear {
+                    name: "cargo".to_owned()
+                }
+            }
+        );
+        assert!(parsed(&["giwri", "cache", "clear"]).is_err());
+        assert!(parsed(&["giwri", "cache"]).is_err());
+        for (action, label) in [
+            (CacheCommand::List, "cache.list"),
+            (CacheCommand::Prune { name: None }, "cache.prune"),
+            (
+                CacheCommand::Clear {
+                    name: String::new(),
+                },
+                "cache.clear",
+            ),
+        ] {
+            assert_eq!(shape(&Command::Cache { action }), label);
         }
     }
 

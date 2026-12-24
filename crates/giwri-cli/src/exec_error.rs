@@ -48,6 +48,13 @@ pub enum ExecErrorKind {
     /// Kernel-enforced isolation is unavailable on this host and
     /// `--unsandboxed` was not given.
     SandboxUnavailable(String),
+    /// `giwri cache clear` named a cache the project does not have.
+    CacheNotFound(String),
+    /// Something stands at a cache's name beneath `.giwri/cache/` that is
+    /// not a cache.
+    CacheMalformed { name: String, reason: String },
+    /// A `giwri cache` argument is not a cache name.
+    InvalidCacheName { value: String, reason: String },
     /// The packaged sandbox helper is not one the host will confine — it is a
     /// symlink, not root-owned, or writable by an unprivileged user — so it is
     /// refused as a tamper indicator rather than trusted to isolate a payload.
@@ -297,6 +304,17 @@ impl fmt::Display for ExecErrorKind {
                 f,
                 "the boundary Activation's terminal disposition could not be recorded: {message}"
             ),
+            Self::CacheNotFound(name) => {
+                write!(f, "the project has no cache named '{name}'")
+            }
+            Self::CacheMalformed { name, reason } => write!(
+                f,
+                "'.giwri/cache/{name}' is not a cache ({reason}); remove it by hand if nothing \
+                 needs it"
+            ),
+            Self::InvalidCacheName { value, reason } => {
+                write!(f, "{value:?} is not a cache name: {reason}")
+            }
             Self::SandboxUnavailable(message) => write!(
                 f,
                 "kernel-enforced isolation is unavailable on this host: {message}; run under the \
@@ -533,6 +551,25 @@ mod tests {
             (
                 ExecErrorKind::BoundaryTerminal("bad".to_owned()),
                 "the boundary Activation's terminal disposition could not be recorded: bad",
+            ),
+            (
+                ExecErrorKind::CacheNotFound("cargo".to_owned()),
+                "the project has no cache named 'cargo'",
+            ),
+            (
+                ExecErrorKind::CacheMalformed {
+                    name: "odd".to_owned(),
+                    reason: "not a directory".to_owned(),
+                },
+                "'.giwri/cache/odd' is not a cache (not a directory); remove it by hand if \
+                 nothing needs it",
+            ),
+            (
+                ExecErrorKind::InvalidCacheName {
+                    value: "a/b".to_owned(),
+                    reason: "bad".to_owned(),
+                },
+                "\"a/b\" is not a cache name: bad",
             ),
             (
                 ExecErrorKind::SandboxUnavailable("no landlock".to_owned()),

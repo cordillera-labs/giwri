@@ -52,6 +52,11 @@ pub enum GraphErrorKind {
         earlier_input: usize,
         earlier_target: ViewPath,
     },
+    /// A declared node of the view equals, contains, or lies inside a cache
+    /// binding's path. A cache is its own mount over the view, so it composes
+    /// with nothing — another cache, a binding, an input target, or a slot
+    /// that would read a value out of it.
+    OverlappingCacheScope { path: ViewPath, cache: ViewPath },
     /// A narrower scope cannot refine the broader one it sits inside.
     IncoherentRefinement {
         broad: BindingKind,
@@ -98,6 +103,10 @@ impl fmt::Display for GraphErrorKind {
                     "input[{input}] target {target} overlaps input[{earlier_input}] target {earlier_target} at {witness}; the inputs of one Summon must have disjoint targets"
                 )
             }
+            Self::OverlappingCacheScope { path, cache } => write!(
+                f,
+                "'{path}' overlaps the cache binding at '{cache}'; a cache is its own mount, and nothing else in the view may equal, contain, or lie inside it"
+            ),
             Self::IncoherentRefinement {
                 broad,
                 broad_path,
@@ -239,6 +248,16 @@ mod tests {
                 concat!(
                     "edit '/app/src/cli/' cannot refine create '/app/src/', ",
                     "which replaces the inherited content beneath it"
+                ),
+            ),
+            (
+                GraphErrorKind::OverlappingCacheScope {
+                    path: ViewPath::new("/c/inner").unwrap(),
+                    cache: ViewPath::new("/c").unwrap(),
+                },
+                concat!(
+                    "'/c/inner' overlaps the cache binding at '/c'; a cache is its own ",
+                    "mount, and nothing else in the view may equal, contain, or lie inside it"
                 ),
             ),
         ];

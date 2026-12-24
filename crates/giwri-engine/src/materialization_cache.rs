@@ -49,7 +49,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The cache's directory beneath the engine-private root.
-const CACHE_DIRECTORY: &str = "cache";
+///
+/// `materialized` rather than `cache`: `.giwri/cache/` holds the project's
+/// reusable cache bindings, one directory per authored cache name, and an
+/// author naming a cache `expanded` must not land in this one.
+const CACHE_DIRECTORY: &str = "materialized";
 /// Where expanded values live, named by their physical identity.
 const EXPANDED_DIRECTORY: &str = "expanded";
 /// Where a value is written before it is renamed into place.
@@ -391,7 +395,11 @@ mod tests {
         let cache = MaterializationCache::under(project.path());
 
         assert_eq!(cache.engine_root(), project.path().join(".giwri"));
-        assert_eq!(cache.root(), project.path().join(".giwri").join("cache"));
+        assert_eq!(
+            cache.root(),
+            project.path().join(".giwri").join("materialized"),
+            "binding caches own `.giwri/cache/`, so acceleration state lives beside them"
+        );
         assert_eq!(cache.mechanism(), CopyMechanism::Cloning);
         assert!(
             cache.root().starts_with(cache.engine_root()),

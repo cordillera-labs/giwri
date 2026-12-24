@@ -38,7 +38,7 @@ use crate::capture::CaptureEndpoint;
 #[cfg(target_os = "linux")]
 use crate::failure::{Unavailability, UnavailableReason};
 #[cfg(target_os = "linux")]
-use crate::protocol::{decode_report, payload_started};
+use crate::protocol::{CacheFallback, decode_cache_fallbacks, decode_report, payload_started};
 #[cfg(target_os = "linux")]
 use crate::spec::{CaptureMode, StreamCapture};
 #[cfg(target_os = "linux")]
@@ -397,6 +397,22 @@ impl SandboxHandle {
     ///
     /// The same failures [`Self::wait`] reports.
     pub fn wait_draining(self) -> Result<(TerminalOutcome, DrainedStreams), SandboxError> {
+        self.wait_reporting()
+            .map(|(outcome, streams, _)| (outcome, streams))
+    }
+
+    /// Waits as [`Self::wait_draining`] does, and additionally hands back
+    /// every cache whose overlay the helper could not mount.
+    ///
+    /// A report that notes none, an unreadable one, and the unsandboxed path
+    /// — which mounts nothing — all hand back none.
+    ///
+    /// # Errors
+    ///
+    /// The same failures [`Self::wait`] reports.
+    pub fn wait_reporting(
+        self,
+    ) -> Result<(TerminalOutcome, DrainedStreams, Vec<CacheFallback>), SandboxError> {
         let kind = self.kind;
         let limit = self.limit;
         let mut drain = self.drain;
@@ -405,7 +421,12 @@ impl SandboxHandle {
             .wait_draining(drain.as_mut())
             .map_err(unwaitable)?;
         let streams = DrainedStreams(drain.map(StreamDrain::collect).unwrap_or_default());
-        Self::terminal(kind, limit, &outcome).map(|terminal| (terminal, streams))
+        let fallbacks = if kind == SandboxKind::Unsandboxed {
+            Vec::new()
+        } else {
+            decode_cache_fallbacks(outcome.captured()).unwrap_or_default()
+        };
+        Self::terminal(kind, limit, &outcome).map(|terminal| (terminal, streams, fallbacks))
     }
 
     /// The terminal fact one ended sandbox reports.
