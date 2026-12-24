@@ -1291,3 +1291,20 @@ fn the_cache_root_s_own_mode_and_attributes_survive_a_publish() {
     );
     assert_eq!(attributes(&root), ["user.root"]);
 }
+
+/// The layers are named for the separately executed helper, which cannot
+/// resolve a name that runs through this process's descriptor table.
+#[test]
+fn a_claims_layers_are_named_for_another_program() {
+    let project = tempfile::tempdir().unwrap();
+    let held = Directory::open(project.path()).unwrap();
+    let store = CacheStore::beneath(&held.descriptor_path());
+    let claim = store
+        .claim(&CacheName::new("c").unwrap(), WakingId::generate())
+        .unwrap();
+    let root = fs::canonicalize(project.path()).unwrap();
+    for directory in [claim.lower(), claim.upper(), claim.work()] {
+        assert!(directory.starts_with(&root), "{}", directory.display());
+        assert!(directory.is_dir(), "{}", directory.display());
+    }
+}

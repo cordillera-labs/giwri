@@ -331,10 +331,10 @@ impl CacheStore {
         fs::set_permissions(directory.join(UPPER), fs::Permissions::from_mode(mode))?;
         copy_attributes(&lower, &directory.join(UPPER))?;
         Ok(CacheClaim {
-            lower: cache.join(generation_name(generation)),
+            lower: exported(&lower)?,
             trashed: cache.join(TRASH).join(format!("{WAKING_PREFIX}{waking}")),
-            upper: directory.join(UPPER),
-            work: directory.join(WORK),
+            upper: exported(&directory.join(UPPER))?,
+            work: exported(&directory.join(WORK))?,
             cache,
             name: name.clone(),
             generation,
@@ -473,6 +473,9 @@ pub struct CacheClaim {
     cache: PathBuf,
     name: CacheName,
     generation: CacheGenerationId,
+    /// The three layers by the kernel's own names for them, because the
+    /// separately executed helper mounts them and `cache` may run through
+    /// this process's descriptor table.
     lower: PathBuf,
     upper: PathBuf,
     work: PathBuf,
@@ -555,7 +558,8 @@ impl CacheClaim {
 
     /// The new generation, or why the upper layer cannot become one.
     fn replayed(&self) -> io::Result<Result<CacheGenerationId, String>> {
-        if let Err(reason) = admissible(&self.upper)? {
+        let upper = self.directory.join(UPPER);
+        if let Err(reason) = admissible(&upper)? {
             return Ok(Err(reason));
         }
         let base = resolve(&self.cache)?;
@@ -565,14 +569,11 @@ impl CacheClaim {
                 let base = self.cache.join(generation_name(*base));
                 linked_copy(&base, staging, &mut modes)?;
             }
-            replay(&self.upper, staging, &mut modes)?;
+            replay(&upper, staging, &mut modes)?;
             // The root is replayed too: its mode and ordinary attributes are
             // the merged root's, and only its children are entries.
-            modes.insert(
-                staging.to_path_buf(),
-                fs::metadata(&self.upper)?.mode() & 0o7777,
-            );
-            copy_attributes(&self.upper, staging)?;
+            modes.insert(staging.to_path_buf(), fs::metadata(&upper)?.mode() & 0o7777);
+            copy_attributes(&upper, staging)?;
             // Children before parents, so no directory is sealed while
             // something beneath it still needs its mode set.
             for (path, mode) in modes.iter().rev() {
@@ -630,6 +631,11 @@ fn open_directory(path: &Path) -> io::Result<File> {
         .read(true)
         .custom_flags((OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW).bits())
         .open(path)
+}
+
+/// The kernel's own name for the directory at `path`, for another program.
+fn exported(path: &Path) -> io::Result<PathBuf> {
+    Directory::open(path)?.exported_path()
 }
 
 /// `file` locked as `how` asks: `None` when a non-blocking lock is
