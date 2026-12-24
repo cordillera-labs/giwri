@@ -235,7 +235,7 @@ inspect the recorded facts without reopening the current Ritual document.
 
 ## Development
 
-GIWRI targets stable Rust. Install the developer tooling and repository hooks with:
+GIWRI targets stable Rust, at the version pinned in `rust-toolchain.toml`. Install the developer tooling and repository hooks with:
 
 ```bash
 ./scripts/bootstrap-dev.sh

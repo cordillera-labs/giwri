@@ -78,7 +78,7 @@ def violations(source: str) -> list[str]:
             errors.append(f"required quality has no result binding for {needed}")
     if "GIWRI_CI_DOCS_ONLY: ${{ needs.classify.outputs.docs_only }}" not in quality:
         errors.append("required quality must preserve docs-only classification")
-    if "cargo +stable test --workspace --all-features" in quality:
+    if "cargo test --workspace --all-features" in quality:
         errors.append("required quality must not re-run workspace tests")
 
     # Each label means only what it says. `cpu-N`/`mem-Ng` are cumulative
@@ -105,14 +105,14 @@ def violations(source: str) -> list[str]:
     # command that builds or runs those tests must go through it.
     for name, command in (
         ("smoke", "bash ./scripts/ci-drop-root.sh bash ./scripts/smoke.sh"),
-        ("test", "bash ./scripts/ci-drop-root.sh cargo +stable test --workspace --all-features"),
+        ("test", "bash ./scripts/ci-drop-root.sh cargo test --workspace --all-features"),
         ("coverage", "bash ./scripts/ci-drop-root.sh bash ./scripts/coverage.sh"),
     ):
         if f"run: {command}\n" not in found[name]:
             errors.append(f"{name} must run its tests through ci-drop-root.sh")
 
     # Exactly one full workspace test runner, in the dedicated test job.
-    suite = "cargo +stable test --workspace --all-features"
+    suite = "cargo test --workspace --all-features"
     if suite not in found["test"] or source.count(suite) != 1:
         errors.append("workspace tests must run exactly once, in the test job")
 
@@ -163,7 +163,7 @@ def main() -> int:
         ("quality", "run: bash ./scripts/ci-quality-gate.sh", "run: true"),
         ("quality", "GIWRI_CI_TEST: ${{ needs.test.result }}", "GIWRI_CI_TEST: success"),
         ("test", "needs: [classify, preflight, smoke]", "needs: [classify, preflight]"),
-        ("test", "cargo +stable test --workspace --all-features", "echo no full suite"),
+        ("test", "cargo test --workspace --all-features", "echo no full suite"),
         ("desktop", "needs.smoke.result == 'success'", "true"),
         ("coverage", "needs.smoke.result == 'success'", "true"),
         ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g]",
@@ -186,8 +186,8 @@ def main() -> int:
          "runs-on: [self-hosted, linux, cpu-4, mem-8g]"),
         ("smoke", "run: bash ./scripts/ci-drop-root.sh bash ./scripts/smoke.sh",
          "run: bash ./scripts/smoke.sh"),
-        ("test", "run: bash ./scripts/ci-drop-root.sh cargo +stable test --workspace --all-features",
-         "run: cargo +stable test --workspace --all-features"),
+        ("test", "run: bash ./scripts/ci-drop-root.sh cargo test --workspace --all-features",
+         "run: cargo test --workspace --all-features"),
         ("coverage", "run: bash ./scripts/ci-drop-root.sh bash ./scripts/coverage.sh",
          "run: ./scripts/coverage.sh"),
         ("desktop", "runs-on: [self-hosted, linux, tauri-build]",

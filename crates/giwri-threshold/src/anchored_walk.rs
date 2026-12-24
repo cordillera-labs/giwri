@@ -1591,8 +1591,8 @@ impl AnchoredDirectory {
             // descent below is `O_DIRECTORY | O_NOFOLLOW` through the held
             // parent, so a symbolic link or a plain file raced into the name is
             // refused rather than followed, whoever put it there.
-            let made = if creating {
-                match mkdirat(
+            let made = creating
+                && match mkdirat(
                     anchored.last().fd(),
                     name.as_os_str(),
                     Mode::from_bits_truncate(0o777),
@@ -1600,10 +1600,7 @@ impl AnchoredDirectory {
                     Ok(()) => true,
                     Err(nix::errno::Errno::EEXIST) => false,
                     Err(errno) => return Err(errno.into()),
-                }
-            } else {
-                false
-            };
+                };
             anchored = anchored.descend(name)?;
             if made {
                 // Applied to the descriptor rather than to the name, so neither

@@ -35,8 +35,10 @@ fi
 # gives; scripts/coverage.sh asks the same question before it builds anything.
 bash "$(dirname "${BASH_SOURCE[0]}")/require-git-floor.sh"
 
-rustup toolchain install stable --profile minimal --component rustfmt,clippy,llvm-tools-preview
-rustup override set stable
+# The version is rust-toolchain.toml's. A directory override would outrank that
+# file, and earlier versions of this script set one.
+rustup override unset
+rustup toolchain install
 
 if ! cargo llvm-cov --version >/dev/null 2>&1; then
   cargo install cargo-llvm-cov --locked
