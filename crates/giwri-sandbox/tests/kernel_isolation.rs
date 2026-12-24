@@ -2422,6 +2422,46 @@ fn a_cache_is_an_overlay_whose_writes_land_in_upper_and_never_in_the_generation(
     );
 }
 
+/// Namespace root keeps capabilities the ordinary identity drops. None of
+/// them reaches past the overlay: its writes and erasures stay in the upper
+/// layer, owned on the host as the ordinary identity's are so the engine can
+/// publish them, and it cannot unmount the overlay to stand on what is beneath.
+#[test]
+fn a_root_payload_writes_a_cache_as_an_ordinary_one_does() {
+    let Some(sandbox) = kernel_sandbox("cache under namespace root") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let cache = CacheDirectories::under(&fixture, "w");
+    std::fs::write(cache.lower.join("old"), b"lower\n").unwrap();
+    std::fs::write(cache.lower.join("gone"), b"doomed\n").unwrap();
+    let spec = fixture
+        .running(
+            "[ \"$(id -u)\" = 0 ] || exit 11; \
+             echo changed > /cache/c/old || exit 12; \
+             rm /cache/c/gone || exit 13; \
+             umount /cache/c 2>/dev/null && exit 14; \
+             grep -q ' /cache/c .* - overlay ' /proc/self/mountinfo || exit 15; \
+             exit 0",
+        )
+        .identifying_payload_as(giwri_grammar::PayloadIdentity::Root)
+        .mounting_caches(vec![cache.mount()]);
+    let (outcome, fallbacks) = run_reporting(&sandbox, &spec);
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "(11 not root, 12–13 cache unwritable, 14–15 the overlay came off) {}",
+        fixture.complained()
+    );
+    assert!(fallbacks.is_empty(), "{fallbacks:?}");
+
+    assert_eq!(std::fs::read(cache.lower.join("old")).unwrap(), b"lower\n");
+    assert!(cache.lower.join("gone").exists());
+    let written = std::fs::metadata(cache.upper.join("old")).unwrap();
+    let owner = std::fs::metadata(&cache.upper).unwrap();
+    assert_eq!((written.uid(), written.gid()), (owner.uid(), owner.gid()));
+}
+
 /// Two Wakings on one generation each see only their own writes, while both
 /// are running.
 #[test]
