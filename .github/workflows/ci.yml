@@ -29,10 +29,9 @@ permissions:
 # exempting them is that they queue.
 #
 # Within a group, cancellation is switched off for the three ref classes and
-# the one event where an interrupted run loses something real: a release/** or
-# v* run is building and uploading the package artifact, and a second push to
-# release/latest (the default channel) must not cancel an in-flight upload; a
-# main push run is the authority for what main actually is, and a second merge
+# the one event where an interrupted run loses something real: a main,
+# release/** or v* run is building and publishing the package, and a second
+# push must not cancel an in-flight publication; a main push run is also the authority for what main actually is, and a second merge
 # cancelling the first would leave a merged tree with no green run of its own;
 # a workflow_dispatch is exempt for the same artifact-safety reason as a
 # release ref, since the classifier forces it onto the full gate precisely
@@ -208,6 +207,7 @@ jobs:
           bash ./scripts/ci-drop-root.sh bash ./scripts/ci-drop-root.test.sh
           bash ./scripts/ci-drop-root.sh bash ./scripts/ci-trust-checkout.test.sh
           bash ./scripts/security-bump-cargo.test.sh
+          bash ./scripts/publish-package-release.test.sh
       - name: Duplication ratchet
         # Blocking: a production clone occurrence with no clone-accepted
         # marker, a stale or empty marker, or a percentage over the ceiling
@@ -545,7 +545,7 @@ jobs:
         run: bash ./scripts/ci-quality-gate.sh
 
   package:
-    # This job only *constructs* the .deb (build + cargo-deb + upload); it does
+    # This job only *constructs* the .deb (build + cargo-deb + publish); it does
     # not install the package, load kernel policy, or change host-wide security
     # config. docs/packaging-and-host-integration.md ("Privileged package
     # validation requires a disposable clean host") reserves the ephemeral
@@ -555,12 +555,12 @@ jobs:
     name: package-deb
     # Construction is a release-channel activity, not a per-change check: a
     # release build is a second full workspace build on the same disk-limited
-    # self-hosted runner, and an artifact nobody installs is not worth it for
-    # every pull request or every push to main. So the job runs only for a
-    # push to a `release/**` branch (`release/latest` is the default channel),
-    # a `v*` tag, or a manual dispatch. A packaging defect therefore surfaces
-    # during the release process rather than on the change that introduced
-    # it, which is the accepted trade.
+    # self-hosted runner, and a package nobody installs is not worth it for
+    # every pull request. So the job runs for a push to main (the continuous
+    # channel), to a `release/**` branch (a distribution line) or of a `v*`
+    # tag, and for a manual dispatch. scripts/publish-package-release.sh
+    # decides which release each ref publishes to. A packaging defect surfaces
+    # on main, one merge after the change that introduced it.
     #
     # The guard is spelled out rather than relying on `success()`'s implicit
     # form: a *skipped* need (e.g. quality skipped by a failed classify) would
@@ -576,14 +576,14 @@ jobs:
       needs.coverage.result == 'success' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' &&
-        (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v'))))
+        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v'))))
     needs: [quality, test, coverage]
     runs-on: [self-hosted, linux]
-    # `contents: read` is the workflow default. This job also retires the
-    # development packages its own upload supersedes, and deleting an artifact
+    # `contents: read` is the workflow default. Publishing a release and moving
+    # its tag is a contents write; retiring the packages an upload supersedes
     # is an Actions write.
     permissions:
-      contents: read
+      contents: write
       actions: write
     env:
       GIWRI_TARGET: x86_64-unknown-linux-gnu
@@ -615,12 +615,21 @@ jobs:
         run: cargo +stable build --release --workspace --target "$GIWRI_TARGET"
       - name: Package
         run: cargo +stable deb -p giwri-cli --no-build --target "$GIWRI_TARGET"
-      - name: Upload package
+      - name: Publish package to its release
+        if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ./scripts/publish-package-release.sh target/"$GIWRI_TARGET"/debian/*.deb
+      - name: Upload package of an unreleased ref
+        # Only a manual dispatch reaches this: the ref names no release, so its
+        # package is a short-lived artifact.
+        if: ${{ !(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v')) }}
         uses: actions/upload-artifact@v4
         with:
           name: giwri-deb-${{ env.GIWRI_TARGET }}
           path: target/${{ env.GIWRI_TARGET }}/debian/*.deb
           if-no-files-found: error
+          retention-days: 7
       - name: Retire superseded packages
         # The .deb is a rolling slot: each build replaces what the artifact name
         # means, so only the newest stays. A `release/<version>` build is the
