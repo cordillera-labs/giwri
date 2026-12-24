@@ -541,7 +541,7 @@ integration, and doctest targets actually execute; `scripts/coverage.sh` then
 measures the narrower instrumented library-coverage contract described above.
 
 `scripts/coverage.sh` puts the tests' own files in memory when `/dev/shm` can
-hold them, because the library tests sync to disk thousands of times and a
+hold them and run programs from them, because the library tests sync to disk thousands of times and a
 runner with slow storage took forty minutes over them. `scripts/test-tmpdir.sh`
 decides, and says why when it leaves them on disk; the same tests and the same
 gate run either way. An already set `TMPDIR` is respected. The ordinary

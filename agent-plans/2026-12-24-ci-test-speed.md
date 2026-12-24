@@ -43,6 +43,7 @@ The helper uses memory only when all of these hold; otherwise it keeps the ordin
 
 - `/dev/shm` is a writable tmpfs with enough free space. The minimum is set from the peak measured in step 1. Containers often get only 64 MB.
 - It accepts `user.*` extended attributes, which the cache tests need. Older kernels refuse them on tmpfs.
+- It runs programs. Many tests write a stand-in program and run it, and mercury's container mounts `/dev/shm` with that forbidden.
 - `TMPDIR` is not already set. A caller's choice wins.
 
 A killed run cannot remove its directory, and CI kills superseded runs, so each run first removes directories whose owning process is gone.

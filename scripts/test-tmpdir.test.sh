@@ -20,7 +20,15 @@ cat > "$work/bin/python3" <<'S'
 #!/usr/bin/env bash
 [ "$XATTR" = yes ]
 S
-chmod +x "$work"/bin/*
+# A mount that refuses to run programs is stood in for by a program that never
+# becomes executable.
+real_chmod="$(command -v chmod)"
+cat > "$work/bin/chmod" <<S
+#!/usr/bin/env bash
+case "\$EXEC \$*" in "no "*/probe) exit 0 ;; esac
+exec "$real_chmod" "\$@"
+S
+"$real_chmod" +x "$work"/bin/*
 
 fail() { echo "FAIL: $1" >&2; cat "$work/err" >&2; exit 1; }
 
@@ -28,7 +36,7 @@ fail() { echo "FAIL: $1" >&2; cat "$work/err" >&2; exit 1; }
 # an argument says otherwise.
 choose() {
     env -u TMPDIR PATH="$work/bin:$PATH" GIWRI_TEST_MEMORY_ROOT="$work/shm" \
-        FS=tmpfs FREE_MB=99999 XATTR=yes "$@" \
+        FS=tmpfs FREE_MB=99999 XATTR=yes EXEC=yes "$@" \
         bash "$repo_root/scripts/test-tmpdir.sh" "$$" 2> "$work/err"
 }
 falls_back() {
@@ -46,6 +54,7 @@ rm -rf "$chosen"
 falls_back 'not a tmpfs' FS=ext2/ext3
 falls_back 'MB free' FREE_MB=47
 falls_back 'extended attributes' XATTR=no
+falls_back 'does not run programs' EXEC=no
 falls_back 'not a writable directory' GIWRI_TEST_MEMORY_ROOT="$work/absent"
 falls_back 'TMPDIR is already set' TMPDIR=/somewhere
 
@@ -73,7 +82,7 @@ rm -rf "$work"/shm/*
 for tests in 0 1; do
     status=0
     env -u TMPDIR PATH="$work/bin:$PATH" GIWRI_TEST_MEMORY_ROOT="$work/shm" FS=tmpfs \
-        FREE_MB=99999 XATTR=yes SEEN="$work/seen" TESTS="$tests" \
+        FREE_MB=99999 XATTR=yes EXEC=yes SEEN="$work/seen" TESTS="$tests" \
         bash "$repo_root/scripts/coverage.sh" > "$work/err" 2>&1 || status=$?
     [ "$status" = "$tests" ] || fail "coverage.sh answers $tests, not $status"
     case "$(cat "$work/seen")" in "$work"/shm/*) ;; *) fail "the tests ran in memory" ;; esac

@@ -45,5 +45,14 @@ if ! python3 -c 'import os, sys; os.setxattr(sys.argv[1], "user.giwri", b"1")' "
     rmdir "$directory"
     ordinary "$root refuses extended attributes"
 fi
+# Many tests write a stand-in program and run it, which a container's /dev/shm
+# commonly forbids.
+printf '#!/bin/sh\n' > "$directory/probe"
+chmod +x "$directory/probe"
+if ! "$directory/probe" 2>/dev/null; then
+    rm -rf "$directory"
+    ordinary "$root does not run programs"
+fi
+rm "$directory/probe"
 echo "test files are in memory: $directory (${free_mb} MB free)" >&2
 echo "$directory"
