@@ -11,6 +11,22 @@ fi
 # fourteen failures after the instrumented build.
 bash "$(dirname "${BASH_SOURCE[0]}")/require-git-floor.sh"
 
+# The tests' own files go to memory where the host allows it; build output does
+# not. Tests may leave directories closed, so they are opened before removal.
+lcov_export=""
+memory_tmpdir="$(bash "$(dirname "${BASH_SOURCE[0]}")/test-tmpdir.sh" "$$")"
+cleanup() {
+  rm -f "$lcov_export"
+  if [ -n "$memory_tmpdir" ]; then
+    chmod -R u+rwX "$memory_tmpdir"
+    rm -rf "$memory_tmpdir"
+  fi
+}
+trap cleanup EXIT
+if [ -n "$memory_tmpdir" ]; then
+  export TMPDIR="$memory_tmpdir"
+fi
+
 # --lib: measure instrumented coverage from library targets only. The bin target
 # is a three-line shim (`main -> giwri_cli::run`); including it causes LLVM to
 # instrument a second copy of every library function linked into the binary,
@@ -55,7 +71,6 @@ cargo llvm-cov \
   --show-missing-lines
 
 lcov_export="$(mktemp)"
-trap 'rm -f "$lcov_export"' EXIT
 cargo llvm-cov report --lcov >"$lcov_export"
 
 # `DA:<line>,<count>` may carry a third field — lcov writes a checksum there

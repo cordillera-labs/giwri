@@ -208,6 +208,7 @@ jobs:
           bash ./scripts/ci-drop-root.sh bash ./scripts/ci-trust-checkout.test.sh
           bash ./scripts/security-bump-cargo.test.sh
           bash ./scripts/publish-package-release.test.sh
+          bash ./scripts/test-tmpdir.test.sh
       - name: Duplication ratchet
         # Blocking: a production clone occurrence with no clone-accepted
         # marker, a stale or empty marker, or a percentage over the ceiling
