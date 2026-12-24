@@ -60,9 +60,9 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install stable --profile minimal
-          cargo +stable install cargo-audit --version "=0.22.2" --locked
-          cargo +stable install cargo-deny --version "=0.20.2" --locked
+          rustup toolchain install
+          cargo install cargo-audit --version "=0.22.2" --locked
+          cargo install cargo-deny --version "=0.20.2" --locked
 
       - name: Test Cargo updater against adversarial audit fixtures
         run: bash ./scripts/security-bump-cargo.test.sh
