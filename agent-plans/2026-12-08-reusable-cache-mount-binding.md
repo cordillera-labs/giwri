@@ -1,102 +1,221 @@
-# Plan: Reusable cache mount binding — research and architecture decision
+# Plan: Reusable cache mount binding
 
 **Date:** 2026-12-08
 **Status:** Not Started
-**Scope:** Research and design a declared GIWRI cache mount that lets isolated Summons reuse bounded, non-authoritative working data across recurrence visits and separate Ritual invocations, with safe concurrent use. This plan produces an architecture decision and a separately scoped implementation plan; it does not implement the binding.
+**Scope:** Add a `cache` binding: a named, persistent directory under `.giwri/cache/<name>` that a Summon sees as a private copy-on-write view and that is republished as a new generation when the Summon exits normally. Cache state is shared and persistent but deliberately outside the CAS, Capture, and the result graph. The CLI tool that uses the cache (Cargo, a package manager, `sccache`) stays responsible for choosing valid entries from it.
 
-**Consumes:** [`docs/technical-spec.md`](../docs/technical-spec.md) §3 and §5; [`docs/storage-and-execution-view-semantics.md`](../docs/storage-and-execution-view-semantics.md); [`docs/state-transition-and-dataflow-semantics.md`](../docs/state-transition-and-dataflow-semantics.md); [`docs/waking-host-filesystem-boundary.md`](../docs/waking-host-filesystem-boundary.md); [`docs/execution-identity-and-environment.md`](../docs/execution-identity-and-environment.md); [`docs/waking-resource-ceiling-semantics.md`](../docs/waking-resource-ceiling-semantics.md); [`docs/crash-and-power-loss-durability-contract.md`](../docs/crash-and-power-loss-durability-contract.md); [`FUTURE_SCALING_CONCERNS.md`](../FUTURE_SCALING_CONCERNS.md); GIWRI's current store, exact-reuse, scratch cleanup, and Capture behavior.
+**Consumes:** [`docs/storage-and-execution-view-semantics.md`](../docs/storage-and-execution-view-semantics.md); [`docs/waking-host-filesystem-boundary.md`](../docs/waking-host-filesystem-boundary.md); [`docs/execution-sandbox-isolation.md`](../docs/execution-sandbox-isolation.md); [`docs/authored-surface-schema.md`](../docs/authored-surface-schema.md); [`docs/crash-and-power-loss-durability-contract.md`](../docs/crash-and-power-loss-durability-contract.md); the exact-reuse decisions; the sandbox helper's existing mount setup.
 
-**Unblocks:** repeated build and test work in implementation Rituals; reuse of build state across recurrence visits and later invocations; future cache-aware parallel execution without granting Summons shared access to project files or durable history.
+**Unblocks:** warm dependency and build caches in implementation Rituals, such as `examples/real-codex/implement.ritual.toml`, across recurrence visits and separate invocations.
 
-**Does not implement:** any Ritual schema or engine change; a generic action scheduler; remote execution; a shared writable project tree; a build-system-specific Cargo integration; cache use as an authoritative input or result; any change to Capture, Publish, exact-reuse, or durable-history semantics.
+**Does not implement:** cache entries in the CAS; cache contents in provenance or the exact-reuse key; cross-project or machine-wide caches; automatic size- or age-based eviction; remote caches; Cargo-specific integration; a cache anywhere in the project tree outside the engine-reserved `.giwri/`; a writable fallback for hosts without overlay support.
 
-**Initial research references (starting points, not decisions):** [Bazel remote caching](https://bazel.build/versions/7.3.0/remote/caching?hl=en); [Bazel command-line reference](https://docs.bazel.build/command-line-reference.html); [Bazel cache-hit debugging](https://docs.bazel.build/versions/main/remote-execution-caching-debug.html). Verify the current documentation and version behavior during the research phase.
+## Position
 
-## Problem statement
+A cache is a middle ground between immutable history and ephemeral scratch.
 
-The current implementation Ritual test gate assigns `CARGO_TARGET_DIR` inside each Waking's scratch environment. A later visit receives a new scratch directory, so it recompiles the workspace instead of reusing Cargo's previous target tree. The same loss happens across separate invocations. Keeping `target/` in the project Capture or in every immutable result would retain large, changing build trees as ordinary project state and would couple cache growth to workflow history.
+- **If an author needs exact provenance,** they put the build state in the CAS as an ordinary output. That costs storage, and it complicates reclamation.
+- **If they need nothing to persist,** they use `scratch`.
+- **A cache** is persistent shared state that GIWRI does not interpret. GIWRI promises only three things:
+  - isolation while a Summon runs;
+  - a clean hand-off when it exits;
+  - safe deletion at any time.
 
-GIWRI already has several related but different mechanisms:
+  Whether an entry is valid is the tool's business.
 
-- Capture grants an explicit project file scope and records an immutable project tree.
-- `read`, `edit`, and `create` bindings construct a private execution view; eligible `edit`/`create` results may be harvested as immutable outputs.
-- `scratch` is private, bounded, per-Waking state that is discarded on terminal paths.
-- The CAS retains immutable content, and `reclaim` releases eligible engine-held provider realization content.
-- Exact reuse may substitute a previously completed Summon result when the complete recorded execution contract matches. It does not retain a tool's mutable incremental working directory.
+Correctness therefore rests on the tool. A tool that cannot tolerate stale or foreign entries in its cache directory should not be given one. GIWRI's own rule still holds: the shared generation is immutable while mounted, the Summon's writes are private, and access is granted only through the declaration.
 
-None of these is a declared, mutable-but-reusable cache interface. A cache mount is the direction selected for investigation. Its physical implementation, visibility, identity, concurrency rules, and persistence policy remain open for research and review.
+## Design
 
-## Required properties
+### Authored surface
 
-The design must preserve these properties:
+`cache` is a new binding kind, alongside `scratch`:
 
-1. **Cache is an optimization.** A miss, eviction, cache corruption, unavailable cache, or disabled cache cannot change the correctness or authority of a Ritual result. Any cache entry used must be validated according to the cache's content and compatibility rules.
-2. **Cache is distinct from workflow state.** Cache writes do not become Capture changes, `edit`/`create` outputs, durable execution facts, or a source of authority. Cache cleanup never removes history or retained result artifacts.
-3. **Summons do not share a writable tree.** Each Waking gets a private view or overlay. Parallel Wakings and separate invocations must not mutate each other's in-progress filesystem state.
-4. **Concurrent publication is safe.** Cache updates use atomic, integrity-checked publication. Independent concurrent writers must not require a project-wide or registry-wide exclusive handle. Conflict and duplicate-writer behavior must be specified.
-5. **Retention is bounded and explicit.** Cache data has its own quota and eviction/cleanup policy, separate from durable CAS retention and project Capture. Cleanup must be inspectable and safe while consumers are active.
-6. **Authority remains declared.** A Summon can access only the cache namespace and path it was granted. Cache access must not provide an alias into the host filesystem or broaden project Capture.
-7. **Reuse scope is deliberate.** The design must distinguish cache reuse across visits in one graph, separate invocations of the same project, multiple workspaces, and separate projects on a machine. Cross-project sharing must never be ambient.
-8. **Build work remains reproducible.** Cache compatibility must account for the inputs that matter to the cache consumer, including toolchain/runtime identity, platform, options, and authored source inputs where applicable. Host paths and incidental physical layout should not silently determine semantic reuse.
-9. **Crashes are recoverable.** An interrupted Waking cannot leave a partial entry that is mistaken for a complete cache value. Startup/reclaim/prune behavior must handle abandoned overlays and in-progress publication.
-10. **Observability is sufficient.** Operators can identify the cache namespace, effective policy, reuse/miss state, quota pressure, and useful cleanup or diagnostic commands without exposing raw sensitive values.
+```toml
+binding = [
+  { kind = "create", path = "/out/" },
+  { kind = "cache", name = "cargo-target", path = "/cache/target" },
+]
+```
 
-## Research and design checklist
+- `name` is a project-local identifier, validated like other authored names. It selects `.giwri/cache/<name>`.
+- Two Summons that name the same cache share it, even across different Rituals in one project.
+- No access modes, quotas, or compatibility classes in this slice.
+- A cache path may not equal, contain, or lie inside any other binding path, including another cache, in this slice. Nesting is refused with a typed error. The existing nested-scope rules for other binding kinds are unchanged.
+- The binding enters the normalized definition like any binding. The surface stays `0.6.0`, because existing documents normalize unchanged.
+- The declared cache contract (kind, name, path) is visible to the process. It therefore participates in the composed execution envelope and the exact-reuse key like any other binding. Cache *contents* and generation identities are deliberately excluded. If adding the binding changes the reuse-key layout, the step that adds it states the layout or version consequence.
 
-### 1. Establish the GIWRI boundary
+### On-disk layout
 
-- [ ] Confirm the current binding algebra and persistence rules against `technical-spec.md`, `storage-and-execution-view-semantics.md`, and the schema implementation. Record exactly why `scratch`, `edit`, `create`, exact reuse, and provider realization caching do not satisfy this use case.
-- [ ] Trace current CAS reachability, reference accounting, provider realization reclamation, `.giwri/` layout, per-Waking scratch lifecycle, and Capture exclusions. Identify which existing primitives can be reused and which must remain separate.
-- [ ] Compare this proposal with the engine-private OCI materialized Runtime cache and its documented move toward verified immutable sharing or copy-on-write snapshots. Record which publication, integrity, and snapshot techniques transfer, and why a Runtime realization cache is not already a workflow-writable cache mount.
-- [ ] Read the scaling decisions relevant to local/remote execution, storage growth, concurrent invocations, machine-level services, and rebuildable indexes. Record applicable triggers and invariants; do not treat future worker architecture as current capability.
-- [ ] Reproduce the current build-gate configuration as evidence: document where `CARGO_TARGET_DIR` is set, whether each test-gate Waking receives a new directory, and measured cold/warm build costs. Do not change the active implementation Ritual or its Summon inputs as part of this research.
+```text
+.giwri/cache/<name>/
+  current -> gen-<uuidv7>      # symlink, replaced atomically
+  gen-<uuidv7>/                # immutable once built; shared by hardlinks
+  waking-<id>/{upper,work}/    # one per running Summon, same filesystem
+  trash/                       # generations and Waking dirs awaiting deletion
+```
 
-### 2. Survey ecosystem designs
+- `.giwri/` is already engine-reserved, so Capture never sees caches.
+- `upper/` and `work/` must be on the same filesystem as the generations, so that publish is rename-only.
 
-- [ ] Study Bazel's output base, local disk cache, action-cache/CAS split, action key inputs, concurrent cache behavior, size/age garbage collection, and cache-hit observability. Distinguish Bazel's persistent working/output tree from its reusable action-result cache.
-- [ ] Study Buck2's local/remote action cache, CAS, isolation, and cache key behavior.
-- [ ] Study Pants' local and remote caches, process/action fingerprinting, cache retention, and concurrent access model.
-- [ ] Study compiler cache tools applicable to Rust (including `sccache`) and compare compiler-invocation caching with retaining Cargo's `target/` incremental state. Determine which solves this immediate problem and which requires GIWRI support.
-- [ ] Study Nix store and build-cache semantics where they illuminate immutable outputs, derivation identity, substitution, and garbage collection. Avoid assuming Nix's derivation cache can preserve arbitrary mutable target directories.
-- [ ] For each system, capture primary sources, key identity inputs, mutable versus immutable layers, eviction/GC behavior, crash/concurrency guarantees, and limits or known failure modes. Avoid relying on marketing summaries where implementation or protocol details are available.
+### Claims, prune and clear
 
-### 3. Compare candidate GIWRI models
+Every generation directory carries an advisory lock file.
 
-- [ ] Evaluate a **persistent mutable cache directory** mounted from a stable project- or machine-level cache root. Determine how per-Waking write isolation, locking, crashes, quota enforcement, and concurrent invocations would work.
-- [ ] Evaluate a **private copy-on-write overlay over an immutable cache snapshot**, with writes committed as immutable CAS objects and a small mutable namespace/index mapping cache keys to current values.
-- [ ] Evaluate a **content-addressed action cache** keyed by declared command, environment, platform, inputs, and output contract, separate from arbitrary build-tool working state.
-- [ ] Evaluate a **tool-managed local cache** such as `sccache` as an immediate Ritual configuration improvement that does not require a GIWRI cache binding. State what it would and would not solve compared with `CARGO_TARGET_DIR` reuse.
-- [ ] Compare the candidates for arbitrary directory-shaped caches, large mutable trees, duplicate concurrent writes, partial results, eviction, portability, remote storage, explainability, and implementation cost. Identify whether GIWRI needs both a cache-mount contract and a cache backend/service, or whether one abstraction can safely serve both.
-- [ ] Decide whether cache namespaces are project-scoped by default, explicitly shareable across compatible projects, or both. Define the identity and authorization boundary for every supported scope.
+**Using or building a generation.** A Waking that mounts a generation, and a publisher that builds one, each hold a shared `flock` on it.
 
-### 4. Specify the proposed binding contract
+**Resolve,** which is how a Waking acquires a generation:
+1. Read `current`, open the generation, and take the shared lock.
+2. Check that the generation is still at its `gen-*` name and not in `trash/`. If it is not, retry.
+3. Create the first generation of a new cache by building it under a temporary name and swapping `current` the same way as a publish. If two Wakings race to create it, the last swap wins. A Waking holding the losing generation still uses it safely.
 
-- [ ] Define the authored surface: how a Ritual names a cache, target path, namespace, access mode, compatibility class, resource quota, and any persistence policy. Identify whether project configuration supplies defaults or whether the Ritual declaration is authoritative.
-- [ ] Define the Waking lifecycle: cache resolution, private view creation, read/write behavior, successful and failed terminal outcomes, atomic publish, cleanup, and abandoned-overlay recovery.
-- [ ] Define concurrency semantics for simultaneous reads, simultaneous writes to the same key, independent writes, eviction while mounted, and multiple concurrent invocations. Avoid a single global lock that serializes unrelated project work.
-- [ ] Define what is immutable and what is mutable: blob contents, key-to-digest mapping, tree snapshots, index state, and materialized mount. Specify integrity verification and atomic visibility boundaries.
-- [ ] Define cache key construction and compatibility checks. Separate the user's namespace/key from a content digest and from any recorded execution identity. State which environment/platform/toolchain differences invalidate entries.
-- [ ] Define cache trust and poisoning resistance. A cache must not silently cause unvalidated executable or result data to be accepted across principals or projects; state whether entries are trusted, verified, namespaced, or re-executed.
-- [ ] Define failure semantics: cache unavailable, unreadable, corrupt, full, quota exceeded, partial publication, permission refusal, host crash, process crash, and stale index. State which cases fall back to a miss and which refuse execution.
-- [ ] Define cleanup commands and status reporting. Separate pruning from durable `giwri reclaim`; define size/age limits, active-use protection, and what is reported when an eviction policy cannot meet its quota.
-- [ ] Define provenance: what the Waking records about cache identity and policy, and whether hit/miss/entry identities are durable facts, diagnostics, or only local telemetry. Keep cache content out of the authoritative result graph unless an explicit semantic dependency requires it.
+**Prune and clear** never delete in place:
+1. Rename the target into `trash/`. A rename does not change a mounted lower tree.
+2. Delete from `trash/` only after taking an exclusive non-blocking `flock`. Skip the entry if the lock is held.
 
-### 5. Review risks and settle decisions
+**`clear`** therefore renames `current` and every generation into `trash/`. Live mounts keep working, and the next resolve starts empty.
 
-- [ ] Request independent reviews from storage/CAS, execution isolation, workflow authoring, concurrency/scaling, and developer-tooling perspectives. Ask reviewers to challenge the model with parallel feature builds, repeated visits, cache eviction during use, poisoned/stale entries, process interruption, and switching between different source trees.
-- [ ] Resolve every blocking review finding in the plan. Record the rejected alternatives and the concrete reason for rejecting them; preserve disagreements that remain open rather than flattening them into consensus.
-- [ ] Validate that the proposal does not violate the core state law: immutable state is shared, mutable execution state is private, and external authority is explicit.
-- [ ] Produce a decision table covering: cache identity/scope, mount model, write commit boundary, cross-invocation behavior, concurrent writer behavior, security boundary, eviction, crash recovery, provenance, and first supported use case.
-- [ ] Write the resulting architecture decision and a separate bounded implementation plan with schema/version impacts, test-first coverage, migration/compatibility behavior, and required validation. Keep implementation explicitly unauthorized until the owner approves that plan.
+**A lock holder's crash** releases its `flock`, so ownership needs no separate liveness record. A `waking-*` directory whose lock is free belongs to a dead Waking and is pruned.
 
-## Evidence and completion criteria
+### Mount
 
-This plan is complete when:
+The sandbox helper creates an overlay mount at the binding path inside the Waking's namespaces:
+- the resolved generation is the read-only lower layer;
+- the Waking's `upper/` takes all writes.
 
-- ecosystem comparisons cite primary sources and clearly distinguish persistent build working state from action-result caches;
-- the repository's existing Capture, CAS, execution-view, exact-reuse, scratch, and reclamation invariants are accurately stated;
-- at least two viable cache models have been compared against parallel and cross-invocation requirements;
-- cache namespace identity, concurrency, integrity, eviction, crash, security, and provenance questions have explicit answers or named unresolved decisions;
-- reviewers' findings and dispositions are recorded;
-- an architecture decision and a separately scoped implementation plan are ready for owner review;
-- no implementation changes have been made under this plan.
+Mount options:
+- pass `userxattr` when inside a user namespace;
+- set `redirect_dir=off`, `metacopy=off` and `index=off` explicitly;
+- refuse to proceed with any option the kernel does not honor, rather than guessing.
+
+The cache path gets Landlock read-write access like any writable binding, and no other host path becomes reachable through it.
+
+**If the host cannot create the overlay,** the Summon gets an empty private cache directory, its writes are not published, and a diagnostic names the cache and the reason. This keeps the cache an optimization. There is never a writable hardlinked view, because writes through a hardlink would change every generation sharing the inode.
+
+### Publish
+
+A Summon is published when it exits normally, with any exit code, including test failures, because a failed test still leaves a good compile cache.
+
+1. **Build the new generation.** Under the shared lock, hardlink-copy the *current* generation, which may be newer than the one mounted, into a temporary `gen-<uuidv7>/`. This copies directory entries only.
+2. **Replay `upper/`.** Walk it relative to an open directory without following symlinks, and apply each entry to the new generation:
+   - **A regular file, symlink, or directory** replaces the entry by rename. If the entry changed type (for example, a file became a directory), remove the old entry first.
+   - **A whiteout** deletes the entry. Both forms count as whiteouts: a 0/0 character device, and a zero-size file carrying the whiteout xattr.
+   - **An opaque directory** replaces the whole subtree. The `y` marker counts; the `x` marker is treated as not opaque.
+   - **Overlay control xattrs** (`trusted.overlay.*`, `user.overlay.*`) are stripped from everything copied in.
+   - **Anything else** discards this publish as a cache miss with a diagnostic, without failing the Summon. That covers other special files, and any redirect or metacopy xattr despite the mount options.
+3. **Make it durable.** Call `syncfs` on the cache filesystem.
+4. **Swap.** Atomically repoint `current` by renaming a temporary symlink over it.
+5. **Make the swap durable.** `fsync` the cache directory.
+
+**Abnormal exits are discarded.** On timeout, kill, or sandbox fault, `upper/` is moved to `trash/` and nothing is published.
+
+**After either outcome,** the Waking releases its lock and moves `waking-<id>/` to `trash/`.
+
+### Concurrency, crashes and power loss
+
+- **Parallel readers** each mount whichever generation was current when they resolved.
+- **Parallel publishers** each build their own generation. The last to swap `current` wins, and the other Summon's writes are dropped. That is acceptable for a cache, and it takes no lock beyond the per-generation claims.
+- **The commit point is the `current` rename in step 4.**
+  - A process crash or power loss before it leaves an orphan generation or Waking directory, which prune removes. `current` is unchanged.
+  - Because step 3 synchronizes the generation before the swap and step 5 synchronizes the swap, a power loss after the rename leaves `current` naming a complete generation.
+- **An engine crash after the rename** leaves the publish in place. That is not a discard.
+- **A missing or unreadable `current` generation is treated as an empty cache** (a miss), never as an execution failure.
+
+### Retention and observability
+
+`giwri cache list` reports, for each cache:
+- its name and size;
+- its generation count;
+- whether it is in use.
+
+`giwri cache prune [<name>]` moves to `trash/`, then deletes when unlocked:
+- generations that are neither `current` nor locked;
+- `waking-*` directories whose lock is free.
+
+`giwri cache clear <name>` moves the whole cache to `trash/`. Any later Summon starts empty.
+
+None of these touch the CAS or history, and `giwri reclaim` is unchanged.
+
+### Provenance
+
+- The Waking records the cache name and the generation it mounted as a local diagnostic, not as an authoritative fact.
+- An exactly reused Summon does not run, so it does not publish.
+
+## Prerequisite: measure and confirm (before Step 1)
+
+This is evidence gathering, not implementation. It changes no code and no example Ritual.
+
+- [ ] Run the `build_test` Summon of `examples/real-codex/implement.ritual.toml` twice with a manually persisted target directory, and twice with `sccache` (`RUSTC_WRAPPER`, `CARGO_INCREMENTAL=0`).
+  - Record cold and warm wall time, and which crates rebuilt.
+  - Source files in an execution view get fresh modification times, because timestamps are outside tree identity. A warm `target/` may therefore rebuild every workspace crate. Do **not** materialize files with a fixed timestamp: Cargo would then treat changed sources as older than their outputs and silently produce stale builds.
+  - The result picks the cache the example uses in Step 3: a `target/` cache, an `sccache` cache, or a registry-only `CARGO_HOME` cache.
+- [ ] Confirm that the sandbox helper can mount overlayfs inside its user namespace on the supported kernels with `userxattr`, `redirect_dir=off`, `metacopy=off` and `index=off`. Record which whiteout form appears in `upper/` unprivileged.
+
+## Implementation checklist
+
+### 1. Tests first (red)
+
+- [ ] **Grammar:**
+  - a `cache` binding parses and normalizes;
+  - an invalid or duplicate name, a missing path, or a cache path that equals, contains, or lies inside another binding path is refused with a typed error;
+  - existing documents normalize unchanged.
+- [ ] **Envelope and reuse key:**
+  - the declared cache contract appears in the composed execution envelope and the reuse key;
+  - two otherwise identical, eligible sources that differ only in cache contents produce the same key and a reuse hit;
+  - a reused Summon does not publish.
+- [ ] **Publish replay:**
+  - new, changed, and deleted files;
+  - both whiteout forms;
+  - an opaque `y` directory, with `x` treated as not opaque;
+  - a file replaced by a directory, and a directory replaced by a file or symlink;
+  - a symlink in `upper/` pointing outside the generation is copied as a link and never followed;
+  - overlay control xattrs are stripped;
+  - an unsupported entry or a redirect or metacopy xattr discards the publish as a miss.
+- [ ] **Generation immutability:**
+  - writes, truncation, chmod, and xattr changes inside a Waking never change any existing generation;
+  - a publish builds from the newest `current`, not the mounted generation.
+- [ ] **Claims and interleavings,** with deterministic hooks:
+  - resolve versus prune, where prune never deletes a generation between a read of `current` and the claim;
+  - publish build versus prune;
+  - clear versus a mounted reader and versus an in-progress publisher, where both keep an unchanged lower tree;
+  - two Wakings creating the first generation;
+  - two concurrent publishers, where both build complete generations and `current` names one.
+- [ ] **Crash and power-loss ordering:**
+  - a publisher that dies during the build or before the swap leaves `current` unchanged, and prune removes the orphan;
+  - the swap is preceded by `syncfs` and followed by a directory `fsync`, asserted through an injectable sync hook;
+  - a `current` that names a missing generation resolves as empty;
+  - an abandoned `waking-*` directory is pruned only when its lock is free.
+- [ ] **Waking and sandbox:**
+  - a concurrent Summon on the same cache does not see this Waking's writes;
+  - a normal exit (zero and non-zero) publishes;
+  - timeout, kill, and sandbox failure discard;
+  - Landlock grants the cache path, and the cache path does not alias any host path outside `.giwri/cache/<name>`;
+  - without overlay support, the Summon gets an empty cache, its writes are not published, and a diagnostic is emitted;
+  - the unsandboxed execution path either supports the binding or refuses it with a typed error, whichever the existing unsandboxed policy requires.
+- [ ] **CLI:** `cache list`, `prune` and `clear` output and error codes.
+
+### 2. Implement (green)
+
+- [ ] Add the grammar binding kind, its nesting refusal, and its normalization.
+- [ ] Add the binding to the execution envelope and the reuse key.
+- [ ] Add the cache store, using the existing UUIDv7, atomic-rename, and descriptor-relative traversal primitives:
+  - resolve with claims;
+  - build a generation by hardlink copy;
+  - replay `upper/`;
+  - sync and swap;
+  - move to trash and delete when unlocked.
+- [ ] Add overlay setup in the sandbox helper, including the option checks, Landlock grant, and fallback. Wire publish and discard into Waking terminal paths.
+- [ ] Add the `giwri cache list|prune|clear` commands.
+
+### 3. Document and dogfood
+
+- [ ] Add `cache` to `docs/authored-surface-schema.md` and to the binding section of `docs/storage-and-execution-view-semantics.md`. Update `docs/waking-host-filesystem-boundary.md` to name the cache as a declared, engine-owned path, not a raw host bind.
+- [ ] Update `examples/real-codex/implement.ritual.toml` to bind whichever cache the prerequisite measurement showed is effective. Record the warm-visit time.
+
+### 4. Validate
+
+- [ ] Run `scripts/check.sh`, `scripts/portable-check.sh` and `scripts/dylint.sh`.
+- [ ] Run `cargo fmt --check` and pedantic Clippy with warnings denied.
+- [ ] Run the full workspace tests, with sandbox conformance under `GIWRI_REQUIRE_SANDBOX`.
+- [ ] Meet the `scripts/coverage.sh` gate.
+- [ ] Fix every failure and rerun the affected checks until all pass, then run `cargo clean`.
