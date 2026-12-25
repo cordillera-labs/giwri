@@ -831,6 +831,10 @@ fn list_reports_each_cache_its_size_generations_and_use_and_names_malformed_entr
         .store()
         .claim(&name("b"), WakingId::generate())
         .unwrap();
+    // A mounted overlay makes this one, and the kernel closes it.
+    let closed = live.work().join("work");
+    fs::create_dir(&closed).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
     let caches = project.root.path().join(CACHE_DIRECTORY);
     fs::write(caches.join("stray-file"), b"").unwrap();
     fs::create_dir(caches.join("odd")).unwrap();
@@ -851,6 +855,10 @@ fn list_reports_each_cache_its_size_generations_and_use_and_names_malformed_entr
     assert!(summary("a").bytes() > 0);
     assert!(!summary("a").in_use());
     assert!(summary("b").in_use());
+    assert!(
+        summary("b").bytes() > 0,
+        "a mounted cache is still measured"
+    );
     let malformed: Vec<&str> = listed
         .iter()
         .filter_map(|entry| match entry {

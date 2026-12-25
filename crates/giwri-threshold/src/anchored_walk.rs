@@ -1290,6 +1290,35 @@ impl Directory {
     /// a refusal rather than an empty directory, because whatever it holds
     /// would otherwise go uncounted.
     pub fn usage_within(&self, ceiling: Usage) -> io::Result<Usage> {
+        self.usage(ceiling, Err)
+    }
+
+    /// What the tree beneath this directory occupies, as far as it can be
+    /// read: a directory that refuses this process is counted as itself, and
+    /// what it holds is not.
+    ///
+    /// For a report, where one closed directory should not hide the rest. A
+    /// bound is [`Self::usage_within`]'s to check.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::usage_within`], other than that refusal.
+    pub fn readable_usage(&self) -> io::Result<Usage> {
+        self.usage(Usage::new(u64::MAX, u64::MAX), |error| {
+            if error.kind() == io::ErrorKind::PermissionDenied {
+                return Ok(());
+            }
+            Err(error)
+        })
+    }
+
+    /// The walk behind both: `refused` decides whether a directory that could
+    /// not be read ends it or is passed over.
+    fn usage(
+        &self,
+        ceiling: Usage,
+        refused: impl Fn(io::Error) -> io::Result<()>,
+    ) -> io::Result<Usage> {
         let mut usage = Usage::default();
         let mut linked = std::collections::HashSet::new();
         let mut pending = vec![(
@@ -1308,7 +1337,10 @@ impl Directory {
             let status = match directory.stat(&name) {
                 Ok(status) => status,
                 Err(nix::errno::Errno::ENOENT) => continue,
-                Err(errno) => return Err(errno.into()),
+                Err(errno) => {
+                    refused(errno.into())?;
+                    continue;
+                }
             };
             let state = NodeState::of(&status);
             usage.entries = usage.entries.saturating_add(1);
@@ -1346,7 +1378,10 @@ impl Directory {
                 {
                     continue;
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    refused(error)?;
+                    continue;
+                }
             };
             let names = child.entry_names()?;
             pending.push((child, names.into_iter()));
@@ -3347,6 +3382,29 @@ mod tests {
                 .kind(),
             io::ErrorKind::PermissionDenied
         );
+    }
+
+    /// A report passes over what is closed to it, whether the directory cannot
+    /// be opened or only cannot be searched, and still counts the rest.
+    #[test]
+    fn readable_usage_counts_around_what_it_cannot_read() {
+        let root = TempDir::new().expect("a scratch root");
+        for (name, mode) in [("hidden", 0o000), ("listed", 0o400)] {
+            let closed = root.path().join(name);
+            fs::create_dir(&closed).expect("a directory");
+            fs::write(closed.join("inside"), b"content").expect("content");
+            fs::set_permissions(&closed, fs::Permissions::from_mode(mode)).expect("closed");
+        }
+        fs::write(root.path().join("open"), vec![1_u8; 4096]).expect("content");
+        let held = Directory::open(root.path()).expect("the root opens");
+        let usage = held.readable_usage();
+        for name in ["hidden", "listed"] {
+            fs::set_permissions(root.path().join(name), fs::Permissions::from_mode(0o755))
+                .expect("reopened");
+        }
+        let usage = usage.expect("closed directories are passed over");
+        assert_eq!(usage.entries(), 3, "both directories and the open file");
+        assert!(usage.bytes() >= 4096);
     }
 
     /// A directory the walk can list but not search names entries it cannot

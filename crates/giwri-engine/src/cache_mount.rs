@@ -35,7 +35,7 @@
 
 use giwri_domain::{CacheGenerationId, WakingId};
 use giwri_grammar::CacheName;
-use giwri_threshold::anchored_walk::{Directory, Exchanged, Usage};
+use giwri_threshold::anchored_walk::{Directory, Exchanged};
 use posix::fcntl::{Flock, FlockArg, OFlag};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -231,7 +231,8 @@ impl CacheSummary {
         self.generations
     }
 
-    /// The storage the whole cache allocates, a shared file counted once.
+    /// The storage the whole cache allocates, a shared file counted once and
+    /// the contents of a directory closed to this process not at all.
     #[must_use]
     pub const fn bytes(&self) -> u64 {
         self.bytes
@@ -1102,9 +1103,9 @@ fn summarize(name: CacheName, cache: &Path) -> io::Result<CacheSummary> {
             in_use |= taken.transpose()?.is_some_and(|held| held.is_none());
         }
     }
-    let bytes = Directory::open(cache)?
-        .usage_within(Usage::new(u64::MAX, u64::MAX))?
-        .bytes();
+    // The kernel closes a mounted overlay's own work directory, so a cache in
+    // use always holds one this cannot read.
+    let bytes = Directory::open(cache)?.readable_usage()?.bytes();
     Ok(CacheSummary {
         name,
         generations,
