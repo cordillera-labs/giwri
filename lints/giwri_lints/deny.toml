@@ -20,6 +20,10 @@
 version = 2
 yanked = "deny"
 unmaintained = "all"
+# cargo-deny reports an unsound crate only when it is a direct dependency
+# unless told otherwise. The daily remediation run reports it anywhere, so
+# without this the two would disagree about this graph.
+unsound = "all"
 ignore = [
     # `paste`, pulled in transitively by dylint_linting (the dylint 6.0
     # tooling itself, not GIWRI code), is flagged unmaintained upstream
@@ -29,6 +33,11 @@ ignore = [
     # in ../../.github/workflows/ci.yml; revisit when dylint_linting drops or
     # replaces it.
     "RUSTSEC-2024-0436",
+    # `git2` 0.21, required by every dylint release through 6.7, passes a null
+    # pointer to `slice::from_raw_parts` in `DiffBinaryFile::data()`. Dylint
+    # never calls it, and nothing else in this graph uses `git2`. Reviewed
+    # 2026-12-25; remove once dylint accepts git2 0.22, which fixes it.
+    "RUSTSEC-2026-0706",
 ]
 
 [licenses]
