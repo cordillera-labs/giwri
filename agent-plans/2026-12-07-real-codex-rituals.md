@@ -41,6 +41,8 @@ The owner clarified that a Waking must not receive writable mid-execution steeri
 
 - The real build and test gate had never passed: with Nix's `bash` as `/bin/sh`, 97 `giwri-cli` tests failed. With `dash`, `/var/tmp`, `util-linux`, the default identity instead of root, and two tests skipped by name, the full gate passed and delivered twice. The Codex step was replaced by a plain copy of the project, so a run with actual Codex remains outstanding.
 
+- 2026-12-25: the implementation Ritual takes a `harness` argument, `codex` or `claude`, and runs only the chosen branch. The graph tests cover retry, exhaustion and agent failure for both with stand-in commands. The real Claude step, given an invalid token, reached the API, was refused with a 401, and ended as a failure with nothing delivered. No run with a working Claude token has been made. The review Ritual remains Codex only.
+
 ## Interrupted work (2026-12-07)
 
 At the owner's request, both active Codex invocations and the Luna probe were interrupted; no boundary-pause command is available. The main run was invoked from the GIWRI checkout, with its history in `.giwri/`; the earlier run was rooted at `/home/sonic/.cache/giwri-feature-BKqH2H`. Both were using a prior pinned Ritual definition. Their command JSON files were empty when interrupted; no continuation ID or safe resumption was established, and network-effect ambiguity must be assessed through GIWRI's recovery semantics. Do not assume the agent work or in-flight session transcript survived.

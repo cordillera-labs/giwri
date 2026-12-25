@@ -1,16 +1,31 @@
 giwri_schema = "0.6.0"
 
 [ritual]
-name = "codex-implement-build-test"
-entries = ["implement"]
+name = "agent-implement-build-test"
+entries = ["attempt"]
 default-runtime = "toolchain"
 
-[ritual.runtime.agent]
+[ritual.runtime.codex]
 capabilities = ["network"]
 secrets = [{ ref = "codex-auth", file = "auth" }]
-[ritual.runtime.agent.source.nix]
+[ritual.runtime.codex.source.nix]
 nixpkgs = "9166c1c574e359658c018c4a8a852ded7e553a18"
 packages = ["bash", "cacert", "codex", "coreutils", "diffutils", "findutils", "git", "gnugrep", "gnused", "gnumake", "gcc", "pkg-config", "openssl", "cargo", "rustc", "cmake", "python3", "perl", "rustfmt", "clippy", "cargo-llvm-cov"]
+
+# Claude Code is unfree, which a nixpkgs package list cannot select, so its
+# Summon downloads the official build. It gets no Rust toolchain: building and
+# testing belong to `build_test`.
+[ritual.runtime.claude]
+capabilities = ["network"]
+secrets = [{ ref = "claude-token", env = "CLAUDE_CODE_OAUTH_TOKEN" }]
+[ritual.runtime.claude.source.nix]
+nixpkgs = "9166c1c574e359658c018c4a8a852ded7e553a18"
+packages = ["bash", "cacert", "coreutils", "curl", "diffutils", "findutils", "git", "gnugrep", "gnused", "gnutar", "gzip", "jq", "ripgrep"]
+
+[ritual.runtime.shell]
+[ritual.runtime.shell.source.nix]
+nixpkgs = "9166c1c574e359658c018c4a8a852ded7e553a18"
+packages = ["bash", "coreutils"]
 
 [ritual.runtime.toolchain]
 capabilities = ["network"]
@@ -22,13 +37,34 @@ packages = ["bash", "cacert", "coreutils", "dash", "diffutils", "findutils", "gi
 kind = "json"
 shape = { type = "string", max_bytes = 16384 }
 
+[ritual.argument.harness]
+kind = "json"
+shape = { type = "enum", values = ["codex", "claude"] }
+default = "codex"
+
 [ritual.argument.attempts]
 kind = "json"
 shape = { type = "integer", min = 1, max = 5 }
 default = 3
 
-[ritual.summon.implement]
-runtime = "agent"
+# The loop's entry. It turns the `harness` argument into an outcome, because a
+# Summon's `when` reads outcomes and not arguments. Exactly one label holds, so
+# exactly one of `codex` and `claude` runs, and only its credential is needed.
+[ritual.summon.attempt]
+runtime = "shell"
+command = ["bash", "-c", """printf '{"harness":"%s"}' "$HARNESS" > "$GIWRI_SCOPE_OUT"/choice.json"""]
+max_visits = { from = "invocation.attempts" }
+again = { producer = "build_test", outcome = "fail" }
+state.work = { kind = "tree", initial = "project.capture", previous = "candidate.work" }
+input = [{ from = "invocation.harness", env = "HARNESS" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.choice = { path = "/out/choice.json", kind = "json", shape = { type = "object", fields = { harness = { type = "enum", values = ["codex", "claude"] } } } }
+outcomes.codex = { value = "choice.harness", eq = "codex" }
+outcomes.claude = { value = "choice.harness", eq = "claude" }
+
+[ritual.summon.codex]
+runtime = "codex"
+when = { producer = "attempt", outcome = "codex" }
 command = ["bash", "-c", '''set -eu
 mkdir -p "$GIWRI_SCOPE_OUT"/work /tmp/codex
 cp -a "$GIWRI_SCOPE_IN_WORK"/. "$GIWRI_SCOPE_OUT"/work/
@@ -61,12 +97,9 @@ fi
 mkdir -p "$GIWRI_SCOPE_OUT"/session
 cp -a /tmp/codex/sessions/. "$GIWRI_SCOPE_OUT"/session/
 ''']
-max_visits = { from = "invocation.attempts" }
-again = { producer = "build_test", outcome = "fail" }
-state.work = { kind = "tree", initial = "project.capture", previous = "implement.work" }
 input = [
-  { from = "implement.state.work", target = "/in/work", access = "read" },
-  { from = "implement.session", target = "/in/session", access = "read", optional = true },
+  { from = "attempt.state.work", target = "/in/work", access = "read" },
+  { from = "codex.session", target = "/in/session", access = "read", optional = true },
   { from = "build_test.report", target = "/in/feedback", access = "read", optional = true },
   { from = "invocation.task", env = "TASK" },
 ]
@@ -77,6 +110,77 @@ slots.session = { path = "/out/session", kind = "tree" }
 slots.transcript = { stream = "stdout", kind = "file", limit = "128MiB" }
 timeout = "2h"
 scratch = "24GiB"
+
+[ritual.summon.claude]
+runtime = "claude"
+when = { producer = "attempt", outcome = "claude" }
+command = ["bash", "-c", '''set -euo pipefail
+version=2.1.334
+sha512=yTE0god52MSUmvLiIasNaY2H3ZRaeP5Utdke0WhmmrZA4QrekCh8ZvzYCDRaYSBNFCwbsAOtz4i7cWrbQH5EHw==
+curl -fsSL -o /tmp/claude.tgz "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-$version.tgz"
+printf '%s  /tmp/claude.tgz\n' "$(printf %s "$sha512" | base64 -d | od -An -v -tx1 | tr -d ' \n')" | sha512sum --check --status
+tar -xzf /tmp/claude.tgz -C /tmp package/claude
+rm /tmp/claude.tgz
+# The official build names the usual loader path, which a Nix userspace lacks;
+# bash names the one it has.
+loader=$(grep -a -m 1 -o '/nix/store/[[:alnum:]._+-]*/lib/ld-linux-x86-64[.]so[.]2' "$(readlink -f "$(command -v bash)")" | head -n 1)
+test -x "$loader"
+ln -s "$loader" /lib64/ld-linux-x86-64.so.2
+mkdir -p "$GIWRI_SCOPE_OUT"/work /tmp/claude
+cp -a "$GIWRI_SCOPE_IN_WORK"/. "$GIWRI_SCOPE_OUT"/work/
+chmod -R u+w "$GIWRI_SCOPE_OUT"/work
+export CLAUDE_CONFIG_DIR=/tmp/claude DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+if [ -f "${GIWRI_SCOPE_IN_FEEDBACK:-/dev/null/absent}" ]; then
+  cp "$GIWRI_SCOPE_IN_FEEDBACK" /tmp/feedback.txt
+  extra='Previous build/test output is in /tmp/feedback.txt. Fix the reported problems.'
+else
+  extra='This is the first attempt.'
+fi
+prompt="$TASK
+
+$extra
+Follow the repository instructions. Leave only the intended project changes in the workspace. No Rust toolchain is available here: the project is built and tested after you finish, and any failure comes back to you. Do not copy credentials into the project."
+cd "$GIWRI_SCOPE_OUT"/work
+resume=()
+if [ -d "${GIWRI_SCOPE_IN_SESSION:-/dev/null/absent}" ]; then
+  mkdir -p /tmp/claude/projects
+  cp -a "$GIWRI_SCOPE_IN_SESSION"/. /tmp/claude/projects/
+  chmod -R u+w /tmp/claude/projects
+  resume=(--continue)
+fi
+/tmp/package/claude --print "${resume[@]}" --model claude-haiku-5-5 --dangerously-skip-permissions --output-format stream-json --verbose "$prompt" < /dev/null | tee /tmp/events.jsonl
+jq -r 'select(.type == "result") | .result // empty' /tmp/events.jsonl > "$GIWRI_SCOPE_OUT"/summary.txt
+mkdir -p "$GIWRI_SCOPE_OUT"/session
+cp -a /tmp/claude/projects/. "$GIWRI_SCOPE_OUT"/session/
+''']
+input = [
+  { from = "attempt.state.work", target = "/in/work", access = "read" },
+  { from = "claude.session", target = "/in/session", access = "read", optional = true },
+  { from = "build_test.report", target = "/in/feedback", access = "read", optional = true },
+  { from = "invocation.task", env = "TASK" },
+]
+binding = [{ kind = "create", path = "/out/" }, { kind = "create", path = "/lib64/" }]
+slots.work = { path = "/out/work", kind = "tree" }
+slots.summary = { path = "/out/summary.txt", kind = "file" }
+slots.session = { path = "/out/session", kind = "tree" }
+slots.transcript = { stream = "stdout", kind = "file", limit = "128MiB" }
+timeout = "2h"
+scratch = "8GiB"
+
+# Joins the two branches: the gate, the next attempt and the delivery all read
+# one candidate, whichever harness made it.
+[ritual.summon.candidate]
+runtime = "shell"
+command = ["bash", "-c", '''set -eu
+mkdir -p "$GIWRI_SCOPE_OUT"/work
+cp -a "${GIWRI_SCOPE_IN_CODEX:-${GIWRI_SCOPE_IN_CLAUDE:-/dev/null/absent}}"/. "$GIWRI_SCOPE_OUT"/work/
+''']
+input = [
+  { from = "codex.work", target = "/in/codex", access = "read", when = { producer = "attempt", outcome = "codex" } },
+  { from = "claude.work", target = "/in/claude", access = "read", when = { producer = "attempt", outcome = "claude" } },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.work = { path = "/out/work", kind = "tree" }
 
 [ritual.summon.build_test]
 command = ["bash", "-c", '''set -eu
@@ -109,7 +213,7 @@ bash "$example"/warm-sources.sh record /cache/build
 exit "$status"
 ''']
 input = [
-  { from = "implement.work", target = "/in/work", access = "read" },
+  { from = "candidate.work", target = "/in/work", access = "read" },
   { from = "project.capture", target = "/in/original", access = "read" },
 ]
 binding = [
@@ -128,9 +232,12 @@ scratch = "64GiB"
 
 [ritual.summon.deliver]
 when = { producer = "build_test", outcome = "pass" }
-publish = { from = "implement.work", destination = "giwri-results/implemented" }
+publish = { from = "candidate.work", destination = "giwri-results/implemented" }
 
 [ritual.acknowledge]
-implement = { unhandled_exhaustion = true, unhandled_failure = ["contract_failed", "execution_failed"] }
+attempt = { unhandled_exhaustion = true, unhandled_failure = ["contract_failed", "execution_failed"] }
+codex = { unhandled_failure = ["contract_failed", "execution_failed"] }
+claude = { unhandled_failure = ["contract_failed", "execution_failed"] }
+candidate = { unhandled_failure = ["contract_failed", "execution_failed"] }
 build_test = { unhandled_failure = ["contract_failed", "execution_failed"] }
 deliver = { unhandled_failure = ["execution_failed", "publish_ambiguous"] }

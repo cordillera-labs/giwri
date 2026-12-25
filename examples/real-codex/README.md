@@ -1,9 +1,12 @@
-# Codex rituals
+# Coding agent rituals
 
-Two bounded rituals run Codex as an ordinary GIWRI command. They use a pinned
+Two bounded rituals run a coding agent as an ordinary GIWRI command. The
+implementation loop runs Codex or Claude Code, chosen by its `harness`
+argument; the review loop runs Codex only. They use a pinned
 Nix package set and a separately declared network-enabled Runtime. GIWRI
 supplies the Codex authentication file as a secret; it is copied only into
-the Waking's private scratch directory. The implementation loop runs a
+the Waking's private scratch directory. Claude's token is supplied as an
+environment variable of its own Runtime. The implementation loop runs a
 separate `cargo build --workspace --all-features` and `cargo test --workspace
 --all-features` gate on a copy of each candidate. Cargo's output is fed to the
 next attempt on failure. The gate script comes from the original Capture, not
@@ -13,10 +16,25 @@ leaves; only a passing gate can publish a candidate.
 Each attempt receives its task, captured work, and any retry feedback as
 GIWRI-declared inputs. The workflow has no mid-Waking steering channel: new
 feedback is delivered through a later Waking. The implementation Waking
-retains the output tree and Codex's final message, and the test Waking retains its report; the review
-Waking retains its structured assessment. Codex's interaction transcript is
-not a declared output, so these artifacts do not explain every agent action
-or reproduce nondeterministic responses.
+retains the output tree, the agent's final message, its session and its event
+stream, and the test Waking retains its report; the review Waking retains only
+its work tree and structured assessment. None of these reproduce
+nondeterministic responses.
+
+## Choosing the harness
+
+The loop's entry, `attempt`, turns the `harness` argument into an outcome, and
+`codex` and `claude` each run only on their own. `candidate` joins the two
+branches, so the gate, the next attempt and the delivery do not depend on which
+ran. Only the chosen harness's secret is needed.
+
+The two branches differ in what they are given:
+
+- **Codex** comes from nixpkgs, with a Rust toolchain for focused checks.
+- **Claude Code** runs `claude-haiku-5-5`. It is unfree, which a nixpkgs
+  package list cannot select, so each visit downloads one pinned official
+  x86-64 Linux build and checks its SHA-512. It has no Rust toolchain: building
+  and testing are left to the gate.
 
 The review loop takes an explicit `review-input/change.diff` in the captured
 project. Codex reviews the supplied change and current files, gives a
@@ -113,6 +131,17 @@ giwri --json invoke examples/real-codex/implement.ritual.toml --unlinked \
   --argument 'task="Describe the approved implementation task here"'
 ```
 
+For Claude, create a token once with `claude setup-token`, put it in
+`GIWRI_CLAUDE_TOKEN`, and run:
+
+```sh
+giwri --json invoke examples/real-codex/implement.ritual.toml --unlinked \
+  --secret claude-token=GIWRI_CLAUDE_TOKEN --argument 'harness="claude"' \
+  --argument 'task="Describe the approved implementation task here"'
+```
+
+`harness` defaults to `codex`.
+
 `attempts` defaults to three; set it using `--argument attempts=2`. The task
 must respect the project's own instructions, including plan authorization.
 The output tree is `giwri-results/implemented` only after the build and suite
@@ -141,6 +170,6 @@ GIWRI_GRAPH_TESTS=1 python3 -m unittest discover -s examples/real-codex/tests
 ```
 
 The second command replaces only the command bodies and Runtime with small,
-deterministic stand-ins while preserving the production graph. It requires the
+deterministic stand-ins while preserving the production graph, for each harness. It requires the
 kernel sandbox and Nix, but no model credential. It checks retry feedback,
 exhaustion, failure without delivery, and a review/fix/review sequence.

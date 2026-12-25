@@ -9,7 +9,7 @@ successors. The walkthroughs that share project state are ordered;
 
 | Example | Demonstrates |
 |---|---|
-| [`real-codex/`](real-codex/) | Codex-driven implementation and review loops, with a real build/test gate and bounded retries |
+| [`real-codex/`](real-codex/) | Implementation loop driven by Codex or Claude Code, and a Codex review loop, with a real build/test gate and bounded retries |
 | [`bounded-review/`](bounded-review/) | An invocation-bounded review loop: loop state selected by the engine, parallel branches joined by their consumer, a gate's outcome labels admitting the next visit or the exit, a continuation-only Summon, and a handled exhaustion |
 | [`composed-feature-loop/`](composed-feature-loop/) | One Ritual from three files: a parent with `build` and `test` Alcoves, filled through `giwri.toml` by two imported Rituals that also run on their own, with runs pinned to the fill texts |
 | [`feature-loop/`](feature-loop/) | Three nested loops with fresh budgets per outer round, a fail-fast test group, a review group with count outcomes, previous-visit inputs, and handled and unhandled exhaustion |
