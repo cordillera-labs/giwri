@@ -488,10 +488,12 @@ jobs:
     # Capacity minimums only (`cpu-4`, `mem-8g`, cumulative thresholds as in
     # smoke): the instrumented workspace build would run out of memory on
     # truenas-dind, which carries neither. Coverage is --lib and needs no real
-    # sandbox, so no `kernel-sandbox`. Non-root for the permission-denied
+    # sandbox, so no `kernel-sandbox`. `fast-sync`: these tests sync to disk
+    # thousands of times, which took forty minutes against seven on a runner
+    # that syncs slowly. Non-root for the permission-denied
     # witnesses (root reads and writes through any mode bits) is established
     # by scripts/ci-drop-root.sh, as in smoke.
-    runs-on: [self-hosted, linux, cpu-4, mem-8g]
+    runs-on: [self-hosted, linux, cpu-4, mem-8g, fast-sync]
     steps:
       - uses: actions/checkout@v7
       - name: Trust a checkout an earlier job handed to the build user
