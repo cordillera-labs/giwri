@@ -602,7 +602,10 @@ at most) can never draw them: a full workspace build runs out of memory there.
 `kernel-sandbox` means only that the host grants the user namespaces,
 Landlock and seccomp the sandbox suites need under `GIWRI_REQUIRE_SANDBOX=1`;
 it says nothing about capacity. `smoke` and `test` require it;
-`coverage-library` (`--lib`, no real sandbox) does not. Non-root is **not** a
+`coverage-library` (`--lib`, no real sandbox) does not. `fast-sync` means only
+that the storage jobs run on completes disk syncs quickly; `coverage-library`
+requires it, because its tests sync thousands of times and took forty minutes
+against seven on a runner without it. Non-root is **not** a
 label: the workspace's permission-denied witnesses (chmod-000/0555
 refusal tests) need a uid that mode bits bind, and the jobs establish that
 themselves by running every toolchain, build and test command through

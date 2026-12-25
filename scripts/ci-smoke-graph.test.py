@@ -87,13 +87,14 @@ def violations(source: str) -> list[str]:
     # truenas-dind (2 CPU / 3G), where it runs out of memory. `kernel-sandbox`:
     # the host grants the user namespaces, Landlock and seccomp that smoke and
     # tests refuse to skip. Desktop needs the WebKitGTK development libraries,
-    # which runners labelled tauri-build provide. The minimums are spelled once
+    # which runners labelled tauri-build provide. `fast-sync`: coverage took
+    # forty minutes against seven on a runner whose disk syncs slowly. The minimums are spelled once
     # here so the owner can adjust them alongside ci.yml.
     capacity = "cpu-4, mem-8g"
     for name, labels in (
         ("smoke", f"{capacity}, kernel-sandbox"),
         ("test", f"{capacity}, kernel-sandbox"),
-        ("coverage", capacity),
+        ("coverage", f"{capacity}, fast-sync"),
         ("desktop", "tauri-build"),
     ):
         if f"runs-on: [self-hosted, linux, {labels}]\n" not in found[name]:
@@ -166,12 +167,14 @@ def main() -> int:
         ("test", "cargo test --workspace --all-features", "echo no full suite"),
         ("desktop", "needs.smoke.result == 'success'", "true"),
         ("coverage", "needs.smoke.result == 'success'", "true"),
-        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g]",
-         "runs-on: [self-hosted, linux, mem-8g]"),
-        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g]",
-         "runs-on: [self-hosted, linux, cpu-4]"),
-        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g]",
-         "runs-on: [self-hosted, linux, cpu-4, mem-2g]"),
+        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g, fast-sync]",
+         "runs-on: [self-hosted, linux, mem-8g, fast-sync]"),
+        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g, fast-sync]",
+         "runs-on: [self-hosted, linux, cpu-4, fast-sync]"),
+        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g, fast-sync]",
+         "runs-on: [self-hosted, linux, cpu-4, mem-2g, fast-sync]"),
+        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g, fast-sync]",
+         "runs-on: [self-hosted, linux, cpu-4, mem-8g]"),
         ("smoke", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",
          "runs-on: [self-hosted, linux, mem-8g, kernel-sandbox]"),
         ("smoke", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",

@@ -81,7 +81,9 @@ This change stays only if it pays for itself: the `test` job must get faster by 
 ### 2. Coverage in memory
 
 - [x] Add `scripts/test-tmpdir.sh` and use it in `scripts/coverage.sh`. Run its test in CI's preflight and in `scripts/check.sh`.
-- [ ] Confirm from CI logs that phobos used memory, and record its coverage time. Target: under 15 minutes. If it fell back or stayed slow, stop and bring the label option to the owner.
+- [x] Confirm from CI logs that phobos used memory, and record its coverage time. Target: under 15 minutes. If it fell back or stayed slow, stop and bring the label option to the owner.
+  - **2026-12-25:** phobos fell back to disk, because its `/dev/shm` refuses extended attributes, and coverage still took about 40 minutes. It took 6 to 7 minutes on mercury and zebes. mercury falls back too, because its `/dev/shm` does not run programs, but its disk is fast.
+  - The owner chose the label. `coverage-library` now requires `fast-sync`, which zebes and mercury carry.
 
 ### 3. Light optimization
 
