@@ -61,8 +61,15 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
           rustup toolchain install
-          cargo install cargo-audit --version "=0.22.2" --locked
-          cargo install cargo-deny --version "=0.20.2" --locked
+          # A persistent runner may hold a binary Cargo has no record of
+          # installing, and `cargo install` refuses to replace one unless
+          # forced. Forcing always would rebuild both tools every day.
+          install_pinned() {
+            [ "$(cargo "${1#cargo-}" --version 2>/dev/null | awk '{print $2}')" = "$2" ] ||
+              cargo install --force "$1" --version "=$2" --locked
+          }
+          install_pinned cargo-audit 0.22.2
+          install_pinned cargo-deny 0.20.2
 
       - name: Test Cargo updater against adversarial audit fixtures
         run: bash ./scripts/security-bump-cargo.test.sh
