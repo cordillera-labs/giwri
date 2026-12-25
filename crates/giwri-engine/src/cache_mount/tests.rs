@@ -846,6 +846,8 @@ fn list_reports_each_cache_its_size_generations_and_use_and_names_malformed_entr
         .store()
         .claim(&name("b"), WakingId::generate())
         .unwrap();
+    // Content to measure: an empty directory takes no blocks on tmpfs.
+    write(live.upper(), "w", "2");
     // A mounted overlay makes this one, and the kernel closes it.
     let closed = live.work().join("work");
     fs::create_dir(&closed).unwrap();
