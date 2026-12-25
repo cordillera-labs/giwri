@@ -295,7 +295,7 @@ fn an_undeliverable_value_stops_the_run_and_leaves_unfinished_work_unresumable()
     let text = format!(
         r#"{HEADER}
 [ritual.summon.a]
-command = ["sh", "-c", '''printf '"a\u0000b"' > out/s.json''']
+command = ["sh", "-c", '''printf %s '"a\u0000b"' > out/s.json''']
 binding = [{{ kind = "create", path = "/out/" }}]
 slots.s = {{ path = "/out/s.json", kind = "json", shape = {{ type = "string", max_bytes = 8 }} }}
 [ritual.summon.b]

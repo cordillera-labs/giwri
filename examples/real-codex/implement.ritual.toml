@@ -16,7 +16,7 @@ packages = ["bash", "cacert", "codex", "coreutils", "diffutils", "findutils", "g
 capabilities = ["network"]
 [ritual.runtime.toolchain.source.nix]
 nixpkgs = "9166c1c574e359658c018c4a8a852ded7e553a18"
-packages = ["bash", "cacert", "coreutils", "git", "gnugrep", "gnused", "gnumake", "gcc", "pkg-config", "openssl", "cargo", "rustc", "cmake", "python3", "perl"]
+packages = ["bash", "cacert", "coreutils", "dash", "diffutils", "findutils", "git", "gnugrep", "gnused", "gnumake", "gcc", "pkg-config", "openssl", "cargo", "rustc", "cmake", "python3", "perl", "rsync", "util-linux"]
 
 [ritual.argument.task]
 kind = "json"
@@ -80,9 +80,10 @@ scratch = "24GiB"
 
 [ritual.summon.build_test]
 command = ["bash", "-c", '''set -eu
-mkdir -p /tmp/work
-cp -a "$GIWRI_SCOPE_IN_WORK"/. /tmp/work/
-chmod -R u+w /tmp/work
+# Source, target and downloads share one cache, so they are always replaced
+# together: Cargo judges the target by the source beside it.
+example="$GIWRI_SCOPE_IN_ORIGINAL"/examples/real-codex
+bash "$example"/warm-sources.sh sync "$GIWRI_SCOPE_IN_WORK" /cache/build
 # These tests invoke the local/bootstrap Runtime and intentionally clear its
 # environment. The root sandbox is a Nix userspace without host /bin or
 # /usr/bin, so provide FHS command lookup from every bin directory in this
@@ -93,16 +94,20 @@ for runtime_dir in "${runtime_dirs[@]}"; do
   [ -d "$runtime_dir" ] || continue
   cp -an "$runtime_dir"/. /usr/bin/
 done
-ln -sfn "$(command -v bash)" /bin/sh
 for utility in /usr/bin/*; do
   [ -e "$utility" ] || [ -L "$utility" ] || continue
   ln -sfn "$utility" "/bin/${utility##*/}"
 done
-export CARGO_TARGET_DIR=/tmp/target
+# Nix's bash searches /no-such-path once the environment is cleared, so every
+# test whose payload runs `sh -c "cat ..."` would fail. dash searches /bin.
+ln -sfn "$(command -v dash)" /bin/sh
+export CARGO_HOME=/cache/build/cargo-home CARGO_TARGET_DIR=/cache/build/target
 export GIWRI_TEST_SANDBOX_HELPER_DEST=/usr/lib/giwri/giwri-sandbox-helper
-bash "$GIWRI_SCOPE_IN_ORIGINAL"/examples/real-codex/test-gate.sh /tmp/work "$GIWRI_SCOPE_OUT"/report.txt
+status=0
+bash "$example"/test-gate.sh /cache/build/src "$GIWRI_SCOPE_OUT"/report.txt || status=$?
+bash "$example"/warm-sources.sh record /cache/build
+exit "$status"
 ''']
-identity = "root"
 input = [
   { from = "implement.work", target = "/in/work", access = "read" },
   { from = "project.capture", target = "/in/original", access = "read" },
@@ -112,6 +117,8 @@ binding = [
   { kind = "create", path = "/bin/" },
   { kind = "create", path = "/usr/bin/" },
   { kind = "create", path = "/usr/lib/giwri/" },
+  { kind = "create", path = "/var/tmp/" },
+  { kind = "cache", name = "real-codex-build", path = "/cache/build" },
 ]
 slots.report = { path = "/out/report.txt", kind = "file" }
 outcomes.pass = { exit = 0 }

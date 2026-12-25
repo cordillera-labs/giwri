@@ -151,11 +151,21 @@ None of these touch the CAS or history, and `giwri reclaim` is unchanged.
 
 This is evidence gathering, not implementation. It changes no code and no example Ritual.
 
-- [ ] Run the `build_test` Summon of `examples/real-codex/implement.ritual.toml` twice with a manually persisted target directory, and twice with `sccache` (`RUSTC_WRAPPER`, `CARGO_INCREMENTAL=0`). _(deferred)_
+- [x] Run the `build_test` Summon of `examples/real-codex/implement.ritual.toml` twice with a manually persisted target directory, and twice with `sccache` (`RUSTC_WRAPPER`, `CARGO_INCREMENTAL=0`).
   - Record cold and warm wall time, and which crates rebuilt.
   - Source files in an execution view get fresh modification times, because timestamps are outside tree identity. A warm `target/` may therefore rebuild every workspace crate. Do **not** materialize files with a fixed timestamp: Cargo would then treat changed sources as older than their outputs and silently produce stale builds.
   - The result picks the cache the example uses in Step 3: a `target/` cache, an `sccache` cache, or a registry-only `CARGO_HOME` cache.
-  - **Not run (2026-12-10).** Running it needs the real-codex example's Nix runtimes and four cold or warm workspace builds. Only Step 3's choice of example depends on it, so it does not block Steps 1 and 2.
+  - **Measured 2026-12-24** on a shared 4-core VM with another session building, so the minutes are rough and the crate counts are exact. Each figure is `cargo build` plus `cargo test --no-run` for the workspace; the tests themselves were not run.
+
+    | Cached | Cold | Unchanged | One file edited in `giwri-engine` | Workspace crates rebuilt, unchanged |
+    |---|---|---|---|---|
+    | nothing | 18.0 min | 18.2 min | 15.2 min | all |
+    | `CARGO_HOME` | 22.6 min | 28.6 min | 26.6 min | all |
+    | `target/` | 28.9 min | 11.4 min | 10.3 min | all |
+    | `target/`, `CARGO_HOME` and a time-preserving source copy | 21.3 min | 4 s | 5.2 min | none |
+    | `sccache` | 26.0 min | 14.5 min | 27.0 min | all |
+  - As predicted above, fresh modification times make a warm `target/` rebuild every workspace crate. Keeping a source copy in the cache avoids that without a fixed timestamp: an unchanged file keeps its time, and a changed one gets the present.
+  - Source and target must share one cache. Even then, two parallel Wakings can leave one's source beside the other's output, because publication replays the later writes over the newest generation. A small project reproduced this: the next build compiled nothing and produced the wrong program. The example records what was built and distrusts the copy when it differs.
 - [x] Confirm that the sandbox helper can mount overlayfs inside its user namespace on the supported kernels with `userxattr`, `redirect_dir=off`, `metacopy=off` and `index=off`. Record which whiteout form appears in `upper/` unprivileged.
   - **Measured 2026-12-10** on the dev VM (Linux 6.8.0-147-generic, ext4, overlay module `redirect_always_follow=Y`), with `unshare -Urm` mapping the caller to root exactly as the helper's stage 1 does.
   - **`redirect_dir=off` is refused** (`EINVAL`) whenever `userxattr` is given, and `userxattr` is mandatory inside a user namespace. Without `userxattr`, every option set fails, because `trusted.*` xattrs are unavailable there. The kernel's `off` is not a mode of its own: it means `follow` when `redirect_always_follow` is set, and the kernel refuses `userxattr` with any redirect mode except `nofollow`.
@@ -245,7 +255,7 @@ This is evidence gathering, not implementation. It changes no code and no exampl
 ### 3. Document and dogfood
 
 - [x] Add `cache` to `docs/authored-surface-schema.md` and to the binding section of `docs/storage-and-execution-view-semantics.md`. Update `docs/waking-host-filesystem-boundary.md` to name the cache as a declared, engine-owned path, not a raw host bind.
-- [ ] Update `examples/real-codex/implement.ritual.toml` to bind whichever cache the prerequisite measurement showed is effective. Record the warm-visit time. _(deferred)_: the prerequisite Cargo measurement was not run; see `DEFERRED.md`.
+- [x] Update `examples/real-codex/implement.ritual.toml` to bind whichever cache the prerequisite measurement showed is effective. Record the warm-visit time.
 
 ### 4. Validate
 

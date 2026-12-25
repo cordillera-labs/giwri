@@ -14,7 +14,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Deferred from:** `agent-plans/2026-12-08-reusable-cache-mount-binding.md` Step 3 (dogfood).
 - **What remains:** Bind a `cache` in `examples/real-codex/implement.ritual.toml` (Cargo's target directory, `CARGO_HOME`, or both, whichever the measurement shows is effective) and record the warm-visit time.
 - **Why deferred:** It depends on the plan's prerequisite Cargo measurement, which was not run: it needs the example's Nix runtimes and four cold or warm workspace builds. The binding itself is implemented and conformance-tested; only the choice of example binding waits on the number.
-- **Status:** Pending
+- **Status:** Completed
 
 ## Supply-chain cooldown for nixpkgs package-set revisions (2026-12-04)
 - **Deferred from:** `agent-plans/2026-12-04-nix-runtime-definitions.md` §2.6.
