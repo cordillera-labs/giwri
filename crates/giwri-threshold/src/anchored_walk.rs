@@ -449,6 +449,15 @@ fn tamper_before_usage_entry() {
     });
 }
 
+/// Lets a report continue past a directory that is closed to this process,
+/// and past nothing else.
+fn pass_over_closed(error: io::Error) -> io::Result<()> {
+    if error.kind() == io::ErrorKind::PermissionDenied {
+        return Ok(());
+    }
+    Err(error)
+}
+
 /// Runs whatever a test installed for the window between the two resolutions.
 #[cfg(test)]
 fn tamper_between_resolutions() {
@@ -1304,12 +1313,7 @@ impl Directory {
     ///
     /// As [`Self::usage_within`], other than that refusal.
     pub fn readable_usage(&self) -> io::Result<Usage> {
-        self.usage(Usage::new(u64::MAX, u64::MAX), |error| {
-            if error.kind() == io::ErrorKind::PermissionDenied {
-                return Ok(());
-            }
-            Err(error)
-        })
+        self.usage(Usage::new(u64::MAX, u64::MAX), pass_over_closed)
     }
 
     /// The walk behind both: `refused` decides whether a directory that could
@@ -3405,6 +3409,20 @@ mod tests {
         let usage = usage.expect("closed directories are passed over");
         assert_eq!(usage.entries(), 3, "both directories and the open file");
         assert!(usage.bytes() >= 4096);
+    }
+
+    /// Only a closed directory is passed over: a failing disk is not a tree
+    /// that occupies less.
+    #[test]
+    fn a_report_passes_over_a_permission_refusal_and_nothing_else() {
+        let refusal = |errno: nix::errno::Errno| super::pass_over_closed(errno.into());
+        refusal(nix::errno::Errno::EACCES).expect("a closed directory is passed over");
+        assert_eq!(
+            refusal(nix::errno::Errno::EIO)
+                .expect_err("a failed read is reported")
+                .raw_os_error(),
+            Some(nix::errno::Errno::EIO as i32)
+        );
     }
 
     /// A directory the walk can list but not search names entries it cannot
