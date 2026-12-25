@@ -604,6 +604,103 @@ fn an_explicit_root_identity_is_uid_zero_inside_its_user_namespace() {
     );
 }
 
+/// Runs each `(name, command)` as `identity` and returns the names of those
+/// that succeeded. A command this host does not have is a failed test rather
+/// than an operation the sandbox refused.
+fn permitted(
+    sandbox: &LinuxNamespaceSandbox,
+    identity: giwri_grammar::PayloadIdentity,
+    operations: &[(&str, &str)],
+) -> (Vec<String>, String) {
+    let fixture = Fixture::new();
+    let tools = [
+        "chown", "chroot", "mknod", "mount", "setpriv", "umount", "unshare",
+    ]
+    .map(|tool| format!("command -v {tool} > /dev/null || exit 3; "))
+    .concat();
+    let attempts: Vec<String> = operations
+        .iter()
+        .map(|(name, command)| {
+            format!("echo '# {name}' >&2; if {command} >&2; then echo {name}; fi; ")
+        })
+        .collect();
+    let script = format!(
+        "mkdir -p /tmp/mount; touch /tmp/file; {tools}{} exit 0",
+        attempts.concat()
+    );
+    let spec = fixture.running(&script).identifying_payload_as(identity);
+    assert_eq!(
+        run(sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "(3: a tool is missing) {}",
+        fixture.complained()
+    );
+    let succeeded = fixture.said().lines().map(str::to_owned).collect();
+    (succeeded, fixture.complained())
+}
+
+/// What `identity = "root"` adds, none of which an ordinary payload has. Each
+/// operation is shown to work for root, so a refusal below is the identity's
+/// and not a broken command's.
+const ROOT_OPERATIONS: [(&str, &str); 6] = [
+    ("chroot", "chroot / true"),
+    ("own-as-root", "chown 0:0 /tmp/file"),
+    ("become-root", "setpriv --reuid=0 true"),
+    ("pid-namespace", "unshare --pid --fork true"),
+    ("network-namespace", "unshare --net true"),
+    ("hostname-namespace", "unshare --uts true"),
+];
+
+#[test]
+fn an_ordinary_payload_can_do_nothing_the_root_identity_adds() {
+    let Some(sandbox) = kernel_sandbox("ordinary identity authority") else {
+        return;
+    };
+    let (root, said) = permitted(
+        &sandbox,
+        giwri_grammar::PayloadIdentity::Root,
+        &ROOT_OPERATIONS,
+    );
+    assert_eq!(root, ROOT_OPERATIONS.map(|(name, _)| name), "{said}");
+    let (user, said) = permitted(
+        &sandbox,
+        giwri_grammar::PayloadIdentity::User,
+        &ROOT_OPERATIONS,
+    );
+    assert_eq!(user, [] as [String; 0], "{said}");
+}
+
+/// What neither identity can do. An unprivileged process may still make a user
+/// namespace and hold every capability inside it, so the empty capability sets
+/// do not rule out a nested container; that no mount can be made from there
+/// does. `unshare --user --mount` sets its mounts' propagation itself, while it
+/// still holds those capabilities.
+#[test]
+fn no_payload_identity_can_mount_nest_a_container_or_reach_another_user() {
+    let Some(sandbox) = kernel_sandbox("authority beyond either identity") else {
+        return;
+    };
+    let operations = [
+        ("mount", "mount -t tmpfs none /tmp/mount"),
+        ("bind", "mount --bind /in /tmp/mount"),
+        ("remount-writable", "mount -o remount,rw,bind /in"),
+        ("unmount", "umount /proc"),
+        ("nested-container", "unshare --user --mount true"),
+        ("nested-root", "unshare --user --map-root-user true"),
+        ("device", "mknod /tmp/device c 1 3"),
+        ("own-as-another", "chown 5:5 /tmp/file"),
+        ("become-another", "setpriv --reuid=5 --clear-groups true"),
+        ("write-input", "sh -c 'echo escaped > /in/input.txt'"),
+    ];
+    for identity in [
+        giwri_grammar::PayloadIdentity::User,
+        giwri_grammar::PayloadIdentity::Root,
+    ] {
+        let (succeeded, said) = permitted(&sandbox, identity, &operations);
+        assert_eq!(succeeded, [] as [String; 0], "{identity:?}: {said}");
+    }
+}
+
 /// An unmapped supplementary host group must never grant payload access merely
 /// because it renders as an overflow group in the nested namespace.
 #[test]
