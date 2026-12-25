@@ -755,10 +755,12 @@ mod tests {
     /// rather than anything already installed on the host. A copy of an ELF
     /// binary is used rather than a script because the property under test is
     /// the kernel's own refusal on the image it is about to map, and a script
-    /// adds an interpreter between the test and the thing it is asserting.
+    /// adds an interpreter between the test and the thing it is asserting. It
+    /// is the shell, which ends at once on empty input, and not `true`: where
+    /// coreutils is one binary answering to many names, a renamed `true` fails.
     fn held_open(scratch: &Path) -> (PathBuf, File) {
         let image = scratch.join("payload");
-        std::fs::copy("/bin/true", &image).unwrap();
+        std::fs::copy("/bin/sh", &image).unwrap();
         std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o755)).unwrap();
         let writer = OpenOptions::new().write(true).open(&image).unwrap();
         (image, writer)

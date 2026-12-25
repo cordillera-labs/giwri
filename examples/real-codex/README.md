@@ -53,7 +53,8 @@ used again.
 GIWRI's project Capture
 excludes `.git`; commands that depend on repository history need explicit
 inputs. Configure the project's `giwri.toml` Capture grant to include the
-project source, `examples/real-codex/test-gate.sh`, and, for review,
+project source, `examples/real-codex/test-gate.sh`,
+`examples/real-codex/warm-sources.sh`, and, for review,
 `review-input/change.diff`. Exclude build caches, credential files and
 `giwri-results`. Inspect the grant with `giwri status` before starting: all
 included files become durable captured content.
@@ -64,6 +65,42 @@ run. The published result is a separate tree within the project; inspect and app
 it separately when ready. GIWRI's standard secret diagnostics
 policy discards unclaimed output from the credential-bearing commands; do not
 put secrets in the task, source tree, or agent-produced artifacts.
+
+## The gate's sandbox
+
+The gate runs as an ordinary user, like the repository's own CI. The suite
+expects an ordinary Linux layout, so the Summon fills `/bin` and `/usr/bin` from
+its pinned Runtime and provides `/var/tmp`. `/bin/sh` is `dash`, because Nix's
+`bash` finds no programs once a test clears its environment. Two tests need a
+file owned by the host's root, which this sandbox cannot show, and
+`test-gate.sh` skips them by name.
+
+## The build cache
+
+The build and test gate keeps its Cargo target, downloaded crates and a copy of
+the source in the project's `real-codex-build` cache, so a retry or a later run
+does not start cold. `warm-sources.sh` keeps unchanged files' times, without
+which Cargo would rebuild the whole workspace each time.
+
+Compiling this repository for the gate, measured on 2026-12-24 on a shared
+4-core machine, so the minutes are rough:
+
+| | Compile time |
+|---|---|
+| No cache | 15 to 18 min |
+| Cache, nothing changed | 4 s |
+| Cache, one file edited in `giwri-engine` | 5 min |
+
+Running the tests takes as long as before, and is now most of the gate: with
+nothing changed, a passing gate compiled for 12 s of its 21 minutes. Two costs
+come with the cache:
+
+- **Disk.** Each run that uses the cache adds a generation, and old ones stay
+  until removed. Seven runs took about 7 GB. `giwri cache list` shows the size
+  and `giwri cache prune real-codex-build` removes the old generations.
+- **Isolation.** The gate runs the candidate's own build scripts and tests, and
+  they can write to the cache that later gates use. For a verdict that owes
+  nothing to earlier candidates, run `giwri cache clear real-codex-build` first.
 
 ## Run
 
