@@ -1,7 +1,7 @@
 # Plan: Faster CI tests
 
 **Date:** 2026-12-24
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Cut CI time with two small changes: keep the coverage job's test files in memory, so a runner with slow disk syncs no longer takes 40 minutes; and compile the two crates behind the slowest compute-bound tests with light optimization.
 
 **Does not implement:** splitting or reorganizing workspace crates; new runners or runner scheduling; skipping, sampling or weakening any test; any change to the coverage thresholds, or to how the engine syncs data outside tests.
@@ -43,7 +43,10 @@ The helper uses memory only when all of these hold; otherwise it keeps the ordin
 
 - `/dev/shm` is a writable tmpfs with enough free space. The minimum is set from the peak measured in step 1. Containers often get only 64 MB.
 - It accepts `user.*` extended attributes, which the cache tests need. Older kernels refuse them on tmpfs.
+- It runs programs. Many tests write a stand-in program and run it, and mercury's container mounts `/dev/shm` with that forbidden.
 - `TMPDIR` is not already set. A caller's choice wins.
+
+A killed run cannot remove its directory, and CI kills superseded runs, so each run first removes directories whose owning process is gone.
 
 A fallback is slower, never less strict: the same tests and the same gate run either way.
 
@@ -71,12 +74,13 @@ This change stays only if it pays for itself: the `test` job must get faster by 
 
 ### 1. Tests and baseline first
 
-- [ ] Add `scripts/test-tmpdir.test.sh`, failing before the helper exists. Cover: memory chosen when it qualifies; fallback with a printed reason when the space is too small, the directory is missing or unwritable, or extended attributes are refused; an existing `TMPDIR` kept; the directory removed on success and on failure.
-- [ ] Run the full coverage gate through Cargo with `TMPDIR` on `/dev/shm`. Record the result and peak memory use, and set the minimum free space from it.
+- [x] Add `scripts/test-tmpdir.test.sh`, failing before the helper exists. Cover: memory chosen when it qualifies; fallback with a printed reason when the space is too small, the directory is missing or unwritable, or extended attributes are refused; an existing `TMPDIR` kept; the directory removed on success and on failure.
+- [x] Run the full coverage gate through Cargo with `TMPDIR` on `/dev/shm`. Record the result and peak memory use, and set the minimum free space from it.
+  - **2026-12-24:** the gate passed on rustc 1.99.1, with zero uncovered lines and functions and regions at 99.10%. Peak use was 10 MB, sampled every two seconds. The `lore`, `store`, `engine` and `cli` library tests also ran inside a 48 MB tmpfs without running out of space. The minimum is 48 MB.
 
 ### 2. Coverage in memory
 
-- [ ] Add `scripts/test-tmpdir.sh` and use it in `scripts/coverage.sh`. Run its test in CI's preflight and in `scripts/check.sh`.
+- [x] Add `scripts/test-tmpdir.sh` and use it in `scripts/coverage.sh`. Run its test in CI's preflight and in `scripts/check.sh`.
 - [ ] Confirm from CI logs that phobos used memory, and record its coverage time. Target: under 15 minutes. If it fell back or stayed slow, stop and bring the label option to the owner.
 
 ### 3. Light optimization

@@ -37,6 +37,7 @@ bash ./scripts/ci-quality-gate.test.sh
 # Witness that CI's non-root wrapper drops root or refuses, never runs as root.
 bash ./scripts/ci-drop-root.test.sh
 bash ./scripts/publish-package-release.test.sh
+bash ./scripts/test-tmpdir.test.sh
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 bash ./scripts/require-git-floor.sh
 cargo test --workspace --all-features
