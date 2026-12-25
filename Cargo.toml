@@ -167,3 +167,16 @@ debug = "line-tables-only"
 
 [profile.dev]
 debug = "line-tables-only"
+
+# Two crates whose tests are bound by computation rather than by building:
+# the admission conformance suite compares every specimen with a reference
+# model. Light optimization cut giwri-ritual's library tests from 470 to 165
+# CPU-seconds on 2026-12-24, for 84 more spent compiling. Overflow checks and
+# debug assertions stay on.
+[profile.dev.package]
+giwri-grammar.opt-level = 1
+giwri-ritual.opt-level = 1
+
+[profile.test.package]
+giwri-grammar.opt-level = 1
+giwri-ritual.opt-level = 1
