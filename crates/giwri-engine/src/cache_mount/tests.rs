@@ -29,6 +29,18 @@ impl Project {
         }
     }
 
+    /// A project on a filesystem that can hold a device whiteout. Overlayfs
+    /// refuses to have one made through it, and a container's temporary
+    /// directory is commonly on overlayfs; its `/dev/shm` is not.
+    fn holding_device_erasures() -> Self {
+        [std::env::temp_dir(), PathBuf::from("/dev/shm")]
+            .into_iter()
+            .filter_map(|parent| tempfile::tempdir_in(parent).ok())
+            .find(|root| make_device_erasure(&root.path().join("probe")).is_ok())
+            .map(|root| Self { root })
+            .expect("the temporary directory or /dev/shm holds a device whiteout")
+    }
+
     fn store(&self) -> CacheStore {
         CacheStore::beneath(self.root.path())
     }
@@ -115,14 +127,17 @@ fn write(root: &Path, relative: &str, content: &str) {
 
 /// The 0/0 character device overlayfs writes as a whiteout, which an
 /// unprivileged process may create since Linux 5.8.
-fn device_erasure(root: &Path, relative: &str) {
+fn make_device_erasure(path: &Path) -> posix::Result<()> {
     posix::sys::stat::mknod(
-        &root.join(relative),
+        path,
         posix::sys::stat::SFlag::S_IFCHR,
         posix::sys::stat::Mode::from_bits_truncate(0o600),
         posix::sys::stat::makedev(0, 0),
     )
-    .expect("an unprivileged whiteout");
+}
+
+fn device_erasure(root: &Path, relative: &str) {
+    make_device_erasure(&root.join(relative)).expect("an unprivileged whiteout");
 }
 
 fn set_xattr(path: &Path, attribute: &str, value: &[u8]) {
@@ -206,7 +221,7 @@ fn a_current_that_names_a_missing_generation_resolves_as_an_empty_cache() {
 
 #[test]
 fn new_changed_and_deleted_files_replay_onto_a_copy_of_current() {
-    let project = Project::new();
+    let project = Project::holding_device_erasures();
     seeded(
         &project,
         "c",
@@ -244,7 +259,7 @@ fn new_changed_and_deleted_files_replay_onto_a_copy_of_current() {
 
 #[test]
 fn both_erasure_forms_delete_and_an_x_opaque_marker_merges() {
-    let project = Project::new();
+    let project = Project::holding_device_erasures();
     seeded(
         &project,
         "c",
