@@ -1,7 +1,7 @@
 giwri_schema = "0.6.0"
 
 [ritual]
-name = "agent-implement-build-test"
+name = "agent-implement-check-review"
 entries = ["attempt"]
 default-runtime = "toolchain"
 
@@ -13,8 +13,8 @@ nixpkgs = "9166c1c574e359658c018c4a8a852ded7e553a18"
 packages = ["bash", "cacert", "codex", "coreutils", "diffutils", "findutils", "git", "gnugrep", "gnused", "gnumake", "gcc", "pkg-config", "openssl", "cargo", "rustc", "cmake", "python3", "perl", "rustfmt", "clippy", "cargo-llvm-cov"]
 
 # Claude Code is unfree, which a nixpkgs package list cannot select, so its
-# Summon downloads the official build. It gets no Rust toolchain: building and
-# testing belong to `build_test`.
+# Summons download the official build. They get no Rust toolchain: formatting
+# belongs to `candidate`, and linting, building and testing to `checks`.
 [ritual.runtime.claude]
 capabilities = ["network"]
 secrets = [{ ref = "claude-token", env = "CLAUDE_CODE_OAUTH_TOKEN" }]
@@ -31,7 +31,12 @@ packages = ["bash", "coreutils"]
 capabilities = ["network"]
 [ritual.runtime.toolchain.source.nix]
 nixpkgs = "9166c1c574e359658c018c4a8a852ded7e553a18"
-packages = ["bash", "cacert", "coreutils", "dash", "diffutils", "findutils", "git", "gnugrep", "gnused", "gnumake", "gcc", "pkg-config", "openssl", "cargo", "rustc", "cmake", "python3", "perl", "rsync", "util-linux"]
+packages = ["bash", "cacert", "coreutils", "dash", "diffutils", "findutils", "git", "gnugrep", "gnused", "gnumake", "gcc", "pkg-config", "openssl", "cargo", "rustc", "cmake", "python3", "perl", "rsync", "util-linux", "clippy"]
+
+[ritual.runtime.format]
+[ritual.runtime.format.source.nix]
+nixpkgs = "9166c1c574e359658c018c4a8a852ded7e553a18"
+packages = ["bash", "coreutils", "cargo", "rustc", "rustfmt"]
 
 [ritual.argument.task]
 kind = "json"
@@ -47,10 +52,17 @@ kind = "json"
 shape = { type = "enum", values = ["claude-haiku-5-5", "claude-opus-5-5"] }
 default = "claude-haiku-5-5"
 
+[ritual.argument.claude_review_model]
+kind = "json"
+shape = { type = "enum", values = ["claude-haiku-5-5", "claude-opus-5-5"] }
+default = "claude-opus-5-5"
+
+# One budget for the whole run: an attempt is spent whether the checks or the
+# reviewer sent the change back.
 [ritual.argument.attempts]
 kind = "json"
-shape = { type = "integer", min = 1, max = 5 }
-default = 3
+shape = { type = "integer", min = 1, max = 10 }
+default = 5
 
 # The loop's entry. It turns the `harness` argument into an outcome, because a
 # Summon's `when` reads outcomes and not arguments. Exactly one label holds, so
@@ -59,7 +71,11 @@ default = 3
 runtime = "shell"
 command = ["bash", "-c", """printf '{"harness":"%s"}' "$HARNESS" > "$GIWRI_SCOPE_OUT"/choice.json"""]
 max_visits = { from = "invocation.attempts" }
-again = { producer = "build_test", outcome = "fail" }
+again = { any = [
+  { producer = "checks", outcome = "fail" },
+  { producer = "review_codex", outcome = "changes" },
+  { producer = "review_claude", outcome = "changes" },
+] }
 state.work = { kind = "tree", initial = "project.capture", previous = "candidate.work" }
 input = [{ from = "invocation.harness", env = "HARNESS" }]
 binding = [{ kind = "create", path = "/out/" }]
@@ -80,9 +96,16 @@ export CODEX_HOME=/tmp/codex CARGO_HOME=/tmp/cargo-home CARGO_TARGET_DIR=/tmp/ag
 # Agent-side focused builds share bounded scratch with Codex and its session.
 # Keep debug artifacts lean; the root test Waking owns the full suite gate.
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
-if [ -f "${GIWRI_SCOPE_IN_FEEDBACK:-/dev/null/absent}" ]; then
-  cp "${GIWRI_SCOPE_IN_FEEDBACK:-/dev/null/absent}" /tmp/feedback.txt
-  extra='Previous build/test output is in /tmp/feedback.txt. Fix the reported problems.'
+# Only what sent the last attempt back is here: a check reports only a failure.
+: > /tmp/feedback.txt
+for report in "${GIWRI_SCOPE_IN_CLIPPY:-}" "${GIWRI_SCOPE_IN_TESTS:-}" "${GIWRI_SCOPE_IN_REVIEW:-}"; do
+  if [ -f "$report" ]; then
+    printf '\n===== %s =====\n' "${report##*/}" >> /tmp/feedback.txt
+    cat "$report" >> /tmp/feedback.txt
+  fi
+done
+if [ -s /tmp/feedback.txt ]; then
+  extra='An earlier attempt was sent back. /tmp/feedback.txt holds the failing check output, the latest review, or both. Fix every problem it reports that still stands.'
 else
   extra='This is the first attempt.'
 fi
@@ -105,7 +128,9 @@ cp -a /tmp/codex/sessions/. "$GIWRI_SCOPE_OUT"/session/
 input = [
   { from = "attempt.state.work", target = "/in/work", access = "read" },
   { from = "codex.session", target = "/in/session", access = "read", optional = true },
-  { from = "build_test.report", target = "/in/feedback", access = "read", optional = true },
+  { from = "clippy.report", target = "/in/clippy", access = "read", optional = true },
+  { from = "build_test.report", target = "/in/tests", access = "read", optional = true },
+  { from = "review_codex.assessment", target = "/in/review", access = "read", optional = true },
   { from = "invocation.task", env = "TASK" },
 ]
 binding = [{ kind = "create", path = "/out/" }]
@@ -120,31 +145,28 @@ scratch = "24GiB"
 runtime = "claude"
 when = { producer = "attempt", outcome = "claude" }
 command = ["bash", "-c", '''set -euo pipefail
-version=2.1.334
-sha512=yTE0god52MSUmvLiIasNaY2H3ZRaeP5Utdke0WhmmrZA4QrekCh8ZvzYCDRaYSBNFCwbsAOtz4i7cWrbQH5EHw==
-curl -fsSL -o /tmp/claude.tgz "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-$version.tgz"
-printf '%s  /tmp/claude.tgz\n' "$(printf %s "$sha512" | base64 -d | od -An -v -tx1 | tr -d ' \n')" | sha512sum --check --status
-tar -xzf /tmp/claude.tgz -C /tmp package/claude
-rm /tmp/claude.tgz
-# The official build names the usual loader path, which a Nix userspace lacks;
-# bash names the one it has.
-loader=$(grep -a -m 1 -o '/nix/store/[[:alnum:]._+-]*/lib/ld-linux-x86-64[.]so[.]2' "$(readlink -f "$(command -v bash)")" | head -n 1)
-test -x "$loader"
-ln -s "$loader" /lib64/ld-linux-x86-64.so.2
+bash "$GIWRI_SCOPE_IN_ORIGINAL"/examples/real-codex/install-claude.sh
 mkdir -p "$GIWRI_SCOPE_OUT"/work /tmp/claude
 cp -a "$GIWRI_SCOPE_IN_WORK"/. "$GIWRI_SCOPE_OUT"/work/
 chmod -R u+w "$GIWRI_SCOPE_OUT"/work
 export CLAUDE_CONFIG_DIR=/tmp/claude DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-if [ -f "${GIWRI_SCOPE_IN_FEEDBACK:-/dev/null/absent}" ]; then
-  cp "$GIWRI_SCOPE_IN_FEEDBACK" /tmp/feedback.txt
-  extra='Previous build/test output is in /tmp/feedback.txt. Fix the reported problems.'
+# Only what sent the last attempt back is here: a check reports only a failure.
+: > /tmp/feedback.txt
+for report in "${GIWRI_SCOPE_IN_CLIPPY:-}" "${GIWRI_SCOPE_IN_TESTS:-}" "${GIWRI_SCOPE_IN_REVIEW:-}"; do
+  if [ -f "$report" ]; then
+    printf '\n===== %s =====\n' "${report##*/}" >> /tmp/feedback.txt
+    cat "$report" >> /tmp/feedback.txt
+  fi
+done
+if [ -s /tmp/feedback.txt ]; then
+  extra='An earlier attempt was sent back. /tmp/feedback.txt holds the failing check output, the latest review, or both. Fix every problem it reports that still stands.'
 else
   extra='This is the first attempt.'
 fi
 prompt="$TASK
 
 $extra
-Follow the repository instructions. Leave only the intended project changes in the workspace. No Rust toolchain is available here: the project is built and tested after you finish, and any failure comes back to you. Do not copy credentials into the project."
+Follow the repository instructions. Leave only the intended project changes in the workspace. No Rust toolchain is available here: the project is formatted, linted, built, tested and reviewed after you finish, and any problem comes back to you. Do not copy credentials into the project."
 cd "$GIWRI_SCOPE_OUT"/work
 resume=()
 if [ -d "${GIWRI_SCOPE_IN_SESSION:-/dev/null/absent}" ]; then
@@ -161,7 +183,10 @@ cp -a /tmp/claude/projects/. "$GIWRI_SCOPE_OUT"/session/
 input = [
   { from = "attempt.state.work", target = "/in/work", access = "read" },
   { from = "claude.session", target = "/in/session", access = "read", optional = true },
-  { from = "build_test.report", target = "/in/feedback", access = "read", optional = true },
+  { from = "clippy.report", target = "/in/clippy", access = "read", optional = true },
+  { from = "build_test.report", target = "/in/tests", access = "read", optional = true },
+  { from = "review_claude.assessment", target = "/in/review", access = "read", optional = true },
+  { from = "project.capture", target = "/in/original", access = "read" },
   { from = "invocation.task", env = "TASK" },
   { from = "invocation.claude_model", env = "MODEL" },
 ]
@@ -173,13 +198,18 @@ slots.transcript = { stream = "stdout", kind = "file", limit = "128MiB" }
 timeout = "2h"
 scratch = "8GiB"
 
-# Joins the two branches: the gate, the next attempt and the delivery all read
-# one candidate, whichever harness made it.
+# Joins the two branches: the checks, the reviewer, the next attempt and the
+# delivery all read one candidate, whichever harness made it. It is formatted
+# here, so no attempt is spent on formatting. Source that does not parse is
+# left as it is, for the checks to report.
 [ritual.summon.candidate]
-runtime = "shell"
+runtime = "format"
 command = ["bash", "-c", '''set -eu
 mkdir -p "$GIWRI_SCOPE_OUT"/work
 cp -a "${GIWRI_SCOPE_IN_CODEX:-${GIWRI_SCOPE_IN_CLAUDE:-/dev/null/absent}}"/. "$GIWRI_SCOPE_OUT"/work/
+chmod -R u+w "$GIWRI_SCOPE_OUT"/work
+cd "$GIWRI_SCOPE_OUT"/work
+CARGO_HOME=/tmp/cargo-home cargo fmt --all || echo "not formatted" >&2
 ''']
 input = [
   { from = "codex.work", target = "/in/codex", access = "read", when = { producer = "attempt", outcome = "codex" } },
@@ -188,7 +218,52 @@ input = [
 binding = [{ kind = "create", path = "/out/" }]
 slots.work = { path = "/out/work", kind = "tree" }
 
+# Linting and testing run side by side, and the first to fail stops the other.
+# Each may be stopped partway: it uses the network only to download crates.
+[ritual.group.checks]
+members = ["clippy", "build_test"]
+fail-fast = { stop-on = ["fail"] }
+outcomes.pass = { all = "pass" }
+outcomes.fail = "stopped"
+outcomes.broken = { any = { disposition = ["contract_failed", "execution_failed"] } }
+
+# A check that crashed or ran out of time says nothing about the change, so the
+# agent is not asked to fix it. Without this the run would end as a success that
+# delivered nothing.
+[ritual.summon.checks_broken]
+runtime = "shell"
+when = { producer = "checks", outcome = "broken" }
+command = ["bash", "-c", "echo 'a check did not finish; see its log' >&2; exit 1"]
+
+[ritual.summon.clippy]
+ambiguous_retry = "safe"
+command = ["bash", "-c", '''set -eu
+example="$GIWRI_SCOPE_IN_ORIGINAL"/examples/real-codex
+bash "$example"/warm-sources.sh sync "$GIWRI_SCOPE_IN_WORK" /cache/build
+export CARGO_HOME=/cache/build/cargo-home CARGO_TARGET_DIR=/cache/build/target
+status=0
+bash "$example"/clippy-gate.sh /cache/build/src "$GIWRI_SCOPE_OUT"/log.txt || status=$?
+bash "$example"/warm-sources.sh record /cache/build
+[ "$status" -ne 1 ] || cp "$GIWRI_SCOPE_OUT"/log.txt "$GIWRI_SCOPE_OUT"/report.txt
+exit "$status"
+''']
+input = [
+  { from = "candidate.work", target = "/in/work", access = "read" },
+  { from = "project.capture", target = "/in/original", access = "read" },
+]
+binding = [
+  { kind = "create", path = "/out/" },
+  { kind = "cache", name = "real-codex-clippy", path = "/cache/build" },
+]
+slots.log = { path = "/out/log.txt", kind = "file" }
+slots.report = { path = "/out/report.txt", kind = "file" }
+outcomes.pass = { exit = 0 }
+outcomes.fail = { exit = 1, slots = ["report"] }
+timeout = "1h"
+scratch = "16GiB"
+
 [ritual.summon.build_test]
+ambiguous_retry = "safe"
 command = ["bash", "-c", '''set -eu
 # Source, target and downloads share one cache, so they are always replaced
 # together: Cargo judges the target by the source beside it.
@@ -218,11 +293,12 @@ export GIWRI_TEST_SANDBOX_HELPER_DEST=/usr/lib/giwri/giwri-sandbox-helper
 export TMPDIR=/var/tmp/tests
 mkdir "$TMPDIR"
 status=0
-bash "$example"/test-gate.sh /cache/build/src "$GIWRI_SCOPE_OUT"/report.txt || status=$?
+bash "$example"/test-gate.sh /cache/build/src "$GIWRI_SCOPE_OUT"/log.txt || status=$?
 bash "$example"/warm-sources.sh record /cache/build
 # Some tests leave a closed directory behind, which GIWRI could not collect.
 chmod -R u+rwX "$TMPDIR"
 rm -rf "$TMPDIR"
+[ "$status" -ne 1 ] || cp "$GIWRI_SCOPE_OUT"/log.txt "$GIWRI_SCOPE_OUT"/report.txt
 exit "$status"
 ''']
 input = [
@@ -237,14 +313,85 @@ binding = [
   { kind = "create", path = "/var/tmp/" },
   { kind = "cache", name = "real-codex-build", path = "/cache/build" },
 ]
+slots.log = { path = "/out/log.txt", kind = "file" }
 slots.report = { path = "/out/report.txt", kind = "file" }
 outcomes.pass = { exit = 0 }
-outcomes.fail = { exit = 1 }
+outcomes.fail = { exit = 1, slots = ["report"] }
 timeout = "3h"
 scratch = "64GiB"
 
+# A reviewer starts afresh each time, sees only the task and the change, and
+# runs only on a change that passed. It reads GIWRI's own copy, which it cannot
+# modify.
+[ritual.summon.review_codex]
+runtime = "codex"
+when = { all = [{ producer = "checks", outcome = "pass" }, { producer = "attempt", outcome = "codex" }] }
+command = ["bash", "-c", '''set -eu
+mkdir -p /tmp/codex
+cp "$GIWRI_SECRET_FILE_CODEX_AUTH" /tmp/codex/auth.json
+chmod 600 /tmp/codex/auth.json
+export CODEX_HOME=/tmp/codex
+diff -ruN "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" > /tmp/change.diff || [ $? -eq 1 ]
+printf '%s' '{"type":"object","properties":{"decision":{"type":"string","enum":["done","changes"]},"notes":{"type":"string"}},"required":["decision","notes"],"additionalProperties":false}' > /tmp/schema.json
+prompt="Review a change made for the task below. The change is in /tmp/change.diff and the changed project is in $GIWRI_SCOPE_IN_WORK. It already passed Clippy, the build and the tests, and the project cannot be built here.
+
+Look for: requirements of the task that were not met, bugs, tests that were removed, narrowed or written so that they hide a problem, broken repository instructions, and unnecessary complexity. Read the code around the change before deciding.
+
+Return changes only for problems worth another attempt, each with its file, line and reason. Otherwise return done. Do not send it back for taste. Do not modify any files.
+
+Task:
+$TASK"
+codex exec --model gpt-6-luna --ignore-user-config --ephemeral --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --cd "$GIWRI_SCOPE_IN_WORK" --output-schema /tmp/schema.json --output-last-message "$GIWRI_SCOPE_OUT"/review.json "$prompt"
+''']
+input = [
+  { from = "candidate.work", target = "/in/work", access = "read" },
+  { from = "project.capture", target = "/in/original", access = "read" },
+  { from = "invocation.task", env = "TASK" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.assessment = { path = "/out/review.json", kind = "json", shape = { type = "object", fields = { decision = { type = "enum", values = ["done", "changes"] }, notes = { type = "string", max_bytes = 65536 } } } }
+outcomes.done = { value = "assessment.decision", eq = "done" }
+outcomes.changes = { value = "assessment.decision", eq = "changes" }
+timeout = "1h"
+scratch = "8GiB"
+
+[ritual.summon.review_claude]
+runtime = "claude"
+when = { all = [{ producer = "checks", outcome = "pass" }, { producer = "attempt", outcome = "claude" }] }
+command = ["bash", "-c", '''set -euo pipefail
+bash "$GIWRI_SCOPE_IN_ORIGINAL"/examples/real-codex/install-claude.sh
+export CLAUDE_CONFIG_DIR=/tmp/claude DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+diff -ruN "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" > /tmp/change.diff || [ $? -eq 1 ]
+prompt="Review a change made for the task below. The change is in /tmp/change.diff and the changed project is in $GIWRI_SCOPE_IN_WORK. It already passed Clippy, the build and the tests, and the project cannot be built here.
+
+Look for: requirements of the task that were not met, bugs, tests that were removed, narrowed or written so that they hide a problem, broken repository instructions, and unnecessary complexity. Read the code around the change before deciding.
+
+Return changes only for problems worth another attempt, each with its file, line and reason. Otherwise return done. Do not send it back for taste. Do not modify any files.
+
+Task:
+$TASK"
+cd "$GIWRI_SCOPE_IN_WORK"
+/tmp/package/claude --print --model "$MODEL" --dangerously-skip-permissions --output-format json --json-schema '{"type":"object","properties":{"decision":{"type":"string","enum":["done","changes"]},"notes":{"type":"string"}},"required":["decision","notes"],"additionalProperties":false}' "$prompt" < /dev/null > /tmp/result.json
+jq -ce '.structured_output' /tmp/result.json > "$GIWRI_SCOPE_OUT"/review.json
+''']
+input = [
+  { from = "candidate.work", target = "/in/work", access = "read" },
+  { from = "project.capture", target = "/in/original", access = "read" },
+  { from = "invocation.task", env = "TASK" },
+  { from = "invocation.claude_review_model", env = "MODEL" },
+]
+binding = [{ kind = "create", path = "/out/" }, { kind = "create", path = "/lib64/" }]
+slots.assessment = { path = "/out/review.json", kind = "json", shape = { type = "object", fields = { decision = { type = "enum", values = ["done", "changes"] }, notes = { type = "string", max_bytes = 65536 } } } }
+outcomes.done = { value = "assessment.decision", eq = "done" }
+outcomes.changes = { value = "assessment.decision", eq = "changes" }
+timeout = "1h"
+scratch = "8GiB"
+
 [ritual.summon.deliver]
-when = { producer = "build_test", outcome = "pass" }
+when = { any = [
+  { producer = "review_codex", outcome = "done" },
+  { producer = "review_claude", outcome = "done" },
+] }
 publish = { from = "candidate.work", destination = "giwri-results/implemented" }
 
 [ritual.acknowledge]
@@ -252,5 +399,7 @@ attempt = { unhandled_exhaustion = true, unhandled_failure = ["contract_failed",
 codex = { unhandled_failure = ["contract_failed", "execution_failed"] }
 claude = { unhandled_failure = ["contract_failed", "execution_failed"] }
 candidate = { unhandled_failure = ["contract_failed", "execution_failed"] }
-build_test = { unhandled_failure = ["contract_failed", "execution_failed"] }
+review_codex = { unhandled_failure = ["contract_failed", "execution_failed"] }
+review_claude = { unhandled_failure = ["contract_failed", "execution_failed"] }
+checks_broken = { unhandled_failure = ["execution_failed"] }
 deliver = { unhandled_failure = ["execution_failed", "publish_ambiguous"] }

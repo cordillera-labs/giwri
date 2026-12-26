@@ -79,22 +79,66 @@ class GraphTests(unittest.TestCase):
             count = (output / "count").read_text() if (output / "count").exists() else None
             return data["payload"]["outcome"], count
 
-    def test_build_failure_retries_and_feedback_reaches_agent(self):
-        agent = '''set -eu; mkdir -p "$GIWRI_SCOPE_OUT/work"; cp -a "$GIWRI_SCOPE_IN_WORK/." "$GIWRI_SCOPE_OUT/work/"; chmod -R u+w "$GIWRI_SCOPE_OUT/work"; n=0; [ ! -f "$GIWRI_SCOPE_OUT/work/count" ] || n=$(cat "$GIWRI_SCOPE_OUT/work/count"); if [ "$n" -gt 0 ]; then test -f "${GIWRI_SCOPE_IN_FEEDBACK:-/missing}"; test -f "${GIWRI_SCOPE_IN_SESSION:-/missing}/history"; fi; mkdir -p "$GIWRI_SCOPE_OUT/session"; echo transcript > "$GIWRI_SCOPE_OUT/session/history"; echo $((n+1)) > "$GIWRI_SCOPE_OUT/work/count"; echo summary > "$GIWRI_SCOPE_OUT/summary.txt"'''
-        gate = '''n=$(cat "$GIWRI_SCOPE_IN_WORK/count"); echo "test feedback" > "$GIWRI_SCOPE_OUT/report.txt"; [ "$n" -ge 2 ]'''
-        for harness, other in (("codex", "claude"), ("claude", "codex")):
+    # Each visit adds a line saying what sent the last one back.
+    AGENT = '''set -eu; mkdir -p "$GIWRI_SCOPE_OUT/work" "$GIWRI_SCOPE_OUT/session"; cp -a "$GIWRI_SCOPE_IN_WORK/." "$GIWRI_SCOPE_OUT/work/"; chmod -R u+w "$GIWRI_SCOPE_OUT/work"; w="$GIWRI_SCOPE_OUT/work/count"; got=; for f in "${GIWRI_SCOPE_IN_CLIPPY:-}" "${GIWRI_SCOPE_IN_TESTS:-}" "${GIWRI_SCOPE_IN_REVIEW:-}"; do [ ! -f "$f" ] || got="$got ${f##*/}"; done; [ ! -f "$w" ] || test -f "${GIWRI_SCOPE_IN_SESSION:-/missing}/history"; echo x > "$GIWRI_SCOPE_OUT/session/history"; echo "visit$got" >> "$w"; echo summary > "$GIWRI_SCOPE_OUT/summary.txt"'''
+    FORMAT = '''set -eu; mkdir -p "$GIWRI_SCOPE_OUT/work"; cp -a "${GIWRI_SCOPE_IN_CODEX:-${GIWRI_SCOPE_IN_CLAUDE:-/missing}}/." "$GIWRI_SCOPE_OUT/work/"'''
+    PASS = 'echo ok > "$GIWRI_SCOPE_OUT/log.txt"'
+
+    @staticmethod
+    def check(passes_from):
+        """A check that fails until the given visit, reporting only a failure."""
+        return f'''set -eu; n=0; while read -r _; do n=$((n+1)); done < "$GIWRI_SCOPE_IN_WORK/count"; echo log > "$GIWRI_SCOPE_OUT/log.txt"; [ "$n" -lt {passes_from} ] || exit 0; echo bad > "$GIWRI_SCOPE_OUT/report.txt"; exit 1'''
+
+    @staticmethod
+    def reviewer(accepts_from):
+        return f'''set -eu; n=0; while read -r _; do n=$((n+1)); done < "$GIWRI_SCOPE_IN_WORK/count"; d=changes; [ "$n" -lt {accepts_from} ] || d=done; printf '{{"decision":"%s","notes":"n"}}' "$d" > "$GIWRI_SCOPE_OUT/review.json"'''
+
+    def implement(self, harness, attempts, **commands):
+        """Run the loop with one harness; the other would fail it if started."""
+        other = {"codex": "claude", "claude": "codex"}[harness]
+        reviewer = commands.pop("review", self.reviewer(1))
+        payloads = {"candidate": self.FORMAT, "clippy": self.PASS, "build_test": self.PASS, **commands}
+        payloads |= {harness: self.AGENT, other: "exit 42"}
+        payloads |= {f"review_{harness}": reviewer, f"review_{other}": "exit 42"}
+        args = ['task="fixture"', f'harness="{harness}"', f"attempts={attempts}"]
+        return self.run_graph("implement", payloads, args, harness)
+
+    def test_checks_and_review_each_send_the_change_back(self):
+        for harness in ("codex", "claude"):
             with self.subTest(harness=harness):
-                # The harness not chosen would fail the run if it were started.
-                commands = {harness: agent, other: "exit 42", "build_test": gate}
-                choice = ['task="fixture"', f'harness="{harness}"']
-                outcome, count = self.run_graph("implement", commands, choice + ["attempts=2"], harness)
-                self.assertEqual(outcome["successes"], 1)
-                self.assertEqual(outcome["failures"], 0)
-                self.assertEqual(count, "2\n")
-                outcome, count = self.run_graph("implement", commands, choice + ["attempts=1"], harness)
-                self.assertEqual(outcome["successes"], 0)
-                self.assertEqual(outcome["exhausted"], 1)
+                commands = {"build_test": self.check(2), "review": self.reviewer(3)}
+                outcome, count = self.implement(harness, 3, **commands)
+                self.assertEqual((outcome["successes"], outcome["failures"]), (1, 0))
+                self.assertEqual(count, "visit\nvisit tests\nvisit review\n")
+                # Asked for changes on the last attempt: never delivered.
+                outcome, count = self.implement(harness, 2, **commands)
+                self.assertEqual((outcome["successes"], outcome["exhausted"]), (0, 1))
                 self.assertIsNone(count)
+
+    def test_failing_checks_are_never_reviewed_or_delivered(self):
+        outcome, count = self.implement("claude", 1, clippy=self.check(2), review="exit 42")
+        self.assertEqual((outcome["successes"], outcome["failures"], outcome["exhausted"]), (0, 1, 1))
+        self.assertIsNone(count)
+
+    def test_a_crashed_check_ends_the_run_as_a_failure(self):
+        outcome, count = self.implement("claude", 2, build_test="exit 42", review="exit 42")
+        self.assertEqual((outcome["successes"], outcome["exhausted"]), (0, 0))
+        self.assertGreater(outcome["failures"], 0)
+        self.assertIsNone(count)
+
+    def test_a_clippy_failure_stops_the_tests(self):
+        # The tests would outlast the run if they were not stopped.
+        slow = 'n=0; while read -r _; do n=$((n+1)); done < "$GIWRI_SCOPE_IN_WORK/count"; [ "$n" -ge 2 ] || sleep 900; ' + self.PASS
+        clippy = "sleep 2; " + self.check(2)
+        outcome, count = self.implement("claude", 2, clippy=clippy, build_test=slow)
+        self.assertEqual((outcome["successes"], outcome["failures"]), (1, 0))
+        self.assertEqual(count, "visit\nvisit clippy\n")
+
+    def test_an_invalid_assessment_never_delivers(self):
+        outcome, count = self.implement("claude", 2, review='printf not-json > "$GIWRI_SCOPE_OUT/review.json"')
+        self.assertEqual(outcome["successes"], 0)
+        self.assertGreater(outcome["failures"], 0)
+        self.assertIsNone(count)
 
     def test_agent_failure_never_delivers(self):
         for harness in ("codex", "claude"):
@@ -112,8 +156,8 @@ class GraphTests(unittest.TestCase):
         self.assertIsNone(count)
 
     def test_review_feedback_is_fixed_and_reviewed_again(self):
-        review = '''set -eu; mkdir -p "$GIWRI_SCOPE_OUT/work"; cp -a "$GIWRI_SCOPE_IN_WORK/." "$GIWRI_SCOPE_OUT/work/"; if [ -f "$GIWRI_SCOPE_IN_WORK/count" ]; then test -f "${GIWRI_SCOPE_IN_SESSION:-/missing}/history"; d=done; else d=changes; fi; mkdir -p "$GIWRI_SCOPE_OUT/session"; echo review > "$GIWRI_SCOPE_OUT/session/history"; printf '{"decision":"%s","notes":"fix it"}' "$d" > "$GIWRI_SCOPE_OUT/review.json"'''
-        fix = '''set -eu; test -f "$GIWRI_SCOPE_IN_REVIEW"; mkdir -p "$GIWRI_SCOPE_OUT/work"; cp -a "$GIWRI_SCOPE_IN_WORK/." "$GIWRI_SCOPE_OUT/work/"; chmod -R u+w "$GIWRI_SCOPE_OUT/work"; mkdir -p "$GIWRI_SCOPE_OUT/session"; echo fix > "$GIWRI_SCOPE_OUT/session/history"; echo fixed > "$GIWRI_SCOPE_OUT/work/count"'''
+        review = '''set -eu; mkdir -p "$GIWRI_SCOPE_OUT/work"; cp -a "$GIWRI_SCOPE_IN_WORK/." "$GIWRI_SCOPE_OUT/work/"; if [ -f "$GIWRI_SCOPE_IN_WORK/count" ]; then d=done; else d=changes; fi; printf '{"decision":"%s","notes":"fix it"}' "$d" > "$GIWRI_SCOPE_OUT/review.json"'''
+        fix = '''set -eu; test -f "$GIWRI_SCOPE_IN_REVIEW"; mkdir -p "$GIWRI_SCOPE_OUT/work"; cp -a "$GIWRI_SCOPE_IN_WORK/." "$GIWRI_SCOPE_OUT/work/"; chmod -R u+w "$GIWRI_SCOPE_OUT/work"; echo fixed > "$GIWRI_SCOPE_OUT/work/count"'''
         outcome, count = self.run_graph("review", {"review": review, "fix": fix}, ['brief="fixture"', 'rounds=2'])
         self.assertEqual(outcome["successes"], 1)
         self.assertEqual(count, "fixed\n")
