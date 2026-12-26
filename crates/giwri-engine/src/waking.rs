@@ -1294,12 +1294,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             secrets: delivered.provenance().clone(),
             streams: drained,
             capture_directory,
-            scratch: verdict,
+            scratch: verdict.clone(),
             // Removed as soon as the payload is done with it, on every path
             // that made one, and recorded beside the other removals.
             // Retention is limited to the watchdog's own terminal verdict.
-            scratch_cleanup: if self.retain_scratch_on_limit && verdict == ScratchVerdict::Exceeded
-            {
+            scratch_cleanup: if self.retain_scratch_on_limit && verdict.detail().is_some() {
                 scratch.retain()
             } else {
                 scratch.discard()
@@ -1629,6 +1628,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             caches,
         } = attempted;
 
+        let scratch_stop = scratch.diagnostic();
+
         // The streams first, and before anything that can fail. Everything
         // below can lose the ability to observe this attempt — a view that
         // cannot be walked, a value that cannot be preserved, a terminal group
@@ -1659,7 +1660,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             observed_at,
             record,
         ) {
-            Ok(attempt) => Ok(Attempt { caches, ..attempt }),
+            Ok(attempt) => Ok(Attempt {
+                caches,
+                scratch_stop,
+                ..attempt
+            }),
             Err(cause) => {
                 // A staged attempt's streams may be a stopped member's
                 // partial output, which must never reach the CAS.
@@ -1787,6 +1792,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             result,
             fate,
             caches: Vec::new(),
+            scratch_stop: None,
         })
     }
 
@@ -2417,6 +2423,7 @@ pub struct Attempt {
     result: WakingResult,
     fate: Option<ActivationFate>,
     caches: Vec<CacheReport>,
+    scratch_stop: Option<String>,
 }
 
 impl Attempt {
@@ -2531,19 +2538,19 @@ impl ActivationOutcome {
         }
     }
 
-    /// The engine's own account of a *known* non-launch, when that is what
-    /// happened.
+    /// The engine's own account of an end it brought about itself: a *known*
+    /// non-launch, or a stop by the scratch watchdog.
     ///
     /// The durable record keeps the registered detail code; this prose is
-    /// live-only, and a caller wanting to show an operator why nothing ran has
+    /// live-only, and a caller wanting to show an operator the reason has
     /// this one chance at it. A substitution has none: nothing was launched
     /// and nothing failed to launch either.
     #[must_use]
-    pub fn undelivered_launch(&self) -> Option<String> {
+    pub fn engine_diagnostic(&self) -> Option<String> {
         match self {
             Self::Attempted(attempt) => match attempt.result().outcome() {
                 AttemptOutcome::NeverLaunched(failure) => Some(failure.to_string()),
-                AttemptOutcome::Ended(_) => None,
+                AttemptOutcome::Ended(_) => attempt.scratch_stop.clone(),
             },
             Self::Substituted { .. } => None,
         }
@@ -3061,8 +3068,10 @@ mod tests {
             std::fs::create_dir(&closed).expect("the scratch takes a directory");
             std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000))
                 .expect("closed to its owner");
+            // Started in the scratch itself: the root is the helper's to make,
+            // and this stand-in has no helper.
             let payload = SandboxSpec::new(
-                spec.sandbox_root().to_path_buf(),
+                directory.to_path_buf(),
                 vec![
                     "/bin/sh".to_owned(),
                     "-c".to_owned(),
@@ -3588,14 +3597,13 @@ mod tests {
         );
     }
 
-    /// A scratch the watchdog cannot measure is stopped as though it were
-    /// past its bound, because whatever it holds would otherwise go
-    /// uncounted; the Waking's exit is the engine's doing, so it is recorded
+    /// A scratch the watchdog still cannot measure after several polls is
+    /// stopped, because whatever it holds would otherwise go uncounted; the Waking's exit is the engine's doing, so it is recorded
     /// under the watchdog's own detail rather than the payload's status. A
     /// directory the watchdog cannot enter is stopped, while cleanup restores
     /// owner permissions and removes the execution tree.
     #[test]
-    fn a_scratch_the_watchdog_cannot_measure_is_stopped_as_past_its_bound() {
+    fn a_scratch_the_watchdog_cannot_measure_is_stopped_and_says_why() {
         let engine = engine();
         let registry = MemoryRecordRegistry::new();
         let timeline: Timeline = Arc::default();
@@ -3615,13 +3623,15 @@ mod tests {
 
         let attempt = executor
             .execute(&shell("exit 0", ""), any_effective_runtime())
-            .expect("a stopped Waking is a known, recorded outcome")
-            .expect_attempted();
+            .expect("a stopped Waking is a known, recorded outcome");
+        let told = attempt.engine_diagnostic().expect("the stop is explained");
+        assert!(told.ends_with("'closed' in it cannot be read"), "{told}");
+        let attempt = attempt.expect_attempted();
         let classification = attempt.result().classification();
         assert_eq!(classification.disposition(), Disposition::ExecutionFailed);
         assert_eq!(
             classification.detail().map(DispositionDetail::code),
-            Some(DetailCode::ScratchLimitExceeded)
+            Some(DetailCode::ScratchUnmeasurable)
         );
         assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Removed);
         // Reopened so the test's own directory can be removed.
@@ -3666,7 +3676,7 @@ mod tests {
                 .classification()
                 .detail()
                 .map(DispositionDetail::code),
-            Some(DetailCode::ScratchLimitExceeded)
+            Some(DetailCode::ScratchUnmeasurable)
         );
         assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Retained);
         let path = engine
@@ -7822,7 +7832,7 @@ mod tests {
         assert_eq!(attempted.disposition(), Disposition::Resolved);
         assert!(attempted.waking().is_some());
         assert_eq!(
-            attempted.undelivered_launch(),
+            attempted.engine_diagnostic(),
             None,
             "a payload that ended has no non-launch to explain"
         );
@@ -7841,7 +7851,7 @@ mod tests {
         assert_eq!(refused.disposition(), Disposition::ExecutionFailed);
         assert!(
             refused
-                .undelivered_launch()
+                .engine_diagnostic()
                 .is_some_and(|failure| failure.contains("private mount namespace")),
             "the engine's own account of why nothing started"
         );
@@ -7876,7 +7886,7 @@ mod tests {
             "an attempt's own decision is recorded beside the Waking it authorized"
         );
         assert_eq!(
-            substituted.undelivered_launch(),
+            substituted.engine_diagnostic(),
             None,
             "nothing was launched and nothing failed to launch either"
         );

@@ -11,13 +11,14 @@ pub struct AwakenVisit {
     pub summon: String,
     pub disposition: String,
     pub attempted: bool,
-    /// The live reason a known-never-launched attempt gave, rendered for the
-    /// operator. An annotation, not a recorded fact: the durable `WakingResult`
+    /// The live reason for an end the engine brought about itself, rendered for
+    /// the operator: an attempt known never to have launched, or a payload the
+    /// scratch watchdog stopped. An annotation, not a recorded fact: the durable `WakingResult`
     /// carries the registered detail code, and this carries the prose the
     /// engine still held when the attempt was decided — a refused sandbox
     /// specification, an unstartable image, an undeliverable secret — which
     /// would otherwise be invisible until someone re-derived it. Absent for
-    /// every attempt whose payload actually ran.
+    /// every attempt whose payload ran and was left to end itself.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub diagnostic: Option<String>,
     /// How many destination paths an engine-side boundary crossing brought
