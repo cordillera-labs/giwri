@@ -7,6 +7,17 @@ use tempfile::TempDir;
 
 #[test]
 fn stopped_member_does_not_publish_partial_slot() {
+    assert_partial_slot_is_discarded("", "");
+}
+
+#[test]
+fn stopped_networked_member_declared_safe_does_not_publish_partial_slot() {
+    assert_partial_slot_is_discarded("capabilities = [\"network\"]", "ambiguous_retry = \"safe\"");
+}
+
+/// Run a group whose failing member stops `slow`, which selects a Runtime
+/// with `authority` and declares `policy`.
+fn assert_partial_slot_is_discarded(authority: &str, policy: &str) {
     let root = TempDir::new().expect("temporary project");
     fs::write(
         root.path().join("giwri.toml"),
@@ -23,6 +34,8 @@ name = "fail-fast-partial"
 entries = ["seed"]
 default-runtime = "local"
 [ritual.runtime.local]
+[ritual.runtime.slow]
+__AUTHORITY__
 [ritual.summon.seed]
 command = ["sh", "-c", "printf seed > out/value"]
 binding = [{ kind = "create", path = "/out/" }]
@@ -33,6 +46,8 @@ input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 outcomes.pass = { exit = 0 }
 outcomes.fail = { exit = 1 }
 [ritual.summon.slow]
+runtime = "slow"
+__POLICY__
 command = ["sh", "-c", "printf partial > out/report; : > '__MARKER__'; i=0; while [ \"$i\" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done; exit 0"]
 binding = [{ kind = "create", path = "/out/" }]
 slots.report = { path = "/out/report", kind = "file" }
@@ -47,6 +62,8 @@ command = ["sh", "-c", "test ! -e in/report"]
 when = { producer = "suites", outcome = "stopped" }
 input = [{ from = "slow.report", target = "/in/report", access = "read", optional = true }]
 "#)
+    .replace("__AUTHORITY__", authority)
+    .replace("__POLICY__", policy)
     .replace("__MARKER__", marker.to_str().expect("marker path is UTF-8"));
     fs::write(root.path().join("ritual.toml"), ritual).expect("write Ritual");
 

@@ -42,7 +42,11 @@ impl fmt::Display for ConsumerCohortError {
                 write!(f, "fail-fast member '{name}' declares unsafe retry")
             }
             Self::EffectfulMember(name) => {
-                write!(f, "fail-fast member '{name}' has external-effect authority")
+                write!(
+                    f,
+                    "fail-fast member '{name}' has external-effect authority; a command may \
+                     declare ambiguous_retry = \"safe\" to allow stopping it"
+                )
             }
             Self::MissingRuntime(name) => {
                 write!(f, "fail-fast member '{name}' has no resolved Runtime")
@@ -213,6 +217,10 @@ pub(crate) fn unproducible_label<'a>(
         })
 }
 
+/// Whether a fail-fast stop may abandon this member partway.
+///
+/// A stop leaves the same unknown a crash does, so the author's answer for a
+/// crash, `ambiguous_retry`, answers for it too.
 pub(crate) fn validate_fenceable(
     ritual: &ConsumerRitual,
     member: &Name,
@@ -231,7 +239,8 @@ pub(crate) fn validate_fenceable(
             .or(ritual.default_runtime.as_ref())
             .and_then(|name| ritual.runtimes.get(name))
             .ok_or_else(|| ConsumerCohortError::MissingRuntime(member.clone()))?;
-        if runtime.grants_external_effect() {
+        if runtime.grants_external_effect() && summon.ambiguous_retry != Some(AmbiguousRetry::Safe)
+        {
             return Err(ConsumerCohortError::EffectfulMember(member.clone()));
         }
     }
