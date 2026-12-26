@@ -25,17 +25,24 @@ def payload(doc, name, script):
 
 
 def small_runtime(doc):
-    start = doc.index('[ritual.runtime.agent]')
+    """Give every Runtime a small userspace, keeping the secrets it declares."""
+    start = doc.index('[ritual.runtime.')
     end = doc.index('[ritual.argument.', start)
+    names = re.findall(r'^\[ritual\.runtime\.(\w+)\]$', doc[start:end], flags=re.M)
     runtime = ''
-    for name in ("agent", "toolchain"):
-        runtime += f'[ritual.runtime.{name}]\n[ritual.runtime.{name}.source.nix]\nnixpkgs = "{PIN}"\npackages = ["bash", "coreutils"]\n\n'
+    for name in names:
+        table = doc[start:end].split(f'[ritual.runtime.{name}]\n', 1)[1].split('\n[', 1)[0]
+        secrets = "".join(line + "\n" for line in table.splitlines() if line.startswith("secrets = "))
+        runtime += f'[ritual.runtime.{name}]\n{secrets}[ritual.runtime.{name}.source.nix]\nnixpkgs = "{PIN}"\npackages = ["bash", "coreutils"]\n\n'
     return doc[:start] + runtime + doc[end:]
+
+
+SECRETS = {"codex": "codex-auth", "claude": "claude-token"}
 
 
 @unittest.skipUnless(os.environ.get("GIWRI_GRAPH_TESTS") == "1", "requires sandbox and Nix")
 class GraphTests(unittest.TestCase):
-    def run_graph(self, kind, commands, args):
+    def run_graph(self, kind, commands, args, harness="codex"):
         TEST_ROOT.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=TEST_ROOT) as directory:
             root = Path(directory)
@@ -49,7 +56,10 @@ class GraphTests(unittest.TestCase):
             cmd = ["giwri", "--project", str(root), "--json", "invoke", str(ritual), "--unlinked"]
             for arg in args:
                 cmd.extend(["--argument", arg])
-            result = subprocess.run(cmd, text=True, capture_output=True, timeout=600)
+            # Only the chosen harness's credential is supplied.
+            cmd.extend(["--secret", f"{SECRETS[harness]}=GIWRI_TEST_CREDENTIAL"])
+            environment = {**os.environ, "GIWRI_TEST_CREDENTIAL": "not-a-credential"}
+            result = subprocess.run(cmd, text=True, capture_output=True, timeout=600, env=environment)
             data = json.loads(result.stdout)
             if "error" in data:
                 self.fail(str(data))
@@ -70,20 +80,29 @@ class GraphTests(unittest.TestCase):
             return data["payload"]["outcome"], count
 
     def test_build_failure_retries_and_feedback_reaches_agent(self):
-        implement = '''set -eu; mkdir -p "$GIWRI_SCOPE_OUT/work"; cp -a "$GIWRI_SCOPE_IN_WORK/." "$GIWRI_SCOPE_OUT/work/"; chmod -R u+w "$GIWRI_SCOPE_OUT/work"; n=0; [ ! -f "$GIWRI_SCOPE_OUT/work/count" ] || n=$(cat "$GIWRI_SCOPE_OUT/work/count"); if [ "$n" -gt 0 ]; then test -f "${GIWRI_SCOPE_IN_FEEDBACK:-/missing}"; test -f "${GIWRI_SCOPE_IN_SESSION:-/missing}/history"; fi; mkdir -p "$GIWRI_SCOPE_OUT/session"; echo transcript > "$GIWRI_SCOPE_OUT/session/history"; echo $((n+1)) > "$GIWRI_SCOPE_OUT/work/count"; echo summary > "$GIWRI_SCOPE_OUT/summary.txt"'''
+        agent = '''set -eu; mkdir -p "$GIWRI_SCOPE_OUT/work"; cp -a "$GIWRI_SCOPE_IN_WORK/." "$GIWRI_SCOPE_OUT/work/"; chmod -R u+w "$GIWRI_SCOPE_OUT/work"; n=0; [ ! -f "$GIWRI_SCOPE_OUT/work/count" ] || n=$(cat "$GIWRI_SCOPE_OUT/work/count"); if [ "$n" -gt 0 ]; then test -f "${GIWRI_SCOPE_IN_FEEDBACK:-/missing}"; test -f "${GIWRI_SCOPE_IN_SESSION:-/missing}/history"; fi; mkdir -p "$GIWRI_SCOPE_OUT/session"; echo transcript > "$GIWRI_SCOPE_OUT/session/history"; echo $((n+1)) > "$GIWRI_SCOPE_OUT/work/count"; echo summary > "$GIWRI_SCOPE_OUT/summary.txt"'''
         gate = '''n=$(cat "$GIWRI_SCOPE_IN_WORK/count"); echo "test feedback" > "$GIWRI_SCOPE_OUT/report.txt"; [ "$n" -ge 2 ]'''
-        outcome, count = self.run_graph("implement", {"implement": implement, "build_test": gate}, ['task="fixture"', 'attempts=2'])
-        self.assertEqual(outcome["successes"], 1)
-        self.assertEqual(count, "2\n")
-        outcome, count = self.run_graph("implement", {"implement": implement, "build_test": gate}, ['task="fixture"', 'attempts=1'])
-        self.assertEqual(outcome["successes"], 0)
-        self.assertEqual(outcome["exhausted"], 1)
-        self.assertIsNone(count)
+        for harness, other in (("codex", "claude"), ("claude", "codex")):
+            with self.subTest(harness=harness):
+                # The harness not chosen would fail the run if it were started.
+                commands = {harness: agent, other: "exit 42", "build_test": gate}
+                choice = ['task="fixture"', f'harness="{harness}"']
+                outcome, count = self.run_graph("implement", commands, choice + ["attempts=2"], harness)
+                self.assertEqual(outcome["successes"], 1)
+                self.assertEqual(outcome["failures"], 0)
+                self.assertEqual(count, "2\n")
+                outcome, count = self.run_graph("implement", commands, choice + ["attempts=1"], harness)
+                self.assertEqual(outcome["successes"], 0)
+                self.assertEqual(outcome["exhausted"], 1)
+                self.assertIsNone(count)
 
     def test_agent_failure_never_delivers(self):
-        outcome, count = self.run_graph("implement", {"implement": "exit 42"}, ['task="fixture"'])
-        self.assertEqual(outcome["successes"], 0)
-        self.assertIsNone(count)
+        for harness in ("codex", "claude"):
+            with self.subTest(harness=harness):
+                outcome, count = self.run_graph("implement", {harness: "exit 42"}, ['task="fixture"', f'harness="{harness}"'], harness)
+                self.assertEqual(outcome["successes"], 0)
+                self.assertGreater(outcome["failures"], 0)
+                self.assertIsNone(count)
 
     def test_invalid_review_contract_never_delivers(self):
         review = '''mkdir -p "$GIWRI_SCOPE_OUT/work"; printf not-json > "$GIWRI_SCOPE_OUT/review.json"'''
