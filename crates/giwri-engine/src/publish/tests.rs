@@ -357,6 +357,32 @@ fn a_missing_or_non_directory_parent_is_a_destination_failure() {
     );
 }
 
+/// A missing parent is refused naming the step that resolves it, and the
+/// refusal creates nothing beneath the path it names.
+#[test]
+fn a_missing_parent_refusal_names_the_next_step_and_creates_nothing() {
+    let store = store();
+    let registry = MemoryRecordRegistry::new();
+    let workspace = TempDir::new().expect("a temporary workspace");
+    let source = store
+        .preserve(DigestDomain::FileContent, b"bytes\n")
+        .expect("the fixture value preserves")
+        .digest();
+
+    let missing = workspace.path().join("absent");
+    let destination = missing.join("out");
+    let error =
+        publish_safe_file(source, &destination, authority(), &store, &registry).unwrap_err();
+    assert!(
+        matches!(&error, PublishFailure::Destination(refusal)
+                if refusal.path() == missing.as_path()
+                    && refusal.message()
+                        == "destination parent does not exist; create the directory, then publish again"),
+        "a missing parent names the next step: {error}"
+    );
+    assert!(!missing.exists());
+}
+
 /// A destination spelling a `.` or `..` segment is refused before anything
 /// external is observed: `..` asked of a held descriptor names that
 /// directory's *parent*, so a component renamed mid-attempt could send the
