@@ -572,11 +572,6 @@ fn report_awaken(
     let mut choose = |question: &crate::history_association::AssociationQuestion| {
         prompt_history_association(question, err)
     };
-    let before = crate::project_overview::runs(anchored.path())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|run| run.id)
-        .collect::<std::collections::BTreeSet<_>>();
     let result = crate::awaken_command::run_anchored_with_association_and_pool(
         anchored,
         path,
@@ -590,32 +585,6 @@ fn report_awaken(
         &mut choose,
         &mut warnings,
     );
-    if !json && result.is_ok() {
-        let mut rendered = Vec::new();
-        let code = render_awaken_result(json, result, warnings, &mut rendered, err);
-        // The run this invocation made, when exactly one appeared: then the
-        // report ends by naming it. Otherwise — the history unreadable, or
-        // another invocation's run landing alongside — the report is left as
-        // rendered rather than guessing which run was this one.
-        let pointed = crate::project_overview::runs(anchored.path())
-            .ok()
-            .map(|runs| {
-                runs.into_iter()
-                    .filter(|run| !before.contains(&run.id))
-                    .collect::<Vec<_>>()
-            })
-            .and_then(|new_runs| <[_; 1]>::try_from(new_runs).ok())
-            .map(|[recent]| {
-                format!(
-                    "{}\nGraphInstance: {} (inspect with `giwri report {}`)\n",
-                    String::from_utf8_lossy(&rendered).trim_end(),
-                    recent.id,
-                    recent.id
-                )
-            });
-        let _ = out.write_all(pointed.as_ref().map_or(&rendered[..], String::as_bytes));
-        return code;
-    }
     render_awaken_result(json, result, warnings, out, err)
 }
 
@@ -2881,6 +2850,14 @@ mod tests {
             .expect("the completed run admitted its root");
         let root_id = root.id().to_string();
         let graph_instance = root.graph_instance().to_string();
+        let pointer = format!(
+            "GraphInstance: {graph_instance} (inspect with `giwri report {graph_instance}`)"
+        );
+        let naming: Vec<&str> = stdout
+            .lines()
+            .filter(|line| line.contains(&graph_instance))
+            .collect();
+        assert_eq!(naming, [pointer.as_str()], "{stdout}");
         drop(registry);
         drop(content);
 
@@ -2911,6 +2888,7 @@ mod tests {
         let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(envelope["payload"]["resume"]["no_work"], true, "{envelope}");
         assert_eq!(envelope["payload"]["resume"]["parent"], root_id);
+        assert_eq!(envelope["payload"]["graph_instance"], graph_instance);
         assert!(envelope["payload"]["resume"]["child"].is_null());
         assert_eq!(stderr, "");
         assert_eq!(
@@ -3085,6 +3063,7 @@ mod tests {
         );
         let warning = shadowed_helper_warning(&shadow);
         let payload = crate::awaken_command::AwakenPayload {
+            graph_instance: "graph_instance:01920000-0000-7000-8000-000000000001".to_owned(),
             entries: vec!["build".to_owned()],
             sandbox: "linux-namespaces".to_owned(),
             visits: Vec::new(),

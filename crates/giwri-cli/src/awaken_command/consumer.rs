@@ -372,6 +372,7 @@ pub(super) fn run(
         })
         .collect();
     let payload = AwakenPayload {
+        graph_instance: instance.id().to_string(),
         entries: entries.iter().map(ToString::to_string).collect(),
         sandbox: sandbox_kind.keyword().to_owned(),
         visits: driver.visits_report,
@@ -2732,6 +2733,7 @@ pub(super) fn resume(
             recovered.visits.values(),
         );
         let payload = AwakenPayload {
+            graph_instance: instance.id().to_string(),
             entries,
             sandbox: instance.executor_profile().to_owned(),
             visits: Vec::new(),
@@ -2869,6 +2871,7 @@ pub(super) fn resume(
         })
         .collect();
     let payload = AwakenPayload {
+        graph_instance: instance.id().to_string(),
         entries,
         sandbox: sandbox_kind.keyword().to_owned(),
         visits: driver.visits_report,
