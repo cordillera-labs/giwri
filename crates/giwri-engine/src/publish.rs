@@ -592,7 +592,8 @@ where
             return Err(PublishFailure::Destination(Refusal::at(
                 ancestor.clone(),
                 if found == NodeState::Absent {
-                    "destination parent does not exist".to_owned()
+                    "destination parent does not exist; create the directory, then publish again"
+                        .to_owned()
                 } else {
                     "destination parent is not a directory".to_owned()
                 },
