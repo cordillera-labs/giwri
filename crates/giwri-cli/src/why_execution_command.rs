@@ -3555,6 +3555,27 @@ pub(crate) fn run_report_anchored(
     ))
 }
 
+/// `report`'s text for a person: the run's tree, the run and project it is
+/// of, and under `verbose` every record behind it.
+pub(crate) fn run_report_tree_anchored(
+    anchored: &ProjectAnchor,
+    graph_instance: &str,
+    verbose: bool,
+) -> Result<String, GiwriError> {
+    let location = "report.graph-instance";
+    let recorded = Recorded::read(location, anchored)?;
+    let view = overlay::instance_view(&recorded, graph_instance, location, anchored.path())?;
+    let mut text = crate::execute::present_run(&view.topology, &view.overlay);
+    if verbose {
+        let answer = explain_graph_instance_outcome(&recorded, graph_instance, anchored.path())?;
+        text.push_str("\n\n");
+        text.push_str(&crate::awaken_command::render_graph_instance_outcome(
+            &answer,
+        ));
+    }
+    Ok(text)
+}
+
 /// One recorded answer in this surface's success envelope.
 ///
 /// Generic over the answer rather than written out per question, because the

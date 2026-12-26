@@ -65,8 +65,9 @@ impl Drop for ClearProjectContext {
     }
 }
 
+/// What the terminal in front of a human report can show.
 #[derive(Clone, Copy)]
-struct PresentationPolicy {
+pub(crate) struct PresentationPolicy {
     color: bool,
     unicode: bool,
 }
@@ -81,10 +82,25 @@ struct TerminalCapabilities {
 }
 
 impl PresentationPolicy {
-    const PLAIN: Self = Self {
-        color: false,
-        unicode: false,
-    };
+    pub(crate) const PLAIN: Self = Self::styled(false, false);
+
+    pub(crate) const fn styled(color: bool, unicode: bool) -> Self {
+        Self { color, unicode }
+    }
+
+    /// `text` in `color`, or as it is where color is off.
+    pub(crate) fn paint(self, color: &str, text: &str) -> String {
+        if self.color {
+            format!("{color}{text}\x1b[0m")
+        } else {
+            text.to_owned()
+        }
+    }
+
+    /// The spelling of one symbol this terminal can show.
+    pub(crate) const fn symbol<'a>(self, unicode: &'a str, ascii: &'a str) -> &'a str {
+        if self.unicode { unicode } else { ascii }
+    }
 
     fn process_stdout() -> Self {
         Self::from_environment(std::io::stdout().is_terminal(), &|name| {
@@ -177,6 +193,26 @@ fn present_human(text: &str) -> String {
         }
     }
     rendered
+}
+
+/// One recorded run's tree, then the run and the project it was read from.
+///
+/// Its marks and colors are chosen where each fact is known, so it never
+/// passes through [`present_human`], which has only the finished words.
+pub(crate) fn present_run(
+    topology: &giwri_protocol::StaticTopology,
+    overlay: &giwri_protocol::RuntimeOverlay,
+) -> String {
+    let policy = PRESENTATION.with(std::cell::Cell::get);
+    let mut source = overlay.graph_instance.clone();
+    if let Some(project) = project_context() {
+        let _ = write!(source, "\n{} ({})", project.root, project.resolution);
+    }
+    format!(
+        "{}\n\n{}",
+        crate::run_tree::render(topology, overlay, policy),
+        policy.paint("\x1b[2m", &source)
+    )
 }
 
 pub(crate) fn set_project_context(root: &Path, explicit: bool) {
@@ -335,9 +371,12 @@ fn execute_with_policy(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) 
                 err,
             );
         }
-        Command::Report { graph_instance } => {
+        Command::Report {
+            graph_instance,
+            verbose,
+        } => {
             return match graph_instance {
-                Some(graph_instance) => dispatch_report(&cli, graph_instance, out, err),
+                Some(graph_instance) => dispatch_report(&cli, graph_instance, *verbose, out, err),
                 None => dispatch_list(&cli, crate::cli::ListTarget::Runs, out, err),
             };
         }
@@ -987,22 +1026,47 @@ fn dispatch_resume(
     render_awaken_result(cli.json, result, warnings, out, err)
 }
 
-fn dispatch_report(cli: &Cli, id: &str, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
-    let answer = crate::why_execution_command::run_report_anchored;
-    dispatch_recorded_instance(cli, id, answer, out, err)
+fn dispatch_report(
+    cli: &Cli,
+    id: &str,
+    verbose: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let answer = |anchored: &giwri_engine::ProjectAnchor| {
+        if cli.json {
+            crate::why_execution_command::run_report_anchored(true, anchored, id)
+        } else {
+            crate::why_execution_command::run_report_tree_anchored(anchored, id, verbose)
+        }
+    };
+    dispatch_recorded_instance(cli, &answer, out, err)
 }
 
 fn dispatch_overlay(cli: &Cli, id: &str, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
-    let answer = crate::why_execution_command::run_graph_overlay_anchored;
-    dispatch_recorded_instance(cli, id, answer, out, err)
+    let answer = |anchored: &giwri_engine::ProjectAnchor| {
+        let rendered =
+            crate::why_execution_command::run_graph_overlay_anchored(cli.json, anchored, id)?;
+        if cli.json {
+            return Ok(rendered);
+        }
+        let names_a_run = id
+            .parse::<giwri_domain::RecordId>()
+            .is_ok_and(|id| id.kind() == giwri_domain::RecordKind::GraphInstance);
+        Ok(present_human(&if names_a_run {
+            format!("GraphInstance: {id}\n{rendered}")
+        } else {
+            rendered
+        }))
+    };
+    dispatch_recorded_instance(cli, &answer, out, err)
 }
 
 /// `report` and `graph <graph-instance>`: one question about a recorded
 /// `GraphInstance`, read from the project root.
 fn dispatch_recorded_instance(
     cli: &Cli,
-    graph_instance: &str,
-    answer: fn(bool, &giwri_engine::ProjectAnchor, &str) -> Result<String, GiwriError>,
+    answer: &dyn Fn(&giwri_engine::ProjectAnchor) -> Result<String, GiwriError>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
@@ -1010,21 +1074,9 @@ fn dispatch_recorded_instance(
         Ok(anchored) => anchored,
         Err(reported) => return reported,
     };
-    match answer(cli.json, &anchored, graph_instance) {
+    match answer(&anchored) {
         Ok(rendered) => {
-            if cli.json {
-                let _ = writeln!(out, "{rendered}");
-            } else {
-                let report = if graph_instance
-                    .parse::<giwri_domain::RecordId>()
-                    .is_ok_and(|id| id.kind() == giwri_domain::RecordKind::GraphInstance)
-                {
-                    format!("GraphInstance: {graph_instance}\n{rendered}")
-                } else {
-                    rendered
-                };
-                let _ = writeln!(out, "{}", present_human(&report));
-            }
+            let _ = writeln!(out, "{rendered}");
             ExitCode::from(EXIT_SUCCESS)
         }
         Err(error) => report_error(&error, cli.json, Vec::new(), out, err),
