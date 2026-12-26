@@ -6,27 +6,48 @@ argument; the review loop runs Codex only. They use a pinned
 Nix package set and a separately declared network-enabled Runtime. GIWRI
 supplies the Codex authentication file as a secret; it is copied only into
 the Waking's private scratch directory. Claude's token is supplied as an
-environment variable of its own Runtime. The implementation loop runs a
-separate `cargo build --workspace --all-features` and `cargo test --workspace
---all-features` gate on a copy of each candidate. Cargo's output is fed to the
-next attempt on failure. The gate script comes from the original Capture, not
-the agent's modified work tree. Exhaustion and command failures remain failure
-leaves; only a passing gate can publish a candidate.
+environment variable of its own Runtime. Exhaustion and command failures remain
+failure leaves.
+
+## The implementation loop
+
+Each attempt goes through these steps, and is published only if it passes them
+all:
+
+1. **`codex` or `claude`** makes the change.
+2. **`candidate`** formats it with `cargo fmt`, so no attempt is spent on
+   formatting.
+3. **`checks`** runs Clippy beside the build and tests. The first to fail stops
+   the other, and its output goes to the next attempt.
+4. **`review_codex` or `review_claude`** reads the change against the task. If it
+   asks for changes, its notes go to the next attempt.
+
+The agent keeps its session from one attempt to the next; the reviewer starts
+afresh each time. `attempts` is one budget for both kinds of return, so a change
+still being sent back on the last attempt is not published. A check that crashes
+or runs out of time fails the run, because its result says nothing about the
+change. The check scripts come from the original Capture, not the agent's
+modified work tree.
+
+The reviewer is a language model, so its approval is not a deterministic
+correctness check. Read the result before using it.
+
+## Inputs and records
 
 Each attempt receives its task, captured work, and any retry feedback as
 GIWRI-declared inputs. The workflow has no mid-Waking steering channel: new
 feedback is delivered through a later Waking. The implementation Waking
 retains the output tree, the agent's final message, its session and its event
-stream, and the test Waking retains its report; the review Waking retains only
-its work tree and structured assessment. None of these reproduce
+stream, each check retains its log, and a review retains its structured
+assessment. None of these reproduce
 nondeterministic responses.
 
 ## Choosing the harness
 
 The loop's entry, `attempt`, turns the `harness` argument into an outcome, and
 `codex` and `claude` each run only on their own. `candidate` joins the two
-branches, so the gate, the next attempt and the delivery do not depend on which
-ran. Only the chosen harness's secret is needed.
+branches, so the checks, the next attempt and the delivery do not depend on which
+ran. The same harness does the review. Only the chosen harness's secret is needed.
 
 The two branches differ in what they are given:
 
@@ -34,8 +55,11 @@ The two branches differ in what they are given:
 - **Claude Code** runs the model named by the `claude_model` argument,
   `claude-haiku-5-5` by default. It is unfree, which a nixpkgs
   package list cannot select, so each visit downloads one pinned official
-  x86-64 Linux build and checks its SHA-512. It has no Rust toolchain: building
-  and testing are left to the gate.
+  x86-64 Linux build and checks its SHA-512. It has no Rust toolchain: that work
+  is left to the later steps. The reviewer runs `claude_review_model`,
+  `claude-opus-5-5` by default.
+
+## The review loop
 
 The review loop takes an explicit `review-input/change.diff` in the captured
 project. Codex reviews the supplied change and current files, gives a
@@ -43,8 +67,8 @@ structured decision, and passes findings to a fixing agent before another
 review. Exhaustion is not approval. This first example needs an externally
 prepared diff: GIWRI does not yet provide a capture comparison command. The
 reviewer is an LLM, so its approval is not a deterministic correctness check.
-The review loop does not run the build/test gate; compose it with the
-implementation loop when that gate is required.
+This loop does not run the checks. Use it for a change made elsewhere; the
+implementation loop reviews its own.
 
 ## Prerequisites
 
@@ -72,8 +96,8 @@ used again.
 GIWRI's project Capture
 excludes `.git`; commands that depend on repository history need explicit
 inputs. Configure the project's `giwri.toml` Capture grant to include the
-project source, `examples/real-codex/test-gate.sh`,
-`examples/real-codex/warm-sources.sh`, and, for review,
+project source, the scripts in
+`examples/real-codex`, and, for the review loop,
 `review-input/change.diff`. Exclude build caches, credential files and
 `giwri-results`. Inspect the grant with `giwri status` before starting: all
 included files become durable captured content.
@@ -94,10 +118,11 @@ its pinned Runtime and provides `/var/tmp`. `/bin/sh` is `dash`, because Nix's
 file owned by the host's root, which this sandbox cannot show, and
 `test-gate.sh` skips them by name.
 
-## The build cache
+## The build caches
 
 The build and test gate keeps its Cargo target, downloaded crates and a copy of
-the source in the project's `real-codex-build` cache, so a retry or a later run
+the source in the project's `real-codex-build` cache, and Clippy keeps its own in
+`real-codex-clippy`, so a retry or a later run
 does not start cold. `warm-sources.sh` keeps unchanged files' times, without
 which Cargo would rebuild the whole workspace each time.
 
@@ -111,15 +136,17 @@ Compiling this repository for the gate, measured on 2026-12-24 on a shared
 | Cache, one file edited in `giwri-engine` | 5 min |
 
 Running the tests takes as long as before, and is now most of the gate: with
-nothing changed, a passing gate compiled for 12 s of its 21 minutes. Two costs
-come with the cache:
+nothing changed, a passing gate compiled for 12 s of its 21 minutes. Three
+costs come with the caches:
 
 - **Disk.** Each run that uses the cache adds a generation, and old ones stay
   until removed. Seven runs took about 7 GB. `giwri cache list` shows the size
   and `giwri cache prune real-codex-build` removes the old generations.
+- **Stopped checks.** A stopped check does not save its cache, so the next
+  attempt starts from the last one saved.
 - **Isolation.** The gate runs the candidate's own build scripts and tests, and
   they can write to the cache that later gates use. For a verdict that owes
-  nothing to earlier candidates, run `giwri cache clear real-codex-build` first.
+  nothing to earlier candidates, run `giwri cache clear` on both caches first.
 
 ## Run
 
@@ -144,11 +171,11 @@ giwri --json invoke examples/real-codex/implement.ritual.toml --unlinked \
 `harness` defaults to `codex`. For a harder task, add
 `--argument 'claude_model="claude-opus-5-5"'`.
 
-`attempts` defaults to three; set it using `--argument attempts=2`. The task
+`attempts` defaults to five; set it using `--argument attempts=2`. The task
 must respect the project's own instructions, including plan authorization.
-The output tree is `giwri-results/implemented` only after the build and suite
-pass. These gates do not prove the task was fulfilled and do not replace the
-repository's other quality checks, such as coverage.
+The output tree is `giwri-results/implemented` only after the checks
+pass and the reviewer accepts. That does not prove the task was fulfilled and
+does not replace the repository's other quality checks, such as coverage.
 
 For review, place the patch to inspect at `review-input/change.diff` before
 Capture, then run:
@@ -172,6 +199,7 @@ GIWRI_GRAPH_TESTS=1 python3 -m unittest discover -s examples/real-codex/tests
 ```
 
 The second command replaces only the command bodies and Runtime with small,
-deterministic stand-ins while preserving the production graph, for each harness. It requires the
-kernel sandbox and Nix, but no model credential. It checks retry feedback,
-exhaustion, failure without delivery, and a review/fix/review sequence.
+deterministic stand-ins while preserving the production graph. It requires the
+kernel sandbox and Nix, but no model credential. It checks what sends a change
+back and that the agent receives it, stopping a check, exhaustion, and failure
+without delivery.
