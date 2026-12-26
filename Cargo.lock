@@ -930,6 +930,7 @@ name = "giwri-store"
 version = "0.1.0"
 dependencies = [
  "giwri-domain",
+ "nix",
  "redb",
  "serde_json",
  "tempfile",

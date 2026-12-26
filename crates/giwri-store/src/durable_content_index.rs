@@ -9,7 +9,7 @@
 //! tables, and nothing authoritative ever reads this one.
 
 use crate::content_index::{ContentDescriptor, ContentIndex};
-use crate::durable_registry::{REGISTRY_DIRECTORY, REGISTRY_FILE, written_table};
+use crate::durable_registry::{REGISTRY_DIRECTORY, REGISTRY_FILE, opened_metadata, written_table};
 use crate::store_error::{LocatedRegistry, StoreError, StoreErrorKind, StoreResult};
 use giwri_domain::EnginePrivateRoot;
 use redb::{Database, ReadableDatabase as _, ReadableTable as _, TableDefinition};
@@ -50,10 +50,7 @@ impl DurableContentIndex {
         let path = directory.join(REGISTRY_FILE);
         match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_file() => {
-                let database = crate::durable_registry::opened_registry(
-                    Database::open(path),
-                    CONTENT_INDEX_LOCATION,
-                )?;
+                let database = opened_metadata(&directory, false, CONTENT_INDEX_LOCATION)?;
                 Ok(Some(Self {
                     database: Arc::new(database),
                 }))
@@ -87,10 +84,7 @@ impl DurableContentIndex {
             .join(EnginePrivateRoot::giwri_state().location().as_str())
             .join(REGISTRY_DIRECTORY);
         std::fs::create_dir_all(&directory).registry_write(CONTENT_INDEX_LOCATION)?;
-        let database = crate::durable_registry::opened_registry(
-            Database::create(directory.join(REGISTRY_FILE)),
-            CONTENT_INDEX_LOCATION,
-        )?;
+        let database = opened_metadata(&directory, true, CONTENT_INDEX_LOCATION)?;
         Ok(Self {
             database: Arc::new(database),
         })

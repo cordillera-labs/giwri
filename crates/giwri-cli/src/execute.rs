@@ -3945,6 +3945,53 @@ mod tests {
         );
     }
 
+    /// `why` about workflow history reads a project while another invocation
+    /// holds its registry, as a run does for its whole life, and answers
+    /// exactly as it does with nobody holding it.
+    #[test]
+    fn why_workflow_history_answers_while_the_registry_is_held() {
+        let (project, ritual) = awaken_project();
+        let root = project.path().to_str().unwrap();
+        let (tracked, _, status) = run_args_with_status(&[
+            "giwri",
+            "--json",
+            "--project",
+            root,
+            "ritual",
+            "track",
+            &ritual,
+            "--name",
+            "ci",
+        ]);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{tracked}");
+        let tracked: serde_json::Value = serde_json::from_str(&tracked).unwrap();
+        let grimoire = tracked["payload"]["grimoire"].as_str().unwrap();
+        let ask = || {
+            run_args_with_status(&[
+                "giwri",
+                "--json",
+                "--project",
+                root,
+                "why",
+                "grimoire",
+                grimoire,
+            ])
+        };
+        let unheld = ask();
+        assert_eq!(unheld.2, ExitCode::from(EXIT_SUCCESS), "{}", unheld.0);
+
+        let content = std::sync::Arc::new(giwri_store::ContentStore::new(
+            giwri_store::LocalObjectStore::open_existing(project.path())
+                .unwrap()
+                .expect("the run made an object layout"),
+        ));
+        let holder = giwri_store::DurableRecordRegistry::create(project.path(), content)
+            .expect("this test holds the registry, as a run would");
+
+        assert_eq!(ask(), unheld, "a held registry is read, and read the same");
+        drop(holder);
+    }
+
     /// Every project-state command requires an initialized root: an explicit
     /// `--project` naming a directory with no `giwri.toml` is one refusal,
     /// spelled identically across the commands that resolve a project.

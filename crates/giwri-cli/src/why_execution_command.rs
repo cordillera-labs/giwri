@@ -57,10 +57,7 @@ use giwri_engine::{
 };
 use giwri_engine::{AdmissionRecord, ExhaustionRecord, GroupResultRecord, MemberClaimRecord};
 use giwri_history::{HistoryClosure, HistoryIdentity, RitualRevisionId};
-use giwri_store::{
-    ContentStore, DurableRecordRegistry, LocalObjectStore, Promised, RecordRegistry,
-    RegisteredRecord,
-};
+use giwri_store::{ContentStore, LocalObjectStore, Promised, RegisteredRecord, RegistrySnapshot};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -848,9 +845,14 @@ pub struct WhyRuntimeResolution {
 /// Read once per invocation and then only asked questions: nothing here
 /// consults the store again while an answer is being composed, so one answer
 /// describes one durable state rather than several.
-#[derive(Debug)]
+///
+/// The default is a project that has recorded nothing and has no object
+/// layout to read from.
+#[derive(Debug, Default)]
 pub struct Recorded {
-    content: Arc<ContentStore<LocalObjectStore>>,
+    /// Absent only for a project with no object layout, whose history is
+    /// therefore empty; [`Recorded::content`] is how it is read.
+    content: Option<Arc<ContentStore<LocalObjectStore>>>,
     wakings: Vec<Waking>,
     evidence: Vec<WakingResultEvidence>,
     resolutions: Vec<ActivationResolutionFacts>,
@@ -1001,18 +1003,41 @@ impl Recorded {
     /// trusted reads, and classifies the frontier through the one
     /// implementation of the inferred-state table.
     fn read(location: &str, anchored: &ProjectAnchor) -> Result<Self, GiwriError> {
-        // Opened through the anchor's descriptor pathname, so both handles are
+        // Opened through the anchor's descriptor pathname, so both reads are
         // the same project's — and located by the name the operator spelled,
         // because a refusal naming a file descriptor explains nothing.
+        //
+        // Both are reads in fact. The object layout is opened only where it
+        // already exists, and the admissions are a snapshot copied between a
+        // running writer's writes rather than the registry's exclusive handle,
+        // so a question asked during a run is answered, and nothing in the
+        // project is created, repaired or changed by asking. Work the run has
+        // not finalized is simply not in the snapshot yet.
         let located = anchored.path().display().to_string();
         let held = anchored.descriptor_path();
-        let objects = map_record_storage(LocalObjectStore::create(&held), &located)?;
+        let objects = map_record_storage(LocalObjectStore::open_existing(&held), &located)?;
+        let registry = map_record_storage(RegistrySnapshot::read(&held), &located)?;
+        let snapshot = registry.admissions().to_vec();
+        let Some(objects) = objects else {
+            // No object layout has ever been made, so nothing was preserved
+            // and nothing can have been recorded — unless the registry says
+            // otherwise, which is damage to report rather than an empty
+            // history to answer from.
+            return if snapshot.is_empty() {
+                Ok(Self::default())
+            } else {
+                Err(unreadable(
+                    location,
+                    &giwri_engine::RecoveryFailure::Storage(giwri_store::StoreError::new(
+                        "store/objects",
+                        giwri_store::StoreErrorKind::UnreadableObjectStore(
+                            "the recorded history has no local object store".to_owned(),
+                        ),
+                    )),
+                ))
+            };
+        };
         let content = Arc::new(ContentStore::new(objects));
-        let registry = map_record_storage(
-            DurableRecordRegistry::create(&held, content.clone()),
-            &located,
-        )?;
-        let snapshot = map_record_storage(registry.enumerate(None), &located)?;
 
         let reads = Reads {
             content: content.as_ref(),
@@ -1070,7 +1095,7 @@ impl Recorded {
         let definition_history = giwri_history::load_history(reads.content, &registry)
             .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
         Ok(Self {
-            content,
+            content: Some(content),
             wakings,
             evidence,
             resolutions,
@@ -1097,6 +1122,16 @@ impl Recorded {
             frontier,
             definition_history,
         })
+    }
+
+    /// The object store every recorded body is read from.
+    ///
+    /// Only a project with no object layout has none, and its history is
+    /// empty, so no question about a recorded fact ever reaches this there.
+    fn content(&self) -> &ContentStore<LocalObjectStore> {
+        self.content
+            .as_deref()
+            .expect("a recorded fact's body lives in an object store that exists")
     }
 
     /// Whether any recorded fact names this attempt.
@@ -1392,7 +1427,7 @@ fn explain_runtime_resolution_anchored(
     let (resolution, result) = resolve_runtime_resolution(recorded, value)?;
     if let Some(ResolutionOutcome::Failed(refusal)) = result.map(RuntimeResolutionResult::outcome) {
         match giwri_engine::provider_rerun(
-            recorded.content.as_ref(),
+            recorded.content(),
             anchored,
             resolution.provider().as_str(),
             refusal,
@@ -1611,19 +1646,23 @@ fn fragment_of(fragment: &StdioFragment) -> WhyFragment {
     }
 }
 
-/// Why an ambiguous attempt left no diagnostic fragment, read from the capture
-/// modes the Waking itself recorded rather than from a guess.
+/// Why an attempt with no result has no diagnostic fragment either, read
+/// from the capture modes the Waking itself recorded rather than from a guess.
+///
+/// It claims no death. A reader cannot tell a run still executing from one
+/// whose engine stopped — the history of both says only that no result is
+/// recorded yet — so the statement says exactly that much.
 fn no_fragment(waking: &Waking) -> String {
     let envelope = waking.envelope();
     if envelope.stdout() == giwri_engine::StreamEnvelope::Uncaptured
         && envelope.stderr() == giwri_engine::StreamEnvelope::Uncaptured
     {
-        "no fragment survived: this attempt's streams were drained by readers that died \
-         with the engine, which is the ordinary case for a Waking lost to engine death"
+        "no fragment is recorded: no result is recorded yet, which is the ordinary case \
+         both for an attempt still running and for one whose engine stopped"
             .to_owned()
     } else {
-        "no fragment survived: this attempt's streams were drained by readers that died \
-         with the engine, so whatever a declared slot would have claimed was never observed"
+        "no fragment is recorded: no result is recorded yet, so whatever a declared slot \
+         would claim has not been observed"
             .to_owned()
     }
 }
@@ -2039,7 +2078,7 @@ pub fn explain_graph_instance(
         location,
     )?;
     let branch_recoveries = giwri_engine::reconstruct_branches_from_snapshot(
-        recorded.content.as_ref(),
+        recorded.content(),
         &recorded.snapshot,
         id,
         &Promised::nothing(),
@@ -2105,7 +2144,7 @@ pub fn explain_graph_instance_outcome(
     // Plan §6: a branch's leaves and frontier are derived from its facts
     // under the pinned plan.
     let mut leaf_outcomes = Vec::with_capacity(branches.len());
-    let content = recorded.content.as_ref();
+    let content = recorded.content();
     for branch in &branches {
         let outcome = consumer_branch_outcome(content, branch, project_root)?;
         leaf_outcomes.push(LeafOutcomeReport {
@@ -2142,7 +2181,7 @@ fn instance_branches<'a>(
     validate_revision_association(recorded, instance, location)?;
     let _ = graph_instance_links(recorded, id, instance, location)?;
     let branches = giwri_engine::reconstruct_branches_from_snapshot(
-        recorded.content.as_ref(),
+        recorded.content(),
         &recorded.snapshot,
         id,
         &Promised::nothing(),
@@ -2202,9 +2241,12 @@ fn load_graph_instance_invocation_arguments(
                 .arguments()
                 .iter()
                 .map(|argument| {
-                    let bytes = recorded.content.load(&argument.value()).map_err(|error| {
-                        unreadable(location, &giwri_engine::RecoveryFailure::Storage(error))
-                    })?;
+                    let bytes = recorded
+                        .content()
+                        .load(&argument.value())
+                        .map_err(|error| {
+                            unreadable(location, &giwri_engine::RecoveryFailure::Storage(error))
+                        })?;
                     let value = CanonicalJson::parse(&bytes).map_err(|error| {
                         corrupt_provenance(
                             location,
@@ -2306,7 +2348,7 @@ fn validate_revision_association(
         // damaged store is reported as damaged history here, before any
         // association is claimed for it.
         let pinned =
-            crate::awaken_command::pinned_document(&recorded.content, instance.definition_text())
+            crate::awaken_command::pinned_document(recorded.content(), instance.definition_text())
                 .map_err(|detail| corrupt_provenance(location, &detail))?
                 .0;
         let normalized = revision.normalized();
@@ -2370,11 +2412,11 @@ fn pinned_instance_text(
     location: &str,
 ) -> Result<(String, String), GiwriError> {
     let definition = recorded
-        .content
+        .content()
         .load(&instance.definition_text())
         .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
     let configuration = recorded
-        .content
+        .content()
         .load(&instance.effective_configuration())
         .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
     let definition_text = String::from_utf8(definition)
@@ -3206,7 +3248,8 @@ fn render_activation_attempts(lines: &mut Vec<String>, attempts: &[WhyAttempt]) 
                 attempt.ordinal, attempt.waking
             ),
             None => format!(
-                "    {}: waking {} recorded no result and may have executed",
+                "    {}: waking {} recorded no result yet; it may still be running, or may have \
+                 executed before its engine stopped",
                 attempt.ordinal, attempt.waking
             ),
         });
@@ -3591,7 +3634,7 @@ mod tests {
         EnvelopeSummary, ReuseOutcome, ViewSpec, WakingAdmissions, record_waking,
     };
     use giwri_sandbox::{NetworkAuthority, SandboxKind};
-    use giwri_store::RecordTransaction;
+    use giwri_store::{DurableRecordRegistry, RecordRegistry, RecordTransaction};
     use std::fs;
     use tempfile::TempDir;
 
@@ -6190,6 +6233,10 @@ mod tests {
             rendered_row.contains("another attempt is authorized"),
             "{rendered_row}"
         );
+        assert!(
+            rendered_row.contains("it may still be running"),
+            "a reader cannot tell a live attempt from a lost one: {rendered_row}"
+        );
 
         let answer = explain_waking(&recorded, &ambiguous.to_string()).unwrap();
         assert!(answer.result.is_none());
@@ -6198,7 +6245,7 @@ mod tests {
             ambiguity
                 .no_fragment
                 .as_deref()
-                .is_some_and(|why| why.contains("died with the engine")),
+                .is_some_and(|why| why.contains("no result is recorded yet")),
             "why there is no fragment is said, not left as an absence: {ambiguity:?}"
         );
         assert!(ambiguity.fragment.is_none());
@@ -6955,8 +7002,8 @@ mod tests {
             "unwritable_engine_substrate"
         );
 
-        // The object layout opens; the registry's own file is occupied by a
-        // directory of the same name.
+        // No object layout exists, and the registry's own file is occupied by
+        // a directory of the same name: the reader's copy of it is refused.
         let blocked = TempDir::new().unwrap();
         fs::create_dir_all(
             blocked
@@ -6975,6 +7022,116 @@ mod tests {
             crate::error_code::code(&registry),
             "unwritable_engine_substrate"
         );
+    }
+
+    /// Every `why` answer, and the run report, as the operator would get
+    /// them in the machine envelope.
+    fn answers(root: &Path, recorded: &Recorded) -> Vec<String> {
+        let anchor = held(root);
+        let waking = recorded.wakings[0].clone();
+        let graph_instance = recorded.graph_instances[0].id().to_string();
+        let mut answers: Vec<String> = [
+            (RecordedQuestion::Waking, waking.waking().to_string()),
+            (
+                RecordedQuestion::Activation,
+                waking.activation().to_string(),
+            ),
+            (RecordedQuestion::GraphInstance, graph_instance.clone()),
+        ]
+        .into_iter()
+        .map(|(question, id)| {
+            run_anchored(true, &anchor, question, &id).expect("a recorded fact is answered")
+        })
+        .collect();
+        answers.push(
+            run_report_anchored(true, &anchor, &graph_instance).expect("the run is reported"),
+        );
+        answers
+    }
+
+    /// `why` reads a project while another invocation holds its registry —
+    /// as a run does for its whole life — and a finished run's answers are
+    /// exactly what they were with nobody holding it.
+    #[test]
+    fn why_answers_while_another_handle_holds_the_registry_and_answers_the_same() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let recorded = reopen(root.path());
+        let unheld = answers(root.path(), &recorded);
+
+        let content = Arc::new(ContentStore::new(
+            LocalObjectStore::open_existing(root.path())
+                .unwrap()
+                .expect("the run made an object layout"),
+        ));
+        let holder = DurableRecordRegistry::create(root.path(), content.clone())
+            .expect("this test holds the registry, as a run would");
+        assert!(
+            DurableRecordRegistry::create(root.path(), content).is_err(),
+            "the registry really is held"
+        );
+
+        assert_eq!(
+            answers(root.path(), &recorded),
+            unheld,
+            "a held registry is read, and read the same"
+        );
+        drop(holder);
+    }
+
+    /// A project nothing has run in yet has no engine state, and asking it a
+    /// question answers that nothing is recorded without making any appear.
+    #[test]
+    fn why_in_a_project_with_no_engine_state_creates_nothing() {
+        let (root, _) = project(LINEAR);
+        let anchor = held(root.path());
+        let absent = WakingId::generate().to_string();
+
+        let refused = run_anchored(true, &anchor, RecordedQuestion::Waking, &absent).unwrap_err();
+        assert_eq!(crate::error_code::code(&refused), "unknown_waking");
+        assert!(
+            !root
+                .path()
+                .join(
+                    giwri_domain::EnginePrivateRoot::giwri_state()
+                        .location()
+                        .as_str()
+                )
+                .exists(),
+            "a question creates no engine state"
+        );
+    }
+
+    /// A registry naming records whose object layout is gone is damaged
+    /// history, refused where it was asked rather than answered as empty —
+    /// and asking does not put the layout back.
+    #[test]
+    fn a_recorded_history_without_its_object_layout_is_refused_and_not_repaired() {
+        let (root, ritual) = project(LINEAR);
+        assert!(
+            awaken(root.path(), &ritual, &[]),
+            "a linear Ritual resolves"
+        );
+        let objects = root
+            .path()
+            .join(
+                giwri_domain::EnginePrivateRoot::giwri_state()
+                    .location()
+                    .as_str(),
+            )
+            .join("store/objects");
+        fs::remove_dir_all(&objects).unwrap();
+
+        let refused = Recorded::read("why.waking", &held(root.path())).unwrap_err();
+        assert_eq!(refused.location(), "why.waking");
+        assert_eq!(
+            crate::error_code::code(&refused),
+            "unreadable_recorded_history"
+        );
+        assert!(!objects.exists(), "the query must not recreate objects");
     }
 
     /// Every preserved object file beneath `objects`, in walk order.
@@ -7471,13 +7628,13 @@ mod tests {
     #[test]
     fn malformed_pinned_invocation_json_is_a_located_history_error() {
         let (root, mut recorded) = recorded_with_invocation_argument();
-        recorded.content = Arc::new(ContentStore::new(
+        recorded.content = Some(Arc::new(ContentStore::new(
             LocalObjectStore::create(root.path()).unwrap(),
-        ));
+        )));
         let original = recorded.invocation_values[0].clone();
         let malformed = b"not a JSON value";
         let digest = recorded
-            .content
+            .content()
             .preserve(giwri_domain::DigestDomain::JsonValue, malformed)
             .unwrap()
             .digest();
@@ -7496,13 +7653,13 @@ mod tests {
     #[test]
     fn noncanonical_pinned_invocation_json_is_refused() {
         let (root, mut recorded) = recorded_with_invocation_argument();
-        recorded.content = Arc::new(ContentStore::new(
+        recorded.content = Some(Arc::new(ContentStore::new(
             LocalObjectStore::create(root.path()).unwrap(),
-        ));
+        )));
         let original = recorded.invocation_values[0].clone();
         let noncanonical = b"\"west\" ";
         let digest = recorded
-            .content
+            .content()
             .preserve(giwri_domain::DigestDomain::JsonValue, noncanonical)
             .unwrap()
             .digest();
@@ -7894,7 +8051,7 @@ mod tests {
             .preserve(giwri_domain::DigestDomain::DefinitionText, &[0xff])
             .unwrap()
             .digest();
-        recorded.content = Arc::new(content);
+        recorded.content = Some(Arc::new(content));
         recorded.graph_instances[0] = rebuild_graph_instance(
             &old,
             invalid_definition,
@@ -7914,7 +8071,7 @@ mod tests {
             .preserve(giwri_domain::DigestDomain::EffectiveConfiguration, &[0xff])
             .unwrap()
             .digest();
-        recorded.content = Arc::new(content);
+        recorded.content = Some(Arc::new(content));
         recorded.graph_instances[0] = rebuild_graph_instance(
             &old,
             old.definition_text(),
@@ -7962,7 +8119,7 @@ mod tests {
                 LINEAR.as_bytes(),
             )
             .unwrap();
-        recorded.content = Arc::new(retained_definition);
+        recorded.content = Some(Arc::new(retained_definition));
 
         let error = explain_graph_instance(&recorded, &old.id().to_string()).unwrap_err();
         assert!(error.to_string().contains("no preserved value is stored"));
@@ -8167,7 +8324,7 @@ mod tests {
         let mut recorded = reopen(root.path());
         let id = recorded.graph_instances[0].id();
         let branches = giwri_engine::reconstruct_branches_from_snapshot(
-            recorded.content.as_ref(),
+            recorded.content(),
             &recorded.snapshot,
             id,
             &Promised::nothing(),
@@ -9175,7 +9332,10 @@ mod tests {
         );
 
         let unclaimed = of(bare.clone());
-        assert!(unclaimed.contains("died with the engine"), "{unclaimed}");
+        assert!(
+            unclaimed.contains("no result is recorded yet"),
+            "{unclaimed}"
+        );
         assert!(unclaimed.contains("ordinary case"), "{unclaimed}");
 
         let claimed = of(EnvelopeSummary::new(
@@ -9189,9 +9349,18 @@ mod tests {
             ),
         ));
         assert!(
-            claimed.contains("a declared slot would have claimed"),
-            "a Waking whose slot claimed a stream lost a value as well as a diagnosis: {claimed}"
+            claimed.contains("a declared slot would claim has not been observed"),
+            "a Waking whose slot claims a stream is missing a value as well as a diagnosis: \
+             {claimed}"
         );
+        // A reader cannot tell a live run from a killed one, so neither
+        // statement may claim the attempt was lost.
+        for statement in [&unclaimed, &claimed] {
+            assert!(
+                !statement.contains("died") && !statement.contains("lost"),
+                "{statement}"
+            );
+        }
     }
 
     /// A stream's mode and the ceiling it was enforced under are one fact
@@ -9311,7 +9480,7 @@ mod tests {
 
         let absent = render_waking(&answer);
         assert!(
-            absent.contains("died with the engine"),
+            absent.contains("no result is recorded yet"),
             "why there is no fragment is said, not left as a missing line: {absent}"
         );
 
@@ -9358,7 +9527,7 @@ mod tests {
             "with the identity of what survived: {rendered}"
         );
         assert!(
-            !rendered.contains("died with the engine"),
+            !rendered.contains("no result is recorded yet"),
             "there is a fragment, so nothing explains an absence: {rendered}"
         );
     }

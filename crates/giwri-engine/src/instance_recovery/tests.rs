@@ -21,7 +21,7 @@ use giwri_grammar::{AmbiguousRetry, BindingKind, Name, ViewPath};
 use giwri_sandbox::TerminalOutcome;
 use giwri_store::{
     AssumedDurable, ContentStore, DurabilityPoint, FailPoint, MemoryObjectStore,
-    MemoryRecordRegistry, RegistryFailPoint, physical_identity,
+    MemoryRecordRegistry, RecordTransaction as _, RegistryFailPoint, physical_identity,
 };
 
 #[test]
@@ -2151,72 +2151,6 @@ fn input_set_body(
         ));
     }
     CanonicalJson::object_of_distinct_members(members).to_canonical_bytes()
-}
-
-#[test]
-fn registry_snapshot_reads_only_its_admissions_and_refuses_all_writes() {
-    let fixture = BranchFixture::new();
-    let (_graph, root) = fixture.graph_and_root();
-    let admissions = fixture
-        .registry
-        .enumerate(None)
-        .expect("the fixture registry enumerates");
-    let snapshot = RegistrySnapshot {
-        admissions: admissions.clone(),
-    };
-
-    let root_admission = admissions
-        .iter()
-        .copied()
-        .find(|registered| registered.id() == root)
-        .expect("the root continuation is admitted");
-    assert_eq!(snapshot.lookup(root), Ok(Some(root_admission)));
-    assert_eq!(
-        snapshot.lookup(RecordId::generate(RecordKind::Waking)),
-        Ok(None),
-        "an absent identity remains absent"
-    );
-    assert_eq!(snapshot.enumerate(None), Ok(admissions.clone()));
-
-    let graph_instances: Vec<_> = admissions
-        .iter()
-        .copied()
-        .filter(|registered| registered.kind() == RecordKind::GraphInstance)
-        .collect();
-    assert_eq!(
-        snapshot.enumerate(Some(RecordKind::GraphInstance)),
-        Ok(graph_instances),
-        "kind-scoped enumeration is filtered from the immutable view"
-    );
-    assert_eq!(
-        snapshot.enumerate(Some(RecordKind::Waking)),
-        Ok(Vec::new()),
-        "an empty kind projection stays empty"
-    );
-    assert_eq!(snapshot.capabilities(), RegistryCapabilities::none());
-
-    assert!(matches!(
-        snapshot.begin(),
-        Err(error) if error == snapshot_is_read_only()
-    ));
-
-    let preserved = fixture
-        .content
-        .preserve(DigestDomain::FileContent, b"snapshot write probe")
-        .expect("the direct admit probe has durable content");
-    let mut transaction = SnapshotTransaction;
-    assert_eq!(
-        transaction.admit(RecordId::generate(RecordKind::Capture), preserved),
-        Err(snapshot_is_read_only()),
-        "even a directly constructed snapshot transaction cannot admit"
-    );
-    assert_eq!(
-        SnapshotTransaction
-            .finalize()
-            .expect_err("finalize is impossible"),
-        snapshot_is_read_only(),
-        "direct finalization is also refused"
-    );
 }
 
 #[test]

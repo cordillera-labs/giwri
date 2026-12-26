@@ -138,7 +138,7 @@ pub(super) fn instance_view(
                 .expect("every admitted consumer-declared Activation has its AdmissionDecision")
         };
         let derived =
-            consumer_branch_overlay(recorded.content.as_ref(), branch, project_root, &admission)?;
+            consumer_branch_overlay(recorded.content(), branch, project_root, &admission)?;
         let mut cohorts: Vec<OverlayCohort> = recorded
             .group_results
             .iter()
