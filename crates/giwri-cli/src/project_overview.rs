@@ -4,10 +4,9 @@ use crate::cli_error::{CliError, CliErrorKind, GiwriError};
 use crate::project_resolution::read_anchored_project;
 use giwri_domain::RecordKind;
 use giwri_engine::ProjectAnchor;
-use giwri_store::{ContentStore, DurableRecordRegistry, LocalObjectStore, RecordRegistry};
+use giwri_store::RegistrySnapshot;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct RunSummary {
@@ -23,22 +22,19 @@ pub(crate) struct Overview {
     pub rituals: Vec<String>,
 }
 
+/// The ten most recently identified recorded runs, newest first.
+///
+/// Read from a [`RegistrySnapshot`], never the registry's exclusive handle, so
+/// `status` and `list runs` answer while a run is active and create nothing.
+/// Only identities are listed, so no record body — and no object store — is
+/// read.
 pub(crate) fn runs(root: &Path) -> Result<Vec<RunSummary>, GiwriError> {
-    let located = |error: giwri_store::StoreError| storage(root, error);
-    let Some(objects) = LocalObjectStore::open_existing(root).map_err(located)? else {
-        return Ok(Vec::new());
-    };
-    let content = Arc::new(ContentStore::new(objects));
-    let Some(registry) = DurableRecordRegistry::open_existing(root, content).map_err(located)?
-    else {
-        return Ok(Vec::new());
-    };
-    let mut records = registry
-        .enumerate(Some(RecordKind::GraphInstance))
-        .map_err(located)?;
-    records.reverse();
-    Ok(records
-        .into_iter()
+    let registry = RegistrySnapshot::read(root).map_err(|error| storage(root, error))?;
+    Ok(registry
+        .admissions()
+        .iter()
+        .rev()
+        .filter(|record| record.kind() == RecordKind::GraphInstance)
         .take(10)
         .map(|record| RunSummary {
             id: record.id().to_string(),
@@ -190,6 +186,52 @@ mod tests {
 
         assert_eq!(runs(root.path()).unwrap().len(), 0);
         assert!(!store.join("registry.giwri").exists());
+    }
+
+    /// `status` and `list runs` read the run history while another
+    /// invocation holds the registry — as a run does for its whole life —
+    /// and list exactly what they list once it is released: the ten newest
+    /// identities, newest first.
+    #[test]
+    fn runs_are_listed_while_another_handle_holds_the_registry() {
+        use giwri_domain::{DigestDomain, RecordId};
+        use giwri_store::{
+            ContentStore, DurableRecordRegistry, LocalObjectStore, RecordRegistry as _,
+            RecordTransaction as _,
+        };
+        use std::sync::Arc;
+
+        let root = tempfile::tempdir().unwrap();
+        project(root.path());
+        let content = Arc::new(ContentStore::new(
+            LocalObjectStore::create(root.path()).unwrap(),
+        ));
+        let holder = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let mut expected = Vec::new();
+        for run in 0..12 {
+            let body = content
+                .preserve(DigestDomain::FileContent, format!("run {run}").as_bytes())
+                .unwrap();
+            let instance = RecordId::generate(RecordKind::GraphInstance);
+            let mut transaction = holder.begin().unwrap();
+            transaction.admit(instance, body).unwrap();
+            transaction
+                .admit(RecordId::generate(RecordKind::Waking), body)
+                .unwrap();
+            transaction.finalize().unwrap();
+            expected.push(instance.to_string());
+        }
+        expected.sort_unstable_by(|left, right| right.cmp(left));
+        expected.truncate(10);
+        let listed = |runs: Vec<RunSummary>| runs.into_iter().map(|run| run.id).collect::<Vec<_>>();
+
+        assert_eq!(listed(runs(root.path()).unwrap()), expected);
+        let overview = overview(root.path(), String::new()).unwrap();
+        assert_eq!(overview.run_history_note, None, "the history was readable");
+        assert_eq!(listed(overview.recent_runs), expected);
+
+        drop(holder);
+        assert_eq!(listed(runs(root.path()).unwrap()), expected);
     }
 
     /// An overview of a root that is not there is refused, located at the

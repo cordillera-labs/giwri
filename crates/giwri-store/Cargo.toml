@@ -23,6 +23,8 @@ serde_json.workspace = true
 # The process-death conformance test builds record identities directly.
 giwri-domain = { path = "../giwri-domain" }
 tempfile = { workspace = true }
+# Pipes make the reader's copy-again path in `durable_registry.rs` exact.
+nix = { workspace = true }
 
 [lints]
 workspace = true

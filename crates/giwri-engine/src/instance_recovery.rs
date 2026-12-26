@@ -121,8 +121,8 @@ use giwri_domain::{
 use giwri_grammar::Disposition;
 use giwri_store::{
     ContentStore, EnumeratesContent, IntegrityFailureKind, PhysicalObjectStore, Promised,
-    RecordRegistry, RecordTransaction, RecoveryState, RegisteredRecord, RegistryCapabilities,
-    StoreError, StoreErrorKind, StoreResult, verify,
+    RecordRegistry, RecoveryState, RegisteredRecord, RegistrySnapshot, StoreError, StoreResult,
+    verify,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
@@ -370,7 +370,9 @@ impl fmt::Display for ActivationFrontier {
 }
 
 /// Every Activation the recorded facts mention, and where each stands.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The default is the frontier of a history that mentions no Activation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExecutionFrontier {
     activations: Vec<ActivationFrontier>,
 }
@@ -672,68 +674,6 @@ impl<P: PhysicalObjectStore> RecordedHistory for SelectedHistory<'_, '_, P> {
     }
 }
 
-/// Read-only authority adapter over one already enumerated registry vector.
-///
-/// Exhaustive verification and promised-state classification are intentionally
-/// run against this adapter for branch recovery: they keep their ordinary
-/// trusted behavior, while every registry read observes the exact same
-/// `enumerate(None)` result that supplied the continuation cuts.
-struct RegistrySnapshot {
-    admissions: Vec<RegisteredRecord>,
-}
-
-impl RecordRegistry for RegistrySnapshot {
-    type Transaction<'registry>
-        = SnapshotTransaction
-    where
-        Self: 'registry;
-
-    fn lookup(&self, id: RecordId) -> StoreResult<Option<RegisteredRecord>> {
-        Ok(self
-            .admissions
-            .iter()
-            .copied()
-            .find(|registered| registered.id() == id))
-    }
-
-    fn enumerate(&self, kind: Option<RecordKind>) -> StoreResult<Vec<RegisteredRecord>> {
-        Ok(self
-            .admissions
-            .iter()
-            .copied()
-            .filter(|registered| kind.is_none_or(|kind| registered.kind() == kind))
-            .collect())
-    }
-
-    fn begin(&self) -> StoreResult<Self::Transaction<'_>> {
-        Err(snapshot_is_read_only())
-    }
-
-    fn capabilities(&self) -> RegistryCapabilities {
-        RegistryCapabilities::none()
-    }
-}
-
-/// A transaction type that can never be opened from [`RegistrySnapshot`].
-struct SnapshotTransaction;
-
-impl RecordTransaction for SnapshotTransaction {
-    fn admit(&mut self, _id: RecordId, _body: giwri_store::Preserved) -> StoreResult<()> {
-        Err(snapshot_is_read_only())
-    }
-
-    fn finalize(self) -> StoreResult<giwri_store::Finalized> {
-        Err(snapshot_is_read_only())
-    }
-}
-
-fn snapshot_is_read_only() -> StoreError {
-    StoreError::new(
-        "branch-recovery-snapshot",
-        StoreErrorKind::UnwritableRecordRegistry("the branch snapshot is read-only".to_owned()),
-    )
-}
-
 /// Reconstructs the execution frontier of a reopened project.
 ///
 /// `promised` is what an interrupted operation had acknowledged before it was
@@ -777,9 +717,7 @@ where
     P: PhysicalObjectStore + EnumeratesContent,
 {
     validate_snapshot_order(admissions)?;
-    let snapshot = RegistrySnapshot {
-        admissions: admissions.to_vec(),
-    };
+    let snapshot = RegistrySnapshot::new(admissions.to_vec());
     let report = verify(content, &snapshot);
     let state = RecoveryState::of(&report, content, &snapshot, promised)?;
     frontier(
@@ -999,9 +937,7 @@ where
 {
     let selected_continuation = continuation_record_id(continuation);
     let continuations = continuations_from_snapshot(content, snapshot_records)?;
-    let snapshot = RegistrySnapshot {
-        admissions: snapshot_records.to_vec(),
-    };
+    let snapshot = RegistrySnapshot::new(snapshot_records.to_vec());
     let report = verify(content, &snapshot);
     let state = RecoveryState::of(&report, content, &snapshot, promised)?;
 

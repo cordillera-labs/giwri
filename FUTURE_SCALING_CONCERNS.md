@@ -15,13 +15,14 @@ This file is **not** a second `DEFERRED.md`:
 ## RecordRegistry Topology: Per-Project Embedded redb → Shared/Service-Backed Registry
 
 **Current approach:**
-The portable durable `RecordRegistry` is one embedded redb database at `.giwri/store/registry.giwri`. One open registry serves concurrent threads, but redb holds an exclusive lock on the file, so two independent processes do not simultaneously open authoritative writable views of the same project registry. Transactions stage independently in memory and serialize only at finalization. `admissions` (`RecordId -> ContentDigest`) is authoritative; discovery indexes such as `by-kind` are explicitly rebuildable.
+The portable durable `RecordRegistry` is one embedded redb database at `.giwri/store/registry.giwri`. One open registry serves concurrent threads, but redb holds an exclusive lock on the file, so two independent processes do not simultaneously open authoritative writable views of the same project registry. Readers (`why`, `status`, `list runs`) do not open a handle at all: every writer holds an advisory lock on `.giwri/store/registry.lock` around each single write and length change, and a reader copies the whole file into memory under that lock and reads the copy as a read-only snapshot, so a run blocks no inspection. Each read therefore costs one full copy of the registry file. Transactions stage independently in memory and serialize only at finalization. `admissions` (`RecordId -> ContentDigest`) is authoritative; discovery indexes such as `by-kind` are explicitly rebuildable.
 
 **Why this was chosen:**
 GIWRI is currently a local CLI-first engine. One embedded transactional file makes the durability boundary small and testable, moves with the project, requires no daemon or database service, and directly provides the small atomic admission groups the record model needs. The backend-neutral `RecordRegistry` contract already prevents the rest of the engine from depending on redb.
 
 **Trigger conditions:**
-- Multiple independent GIWRI processes need to execute or inspect one project concurrently and the exclusive file lock becomes an operational bottleneck.
+- Multiple independent GIWRI processes need to execute one project concurrently and the exclusive file lock becomes an operational bottleneck.
+- Copying the whole registry file for every read becomes a measurable share of `why`, `status` or `list runs` latency, or the copy no longer fits comfortably in memory.
 - A persistent daemon and separate CLI clients become the normal topology.
 - Remote executors need to finalize authoritative records without funneling through one local process.
 - Registry size or write concurrency makes one embedded file measurably dominate admission/recovery latency.

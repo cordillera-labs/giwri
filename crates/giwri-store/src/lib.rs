@@ -97,6 +97,7 @@ mod preserve_observation;
 mod record_registry;
 mod recovery;
 mod registry_conformance;
+mod registry_snapshot;
 mod store_error;
 mod store_stats;
 mod tree_comparison;
@@ -144,6 +145,7 @@ pub use registry_conformance::{
     RegistryCaseOutcome, RegistryConformanceCase, RegistryConformanceReport,
     run_record_registry_conformance,
 };
+pub use registry_snapshot::{RegistrySnapshot, SnapshotTransaction};
 pub use store_error::{StoreError, StoreErrorKind, StoreResult};
 pub use store_stats::ContentInventoryStats;
 pub use tree_comparison::{ComparedEntry, TreeChange};

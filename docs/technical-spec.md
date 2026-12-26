@@ -475,7 +475,8 @@ project/
 │   │   ├── objects/          # the local physical object-store adapter
 │   │   │   └── <domain>/<xx>/<rest>
 │   │   ├── incoming/         # staging for an in-flight preserve; orphans here are valid residue
-│   │   └── registry.giwri    # the durable RecordRegistry: RecordId -> ContentDigest
+│   │   ├── registry.giwri    # the durable RecordRegistry: RecordId -> ContentDigest
+│   │   └── registry.lock     # advisory lock writers hold per write so readers copy the registry between writes; holds no data
 │   ├── materialized/         # disposable: derived, rebuildable, safe to delete wholesale
 │   │   ├── expanded/
 │   │   └── incoming/

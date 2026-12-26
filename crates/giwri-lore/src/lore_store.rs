@@ -63,7 +63,7 @@ use giwri_history::{
 use giwri_ritual::{DocumentIdentity, NORMALIZATION_SCHEMA};
 use giwri_store::{
     CONTENT_INDEX_LOCATION, ContentIndex, ContentStore, DurabilityObservation, DurableContentIndex,
-    DurableRecordRegistry, LocalObjectStore, StoreError, StoreErrorKind,
+    DurableRecordRegistry, LocalObjectStore, RegistrySnapshot, StoreError, StoreErrorKind,
     recover_local_content_index, verify_local_content_index,
 };
 use std::path::{Path, PathBuf};
@@ -390,26 +390,33 @@ impl LoreStore {
         }
     }
 
-    /// Opens and validates the existing history without creating or repairing
-    /// any store or index state.
+    /// Reads and validates the existing history without opening the registry
+    /// file, and without creating, repairing or changing any store or index
+    /// state.
     ///
-    /// This is the read path for explanation commands: an absent registry is a
-    /// truthful `StoreNotInitialized` result, and an admitted record whose CAS
-    /// body is absent remains an integrity failure rather than being repaired
-    /// or replaced by an empty history.
+    /// This is the read path for explanation commands, so it answers while
+    /// another invocation is writing the project: the admissions come from a
+    /// [`RegistrySnapshot`] copied between two of that writer's writes, which
+    /// holds every finalized group whole or not at all. An absent registry is
+    /// a truthful `StoreNotInitialized` result, and an admitted record whose
+    /// CAS body is absent remains an integrity failure rather than being
+    /// repaired or replaced by an empty history.
+    ///
+    /// The result is the history alone rather than a store: a store over a
+    /// copy of the registry could accept an admission and lose it.
     ///
     /// # Errors
     ///
     /// Returns [`LoreErrorKind::StoreNotInitialized`] when no registry exists,
     /// and otherwise any object-store, registry, record-decoding, or history
-    /// closure rejection. No application-level write or index recovery occurs.
-    pub fn open_read_only(project_root: &Path) -> LoreResult<Self> {
-        let Some(index) = DurableContentIndex::open_existing(project_root)? else {
+    /// closure rejection. No write or index recovery occurs.
+    pub fn read_history(project_root: &Path) -> LoreResult<HistoryClosure> {
+        if !registry_file(project_root).exists() {
             return Err(LoreError::new(
                 project_root.display().to_string(),
                 LoreErrorKind::StoreNotInitialized,
             ));
-        };
+        }
         let objects = LocalObjectStore::open_existing(project_root)?.ok_or_else(|| {
             LoreError::from(StoreError::new(
                 "store/objects",
@@ -418,22 +425,8 @@ impl LoreStore {
                 ),
             ))
         })?;
-
-        let index = Arc::new(index);
-        let content = Arc::new(
-            ContentStore::new(objects).with_index(Arc::clone(&index) as Arc<dyn ContentIndex>),
-        );
-        let registry = DurableRecordRegistry::observed_by_with_content_index(
-            content.clone(),
-            DurabilityObservation::unobserved(),
-            index.as_ref(),
-        );
-        let history = load_history(content.as_ref(), &registry)?;
-        Ok(Self {
-            content,
-            registry,
-            history,
-        })
+        let admissions = RegistrySnapshot::read(project_root)?;
+        Ok(load_history(&ContentStore::new(objects), &admissions)?)
     }
 
     /// Everything this project's history holds.

@@ -83,6 +83,33 @@
 //! topology satisfies the same acknowledgement and atomicity semantics at a
 //! service boundary instead.
 //!
+//! ## How a reader sees a held registry
+//!
+//! An invocation holds that exclusive handle for its whole life, so a reader
+//! that needed a handle could not answer while a run is active. A reader —
+//! `why`, `status`, `list runs` — therefore never opens the live file with the
+//! backend and never touches the backend's own lock. Beside the registry lies
+//! a second, advisory lock file:
+//!
+//! ```text
+//! .giwri/store/registry.lock
+//! ```
+//!
+//! Every writer handle, this registry's and the content index's alike, opens
+//! the file through one storage backend that holds that lock around each
+//! single write and length change — never across a backend transaction or a
+//! durability flush — and releases it even when the write fails; an in-process
+//! mutex covers the same span for the threads sharing one handle. A reader
+//! takes the lock, copies the file's bytes into memory, releases it, and opens
+//! the copy over an in-memory backend as a read-only
+//! [`RegistrySnapshot`](crate::RegistrySnapshot). A copy taken between writes
+//! is exactly the file as it stands after its last completed write, and the
+//! backend's own crash recovery makes such a file show every finalized group
+//! whole and nothing staged. A reader creates nothing: an absent registry is
+//! an empty history, and a registry without a lock file is copied without one
+//! and rechecked afterwards, since writers make the lock file before they
+//! open the registry.
+//!
 //! ## What the backend is
 //!
 //! redb, chosen against the adapter-capability matrix for the registry role:
@@ -102,10 +129,13 @@ use crate::record_registry::{
 };
 use crate::store_error::{LocatedRegistry, StoreError, StoreErrorKind, StoreResult};
 use giwri_domain::{ContentDigest, EnginePrivateRoot, RecordId, RecordKind};
-use redb::{Database, ReadableDatabase as _, ReadableTable as _, TableDefinition};
+use redb::backends::{FileBackend, InMemoryBackend};
+use redb::{Database, ReadableDatabase as _, ReadableTable as _, StorageBackend, TableDefinition};
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Arc;
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The directory the registry file lives in, relative to the engine-private
 /// root. It is the same directory the object layout uses, because both are the
@@ -118,6 +148,11 @@ pub(crate) const REGISTRY_DIRECTORY: &str = "store";
 
 /// The registry file's name within [`REGISTRY_DIRECTORY`].
 pub(crate) const REGISTRY_FILE: &str = "registry.giwri";
+
+/// The lock file beside [`REGISTRY_FILE`] that separates a writer's individual
+/// writes from a reader's copy. It holds no data; only its advisory lock
+/// means anything.
+const REGISTRY_LOCK: &str = "registry.lock";
 
 /// The canonical association: a record identity's canonical rendering to the
 /// canonical rendering of its record body's content identity.
@@ -154,10 +189,10 @@ pub const REGISTRY_HELD_ELSEWHERE: &str =
 
 /// One opened registry file, or the located refusal that explains why not.
 ///
-/// The one place a backend open is turned into a GIWRI rejection, shared by
-/// both roles that open the file, so contention is recognised identically
-/// whichever role reached it first.
-pub(crate) fn opened_registry(
+/// The one place a backend open is turned into a GIWRI rejection, reached
+/// only through [`opened_metadata`], which both roles that open the file use,
+/// so contention is recognised identically whichever role reached it first.
+fn opened_registry(
     opened: Result<Database, redb::DatabaseError>,
     location: &str,
 ) -> StoreResult<Database> {
@@ -170,6 +205,182 @@ pub(crate) fn opened_registry(
         Err(refused) => Err(StoreError::new(
             location,
             StoreErrorKind::UnwritableRecordRegistry(refused.to_string()),
+        )),
+    }
+}
+
+/// The directory beneath `project_root` that holds the registry file and its
+/// lock file.
+pub(crate) fn registry_directory(project_root: &Path) -> PathBuf {
+    project_root
+        .join(EnginePrivateRoot::giwri_state().location().as_str())
+        .join(REGISTRY_DIRECTORY)
+}
+
+/// Opens the shared metadata file in `directory` for writing: the one way
+/// either role ever does.
+///
+/// The registry file is opened through redb's own [`FileBackend`], so its
+/// exclusive lock — and the refusal a second writer meets — are exactly the
+/// backend's. Around that backend sits [`BetweenWrites`], which lets a reader
+/// copy the file between two of this handle's writes without ever touching
+/// the registry file's own lock.
+///
+/// The lock file is created before the registry file is, so a registry that
+/// any writer of this build has opened always has one beside it.
+///
+/// `create` says whether an absent registry file may be created; callers
+/// that must not create one check for it first and pass `false`. redb offers
+/// no open-only form over a custom backend, so an existing but empty file is
+/// initialized either way, exactly as [`Database::create`] always did.
+pub(crate) fn opened_metadata(
+    directory: &Path,
+    create: bool,
+    location: &str,
+) -> StoreResult<Database> {
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join(REGISTRY_LOCK))
+        .registry_write(location)?;
+    let opened = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(create)
+        .truncate(false)
+        .open(directory.join(REGISTRY_FILE))
+        .map_err(redb::DatabaseError::from)
+        .and_then(FileBackend::new)
+        .and_then(|file| {
+            Database::builder().create_with_backend(BetweenWrites {
+                file,
+                lock: Mutex::new(lock),
+            })
+        });
+    opened_registry(opened, location)
+}
+
+/// redb's own file backend, with each individual write and length change
+/// bracketed by the advisory lock on [`REGISTRY_LOCK`].
+///
+/// The lock is held for one call and never across a transaction or a
+/// synchronization, so a reader waits for at most one write. A reader that
+/// holds it sees the file exactly as a writer killed at that instant would
+/// have left it, which the backend's own recovery is built to read.
+///
+/// The mutex is what makes that true within one process: an advisory lock
+/// taken twice through one descriptor does not exclude the second taker, so
+/// two threads writing through this handle are serialized here first.
+#[derive(Debug)]
+struct BetweenWrites {
+    file: FileBackend,
+    lock: Mutex<File>,
+}
+
+impl BetweenWrites {
+    /// Runs one write-side `operation` with the lock held, releasing it
+    /// whether or not the operation succeeded. The operation's own failure
+    /// is the one reported when both fail.
+    fn exclusively(&self, operation: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        let lock = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        lock.lock()?;
+        let outcome = operation();
+        let released = lock.unlock();
+        outcome.and(released)
+    }
+}
+
+impl StorageBackend for BetweenWrites {
+    fn len(&self) -> io::Result<u64> {
+        self.file.len()
+    }
+
+    fn read(&self, offset: u64, out: &mut [u8]) -> io::Result<()> {
+        self.file.read(offset, out)
+    }
+
+    fn set_len(&self, len: u64) -> io::Result<()> {
+        self.exclusively(|| self.file.set_len(len))
+    }
+
+    fn sync_data(&self) -> io::Result<()> {
+        self.file.sync_data()
+    }
+
+    fn write(&self, offset: u64, data: &[u8]) -> io::Result<()> {
+        self.exclusively(|| self.file.write(offset, data))
+    }
+
+    fn close(&self) -> io::Result<()> {
+        self.file.close()
+    }
+}
+
+/// Every admission in the registry beneath `project_root`, read from a copy
+/// of its file taken between two writes, without opening the file itself.
+///
+/// The copy is opened over an in-memory backend, so whatever recovery it
+/// needs happens to the copy and never to the project. An absent registry is
+/// an empty history, and asking creates nothing.
+pub(crate) fn admissions_between_writes(project_root: &Path) -> StoreResult<Vec<RegisteredRecord>> {
+    let Some(bytes) = copied_between_writes(&registry_directory(project_root))? else {
+        return Ok(Vec::new());
+    };
+    let copy = InMemoryBackend::new();
+    let length = u64::try_from(bytes.len()).registry_read(REGISTRY_LOCATION)?;
+    StorageBackend::set_len(&copy, length).registry_read(REGISTRY_LOCATION)?;
+    StorageBackend::write(&copy, 0, &bytes).registry_read(REGISTRY_LOCATION)?;
+    let database = Database::builder()
+        .create_with_backend(copy)
+        .registry_read(REGISTRY_LOCATION)?;
+    admissions(&database, None)
+}
+
+/// The registry file's bytes, copied while no writer is inside a write, or
+/// `None` when there is no registry file.
+///
+/// The registry file's own lock is never taken or probed: a reader holding it
+/// would make a starting run fail. Only the lock file is locked, and only
+/// for the copy.
+///
+/// A registry with no lock file beside it has never been opened by a writer
+/// of this build, which creates the lock file before it opens the registry.
+/// The copy is then taken unlocked, and accepted only if the lock file is
+/// still absent afterwards — otherwise a writer may have started during it,
+/// and the copy is taken again under the lock.
+fn copied_between_writes(directory: &Path) -> StoreResult<Option<Vec<u8>>> {
+    let registry = directory.join(REGISTRY_FILE);
+    let lock_path = directory.join(REGISTRY_LOCK);
+    loop {
+        let lock = existing_lock(&lock_path)?;
+        if let Some(lock) = &lock {
+            lock.lock().registry_read(REGISTRY_LOCATION)?;
+        }
+        let copied = match std::fs::read(&registry) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        };
+        if let Some(lock) = &lock {
+            lock.unlock().registry_read(REGISTRY_LOCATION)?;
+        }
+        let copied = copied.registry_read(REGISTRY_LOCATION)?;
+        if lock.is_some() || existing_lock(&lock_path)?.is_none() {
+            return Ok(copied);
+        }
+    }
+}
+
+/// The lock file, opened for reading only, or `None` when there is none.
+fn existing_lock(path: &Path) -> StoreResult<Option<File>> {
+    match File::open(path) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(StoreError::new(
+            REGISTRY_LOCATION,
+            StoreErrorKind::UnreadableRecordRegistry(error.to_string()),
         )),
     }
 }
@@ -215,14 +426,11 @@ impl DurableRecordRegistry {
         project_root: &Path,
         bodies: Arc<dyn PreservedContent>,
     ) -> StoreResult<Option<Self>> {
-        let file = project_root
-            .join(EnginePrivateRoot::giwri_state().location().as_str())
-            .join(REGISTRY_DIRECTORY)
-            .join(REGISTRY_FILE);
-        if !file.is_file() {
+        let directory = registry_directory(project_root);
+        if !directory.join(REGISTRY_FILE).is_file() {
             return Ok(None);
         }
-        let database = opened_registry(Database::open(file), REGISTRY_LOCATION)?;
+        let database = opened_metadata(&directory, false, REGISTRY_LOCATION)?;
         Ok(Some(Self {
             database: Arc::new(database),
             bodies,
@@ -257,14 +465,9 @@ impl DurableRecordRegistry {
         bodies: Arc<dyn PreservedContent>,
         observation: DurabilityObservation,
     ) -> StoreResult<Self> {
-        let directory = project_root
-            .join(EnginePrivateRoot::giwri_state().location().as_str())
-            .join(REGISTRY_DIRECTORY);
+        let directory = registry_directory(project_root);
         std::fs::create_dir_all(&directory).registry_write(REGISTRY_LOCATION)?;
-        let database = opened_registry(
-            Database::create(directory.join(REGISTRY_FILE)),
-            REGISTRY_LOCATION,
-        )?;
+        let database = opened_metadata(&directory, true, REGISTRY_LOCATION)?;
         Ok(Self {
             database: Arc::new(database),
             bodies,
@@ -388,50 +591,7 @@ impl RecordRegistry for DurableRecordRegistry {
     }
 
     fn enumerate(&self, kind: Option<RecordKind>) -> StoreResult<Vec<RegisteredRecord>> {
-        // One read transaction spans the full table scan, so this vector is
-        // complete for one admitted redb view even if a writer finalizes
-        // concurrently.
-        let transaction = self
-            .database
-            .begin_read()
-            .registry_read(REGISTRY_LOCATION)?;
-        let Some(admissions) =
-            written_table(transaction.open_table(ADMISSIONS), REGISTRY_LOCATION)?
-        else {
-            return Ok(Vec::new());
-        };
-
-        let Some(kind) = kind else {
-            let mut found = Vec::new();
-            for entry in admissions.iter().registry_read(REGISTRY_LOCATION)? {
-                let (key, digest) = entry.registry_read(REGISTRY_LOCATION)?;
-                found.push(decode(key.value(), digest.value())?);
-            }
-            return Ok(found);
-        };
-
-        let Some(index) = written_table(transaction.open_table(BY_KIND), REGISTRY_LOCATION)? else {
-            return Ok(Vec::new());
-        };
-        let keyword = kind.keyword();
-        let mut found = Vec::new();
-        for entry in index
-            .range((keyword, "")..=(keyword, "\u{10ffff}"))
-            .registry_read(REGISTRY_LOCATION)?
-        {
-            let (indexed, _) = entry.registry_read(REGISTRY_LOCATION)?;
-            let (_, key) = indexed.value();
-            match admissions.get(key).registry_read(key)? {
-                Some(digest) => found.push(decode(key, digest.value())?),
-                None => {
-                    return Err(StoreError::new(
-                        key,
-                        StoreErrorKind::UnexpectedRegistryEntry(key.to_owned()),
-                    ));
-                }
-            }
-        }
-        Ok(found)
+        admissions(&self.database, kind)
     }
 
     fn begin(&self) -> StoreResult<Self::Transaction<'_>> {
@@ -541,6 +701,52 @@ impl RecordTransaction for DurableTransaction<'_> {
 /// traditional VCS persistence verb; GIWRI does not, and the boundary is here.
 fn finalize_backend_transaction(transaction: redb::WriteTransaction) -> StoreResult<()> {
     transaction.commit().registry_write(REGISTRY_LOCATION)
+}
+
+/// Every admission `database` holds, or those of one record family.
+///
+/// The one enumeration of the stored rows, so an open registry and a reader's
+/// copy of one decode them identically. One read transaction spans the full
+/// table scan, so the vector is complete for one admitted view even if a
+/// writer finalizes concurrently.
+fn admissions(database: &Database, kind: Option<RecordKind>) -> StoreResult<Vec<RegisteredRecord>> {
+    let transaction = database.begin_read().registry_read(REGISTRY_LOCATION)?;
+    let Some(admissions) = written_table(transaction.open_table(ADMISSIONS), REGISTRY_LOCATION)?
+    else {
+        return Ok(Vec::new());
+    };
+
+    let Some(kind) = kind else {
+        let mut found = Vec::new();
+        for entry in admissions.iter().registry_read(REGISTRY_LOCATION)? {
+            let (key, digest) = entry.registry_read(REGISTRY_LOCATION)?;
+            found.push(decode(key.value(), digest.value())?);
+        }
+        return Ok(found);
+    };
+
+    let Some(index) = written_table(transaction.open_table(BY_KIND), REGISTRY_LOCATION)? else {
+        return Ok(Vec::new());
+    };
+    let keyword = kind.keyword();
+    let mut found = Vec::new();
+    for entry in index
+        .range((keyword, "")..=(keyword, "\u{10ffff}"))
+        .registry_read(REGISTRY_LOCATION)?
+    {
+        let (indexed, _) = entry.registry_read(REGISTRY_LOCATION)?;
+        let (_, key) = indexed.value();
+        match admissions.get(key).registry_read(key)? {
+            Some(digest) => found.push(decode(key, digest.value())?),
+            None => {
+                return Err(StoreError::new(
+                    key,
+                    StoreErrorKind::UnexpectedRegistryEntry(key.to_owned()),
+                ));
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// A table that may not have been written yet.
@@ -1412,5 +1618,346 @@ mod tests {
                 .expect_err("the refusal propagates"),
             &StoreErrorKind::UnwritableObjectStore(String::new()),
         );
+    }
+
+    /// What a reader of the project beneath `project` sees, read the way
+    /// `why` and `status` read it: from a copy, never through a handle.
+    fn snapshot_of(project: &Project) -> Vec<RegisteredRecord> {
+        crate::RegistrySnapshot::read(project.root.path())
+            .expect("a reader copies the registry whether or not it is held")
+            .admissions()
+            .to_vec()
+    }
+
+    /// A reader of a registry another handle holds sees every group that
+    /// handle finalized and nothing it has only staged — and the holder's
+    /// exclusive handle is exactly as exclusive as before for every writer.
+    #[test]
+    fn a_snapshot_of_a_held_registry_sees_the_finalized_groups_and_nothing_staged() {
+        let project = Project::new();
+        let registry = project.registry();
+        let mut group = registry.begin().expect("opens a transaction");
+        group
+            .admit(
+                RecordId::generate(RecordKind::Grimoire),
+                project.body(b"a held grimoire"),
+            )
+            .expect("admits");
+        group
+            .admit(
+                RecordId::generate(RecordKind::RitualRevision),
+                project.body(b"a held revision"),
+            )
+            .expect("admits");
+        let finalized = group.finalize().expect("finalizes");
+        let staged_id = RecordId::generate(RecordKind::Waking);
+        let mut staged = registry.begin().expect("opens a transaction");
+        staged
+            .admit(staged_id, project.body(b"a staged waking"))
+            .expect("admits");
+
+        let seen = snapshot_of(&project);
+        assert_eq!(
+            seen,
+            registry.enumerate(None).expect("enumerates"),
+            "the copy holds exactly what the holder itself enumerates"
+        );
+        assert_eq!(seen.len(), finalized.len());
+        for record in finalized.admitted() {
+            assert!(seen.contains(record), "{record} was finalized");
+        }
+        assert!(
+            seen.iter().all(|record| record.id() != staged_id),
+            "a staged admission is not history yet"
+        );
+
+        for refused in [
+            DurableRecordRegistry::create(project.root.path(), project.bodies.clone()).map(drop),
+            crate::DurableContentIndex::create(project.root.path()).map(drop),
+        ] {
+            let refused = refused.expect_err("a reader never loosens the writer's lock");
+            assert_kind(
+                &refused,
+                &StoreErrorKind::UnwritableRecordRegistry(String::new()),
+            );
+            assert!(
+                refused.to_string().contains(REGISTRY_HELD_ELSEWHERE),
+                "contention still names itself: {refused}"
+            );
+        }
+
+        staged.finalize().expect("finalizes");
+        assert!(
+            snapshot_of(&project)
+                .iter()
+                .any(|record| record.id() == staged_id),
+            "once finalized, the next snapshot sees it"
+        );
+    }
+
+    /// Snapshots taken over and over while another thread finalizes groups
+    /// of several admissions always open, and never hold part of a group.
+    #[test]
+    fn snapshots_beside_a_writer_always_open_and_hold_each_group_whole_or_absent() {
+        const GROUPS: usize = 40;
+        const MEMBERS: usize = 3;
+        let project = Project::new();
+        let registry = project.registry();
+        let groups: Vec<Vec<(RecordId, Preserved)>> = (0..GROUPS)
+            .map(|group| {
+                (0..MEMBERS)
+                    .map(|member| {
+                        let body = format!("group {group}, member {member}");
+                        (
+                            RecordId::generate(RecordKind::Waking),
+                            project.body(body.as_bytes()),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(|| {
+                for group in &groups {
+                    let mut transaction = registry.begin().expect("opens a transaction");
+                    for (id, body) in group {
+                        transaction.admit(*id, *body).expect("admits");
+                    }
+                    transaction.finalize().expect("finalizes");
+                }
+            });
+            loop {
+                let finished = writer.is_finished();
+                let seen = snapshot_of(&project);
+                for group in &groups {
+                    let present = group
+                        .iter()
+                        .filter(|(id, _)| seen.iter().any(|record| record.id() == *id))
+                        .count();
+                    assert!(
+                        present == 0 || present == MEMBERS,
+                        "a snapshot held {present} of one group's {MEMBERS} admissions"
+                    );
+                }
+                if finished {
+                    assert_eq!(seen.len(), GROUPS * MEMBERS, "the last copy is complete");
+                    break;
+                }
+            }
+        });
+    }
+
+    /// An absent registry is an empty history, and asking for it makes
+    /// neither the registry, its lock file, nor any directory appear.
+    #[test]
+    fn a_snapshot_of_an_absent_registry_is_empty_and_creates_nothing() {
+        let root = TempDir::new().expect("a temporary directory");
+        let empty = |root: &Path| {
+            crate::RegistrySnapshot::read(root).map(|snapshot| snapshot.admissions().len())
+        };
+
+        assert_eq!(empty(root.path()), Ok(0));
+        assert!(
+            !root.path().join(".giwri").exists(),
+            "asking about a registry does not make engine state appear"
+        );
+
+        let directory = registry_directory(root.path());
+        std::fs::create_dir_all(&directory).expect("an empty store directory");
+        assert_eq!(empty(root.path()), Ok(0));
+        assert_eq!(
+            std::fs::read_dir(&directory)
+                .expect("the store directory is readable")
+                .count(),
+            0,
+            "nothing appears beside a registry that is not there"
+        );
+    }
+
+    /// Reading copies; it never writes. The registry's bytes and its lock
+    /// file are the same after a snapshot as before, whether the registry is
+    /// closed or held.
+    #[test]
+    fn a_snapshot_leaves_the_registry_and_its_lock_file_unchanged() {
+        let project = Project::new();
+        let id = RecordId::generate(RecordKind::GraphInstance);
+        let body = project.body(b"an instance body");
+        record(&project.registry(), id, body);
+        let directory = registry_directory(project.root.path());
+        let file = directory.join(REGISTRY_FILE);
+        let lock = directory.join(REGISTRY_LOCK);
+        let unchanged = || {
+            (
+                std::fs::read(&file).expect("the registry is readable"),
+                std::fs::read(&lock).expect("the writer made a lock file"),
+                std::fs::metadata(&file)
+                    .and_then(|metadata| metadata.modified())
+                    .expect("the registry has a modification time"),
+            )
+        };
+
+        let closed = unchanged();
+        assert_eq!(
+            snapshot_of(&project),
+            vec![RegisteredRecord::new(id, body.digest())]
+        );
+        assert_eq!(unchanged(), closed, "a closed registry is not touched");
+
+        let held = project.registry();
+        let open = unchanged();
+        assert_eq!(snapshot_of(&project).len(), 1);
+        assert_eq!(unchanged(), open, "nor is a held one");
+        drop(held);
+    }
+
+    /// A registry with no lock file beside it — one no writer of this build
+    /// has opened — is still read, and reading it does not make a lock file.
+    #[test]
+    fn a_registry_without_a_lock_file_is_read_without_making_one() {
+        let project = Project::new();
+        let id = RecordId::generate(RecordKind::Capture);
+        let body = project.body(b"a capture body");
+        record(&project.registry(), id, body);
+        let lock = registry_directory(project.root.path()).join(REGISTRY_LOCK);
+        std::fs::remove_file(&lock).expect("every writer makes the lock file");
+
+        assert_eq!(
+            snapshot_of(&project),
+            vec![RegisteredRecord::new(id, body.digest())]
+        );
+        assert!(!lock.exists(), "a reader creates nothing");
+    }
+
+    /// A writer that starts while a registry without a lock file is being
+    /// copied makes the reader discard that copy and take it again under the
+    /// lock the writer made. The registry is a pipe here so the interleaving
+    /// is exact: the reader has looked for the lock file by the time it opens
+    /// the pipe, and the lock file and the real registry are both in place
+    /// before the pipe's torn bytes end.
+    #[test]
+    fn a_writer_starting_during_an_unlocked_copy_makes_the_reader_copy_again() {
+        use std::io::Write as _;
+
+        let project = Project::new();
+        let id = RecordId::generate(RecordKind::Capture);
+        let body = project.body(b"a capture body");
+        record(&project.registry(), id, body);
+        let directory = registry_directory(project.root.path());
+        let registry = directory.join(REGISTRY_FILE);
+        let lock = directory.join(REGISTRY_LOCK);
+        let staged = directory.join("registry.staged");
+        std::fs::rename(&registry, &staged).expect("sets the registry aside");
+        std::fs::remove_file(&lock).expect("every writer makes the lock file");
+        nix::unistd::mkfifo(&registry, nix::sys::stat::Mode::from_bits_truncate(0o600))
+            .expect("makes a pipe where the registry was");
+
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| snapshot_of(&project));
+            let mut pipe = OpenOptions::new()
+                .write(true)
+                .open(&registry)
+                .expect("opens once the reader is copying");
+            File::create(&lock).expect("a writer makes the lock file");
+            std::fs::rename(&staged, &registry).expect("puts the registry back");
+            pipe.write_all(b"bytes a writer may have torn")
+                .expect("feeds the unlocked copy");
+            drop(pipe);
+            assert_eq!(
+                reader.join().expect("the reader finishes"),
+                vec![RegisteredRecord::new(id, body.digest())]
+            );
+        });
+    }
+
+    /// A reader decodes the copy's rows through the one decoder, so a damaged
+    /// row is refused where it is, exactly as the holder would refuse it.
+    #[test]
+    fn a_damaged_admission_in_the_copy_is_refused_where_it_is() {
+        let project = Project::new();
+        let registry = project.registry();
+        let transaction = registry
+            .database
+            .begin_write()
+            .expect("opens a backend transaction");
+        {
+            let mut admissions = transaction
+                .open_table(ADMISSIONS)
+                .expect("opens the admissions");
+            admissions
+                .insert("grimoire:not-a-uuid", "file-content:b3:00")
+                .expect("plants a damaged admission");
+        }
+        finalize_backend_transaction(transaction).expect("finalizes");
+
+        let refused = crate::RegistrySnapshot::read(project.root.path())
+            .expect_err("a row the encoding does not define stops the read");
+        assert_eq!(refused.location(), "grimoire:not-a-uuid");
+        assert_eq!(
+            refused.kind(),
+            &StoreErrorKind::UnexpectedRegistryEntry("grimoire:not-a-uuid".to_owned())
+        );
+    }
+
+    /// Whatever stops a reader is a located refusal at the registry, never an
+    /// empty history: bytes that are not a registry, a directory where the
+    /// registry file belongs, or a lock file that cannot be reached.
+    #[test]
+    fn a_registry_a_reader_cannot_copy_or_open_is_a_located_refusal() {
+        let project = Project::new();
+        let file = registry_directory(project.root.path()).join(REGISTRY_FILE);
+        std::fs::write(&file, b"not a registry").expect("plants a damaged registry");
+        let damaged = crate::RegistrySnapshot::read(project.root.path())
+            .expect_err("bytes that are not a registry are not an empty history");
+
+        std::fs::remove_file(&file).expect("removes the damaged registry");
+        std::fs::create_dir(&file).expect("a directory where the registry file belongs");
+        let occupied = crate::RegistrySnapshot::read(project.root.path())
+            .expect_err("a directory is no registry file");
+
+        let blocked = TempDir::new().expect("a temporary directory");
+        let engine = blocked
+            .path()
+            .join(EnginePrivateRoot::giwri_state().location().as_str());
+        std::fs::create_dir_all(&engine).expect("an engine-private root");
+        std::fs::write(engine.join(REGISTRY_DIRECTORY), b"not a directory")
+            .expect("a file where the store directory belongs");
+        let unreachable = crate::RegistrySnapshot::read(blocked.path())
+            .expect_err("a lock file beneath a file cannot be opened");
+
+        for refused in [damaged, occupied, unreachable] {
+            assert_eq!(refused.location(), REGISTRY_LOCATION);
+            assert_kind(
+                &refused,
+                &StoreErrorKind::UnreadableRecordRegistry(String::new()),
+            );
+        }
+    }
+
+    /// A write the file refuses still releases the lock file, or every
+    /// reader after it would wait forever.
+    #[test]
+    fn a_refused_write_still_releases_the_lock_file() {
+        let root = TempDir::new().expect("a temporary directory");
+        let file = root.path().join(REGISTRY_FILE);
+        let lock = root.path().join(REGISTRY_LOCK);
+        std::fs::write(&file, b"").expect("a registry file");
+        std::fs::write(&lock, b"").expect("a lock file");
+        // Read-only descriptors: the backend's writes are refused by the
+        // operating system, after the lock has been taken.
+        let backend = BetweenWrites {
+            file: FileBackend::new(File::open(&file).expect("opens the registry"))
+                .expect("takes the registry's own lock"),
+            lock: Mutex::new(File::open(&lock).expect("opens the lock file")),
+        };
+
+        assert!(StorageBackend::write(&backend, 0, b"refused").is_err());
+        assert!(StorageBackend::set_len(&backend, 1).is_err());
+        let reader = File::open(&lock).expect("opens the lock file again");
+        reader
+            .try_lock()
+            .expect("the lock was released after both refusals");
+        reader.unlock().expect("releases it");
+        assert!(format!("{backend:?}").contains("BetweenWrites"));
     }
 }

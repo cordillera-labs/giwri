@@ -149,8 +149,8 @@ pub fn run_anchored(
             text_id,
         )?),
     };
-    let store = LoreStore::open_read_only(&anchored.descriptor_path())?;
-    let closure = store.history();
+    let history = LoreStore::read_history(&anchored.descriptor_path())?;
+    let closure = &history;
     match requested {
         RequestedIdentity::Grimoire(id) => {
             let answer = explain_grimoire(closure, id)?;
