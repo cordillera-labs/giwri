@@ -67,7 +67,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Deferred from:** phase 8 of `agent-plans/2026-11-07-consumer-declared-admission.md` (found while migrating the examples); decision log 2026-11-27 phase 8 entry; narrowed by the push-model removal (plan item 6.6, 2026-11-27) and by the `--events` removal (decision log, 2026-12-01 entry, ratified recommendation 1).
 - **What remains:** Nothing.
 - **Why deferred:** It is a CLI-surface contract the plan does not define.
-- **Completion:** The `invoke` and `resume` JSON payloads now carry a required `graph_instance` field, and the human summary of both names the same `graph_instance:<uuid>` once; a resume names the GraphInstance of the run it continues. Nothing else in the payload or in any other command's output changed.
+- **Completion:** The `invoke` and `resume` JSON payloads now carry a required `graph_instance` field, and the human summary of both ends with a `GraphInstance:` line naming the same `graph_instance:<uuid>`; a resume names the GraphInstance of the run it continues. Nothing else in the payload or in any other command's output changed.
 - **Status:** Completed
 
 ## Drop the retired GatherPopulation schema-1 classes (2026-11-28)

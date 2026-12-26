@@ -434,7 +434,11 @@ pub(super) fn is_sound(payload: &AwakenPayload) -> bool {
 
 pub(super) fn summary_line(payload: &AwakenPayload) -> String {
     let mut summary = run_summary_line(payload);
-    let _ = write!(summary, "; graph instance {}", payload.graph_instance);
+    let instance = &payload.graph_instance;
+    let _ = write!(
+        summary,
+        "\nGraphInstance: {instance} (inspect with `giwri report {instance}`)"
+    );
     summary
 }
 
@@ -577,6 +581,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     const INSTANCE: &str = "graph_instance:01920000-0000-7000-8000-000000000001";
+    const POINTER: &str = "GraphInstance: graph_instance:01920000-0000-7000-8000-000000000001 (inspect with `giwri report graph_instance:01920000-0000-7000-8000-000000000001`)";
 
     fn outcome(
         frontier: OutcomeFrontier,
@@ -758,7 +763,7 @@ mod tests {
         assert_eq!(
             summary_line(&resolved),
             format!(
-                "ritual succeeded: 1 successes out of 1 leaf (0 failures; 0 exhausted, 0 blocked); graph instance {INSTANCE}"
+                "ritual succeeded: 1 successes out of 1 leaf (0 failures; 0 exhausted, 0 blocked)\n{POINTER}"
             )
         );
 
@@ -848,10 +853,10 @@ mod tests {
         );
     }
 
-    /// Invoke and resume each name their `GraphInstance` exactly once, as the
-    /// last clause of the human summary, and carry it as a required JSON field.
+    /// Invoke and resume each name their `GraphInstance` on one line, the
+    /// last of the human summary, and carry it as a required JSON field.
     #[test]
-    fn the_summary_and_json_name_the_graph_instance_once() {
+    fn the_summary_and_json_name_the_graph_instance() {
         let fresh = AwakenPayload {
             graph_instance: INSTANCE.to_owned(),
             entries: Vec::new(),
@@ -879,11 +884,9 @@ mod tests {
         };
         for payload in [&fresh, &resumed, &no_work] {
             let summary = summary_line(payload);
-            assert_eq!(summary.matches(INSTANCE).count(), 1, "{summary}");
-            assert!(
-                summary.ends_with(&format!("; graph instance {INSTANCE}")),
-                "{summary}"
-            );
+            let (rest, last) = summary.rsplit_once('\n').expect("two lines");
+            assert_eq!(last, POINTER);
+            assert!(!rest.contains(INSTANCE), "{summary}");
 
             let json = serde_json::to_value(payload).unwrap();
             assert_eq!(json["graph_instance"], INSTANCE);
