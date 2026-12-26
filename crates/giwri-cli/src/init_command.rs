@@ -36,8 +36,10 @@ const INIT_EXCLUDED_BUILD_DIRS: [&str; 6] = [
 
 /// The broad `[capture]` mapping explicitly requested by `--grant-existing`.
 ///
-/// It is one listing, top level only: no descent, no `.gitignore`, and no
-/// content inspection. The names are sorted because `read_dir` order is not
+/// It is one listing, top level only: no descent and no content inspection.
+/// The root's `.gitignore`, when it has one, is read only to annotate the
+/// grant (see [`gitignore_plain_names`]); it never changes what is granted.
+/// The names are sorted because `read_dir` order is not
 /// stable. This is deliberately not the default: representable non-hidden
 /// entries other than the shipped build-output names become includes, so
 /// credential files and private exports can be included. Hidden and known
@@ -103,6 +105,22 @@ fn capture_block(root: &Path) -> Result<String, std::io::Error> {
         ),
         PROJECT_MANIFEST
     );
+    let listed = gitignore_plain_names(root);
+    let ignored: Vec<&str> = include
+        .iter()
+        .copied()
+        .filter(|name| listed.contains(*name))
+        .collect();
+    if !ignored.is_empty() {
+        use std::fmt::Write as _;
+        let names: Vec<String> = ignored.iter().map(|name| format!("\"{name}\"")).collect();
+        writeln!(
+            block,
+            "#\n# .gitignore also lists these granted entries, so review them first:\n# {}",
+            names.join(", "),
+        )
+        .expect("a String accepts every write");
+    }
     if omitted > 0 {
         use std::fmt::Write as _;
         writeln!(
@@ -148,6 +166,38 @@ fn entry_names(
     entries
         .map(|entry| entry.map(|entry| entry.file_name()))
         .collect()
+}
+
+/// The plain top-level names `root/.gitignore` lists, in one of the spellings
+/// `.gitignore` uses for a directory or file at the root.
+///
+/// This annotates the grant only and is not gitignore matching: a `.gitignore`
+/// that cannot be read as UTF-8 text, or cannot be read at all, lists nothing
+/// and never fails the command.
+fn gitignore_plain_names(root: &Path) -> std::collections::BTreeSet<String> {
+    std::fs::read_to_string(root.join(".gitignore")).map_or_else(
+        |_| std::collections::BTreeSet::new(),
+        |text| {
+            text.lines()
+                .filter_map(plain_gitignore_name)
+                .map(str::to_owned)
+                .collect()
+        },
+    )
+}
+
+/// The name a `.gitignore` line spells, when the line is exactly one plain
+/// top-level name with at most one leading and one trailing slash.
+///
+/// Comments, blank lines, negations, nested paths and globs are not names and
+/// yield `None`, as does anything else `.gitignore` would read differently.
+fn plain_gitignore_name(line: &str) -> Option<&str> {
+    let name = line.strip_prefix('/').unwrap_or(line);
+    let name = name.strip_suffix('/').unwrap_or(name);
+    let plain = !name.is_empty()
+        && !name.starts_with(['#', '!'])
+        && !name.contains(['/', '\\', '*', '?', '[', ']']);
+    plain.then_some(name)
 }
 
 /// The safe default `[capture]` block: a new project grants no root content
@@ -525,6 +575,86 @@ mod tests {
             !root.path().join("giwri.toml").exists(),
             "no manifest is written when the mapping could not be derived"
         );
+    }
+
+    /// A root holding `names` and a `.gitignore` with the bytes `ignore`.
+    fn with_gitignore(names: &[&str], ignore: &[u8]) -> TempDir {
+        let root = populated(names);
+        fs::write(root.path().join(".gitignore"), ignore).unwrap();
+        root
+    }
+
+    const GITIGNORE_NOTE: &str = ".gitignore also lists these granted entries";
+
+    /// Each plain spelling of a top-level name — bare, one leading slash, one
+    /// trailing slash, both — names the granted entry, which stays in `include`.
+    #[test]
+    fn a_gitignore_plain_name_is_called_out_in_any_of_its_spellings() {
+        for ignore in ["cache", "/cache", "cache/", "/cache/"] {
+            let root = with_gitignore(&["cache", "src"], format!("{ignore}\n").as_bytes());
+            let block = capture_block(root.path()).unwrap();
+            assert!(block.contains(GITIGNORE_NOTE), "{ignore}: {block}");
+            assert!(block.contains("# \"cache\"\n"), "{ignore}: {block}");
+            assert!(
+                block.contains("include = [\"cache\", \"src\"]"),
+                "the grant is unchanged: {block}"
+            );
+            let written = starter_configuration("ignored", &block);
+            let config = ProjectConfig::parse(&written)
+                .expect("a configuration with the call-out comment parses");
+            assert_eq!(config.capture.include.len(), 2, "{ignore}");
+        }
+    }
+
+    /// Matching names are listed in sorted order whatever order `.gitignore`
+    /// names them in, and only granted entries are named.
+    #[test]
+    fn called_out_entries_are_named_in_sorted_order() {
+        let root = with_gitignore(
+            &["zeta", "alpha", "mid", "kept"],
+            b"zeta\nalpha/\nmid\nunknown\n",
+        );
+        let block = capture_block(root.path()).unwrap();
+        assert!(
+            block.contains("# \"alpha\", \"mid\", \"zeta\"\n"),
+            "{block}"
+        );
+        assert!(!block.contains("unknown"), "{block}");
+        assert!(!block.contains("# \"kept\""), "{block}");
+    }
+
+    /// Every line that is not exactly one plain top-level name is ignored, so
+    /// the block is byte-identical to one generated with no `.gitignore` at all.
+    #[test]
+    fn every_other_gitignore_line_is_ignored() {
+        let names = ["cache", "logs", "src", "docs"];
+        let ignored = b"# cache\n\n!src\nlogs/sub\n*.log\ncache/*\n/docs/x\n//cache\ncache \n/\n";
+        // An empty `.gitignore` is the baseline: the file is itself a hidden
+        // root entry, so it appears in `exclude` either way.
+        let without = capture_block(with_gitignore(&names, b"").path()).unwrap();
+        let with = capture_block(with_gitignore(&names, ignored).path()).unwrap();
+        assert_eq!(with, without);
+        assert!(!with.contains(GITIGNORE_NOTE), "{with}");
+    }
+
+    /// A `.gitignore` that cannot be read as UTF-8 text, or cannot be read at
+    /// all (here, a directory of that name), annotates nothing and never fails
+    /// the command.
+    #[test]
+    fn an_unreadable_gitignore_annotates_nothing_and_never_fails_init() {
+        let without = capture_block(with_gitignore(&["cache"], b"").path()).unwrap();
+
+        let binary = with_gitignore(&["cache"], &[0xFF, 0xFE, b'\n', b'c', b'a']);
+        assert_eq!(capture_block(binary.path()).unwrap(), without);
+
+        let directory = populated(&["cache"]);
+        fs::create_dir(directory.path().join(".gitignore")).unwrap();
+        assert_eq!(capture_block(directory.path()).unwrap(), without);
+
+        let rendered = run(false, directory.path(), true).expect("init still succeeds");
+        assert!(rendered.contains("initialized project"), "{rendered}");
+        let written = fs::read_to_string(directory.path().join("giwri.toml")).unwrap();
+        ProjectConfig::parse(&written).expect("the generated mapping parses");
     }
 
     /// Every project established is a different project. `init` is the one
