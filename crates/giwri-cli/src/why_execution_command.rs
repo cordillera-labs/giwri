@@ -3248,7 +3248,8 @@ fn render_activation_attempts(lines: &mut Vec<String>, attempts: &[WhyAttempt]) 
                 attempt.ordinal, attempt.waking
             ),
             None => format!(
-                "    {}: waking {} recorded no result and may have executed",
+                "    {}: waking {} recorded no result yet; it may still be running, or may have \
+                 executed before its engine stopped",
                 attempt.ordinal, attempt.waking
             ),
         });
@@ -6231,6 +6232,10 @@ mod tests {
         assert!(
             rendered_row.contains("another attempt is authorized"),
             "{rendered_row}"
+        );
+        assert!(
+            rendered_row.contains("it may still be running"),
+            "a reader cannot tell a live attempt from a lost one: {rendered_row}"
         );
 
         let answer = explain_waking(&recorded, &ambiguous.to_string()).unwrap();

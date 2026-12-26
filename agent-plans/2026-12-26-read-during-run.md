@@ -8,7 +8,7 @@
 
 ## Design
 
-**Writers.** Every write-mode open of `.giwri/store/registry.giwri` uses one redb `StorageBackend`, `BetweenWrites` in `durable_registry.rs`. That covers `DurableRecordRegistry::create`, `open_existing` and `observed_by`, and `DurableContentIndex::create` and `open_existing`. The backend wraps redb's `FileBackend`, so the exclusive lock and its "held elsewhere" refusal are exactly as before. It holds an advisory lock on `.giwri/store/registry.lock` around each single `write` and `set_len`. The lock is never held across a backend transaction or an fsync, and it is released even when the write fails. An in-process mutex covers the same span: flock-style locks are per descriptor, and threads share one descriptor.
+**Writers.** Every write-mode open of `.giwri/store/registry.giwri` uses one redb `StorageBackend`, `BetweenWrites` in `durable_registry.rs`. That covers `DurableRecordRegistry::create` and `observed_by`, and `DurableContentIndex::create` and `open_existing`. `DurableRecordRegistry::open_existing` is removed: `runs` was its only user. The backend wraps redb's `FileBackend`, so the exclusive lock and its "held elsewhere" refusal are exactly as before. It holds an advisory lock on `.giwri/store/registry.lock` around each single `write` and `set_len`. The lock is never held across a backend transaction or an fsync, and it is released even when the write fails. An in-process mutex covers the same span: flock-style locks are per descriptor, and threads share one descriptor.
 
 **Readers.** `RegistrySnapshot::read` takes the lock exclusively, copies the registry's bytes, releases the lock, and opens the copy with redb over `InMemoryBackend`. It never opens the live file with redb, and never touches redb's own lock. Writers last wrote a whole page, so the copy is a file as it stands after a completed write. redb's crash recovery then shows every finalized group whole and nothing staged, which is exactly the state a power loss at that moment would leave. An absent registry is an empty history and is not created.
 
@@ -21,14 +21,14 @@
 - Object stores are opened with `LocalObjectStore::open_existing`, never created.
 - All other commands keep the exclusive handle.
 
-**Wording.** A Waking with no result may still be running, so `why` no longer says it died with the engine. It now says "no result is recorded yet".
+**Wording.** A Waking with no result may still be running, so `why` no longer says it died with the engine. It now says "no result is recorded yet", and `why activation` says that the attempt may still be running.
 
 ## Choices that differ from, or add to, the brief
 
 - **The snapshot type moved to `giwri-store`.** The lore `why` path needs it, and `giwri-lore` cannot depend on the engine.
 - **Writers create the lock file before they open the registry.** That lets a reader tell a registry no writer of this build has opened: it has no lock file. Such a registry is copied without the lock. The copy is kept only if the lock file is still absent afterwards; otherwise the reader takes it again under the lock. A reader never creates the lock file.
 - **A copy can be refused while a brand-new registry is being initialized.** A file redb has not finished laying out has no valid header. The reader refuses it with the ordinary located "unreadable" error, just as for a concurrent reclaim.
-- **redb has no `open_with_backend`.** Write-mode opens therefore use `create_with_backend`, which opens an existing database unchanged and lays out an empty file. `open_existing` used to refuse an existing empty registry file; it now initializes it. A reader never does this, because it opens only its own in-memory copy.
+- **redb has no `open_with_backend`.** Write-mode opens therefore use `create_with_backend`, which opens an existing database unchanged and lays out an empty file. `DurableContentIndex::open_existing` used to refuse an existing empty registry file; it now initializes it. A reader never does this, because it opens only its own in-memory copy.
 - **`runs` no longer opens the object store.** It lists identities only and reads no record body.
 - **`why` in a project with no object layout.** With an empty registry, it answers from an empty history rather than creating the store, which is the behavior tests used to expect. With a non-empty registry, it refuses at the object store as unreadable and repairs nothing.
 - **Test-only dependency.** `giwri-store` gains `nix` as a dev-dependency. A FIFO makes the copy-again path of a reader deterministic to test.

@@ -414,30 +414,6 @@ pub struct DurableRecordRegistry {
 }
 
 impl DurableRecordRegistry {
-    /// Opens an existing registry without creating directories or a database.
-    ///
-    /// Returns `Ok(None)` when the registry file is absent.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreErrorKind::UnwritableRecordRegistry`] when the registry
-    /// file exists but cannot be opened or its schema is invalid.
-    pub fn open_existing(
-        project_root: &Path,
-        bodies: Arc<dyn PreservedContent>,
-    ) -> StoreResult<Option<Self>> {
-        let directory = registry_directory(project_root);
-        if !directory.join(REGISTRY_FILE).is_file() {
-            return Ok(None);
-        }
-        let database = opened_metadata(&directory, false, REGISTRY_LOCATION)?;
-        Ok(Some(Self {
-            database: Arc::new(database),
-            bodies,
-            observation: DurabilityObservation::unobserved(),
-        }))
-    }
-
     /// Opens the registry beneath `project_root`, creating it when it is not
     /// there yet, and consulting `bodies` for the presence of record bodies.
     ///
@@ -914,45 +890,6 @@ mod tests {
             registry.lookup(id),
             Ok(Some(RegisteredRecord::new(id, body.digest()))),
             "authority is untouched by sharing the handle"
-        );
-    }
-
-    /// Opening an existing registry is a read: where none has been written,
-    /// the answer is that there is none, and asking does not make one appear.
-    /// Where one exists, it is the registry that was written.
-    #[test]
-    fn opening_an_existing_registry_neither_creates_one_nor_misses_one() {
-        let project = Project::new();
-        let file = project
-            .root
-            .path()
-            .join(".giwri")
-            .join(REGISTRY_DIRECTORY)
-            .join(REGISTRY_FILE);
-
-        assert!(
-            DurableRecordRegistry::open_existing(project.root.path(), project.bodies.clone())
-                .expect("an absent registry is an ordinary answer")
-                .is_none()
-        );
-        assert!(
-            !file.exists(),
-            "asking about a registry does not create one"
-        );
-
-        let id = RecordId::generate(RecordKind::GraphInstance);
-        let body = project.body(b"an instance body");
-        {
-            let registry = project.registry();
-            record(&registry, id, body);
-        }
-        let reopened =
-            DurableRecordRegistry::open_existing(project.root.path(), project.bodies.clone())
-                .expect("opens the written registry")
-                .expect("the written registry is present");
-        assert_eq!(
-            reopened.lookup(id),
-            Ok(Some(RegisteredRecord::new(id, body.digest())))
         );
     }
 
