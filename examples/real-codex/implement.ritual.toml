@@ -207,9 +207,16 @@ done
 ln -sfn "$(command -v dash)" /bin/sh
 export CARGO_HOME=/cache/build/cargo-home CARGO_TARGET_DIR=/cache/build/target
 export GIWRI_TEST_SANDBOX_HELPER_DEST=/usr/lib/giwri/giwri-sandbox-helper
+# GIWRI stops a Waking whose scratch it cannot measure, and many of the tests
+# briefly make an unreadable directory. Keep their files out of scratch.
+export TMPDIR=/var/tmp/tests
+mkdir "$TMPDIR"
 status=0
 bash "$example"/test-gate.sh /cache/build/src "$GIWRI_SCOPE_OUT"/report.txt || status=$?
 bash "$example"/warm-sources.sh record /cache/build
+# Some tests leave a closed directory behind, which GIWRI could not collect.
+chmod -R u+rwX "$TMPDIR"
+rm -rf "$TMPDIR"
 exit "$status"
 ''']
 input = [
