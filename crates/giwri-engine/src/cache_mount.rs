@@ -35,7 +35,7 @@
 
 use giwri_domain::{CacheGenerationId, WakingId};
 use giwri_grammar::CacheName;
-use giwri_threshold::anchored_walk::{Directory, Exchanged};
+use giwri_threshold::anchored_walk::{Directory, Exchanged, Usage};
 use posix::fcntl::{Flock, FlockArg, OFlag};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -1105,7 +1105,10 @@ fn summarize(name: CacheName, cache: &Path) -> io::Result<CacheSummary> {
     }
     // The kernel closes a mounted overlay's own work directory, so a cache in
     // use always holds one this cannot read.
-    let bytes = Directory::open(cache)?.readable_usage()?.bytes();
+    let bytes = Directory::open(cache)?
+        .usage_within(Usage::new(u64::MAX, u64::MAX))?
+        .usage()
+        .bytes();
     Ok(CacheSummary {
         name,
         generations,

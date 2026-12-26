@@ -1723,7 +1723,7 @@ impl<'r> Driver<'r, '_> {
         // Activation with a resolution or a terminal fate; an exact
         // substitution resolves it with no attempt, and so with no governing
         // `WakingResult` for a test or evidence to read.
-        let diagnostic = outcome.undelivered_launch();
+        let diagnostic = outcome.engine_diagnostic();
         let caches = match &outcome {
             // A published cache is the ordinary case and says nothing; one
             // that ran empty or threw its writes away is a diagnostic.

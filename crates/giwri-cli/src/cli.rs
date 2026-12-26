@@ -144,7 +144,7 @@ pub enum Command {
         /// be removed before a later milestone.
         #[arg(long)]
         unsandboxed: bool,
-        /// Keep scratch only when the scratch watchdog stops a Waking for its limit.
+        /// Keep scratch only when the scratch watchdog stops a Waking.
         #[arg(long)]
         retain_scratch_on_limit: bool,
         /// Resolve one declared payload-secret requirement from the named
@@ -184,7 +184,7 @@ pub enum Command {
         /// Repeatable, one per declared requirement.
         #[arg(long = "secret", value_name = "REF=VAR")]
         secret: Vec<String>,
-        /// Keep a Waking's scratch directory when its watchdog stops it for exceeding its limit.
+        /// Keep a Waking's scratch directory when its watchdog stops it.
         #[arg(long)]
         retain_scratch_on_limit: bool,
     },

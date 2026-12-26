@@ -19,7 +19,10 @@
 //! no-follow anchored walk, and when either is past the bound it requests the
 //! Waking's stop and answers [`ScratchVerdict::Exceeded`]. The Waking then
 //! terminalizes under `scratch_limit_exceeded`, which only this mechanism can
-//! claim, because only it knows why the payload was stopped. A write between
+//! claim, because only it knows why the payload was stopped. A scratch part of
+//! which stays closed to the walk for [`UNMEASURED_POLLS`] polls running is
+//! stopped too, under `scratch_unmeasurable`: nothing was seen past the bound,
+//! and nothing shows it held. A write between
 //! two polls can pass the bound before the stop lands, which is why the
 //! envelope records the footprint as `monitored` with its poll interval rather
 //! than as `enforced`.
@@ -38,7 +41,7 @@ use crate::engine_private_location::EnginePrivateLocation;
 use crate::{CleanupOutcome, DispositionDetail, ScratchBound};
 use giwri_domain::WakingId;
 use giwri_sandbox::StopRequest;
-use giwri_threshold::anchored_walk::{Directory, Usage};
+use giwri_threshold::anchored_walk::{Directory, Measured, Usage};
 use posix::fcntl::Flock;
 use std::ffi::OsStr;
 use std::fs::File;
@@ -50,6 +53,15 @@ use std::time::Duration;
 /// Where the per-Waking scratch directories live, beneath the engine-private
 /// root.
 pub(crate) const SCRATCH_DIRECTORY: &str = "scratch";
+
+/// How many polls running may leave part of a scratch unmeasured before the
+/// Waking is stopped for it.
+///
+/// A payload closes a directory for a moment for its own reasons — a test of
+/// what a program does with one, say — and that is not a reason to stop it. One
+/// that stays closed could hold anything. What *can* be read is held to the
+/// bound at every poll regardless.
+const UNMEASURED_POLLS: u32 = 5;
 
 /// The lock file beneath [`SCRATCH_DIRECTORY`] that orders a creation against
 /// a sweep: a creator holds it shared from the `mkdir` until its own lock is
@@ -135,33 +147,53 @@ impl ScratchDirectory {
 }
 
 /// What the watchdog concluded about one Waking's scratch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ScratchVerdict {
     /// The Waking ended with its scratch never measured past the bound.
     Within,
-    /// The watchdog found the scratch past the bound — or could not measure
-    /// it — and requested the Waking's stop.
-    Exceeded,
+    /// The watchdog found the scratch past the bound, having counted this
+    /// much, and requested the Waking's stop.
+    Exceeded(Usage, ScratchBound),
+    /// The watchdog was refused part of the scratch for [`UNMEASURED_POLLS`]
+    /// polls running, last for this reason, and requested the Waking's stop.
+    Unmeasurable(String),
 }
 
 impl ScratchVerdict {
     /// The terminal detail this verdict decides, when it decides one.
-    pub(crate) const fn detail(self) -> Option<DispositionDetail> {
+    pub(crate) const fn detail(&self) -> Option<DispositionDetail> {
         match self {
             Self::Within => None,
-            Self::Exceeded => Some(DispositionDetail::scratch_limit_exceeded()),
+            Self::Exceeded(..) => Some(DispositionDetail::scratch_limit_exceeded()),
+            Self::Unmeasurable(_) => Some(DispositionDetail::scratch_unmeasurable()),
+        }
+    }
+
+    /// Why the watchdog stopped the Waking, for an operator; `None` when it
+    /// did not.
+    pub(crate) fn diagnostic(&self) -> Option<String> {
+        match self {
+            Self::Within => None,
+            Self::Exceeded(usage, bound) => Some(format!(
+                "scratch went past its limit: at least {} bytes in {} entries, where {} bytes \
+                 in {} entries are allowed",
+                usage.bytes(),
+                usage.entries(),
+                bound.bytes(),
+                bound.entries()
+            )),
+            Self::Unmeasurable(reason) => Some(format!(
+                "scratch could not be measured on {UNMEASURED_POLLS} checks in a row, so its \
+                 limit could not be checked: {reason}"
+            )),
         }
     }
 }
 
 /// Measures `directory` against `bound` at once and then every `interval`,
-/// until `ended` is signalled or dropped, or until a measurement is past the
-/// bound — in which case `stop` is requested, once, and the watch ends.
-///
-/// A walk that fails is treated as past the bound. The walk refuses only what
-/// it cannot read — a directory the payload closed to its own owner, say —
-/// and whatever is inside one is uncounted, so a scratch that cannot be
-/// measured is not one the record could call bounded.
+/// until `ended` is signalled or dropped, or until a measurement decides
+/// against the scratch — in which case `stop` is requested, once, and the
+/// watch ends.
 pub(crate) fn watch(
     directory: &Directory,
     bound: ScratchBound,
@@ -170,12 +202,11 @@ pub(crate) fn watch(
     ended: &Receiver<()>,
 ) -> ScratchVerdict {
     let ceiling = Usage::new(bound.bytes(), bound.entries());
+    let mut unmeasured = 0;
     loop {
-        if !directory
-            .usage_within(ceiling)
-            .is_ok_and(|usage| !usage.exceeds(ceiling))
-        {
-            return stopped(stop);
+        if let Some(verdict) = judge(directory.usage_within(ceiling), bound, &mut unmeasured) {
+            stop.request();
+            return verdict;
         }
         if ended.recv_timeout(interval) != Err(RecvTimeoutError::Timeout) {
             return ScratchVerdict::Within;
@@ -183,10 +214,34 @@ pub(crate) fn watch(
     }
 }
 
-/// Requests the stop and answers the verdict that requested it.
-fn stopped(stop: &StopRequest) -> ScratchVerdict {
-    stop.request();
-    ScratchVerdict::Exceeded
+/// What one poll decides against the scratch, if anything. `unmeasured` counts
+/// the polls running that could not measure all of it.
+///
+/// The bound comes first: what was counted past it is a breach whatever else
+/// was closed to the walk.
+fn judge(
+    polled: io::Result<Measured>,
+    bound: ScratchBound,
+    unmeasured: &mut u32,
+) -> Option<ScratchVerdict> {
+    let refusal = match polled {
+        Ok(measured) => {
+            let usage = measured.usage();
+            if usage.exceeds(Usage::new(bound.bytes(), bound.entries())) {
+                return Some(ScratchVerdict::Exceeded(usage, bound));
+            }
+            measured
+                .closed()
+                .map(|path| format!("'{}' in it cannot be read", path.display()))
+        }
+        Err(error) => Some(error.to_string()),
+    };
+    let Some(refusal) = refusal else {
+        *unmeasured = 0;
+        return None;
+    };
+    *unmeasured += 1;
+    (*unmeasured >= UNMEASURED_POLLS).then_some(ScratchVerdict::Unmeasurable(refusal))
 }
 
 /// Removes every scratch directory beneath `engine_root` that no live Waking
@@ -271,6 +326,7 @@ mod tests {
         assert_eq!(verdict, ScratchVerdict::Within);
         assert!(!stopped, "nothing was over, so nothing was stopped");
         assert_eq!(verdict.detail(), None);
+        assert_eq!(verdict.diagnostic(), None);
     }
 
     #[test]
@@ -284,12 +340,24 @@ mod tests {
             ScratchBound::new(64 * 1024, 64),
             Duration::from_millis(60),
         );
-        assert_eq!(verdict, ScratchVerdict::Exceeded);
+        assert!(
+            matches!(verdict, ScratchVerdict::Exceeded(..)),
+            "{verdict:?}"
+        );
         assert!(stopped, "the stop was requested");
         let detail = verdict.detail().expect("a breach is detailed");
         assert_eq!(detail, DispositionDetail::scratch_limit_exceeded());
         assert_eq!(detail.code(), DetailCode::ScratchLimitExceeded);
         assert_eq!(detail.code().keyword(), "scratch_limit_exceeded");
+        let told = verdict.diagnostic().expect("a breach is explained");
+        assert!(
+            told.starts_with("scratch went past its limit: at least "),
+            "{told}"
+        );
+        assert!(
+            told.ends_with("where 65536 bytes in 64 entries are allowed"),
+            "{told}"
+        );
     }
 
     #[test]
@@ -303,7 +371,10 @@ mod tests {
             ScratchBound::new(u64::MAX, 8),
             Duration::from_millis(60),
         );
-        assert_eq!(verdict, ScratchVerdict::Exceeded);
+        assert!(
+            matches!(verdict, ScratchVerdict::Exceeded(..)),
+            "{verdict:?}"
+        );
         assert!(stopped);
     }
 
@@ -324,23 +395,83 @@ mod tests {
         assert!(!stopped);
     }
 
-    /// A scratch the watchdog cannot measure is a scratch it cannot keep
-    /// within the bound, so the payload is stopped rather than left
-    /// unwatched.
+    /// A directory that stays closed could hold anything, so the payload is
+    /// stopped — and told which one, rather than that it went past a limit.
     #[test]
-    fn a_scratch_that_cannot_be_measured_is_stopped() {
+    fn a_scratch_that_stays_unmeasurable_is_stopped_under_its_own_detail() {
+        let root = tempfile::tempdir().unwrap();
+        let closed = root.path().join("tmp/closed");
+        fs::create_dir_all(&closed).unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        let held = Directory::open(root.path()).expect("the directory opens");
+        let stop = StopRequest::new();
+        let (_ended, finished) = mpsc::channel::<()>();
+        let verdict = watch(
+            &held,
+            ScratchBound::new(u64::MAX, u64::MAX),
+            QUICK,
+            &stop,
+            &finished,
+        );
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(stop.is_requested());
+        assert_eq!(
+            verdict.detail().map(|detail| detail.code()),
+            Some(DetailCode::ScratchUnmeasurable)
+        );
+        assert_eq!(
+            verdict.diagnostic().as_deref(),
+            Some(
+                "scratch could not be measured on 5 checks in a row, so its limit could not be \
+                 checked: 'tmp/closed' in it cannot be read"
+            )
+        );
+    }
+
+    /// One poll that measures everything starts the count again, so a
+    /// directory closed for a moment, however often, stops nothing.
+    #[test]
+    fn a_scratch_closed_only_for_a_moment_is_left_alone() {
+        let bound = ScratchBound::new(u64::MAX, u64::MAX);
+        let refused = || Err(io::Error::from_raw_os_error(5));
+        let root = tempfile::tempdir().unwrap();
+        let held = Directory::open(root.path()).expect("the directory opens");
+        let mut unmeasured = 0;
+        for _ in 0..3 {
+            for _ in 1..UNMEASURED_POLLS {
+                assert_eq!(judge(refused(), bound, &mut unmeasured), None);
+            }
+            let measured = held.usage_within(Usage::new(u64::MAX, u64::MAX));
+            assert_eq!(judge(measured, bound, &mut unmeasured), None);
+        }
+        for _ in 1..UNMEASURED_POLLS {
+            assert_eq!(judge(refused(), bound, &mut unmeasured), None);
+        }
+        let verdict = judge(refused(), bound, &mut unmeasured).expect("the last one decides");
+        assert!(
+            matches!(&verdict, ScratchVerdict::Unmeasurable(reason) if reason.contains("error 5")),
+            "a walk that failed outright says how: {verdict:?}"
+        );
+    }
+
+    /// A closed directory hides nothing that can be seen: what is counted past
+    /// the bound is a breach at once, and is reported as one.
+    #[test]
+    fn a_breach_beside_a_closed_directory_is_still_a_breach() {
         let root = tempfile::tempdir().unwrap();
         let closed = root.path().join("closed");
         fs::create_dir(&closed).unwrap();
+        fs::write(root.path().join("large"), vec![1_u8; 256 * 1024]).unwrap();
         fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
-        let (verdict, stopped) = watched(
-            root.path(),
-            ScratchBound::new(u64::MAX, u64::MAX),
-            Duration::from_millis(60),
-        );
+        let held = Directory::open(root.path()).expect("the directory opens");
+        let measured = held.usage_within(Usage::new(64 * 1024, 64));
         fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(verdict, ScratchVerdict::Exceeded);
-        assert!(stopped);
+        let verdict = judge(measured, ScratchBound::new(64 * 1024, 64), &mut 0)
+            .expect("the first poll decides");
+        assert_eq!(
+            verdict.detail(),
+            Some(DispositionDetail::scratch_limit_exceeded())
+        );
     }
 
     fn engine_root() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -439,10 +570,10 @@ mod tests {
         fs::write(scratch.exported().join("large"), vec![1_u8; 64 * 1024]).unwrap();
         let stop = StopRequest::new();
         let (_ended, finished) = mpsc::channel::<()>();
-        assert_eq!(
+        assert!(matches!(
             scratch.watch(ScratchBound::new(4096, 64), QUICK, &stop, &finished),
-            ScratchVerdict::Exceeded
-        );
+            ScratchVerdict::Exceeded(..)
+        ));
         assert!(stop.is_requested());
         assert_eq!(scratch.discard(), crate::CleanupOutcome::Removed);
     }

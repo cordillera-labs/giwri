@@ -198,6 +198,29 @@ impl Usage {
     }
 }
 
+/// What one walk of a tree could count, and whether it could count all of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Measured {
+    usage: Usage,
+    closed: Option<PathBuf>,
+}
+
+impl Measured {
+    /// What was counted. A directory this process cannot read is counted as
+    /// itself, and what it holds is not.
+    #[must_use]
+    pub const fn usage(&self) -> Usage {
+        self.usage
+    }
+
+    /// The first path the walk was refused, relative to where it began, or
+    /// `None` when everything it reached was counted.
+    #[must_use]
+    pub fn closed(&self) -> Option<&Path> {
+        self.closed.as_deref()
+    }
+}
+
 /// Kernel identity of one no-follow directory entry.
 ///
 /// Callers use it to prove that a later destructive operation still
@@ -456,6 +479,15 @@ fn pass_over_closed(error: io::Error) -> io::Result<()> {
         return Ok(());
     }
     Err(error)
+}
+
+/// `name` beneath the directories `trail` descends through.
+fn path_beneath(trail: &[OsString], name: &OsStr) -> PathBuf {
+    trail
+        .iter()
+        .map(OsString::as_os_str)
+        .chain([name])
+        .collect()
 }
 
 /// Runs whatever a test installed for the window between the two resolutions.
@@ -1295,35 +1327,14 @@ impl Directory {
     /// # Errors
     ///
     /// Returns the operating system's refusal of a listing, an inspection, or
-    /// a descent other than that absence. A directory the walk cannot read is
-    /// a refusal rather than an empty directory, because whatever it holds
-    /// would otherwise go uncounted.
-    pub fn usage_within(&self, ceiling: Usage) -> io::Result<Usage> {
-        self.usage(ceiling, Err)
-    }
-
-    /// What the tree beneath this directory occupies, as far as it can be
-    /// read: a directory that refuses this process is counted as itself, and
-    /// what it holds is not.
-    ///
-    /// For a report, where one closed directory should not hide the rest. A
-    /// bound is [`Self::usage_within`]'s to check.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::usage_within`], other than that refusal.
-    pub fn readable_usage(&self) -> io::Result<Usage> {
-        self.usage(Usage::new(u64::MAX, u64::MAX), pass_over_closed)
-    }
-
-    /// The walk behind both: `refused` decides whether a directory that could
-    /// not be read ends it or is passed over.
-    fn usage(
-        &self,
-        ceiling: Usage,
-        refused: impl Fn(io::Error) -> io::Result<()>,
-    ) -> io::Result<Usage> {
+    /// a descent other than that absence or a permission refusal beneath this
+    /// directory. What refused permission is passed over and named by
+    /// [`Measured::closed`], because whatever it holds went uncounted.
+    pub fn usage_within(&self, ceiling: Usage) -> io::Result<Measured> {
         let mut usage = Usage::default();
+        let mut closed = None;
+        // The names of the directories the walk is inside, below this one.
+        let mut trail: Vec<OsString> = Vec::new();
         let mut linked = std::collections::HashSet::new();
         let mut pending = vec![(
             Self {
@@ -1334,6 +1345,7 @@ impl Directory {
         while let Some((directory, names)) = pending.last_mut() {
             let Some(name) = names.next() else {
                 pending.pop();
+                trail.pop();
                 continue;
             };
             #[cfg(test)]
@@ -1342,7 +1354,8 @@ impl Directory {
                 Ok(status) => status,
                 Err(nix::errno::Errno::ENOENT) => continue,
                 Err(errno) => {
-                    refused(errno.into())?;
+                    pass_over_closed(errno.into())?;
+                    closed.get_or_insert_with(|| path_beneath(&trail, &name));
                     continue;
                 }
             };
@@ -1359,7 +1372,7 @@ impl Directory {
                 usage.bytes = usage.bytes.saturating_add(blocks.saturating_mul(512));
             }
             if usage.exceeds(ceiling) {
-                return Ok(usage);
+                return Ok(Measured { usage, closed });
             }
             if state != NodeState::Directory {
                 continue;
@@ -1383,14 +1396,16 @@ impl Directory {
                     continue;
                 }
                 Err(error) => {
-                    refused(error)?;
+                    pass_over_closed(error)?;
+                    closed.get_or_insert_with(|| path_beneath(&trail, &name));
                     continue;
                 }
             };
             let names = child.entry_names()?;
             pending.push((child, names.into_iter()));
+            trail.push(name);
         }
-        Ok(usage)
+        Ok(Measured { usage, closed })
     }
 
     /// Takes an exclusive advisory lock on this directory itself, or answers
@@ -3282,7 +3297,8 @@ mod tests {
         let held = Directory::open(root.path()).expect("the root opens");
         let usage = held
             .usage_within(Usage::new(u64::MAX, u64::MAX))
-            .expect("the tree is measured");
+            .expect("the tree is measured")
+            .usage();
         assert_eq!(
             usage.entries(),
             6,
@@ -3310,7 +3326,8 @@ mod tests {
         let held = Directory::open(root.path()).expect("the root opens");
         let entries = held
             .usage_within(Usage::new(u64::MAX, 4))
-            .expect("the tree is measured");
+            .expect("the tree is measured")
+            .usage();
         assert_eq!(entries.entries(), 5, "one past the ceiling, and no further");
         assert!(entries.exceeds(Usage::new(u64::MAX, 4)));
         assert!(!entries.exceeds(Usage::new(u64::MAX, 5)));
@@ -3318,7 +3335,8 @@ mod tests {
         fs::write(root.path().join("big"), vec![1_u8; 256 * 1024]).expect("data");
         let bytes = held
             .usage_within(Usage::new(4096, u64::MAX))
-            .expect("the tree is measured");
+            .expect("the tree is measured")
+            .usage();
         assert!(bytes.exceeds(Usage::new(4096, u64::MAX)), "{bytes:?}");
         assert_eq!(Usage::default(), Usage::new(0, 0));
     }
@@ -3336,7 +3354,10 @@ mod tests {
         });
         let usage = held.usage_within(Usage::new(u64::MAX, u64::MAX));
         BEFORE_USAGE_ENTRY.with(|slot| *slot.borrow_mut() = None);
-        assert_eq!(usage.expect("a vanished node is skipped").entries(), 0);
+        assert_eq!(
+            usage.expect("a vanished node is skipped").usage().entries(),
+            0
+        );
     }
 
     /// The same, when the directory goes between its inspection and the
@@ -3365,50 +3386,45 @@ mod tests {
             2,
             "once before the inspection, once before the descent"
         );
-        assert_eq!(usage.expect("a vanished directory is skipped").entries(), 1);
-    }
-
-    /// A directory the walk cannot read is a refusal rather than an empty
-    /// directory: whatever it holds would otherwise be uncounted.
-    #[test]
-    fn usage_refuses_a_directory_it_cannot_read() {
-        let root = TempDir::new().expect("a scratch root");
-        let hidden = root.path().join("hidden");
-        fs::create_dir(&hidden).expect("a directory");
-        fs::write(hidden.join("inside"), vec![1_u8; 4096]).expect("content");
-        fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).expect("closed");
-        let held = Directory::open(root.path()).expect("the root opens");
-        let refused = held.usage_within(Usage::new(u64::MAX, u64::MAX));
-        fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755)).expect("reopened");
         assert_eq!(
-            refused
-                .expect_err("an unreadable directory is not empty")
-                .kind(),
-            io::ErrorKind::PermissionDenied
+            usage
+                .expect("a vanished directory is skipped")
+                .usage()
+                .entries(),
+            1
         );
     }
 
-    /// A report passes over what is closed to it, whether the directory cannot
-    /// be opened or only cannot be searched, and still counts the rest.
+    /// What is closed to the walk is counted as itself and named, however deep
+    /// it is, whether it cannot be opened or only cannot be searched; the rest
+    /// is still counted.
     #[test]
-    fn readable_usage_counts_around_what_it_cannot_read() {
-        let root = TempDir::new().expect("a scratch root");
-        for (name, mode) in [("hidden", 0o000), ("listed", 0o400)] {
-            let closed = root.path().join(name);
-            fs::create_dir(&closed).expect("a directory");
-            fs::write(closed.join("inside"), b"content").expect("content");
-            fs::set_permissions(&closed, fs::Permissions::from_mode(mode)).expect("closed");
+    fn usage_counts_around_what_it_cannot_read_and_names_it() {
+        for (mode, closed, entries) in [
+            (0o000, "tmp/closed", 4),
+            // Listed but not searched: its one entry is what refuses.
+            (0o400, "tmp/closed/inside", 4),
+        ] {
+            let root = TempDir::new().expect("a scratch root");
+            let directory = root.path().join("tmp/closed");
+            fs::create_dir_all(&directory).expect("a directory");
+            fs::create_dir(root.path().join("tmp/entered")).expect("a readable sibling");
+            fs::write(directory.join("inside"), b"content").expect("content");
+            fs::write(root.path().join("open"), vec![1_u8; 4096]).expect("content");
+            fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).expect("closed");
+            let held = Directory::open(root.path()).expect("the root opens");
+            let measured = held.usage_within(Usage::new(u64::MAX, u64::MAX));
+            fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).expect("reopened");
+            let measured = measured.expect("a closed directory is passed over");
+            assert_eq!(measured.closed(), Some(Path::new(closed)));
+            assert_eq!(measured.usage().entries(), entries);
+            assert!(measured.usage().bytes() >= 4096);
+            let reopened = held
+                .usage_within(Usage::new(u64::MAX, u64::MAX))
+                .expect("the tree is measured");
+            assert_eq!(reopened.closed(), None);
+            assert_eq!(reopened.usage().entries(), 5);
         }
-        fs::write(root.path().join("open"), vec![1_u8; 4096]).expect("content");
-        let held = Directory::open(root.path()).expect("the root opens");
-        let usage = held.readable_usage();
-        for name in ["hidden", "listed"] {
-            fs::set_permissions(root.path().join(name), fs::Permissions::from_mode(0o755))
-                .expect("reopened");
-        }
-        let usage = usage.expect("closed directories are passed over");
-        assert_eq!(usage.entries(), 3, "both directories and the open file");
-        assert!(usage.bytes() >= 4096);
     }
 
     /// Only a closed directory is passed over: a failing disk is not a tree
@@ -3422,26 +3438,6 @@ mod tests {
                 .expect_err("a failed read is reported")
                 .raw_os_error(),
             Some(nix::errno::Errno::EIO as i32)
-        );
-    }
-
-    /// A directory the walk can list but not search names entries it cannot
-    /// measure, which is a refusal too rather than a count of nothing.
-    #[test]
-    fn usage_refuses_an_entry_it_cannot_measure() {
-        let root = TempDir::new().expect("a scratch root");
-        let listed = root.path().join("listed");
-        fs::create_dir(&listed).expect("a directory");
-        fs::write(listed.join("inside"), vec![1_u8; 4096]).expect("content");
-        fs::set_permissions(&listed, fs::Permissions::from_mode(0o400)).expect("unsearchable");
-        let held = Directory::open(root.path()).expect("the root opens");
-        let refused = held.usage_within(Usage::new(u64::MAX, u64::MAX));
-        fs::set_permissions(&listed, fs::Permissions::from_mode(0o755)).expect("reopened");
-        assert_eq!(
-            refused
-                .expect_err("an unmeasurable entry is not free")
-                .kind(),
-            io::ErrorKind::PermissionDenied
         );
     }
 

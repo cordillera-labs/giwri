@@ -373,7 +373,7 @@ impl DispositionDetail {
     }
 
     /// The engine's watchdog stopped the payload because its scratch directory
-    /// went past the bound, or could no longer be measured against it.
+    /// went past the bound.
     ///
     /// The watchdog sends the stop itself, so it is the one mechanism that
     /// knows why the payload ended — the standard every resource code here
@@ -383,6 +383,17 @@ impl DispositionDetail {
     pub const fn scratch_limit_exceeded() -> Self {
         Self {
             code: DetailCode::ScratchLimitExceeded,
+            evidence: TerminalEvidence::Absent,
+        }
+    }
+
+    /// The engine's watchdog stopped the payload because part of its scratch
+    /// directory stayed closed to it, so the bound could not be shown to hold.
+    /// What could be read was within the bound.
+    #[must_use]
+    pub const fn scratch_unmeasurable() -> Self {
+        Self {
+            code: DetailCode::ScratchUnmeasurable,
             evidence: TerminalEvidence::Absent,
         }
     }
@@ -1335,6 +1346,13 @@ mod tests {
                 Disposition::ExecutionFailed,
                 EvidenceShape::Absent,
             ),
+            // The same watchdog's other reason, which claims no breach.
+            (
+                DetailCode::ScratchUnmeasurable,
+                "scratch_unmeasurable",
+                Disposition::ExecutionFailed,
+                EvidenceShape::Absent,
+            ),
         ];
 
         assert_eq!(expected.len(), DetailCode::ALL.len());
@@ -1450,6 +1468,7 @@ mod tests {
             DispositionDetail::outcome_unmatched(),
             DispositionDetail::unclaimed_exit(0),
             DispositionDetail::scratch_limit_exceeded(),
+            DispositionDetail::scratch_unmeasurable(),
         ];
 
         let generic_codes: Vec<_> = DetailCode::ALL

@@ -6,6 +6,8 @@
 //!
 //! - a payload that writes past the bound is stopped by the engine and
 //!   terminalizes `execution_failed` / `scratch_limit_exceeded`;
+//! - a directory closed for a moment stops nothing, and one that stays closed
+//!   is stopped as `scratch_unmeasurable`;
 //! - a Summon's authored `scratch` moves the byte bound the watchdog holds;
 //! - `/tmp` and `$HOME` are writable, on one disk-backed directory rather than
 //!   a tmpfs;
@@ -298,6 +300,49 @@ fn a_payload_writing_past_the_scratch_bound_is_stopped_by_the_watchdog() {
         "the Waking's directory is gone: {:?}",
         scratch_entries(scratch.path())
     );
+}
+
+/// The payload closes a directory across at least one poll and opens it again,
+/// as a test suite does, and is left to finish; one that leaves it closed is
+/// stopped without a claim that it went past a limit.
+#[test]
+fn only_a_directory_that_stays_closed_stops_the_payload() {
+    let scratch = tempfile::tempdir().unwrap();
+    let Some(sandbox) = sandbox(scratch.path()) else {
+        return;
+    };
+    let Some(busybox) = busybox() else {
+        return;
+    };
+    let close = "/bin/busybox mkdir /tmp/closed; /bin/busybox chmod 000 /tmp/closed";
+    let brief = attempt(
+        scratch.path(),
+        &sandbox,
+        &busybox,
+        &format!("{close}; /bin/busybox sleep 1; /bin/busybox chmod 700 /tmp/closed"),
+    );
+    assert_eq!(
+        brief.result().classification().disposition(),
+        Disposition::Resolved,
+        "{:?}",
+        brief.result().outcome()
+    );
+
+    let lasting = attempt(
+        scratch.path(),
+        &sandbox,
+        &busybox,
+        &format!("{close}; while : ; do /bin/busybox sleep 1; done"),
+    );
+    assert_eq!(
+        lasting
+            .result()
+            .classification()
+            .detail()
+            .map(giwri_engine::DispositionDetail::code),
+        Some(DetailCode::ScratchUnmeasurable)
+    );
+    assert_eq!(lasting.result().cleanup(), &CleanupOutcome::Removed);
 }
 
 #[test]
