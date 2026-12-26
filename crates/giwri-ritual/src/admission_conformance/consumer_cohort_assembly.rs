@@ -241,14 +241,14 @@ fn each_unanalyzable_member_is_refused_by_name() {
                 "[summon.a]\npublish={{from='b.out', destination='dist/'}}\n[group.g]\nmembers=['a']\n{fenced}"
             ),
             ConsumerCohortError::EffectfulMember(n("a")),
-            "fail-fast member 'a' has external-effect authority",
+            "fail-fast member 'a' has external-effect authority; a command may declare ambiguous_retry = \"safe\" to allow stopping it",
         ),
         (
             format!(
                 "[runtime.r]\ncapabilities=['network']\n[summon.a]\ncommand=['true']\nruntime='r'\n[group.g]\nmembers=['a']\n{fenced}"
             ),
             ConsumerCohortError::EffectfulMember(n("a")),
-            "fail-fast member 'a' has external-effect authority",
+            "fail-fast member 'a' has external-effect authority; a command may declare ambiguous_retry = \"safe\" to allow stopping it",
         ),
         (
             format!("[summon.a]\ncommand=['true']\n[group.g]\nmembers=['a']\n{fenced}"),
@@ -265,6 +265,22 @@ fn each_unanalyzable_member_is_refused_by_name() {
             .unwrap_err()
             .to_string(),
         "unknown group 'none'"
+    );
+}
+
+/// The author answers for abandoning a networked command partway, whether a
+/// crash or a fail-fast stop is what abandons it.
+#[test]
+fn a_networked_member_declared_safe_may_be_stopped() {
+    let member = |policy: &str| {
+        ritual(&format!(
+            "[runtime.r]\ncapabilities=['network']\n[summon.a]\ncommand=['true']\nruntime='r'\n{policy}\n[group.g]\nmembers=['a']\nfail-fast={{stop-on=[{{disposition='execution_failed'}}]}}\noutcomes.stop='stopped'"
+        ))
+    };
+    assert!(analyze(&member("ambiguous_retry='safe'"), "g").is_ok());
+    assert_eq!(
+        analyze(&member("ambiguous_retry='unsafe'"), "g").unwrap_err(),
+        ConsumerCohortError::UnsafeMember(n("a"))
     );
 }
 
