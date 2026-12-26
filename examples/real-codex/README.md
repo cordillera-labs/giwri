@@ -31,7 +31,8 @@ ran. Only the chosen harness's secret is needed.
 The two branches differ in what they are given:
 
 - **Codex** comes from nixpkgs, with a Rust toolchain for focused checks.
-- **Claude Code** runs `claude-haiku-5-5`. It is unfree, which a nixpkgs
+- **Claude Code** runs the model named by the `claude_model` argument,
+  `claude-haiku-5-5` by default. It is unfree, which a nixpkgs
   package list cannot select, so each visit downloads one pinned official
   x86-64 Linux build and checks its SHA-512. It has no Rust toolchain: building
   and testing are left to the gate.
@@ -140,7 +141,8 @@ giwri --json invoke examples/real-codex/implement.ritual.toml --unlinked \
   --argument 'task="Describe the approved implementation task here"'
 ```
 
-`harness` defaults to `codex`.
+`harness` defaults to `codex`. For a harder task, add
+`--argument 'claude_model="claude-opus-5-5"'`.
 
 `attempts` defaults to three; set it using `--argument attempts=2`. The task
 must respect the project's own instructions, including plan authorization.
