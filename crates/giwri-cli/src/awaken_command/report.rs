@@ -47,9 +47,12 @@ pub(super) fn disposition_keyword(disposition: Disposition) -> &'static str {
     }
 }
 
-/// The `--json` payload of an `invoke` invocation.
+/// The `--json` payload of an `invoke` or `resume` invocation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AwakenPayload {
+    /// The `GraphInstance` this run admitted, or, for a resume, the one it
+    /// continues, typed `graph_instance:<uuid>` exactly as `report` prints it.
+    pub graph_instance: String,
     pub entries: Vec<String>,
     pub sandbox: String,
     pub visits: Vec<AwakenVisit>,
@@ -430,6 +433,12 @@ pub(super) fn is_sound(payload: &AwakenPayload) -> bool {
 }
 
 pub(super) fn summary_line(payload: &AwakenPayload) -> String {
+    let mut summary = run_summary_line(payload);
+    let _ = write!(summary, "; graph instance {}", payload.graph_instance);
+    summary
+}
+
+fn run_summary_line(payload: &AwakenPayload) -> String {
     if let Some(resume) = &payload.resume {
         if resume.no_work {
             return format!(
@@ -567,6 +576,8 @@ mod tests {
     };
     use std::collections::BTreeMap;
 
+    const INSTANCE: &str = "graph_instance:01920000-0000-7000-8000-000000000001";
+
     fn outcome(
         frontier: OutcomeFrontier,
         successes: usize,
@@ -638,6 +649,7 @@ mod tests {
             budget: 3,
         });
         let summary = summary_line_for_visits(&AwakenPayload {
+            graph_instance: INSTANCE.to_owned(),
             entries: Vec::new(),
             sandbox: "linux".to_owned(),
             visits: vec![AwakenVisit {
@@ -662,6 +674,7 @@ mod tests {
     #[test]
     fn retained_scratch_is_visible_with_a_cleanup_command() {
         let payload = AwakenPayload {
+            graph_instance: INSTANCE.to_owned(),
             entries: Vec::new(),
             sandbox: "linux".to_owned(),
             visits: Vec::new(),
@@ -684,6 +697,7 @@ mod tests {
         };
         let summarize = |report: OutcomeReport| {
             summary_line_for_visits(&AwakenPayload {
+                graph_instance: INSTANCE.to_owned(),
                 entries: Vec::new(),
                 sandbox: "linux".to_owned(),
                 visits: Vec::new(),
@@ -725,6 +739,7 @@ mod tests {
     #[test]
     fn a_visit_summary_names_each_unresolved_attempt_and_every_unclaimed_fact() {
         let resolved = AwakenPayload {
+            graph_instance: INSTANCE.to_owned(),
             entries: vec!["build".to_owned()],
             sandbox: "linux".to_owned(),
             visits: vec![AwakenVisit {
@@ -742,7 +757,9 @@ mod tests {
         assert!(is_sound(&resolved));
         assert_eq!(
             summary_line(&resolved),
-            "ritual succeeded: 1 successes out of 1 leaf (0 failures; 0 exhausted, 0 blocked)"
+            format!(
+                "ritual succeeded: 1 successes out of 1 leaf (0 failures; 0 exhausted, 0 blocked); graph instance {INSTANCE}"
+            )
         );
 
         // An outcome nothing claims is a leaf: the note says what may claim
@@ -805,6 +822,7 @@ mod tests {
     #[test]
     fn a_resumed_summary_names_its_parent_and_child() {
         let payload = |resume| AwakenPayload {
+            graph_instance: INSTANCE.to_owned(),
             entries: Vec::new(),
             sandbox: "linux".to_owned(),
             visits: Vec::new(),
@@ -830,9 +848,58 @@ mod tests {
         );
     }
 
+    /// Invoke and resume each name their `GraphInstance` exactly once, as the
+    /// last clause of the human summary, and carry it as a required JSON field.
+    #[test]
+    fn the_summary_and_json_name_the_graph_instance_once() {
+        let fresh = AwakenPayload {
+            graph_instance: INSTANCE.to_owned(),
+            entries: Vec::new(),
+            sandbox: "linux".to_owned(),
+            visits: Vec::new(),
+            retained_scratch: Vec::new(),
+            outcome: outcome(OutcomeFrontier::Closed, 1, 0, 0, 0, Some("1/1"), None),
+            resume: None,
+        };
+        let resumed = AwakenPayload {
+            resume: Some(ResumeReport {
+                parent: "p".to_owned(),
+                child: Some("c".to_owned()),
+                no_work: false,
+            }),
+            ..fresh.clone()
+        };
+        let no_work = AwakenPayload {
+            resume: Some(ResumeReport {
+                parent: "p".to_owned(),
+                child: None,
+                no_work: true,
+            }),
+            ..fresh.clone()
+        };
+        for payload in [&fresh, &resumed, &no_work] {
+            let summary = summary_line(payload);
+            assert_eq!(summary.matches(INSTANCE).count(), 1, "{summary}");
+            assert!(
+                summary.ends_with(&format!("; graph instance {INSTANCE}")),
+                "{summary}"
+            );
+
+            let json = serde_json::to_value(payload).unwrap();
+            assert_eq!(json["graph_instance"], INSTANCE);
+            let mut without = json;
+            without.as_object_mut().unwrap().remove("graph_instance");
+            assert!(
+                serde_json::from_value::<AwakenPayload>(without).is_err(),
+                "the GraphInstance is a required field"
+            );
+        }
+    }
+
     #[test]
     fn open_summary_without_observed_outcomes_names_the_live_claimant_count() {
         let payload = AwakenPayload {
+            graph_instance: INSTANCE.to_owned(),
             entries: Vec::new(),
             sandbox: "linux".to_owned(),
             visits: Vec::new(),
@@ -855,6 +922,7 @@ mod tests {
         assert_eq!(report.success_fraction, None);
 
         let payload = AwakenPayload {
+            graph_instance: INSTANCE.to_owned(),
             entries: Vec::new(),
             sandbox: "linux".to_owned(),
             visits: Vec::new(),

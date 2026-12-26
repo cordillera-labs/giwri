@@ -2881,6 +2881,12 @@ mod tests {
             .expect("the completed run admitted its root");
         let root_id = root.id().to_string();
         let graph_instance = root.graph_instance().to_string();
+        let summary = stdout.lines().next().expect("the invoke summary line");
+        assert_eq!(
+            summary.matches(&graph_instance).count(),
+            1,
+            "the invoke summary names its GraphInstance once: {stdout}"
+        );
         drop(registry);
         drop(content);
 
@@ -2911,6 +2917,7 @@ mod tests {
         let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(envelope["payload"]["resume"]["no_work"], true, "{envelope}");
         assert_eq!(envelope["payload"]["resume"]["parent"], root_id);
+        assert_eq!(envelope["payload"]["graph_instance"], graph_instance);
         assert!(envelope["payload"]["resume"]["child"].is_null());
         assert_eq!(stderr, "");
         assert_eq!(
@@ -3085,6 +3092,7 @@ mod tests {
         );
         let warning = shadowed_helper_warning(&shadow);
         let payload = crate::awaken_command::AwakenPayload {
+            graph_instance: "graph_instance:01920000-0000-7000-8000-000000000001".to_owned(),
             entries: vec!["build".to_owned()],
             sandbox: "linux-namespaces".to_owned(),
             visits: Vec::new(),

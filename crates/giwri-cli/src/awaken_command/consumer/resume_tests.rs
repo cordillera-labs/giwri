@@ -9,6 +9,7 @@
 use super::super::test_support::held;
 use super::super::tests::{project, write_ritual};
 use super::super::{AwakenPayload, default_workspace_root, unlinked_association_answer};
+use super::explain_tests::graph_instance;
 use super::tests::{
     CrashOnceMarked, attempted, awaken, awaken_with, leaves, message, resume,
     resume_with_scratch_policy,
@@ -181,6 +182,11 @@ fn resume_continues_exactly_the_unsettled_frontier_once() {
     let (resumed, sound) = resume_with_scratch_policy(project.path(), true)
         .expect("the frontier resumes with scratch retention enabled");
     assert!(sound, "{resumed:?}");
+    assert_eq!(
+        resumed.graph_instance,
+        graph_instance(project.path()),
+        "a resume names the GraphInstance of the run it continues"
+    );
     assert_eq!(attempted(&resumed, "seed").len(), 0, "settled work stays");
     assert_eq!(attempted(&resumed, "first"), ["resolved"]);
     assert_eq!(attempted(&resumed, "second"), ["resolved"]);

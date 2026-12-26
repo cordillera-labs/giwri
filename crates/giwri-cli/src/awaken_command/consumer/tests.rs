@@ -173,6 +173,8 @@ input = [{ from = "seed.value", target = "/in/value", access = "read" }]
 fn values_reach_consumers_and_a_settled_run_resumes_as_no_work() {
     let project = project();
     let (payload, sound) = awaken(project.path(), VALUES).expect("the 0.6 run executes");
+    let instance = super::explain_tests::graph_instance(project.path());
+    assert_eq!(payload.graph_instance, instance, "invoke names its run");
     assert_eq!(attempted(&payload, "seed"), ["resolved"]);
     assert_eq!(attempted(&payload, "read"), ["resolved"]);
     assert_eq!(attempted(&payload, "after"), ["resolved"]);
@@ -182,6 +184,10 @@ fn values_reach_consumers_and_a_settled_run_resumes_as_no_work() {
 
     let (resumed, _) = resume(project.path()).expect("a settled 0.6 branch resumes as no work");
     assert!(resumed.resume.as_ref().unwrap().no_work);
+    assert_eq!(
+        resumed.graph_instance, instance,
+        "no-work resume names its run"
+    );
     assert_eq!(resumed.visits.len(), 0);
     assert_eq!(leaves(&resumed), (1, 1, 0));
 }
