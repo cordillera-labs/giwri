@@ -95,6 +95,7 @@ use giwri_grammar::{
     Name, NixInstallable, NixPackageSet, NixRuntimeSource, NixpkgsRevision, OciDigest,
     OciReference, RuntimeDefinition, RuntimeSource,
 };
+use giwri_threshold::anchored_walk::Exchanged;
 use oci_client::Client;
 use oci_client::client::{ClientConfig, ClientProtocol};
 use oci_client::secrets::RegistryAuth;
@@ -905,11 +906,12 @@ fn input_name(given: ContentDigest) -> String {
 ///
 /// The bytes are staged under a private name first, so a reader never sees a
 /// half-written file. A free name is then taken with one no-replace rename. A
-/// taken one is acquired through [`crate::name_acquisition`] — exchanged aside
-/// atomically where the filesystem can, moved aside where it cannot — and the
-/// staged file is renamed into the freed name before the displaced one is
-/// removed. Nothing already at the name is trusted, whatever it holds, and no
-/// filesystem lets it survive.
+/// taken one is exchanged for the staged file in one step, so the name is never
+/// empty: Wakings that start together place one input at once, and each finds a
+/// whole file whoever placed it. Where the filesystem has no exchange, the
+/// occupant is moved aside through [`crate::name_acquisition`] first. Nothing
+/// already at the name is trusted, whatever it holds, and no filesystem lets it
+/// survive.
 fn place(
     location: &EnginePrivateLocation,
     name: &str,
@@ -939,10 +941,15 @@ fn place(
         .as_ref()
         .is_err_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists)
     {
-        let acquired = acquire(directory, contested, displaced, ops)?;
-        vacate(directory, contested, acquired, ops)?;
-        ops.rename(directory, staged, contested)?;
-        ops.remove(directory, displaced, false)?;
+        match ops.exchange(directory, staged, contested)? {
+            Exchanged::Performed => ops.remove(directory, staged, false)?,
+            Exchanged::Unsupported => {
+                let acquired = acquire(directory, contested, displaced, ops)?;
+                vacate(directory, contested, acquired, ops)?;
+                ops.rename(directory, staged, contested)?;
+                ops.remove(directory, displaced, false)?;
+            }
+        }
     } else {
         renamed?;
     }
@@ -1355,6 +1362,41 @@ pub(crate) mod tests {
             _b: &OsStr,
         ) -> std::io::Result<giwri_threshold::anchored_walk::Exchanged> {
             Ok(giwri_threshold::anchored_walk::Exchanged::Unsupported)
+        }
+    }
+
+    /// Two Wakings that start together and share one package set place the same
+    /// input at once. Every one succeeds, and no reader ever finds the name
+    /// empty or holding anything but the input.
+    #[test]
+    fn an_input_placed_by_many_at_once_is_always_whole() {
+        let project = tempfile::tempdir().expect("a project");
+        let location = EnginePrivateLocation::beneath(project.path(), "inputs");
+        let bytes = b"the same expression";
+        for stale in [None, Some("stale")] {
+            if let Some(stale) = stale {
+                std::fs::write(location.path().join("x.nix"), stale).expect("a stale input");
+            }
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| {
+                        start.wait();
+                        for _ in 0..200 {
+                            let placed = place(&location, "x.nix", bytes, &HostMutations)
+                                .expect("a concurrent placement succeeds");
+                            assert_eq!(std::fs::read(placed).expect("the input"), bytes);
+                        }
+                    });
+                }
+            });
+            assert_eq!(
+                std::fs::read_dir(location.path())
+                    .expect("the inputs")
+                    .count(),
+                1,
+                "nothing is left staged"
+            );
         }
     }
 
