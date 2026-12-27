@@ -1041,6 +1041,40 @@ impl Directory {
         Ok((bytes, executable))
     }
 
+    /// Opens `name` for reading as a regular file, or answers `None` when what
+    /// stands there is not one.
+    ///
+    /// The name is resolved once, without following a link, and the regular-file
+    /// check is made on the descriptor that open returned, so the file handed
+    /// back is the object the check described. Absence, a symbolic link, and any
+    /// node that is not a regular file all answer `None` rather than refusing,
+    /// because a caller holding a cache entry treats each of them the same way:
+    /// as something it must replace. The file's bytes are not read here, and
+    /// nothing is classified from a second resolution. `O_NONBLOCK` is set for
+    /// the reason [`Self::read_file`] gives.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's refusal of the open or of the `fstat`,
+    /// other than the absence and link refusals answered with `None`.
+    pub fn open_regular(&self, name: &OsStr) -> io::Result<Option<File>> {
+        let fd = match openat(
+            self.fd(),
+            name,
+            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        ) {
+            Ok(fd) => fd,
+            Err(nix::errno::Errno::ENOENT | nix::errno::Errno::ELOOP) => return Ok(None),
+            Err(errno) => return Err(errno.into()),
+        };
+        let status = fstat(&fd)?;
+        if SFlag::from_bits_truncate(status.st_mode) & SFlag::S_IFMT != SFlag::S_IFREG {
+            return Ok(None);
+        }
+        Ok(Some(File::from(fd)))
+    }
+
     /// The `(device, inode)` pair naming the directory this descriptor holds.
     ///
     /// Taken from the descriptor rather than from any pathname, so it names the
@@ -1961,6 +1995,47 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::Path;
     use tempfile::TempDir;
+
+    #[test]
+    fn open_regular_answers_none_for_absent_linked_and_non_regular_names() {
+        let workspace = tempfile::tempdir().expect("a workspace");
+        let directory = Directory::open(workspace.path()).expect("an anchor");
+        let outside = tempfile::tempdir().expect("an external file");
+        let target = outside.path().join("target");
+        fs::write(&target, b"outside").expect("an external target");
+        std::os::unix::fs::symlink(&target, workspace.path().join("link"))
+            .expect("a symbolic link");
+        fs::create_dir(workspace.path().join("subdirectory")).expect("a directory");
+        fs::write(workspace.path().join("file"), b"inside").expect("a regular file");
+
+        assert!(
+            directory
+                .open_regular(OsStr::new("absent"))
+                .expect("absence is an answer")
+                .is_none()
+        );
+        assert!(
+            directory
+                .open_regular(OsStr::new("link"))
+                .expect("a link is an answer")
+                .is_none(),
+            "a symbolic link is never followed"
+        );
+        assert!(
+            directory
+                .open_regular(OsStr::new("subdirectory"))
+                .expect("a directory is an answer")
+                .is_none()
+        );
+        let mut file = directory
+            .open_regular(OsStr::new("file"))
+            .expect("a regular file opens")
+            .expect("a regular file is an answer");
+        let mut bytes = Vec::new();
+        io::Read::read_to_end(&mut file, &mut bytes).expect("the descriptor reads");
+        assert_eq!(bytes, b"inside");
+        assert_eq!(fs::read(&target).expect("the target"), b"outside");
+    }
 
     #[test]
     fn an_anchored_directory_refuses_a_parent_that_changed_identity() {

@@ -5081,9 +5081,10 @@ fn every_outcome_answers_every_question_and_invents_nothing() {
 /// crate that holds them, so a test that raced through one would stop
 /// racing the moment the walk moved — silently, and still passing. What
 /// stops this attempt instead is the materialization cache: the directory
-/// the bytes of `src/lib.rs` have to expand into is already occupied by an
-/// ordinary file, so that one value cannot be produced while every other
-/// entry of the tree places normally.
+/// the bytes of `src/lib.rs` have to expand into is a directory that refuses
+/// new entries, so that one value cannot be produced while every other entry
+/// of the tree places normally. A bad node at the entry's name is replaced, so
+/// an ordinary file there would be repaired rather than refused.
 ///
 /// **This couples to the cache's `expanded/<physical identity>` layout**,
 /// which the hook version did not. A change to that layout is a change to
@@ -5111,12 +5112,12 @@ fn a_directory_that_could_not_be_finished_is_still_a_path_this_attempt_establish
         .root()
         .join("expanded")
         .join(giwri_store::physical_identity(&value).as_str());
-    fs::create_dir_all(blocked.parent().expect("the expanded directory"))
-        .expect("the cache directories");
-    fs::write(&blocked, b"not a directory\n").expect("the blockade");
+    fs::create_dir_all(&blocked).expect("the entry's directory");
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o555)).expect("the blockade");
 
     let outcome = publish_safe(&tree, &destination, authority(), &store, &cache, &registry)
         .expect("a partial attempt is still a recorded outcome");
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755)).expect("the blockade lifts");
 
     let reported = outcome.outcome();
     assert_eq!(reported.keyword(), "partial", "{reported:?}");

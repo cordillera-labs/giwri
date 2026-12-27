@@ -478,8 +478,11 @@ project/
 │   │   ├── registry.giwri    # the durable RecordRegistry: RecordId -> ContentDigest
 │   │   └── registry.lock     # advisory lock writers hold per write so readers copy the registry between writes; holds no data
 │   ├── materialized/         # disposable: derived, rebuildable, safe to delete wholesale
-│   │   ├── expanded/
-│   │   └── incoming/
+│   │   └── expanded/
+│   │       └── <physical identity>/      # one directory per expanded value
+│   │           ├── value                 # the expanded bytes; used only after they verify against the digest
+│   │           ├── incoming-<pid>-<n>    # a staged value, renamed into `value`; residue is removable
+│   │           └── retired-<pid>-<n>     # a bad node moved aside before removal; residue is removable
 │   └── cache/                # reusable cache bindings, one directory per authored cache name
 │       └── <name>/           # outside the CAS; `giwri cache list|prune|clear` manage it
 ├── giwri.toml                # tracked project configuration, including Capture boundaries and Grimoire/Bloodline bindings
