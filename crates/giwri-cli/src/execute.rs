@@ -124,10 +124,10 @@ impl PresentationPolicy {
     }
 
     const fn for_terminal(capabilities: TerminalCapabilities) -> Self {
-        Self {
-            color: capabilities.interactive && !capabilities.no_color && !capabilities.term_dumb,
-            unicode: capabilities.interactive && !capabilities.term_dumb && capabilities.utf8,
-        }
+        Self::styled(
+            capabilities.interactive && !capabilities.no_color && !capabilities.term_dumb,
+            capabilities.interactive && !capabilities.term_dumb && capabilities.utf8,
+        )
     }
 }
 
