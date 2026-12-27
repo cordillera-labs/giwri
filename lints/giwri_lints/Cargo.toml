@@ -1,7 +1,7 @@
 [package]
 name = "giwri_lints"
 version = "0.1.0"
-authors = ["Cordillera Labs"]
+authors = ["Alex Fraser", "Cordillera Labs"]
 description = "GIWRI repository-specific dylint lints: the mechanized residue of review findings"
 edition = "2024"
 publish = false
