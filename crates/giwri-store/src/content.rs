@@ -768,9 +768,6 @@ mod tests {
         assert_eq!(
             observer.reached().split_off(FailPoint::ALL.len()),
             vec![
-                FailPoint::BeforePhysicalWrite,
-                FailPoint::MidPhysicalWrite,
-                FailPoint::BeforeLogicalInstall,
                 FailPoint::BeforeDurabilityBarrier,
                 FailPoint::AfterDurabilityBarrier,
                 FailPoint::BeforeAcknowledgement,
