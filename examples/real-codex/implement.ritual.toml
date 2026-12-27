@@ -426,12 +426,13 @@ when = { any = [
 publish = { from = "candidate.work", destination = ".", mode = "merge", base = "project.capture" }
 
 # A change that was not delivered is saved as a patch, with what sent the last
-# attempt back: the attempts ran out, or the accepted change conflicts with an
-# edit made in the project meanwhile.
+# attempt back: the attempts ran out, the accepted change conflicts with an edit
+# made in the project meanwhile, or the merge backed out.
 [ritual.summon.handoff]
 when = { any = [
   { exhausted = "attempt" },
   { producer = "deliver", disposition = "publish_conflict" },
+  { producer = "deliver", disposition = "execution_failed" },
 ] }
 command = ["bash", "-c", '''set -eu
 bash "$GIWRI_SCOPE_IN_ORIGINAL"/examples/real-codex/handoff.sh "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" "$GIWRI_SCOPE_OUT"/unfinished \
@@ -465,7 +466,7 @@ candidate = { unhandled_failure = ["contract_failed", "execution_failed"] }
 review_codex = { unhandled_failure = ["contract_failed", "execution_failed"] }
 review_claude = { unhandled_failure = ["contract_failed", "execution_failed"] }
 checks_broken = { unhandled_failure = ["execution_failed"] }
-deliver = { unhandled_failure = ["execution_failed", "publish_ambiguous"] }
+deliver = { unhandled_failure = ["publish_ambiguous"] }
 handoff = { unhandled_failure = ["contract_failed", "execution_failed"] }
 save = { unhandled_failure = ["execution_failed", "publish_ambiguous"] }
 not_delivered = { unhandled_failure = ["execution_failed"] }

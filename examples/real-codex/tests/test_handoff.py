@@ -21,10 +21,11 @@ class HandoffTests(unittest.TestCase):
 
     def handoff(self, *reports):
         subprocess.run(["bash", SCRIPT, self.original, self.work, self.out, *map(str, reports)], check=True, capture_output=True, text=True)
-        return (self.out / "feedback.txt").read_text()
+        [self.saved] = self.out.iterdir()
+        return (self.saved / "feedback.txt").read_text()
 
     def apply(self, tree):
-        subprocess.run(["git", "apply", self.out / "change.patch"], cwd=tree, check=True, env={**os.environ, "GIT_CEILING_DIRECTORIES": str(self.root)})
+        subprocess.run(["git", "apply", self.saved / "change.patch"], cwd=tree, check=True, env={**os.environ, "GIT_CEILING_DIRECTORIES": str(self.root)})
 
     def test_the_patch_turns_the_original_into_the_work(self):
         (self.original / "src/edit.txt").write_text("old\n")
@@ -43,7 +44,13 @@ class HandoffTests(unittest.TestCase):
 
     def test_no_change_is_an_empty_patch(self):
         self.handoff()
-        self.assertEqual((self.out / "change.patch").read_text(), "")
+        self.assertEqual((self.saved / "change.patch").read_text(), "")
+
+    def test_each_change_is_saved_beside_the_others(self):
+        for text in ("one\n", "two\n"):
+            (self.work / "same.txt").write_text(text)
+            subprocess.run(["bash", SCRIPT, self.original, self.work, self.out], check=True)
+        self.assertEqual(len(list(self.out.iterdir())), 2)
 
     def test_feedback_names_each_report_that_exists_and_keeps_the_end_of_a_long_one(self):
         report, review = self.root / "report.txt", self.root / "review.json"

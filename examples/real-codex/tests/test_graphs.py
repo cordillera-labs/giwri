@@ -88,7 +88,7 @@ class GraphTests(unittest.TestCase):
             # The implementation loop merges its change into the project itself.
             output = root if kind == "implement" else root / "giwri-results/reviewed"
             count = (output / "count").read_text() if (output / "count").exists() else None
-            unfinished = root / "giwri-results/unfinished"
+            unfinished = root / "giwri-results/unfinished/one"
             self.saved = {f.name: f.read_text() for f in unfinished.iterdir()} if unfinished.exists() else None
             self.seed = (root / "seed").read_text()
             return data["payload"]["outcome"], count
@@ -97,7 +97,7 @@ class GraphTests(unittest.TestCase):
     AGENT = '''set -eu; mkdir -p "$GIWRI_SCOPE_OUT/work" "$GIWRI_SCOPE_OUT/session"; cp -a "$GIWRI_SCOPE_IN_WORK/." "$GIWRI_SCOPE_OUT/work/"; chmod -R u+w "$GIWRI_SCOPE_OUT/work"; w="$GIWRI_SCOPE_OUT/work/count"; got="${FEEDBACK:+ feedback:$FEEDBACK}"; [ ! -f "$w" ] || got=; for f in "${GIWRI_SCOPE_IN_CLIPPY:-}" "${GIWRI_SCOPE_IN_TESTS:-}" "${GIWRI_SCOPE_IN_REVIEW:-}"; do [ ! -f "$f" ] || got="$got ${f##*/}"; done; [ ! -f "$w" ] || test -f "${GIWRI_SCOPE_IN_SESSION:-/missing}/history"; echo x > "$GIWRI_SCOPE_OUT/session/history"; echo "visit$got" >> "$w"; echo summary > "$GIWRI_SCOPE_OUT/summary.txt"'''
     FORMAT = '''set -eu; mkdir -p "$GIWRI_SCOPE_OUT/work"; cp -a "${GIWRI_SCOPE_IN_CODEX:-${GIWRI_SCOPE_IN_CLAUDE:-/missing}}/." "$GIWRI_SCOPE_OUT/work/"'''
     # Saves the change and names the reports it was given.
-    HANDOFF = '''set -eu; d="$GIWRI_SCOPE_OUT/unfinished"; mkdir -p "$d"; cp "$GIWRI_SCOPE_IN_WORK/count" "$d/change.patch"; : > "$d/feedback.txt"; for f in "${GIWRI_SCOPE_IN_CLIPPY:-}" "${GIWRI_SCOPE_IN_TESTS:-}" "${GIWRI_SCOPE_IN_REVIEW_CODEX:-}" "${GIWRI_SCOPE_IN_REVIEW_CLAUDE:-}"; do [ ! -f "$f" ] || echo "${f##*/}" >> "$d/feedback.txt"; done'''
+    HANDOFF = '''set -eu; d="$GIWRI_SCOPE_OUT/unfinished/one"; mkdir -p "$d"; cp "$GIWRI_SCOPE_IN_WORK/count" "$d/change.patch"; : > "$d/feedback.txt"; for f in "${GIWRI_SCOPE_IN_CLIPPY:-}" "${GIWRI_SCOPE_IN_TESTS:-}" "${GIWRI_SCOPE_IN_REVIEW_CODEX:-}" "${GIWRI_SCOPE_IN_REVIEW_CLAUDE:-}"; do [ ! -f "$f" ] || echo "${f##*/}" >> "$d/feedback.txt"; done'''
     PASS = 'echo ok > "$GIWRI_SCOPE_OUT/log.txt"'
 
     @staticmethod

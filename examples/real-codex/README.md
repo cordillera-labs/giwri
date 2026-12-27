@@ -40,8 +40,8 @@ Capture grant are neither read nor changed. Start from a clean Git working tree,
 so that `git diff` shows exactly what the run did.
 
 When the attempts run out, or you and the agent changed the same file, nothing in
-your files changes. The run fails and leaves two files in
-`giwri-results/unfinished`:
+your files changes. The run fails and leaves two files in a new directory of
+`giwri-results/unfinished`, named by the time and the change:
 
 - **`change.patch`** is the last attempt, as a patch against the project the run
   started from.
@@ -53,15 +53,27 @@ To continue after the attempts ran out, put the change in the project and start
 another run with the feedback:
 
 ```sh
-git apply giwri-results/unfinished/change.patch
-feedback=$(jq -Rs . giwri-results/unfinished/feedback.txt)
-rm -r giwri-results/unfinished
+saved=giwri-results/unfinished/<name>
+git apply "$saved"/change.patch
+feedback=$(jq -Rs . "$saved"/feedback.txt)
 ```
 
 Then repeat the original command with `--argument "feedback=$feedback"`. The new
 run has a fresh budget and a fresh agent session. Its reviewer is told that part
 of the change was already there. After a conflict, `git apply --3way` merges the
 patch and marks what is left to resolve.
+
+You can leave a saved change for later: other runs save theirs beside it. It is a
+patch against the project as it was, so the more the project has moved on, the
+more likely it needs `--3way`.
+
+## Several runs at once
+
+One project runs one Ritual at a time, and GIWRI refuses a second before it
+starts. To work on several tasks at once, give each its own copy of the project,
+such as a Git worktree with its own `giwri init` and Capture grant, and combine
+the results with Git. Each run's checks saw only its own change, so run them again
+on the combination. The copies share neither history nor build caches.
 
 ## Inputs and records
 
@@ -134,9 +146,9 @@ project source, the scripts in
 included files become durable captured content.
 
 The review loop publishes an accepted tree to `giwri-results/reviewed`, and the
-implementation loop saves an undelivered change to `giwri-results/unfinished`.
-Both are create-only: move or remove the previous one before another run, or the
-run cannot save its own. GIWRI's standard secret diagnostics
+implementation loop saves an undelivered change under `giwri-results/unfinished`.
+The first is create-only: move or remove the previous result before another
+review, or the run cannot publish its own. GIWRI's standard secret diagnostics
 policy discards unclaimed output from the credential-bearing commands; do not
 put secrets in the task, source tree, or agent-produced artifacts.
 
