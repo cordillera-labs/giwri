@@ -1,7 +1,7 @@
 # Plan: Retry a Summon after a known failure
 
 **Date:** 2026-12-27
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** Give a command Summon an authored retry policy, so that a failure its author calls temporary is followed by another Waking of the same Activation. The semantics are already decided and the engine already has the seam; this plan adds the authored key, the scheduling, the resume, and the reporting.
 **Consumes:** `docs/state-transition-and-dataflow-semantics.md` §6, `docs/effect-ambiguity-and-retry-semantics.md` §4, `docs/control-execution-semantics.md` (Summons, Activations, Wakings, retries, and revenance), `docs/bounded-recurrence-v1-contract.md` §4.
 **Unblocks:** Removing the shell retry loop from the reviewer in `examples/real-codex/implement.ritual.toml`.
