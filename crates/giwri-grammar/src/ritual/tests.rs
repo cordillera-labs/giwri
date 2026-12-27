@@ -301,23 +301,54 @@ fn a_capture_summon_has_no_authored_way_to_reuse_an_earlier_observation() {
     );
 }
 
-/// The initial Publish surface is safe/create-only, and there is no
-/// authored `mode` while `safe` is the only executable one: a document
-/// that is known in advance to be unexecutable is refused rather than
-/// accepted and disappointed later.
+/// A merge names its mode, the project root and its base, and nothing else is
+/// a merge: another mode, destination or base is refused where it is written.
 #[test]
-fn publish_admits_no_authored_mode_key() {
-    assert!(matches!(
-        kindless_kind_of(
-            "publish = { from = \"a.b\", destination = \"dist/\", mode = \"safe\" }\n"
+fn a_publish_merges_only_into_the_project_root_from_the_admission_capture() {
+    let publish = |keys: &str| format!("publish = {{ from = \"a.b\", {keys} }}\n");
+    let parsed = kindless_summon(&publish(
+        "destination = \".\", mode = \"merge\", base = \"project.capture\"",
+    ))
+    .expect("the merge form is admitted");
+    let merge = parsed.boundary().unwrap().publish().unwrap();
+    assert_eq!(merge.destination, PublishDestination::MergeIntoRoot);
+    assert_eq!(merge.destination.to_authored(), ".");
+
+    for (keys, refused) in [
+        (
+            "destination = \".\", mode = \"force\", base = \"project.capture\"",
+            "force",
         ),
-        DefinitionErrorKind::UnknownKey(_)
-    ));
-    assert!(matches!(
-        kindless_kind_of(
-            "publish = { from = \"a.b\", destination = \"dist/\", mode = \"force\" }\n"
+        (
+            "destination = \"dist/\", mode = \"merge\", base = \"project.capture\"",
+            "dist/",
         ),
-        DefinitionErrorKind::UnknownKey(_)
+        (
+            "destination = \".\", mode = \"merge\", base = \"a.b\"",
+            "a.b",
+        ),
+    ] {
+        let kind = kindless_kind_of(&publish(keys));
+        assert!(
+            matches!(&kind, DefinitionErrorKind::UnknownValue { value, .. } if value == refused),
+            "{keys}: {kind:?}"
+        );
+    }
+    assert_eq!(
+        kindless_kind_of(&publish("destination = \".\", mode = \"merge\"")),
+        DefinitionErrorKind::MissingKey,
+        "a base is never guessed"
+    );
+    assert_eq!(
+        kindless_kind_of(&publish(
+            "destination = \"dist/\", base = \"project.capture\""
+        )),
+        DefinitionErrorKind::UnknownKey("base".to_owned()),
+        "create-only publication reconciles nothing"
+    );
+    assert!(matches!(
+        kindless_kind_of(&publish("destination = \".\"")),
+        DefinitionErrorKind::InvalidCapturePattern(_)
     ));
 }
 
@@ -3255,6 +3286,8 @@ fn a_publish_summon_claims_exactly_its_declared_keys() {
         &[
             (publish_summon::FROM, "\"only.out\""),
             (publish_summon::DESTINATION, "\"published/\""),
+            (publish_summon::MODE, "\"merge\""),
+            (publish_summon::BASE, "\"project.capture\""),
         ],
         &[publish_summon::FROM, publish_summon::DESTINATION],
         |entries| {

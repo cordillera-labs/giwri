@@ -44,6 +44,7 @@ pub(super) fn disposition_keyword(disposition: Disposition) -> &'static str {
         Disposition::Abandoned => "abandoned",
         Disposition::Cancelled => "cancelled",
         Disposition::PublishAmbiguous => "publish_ambiguous",
+        Disposition::PublishConflict => "publish_conflict",
     }
 }
 

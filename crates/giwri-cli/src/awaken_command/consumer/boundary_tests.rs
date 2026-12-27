@@ -210,3 +210,78 @@ fn a_publish_stopped_mid_creation_is_ambiguous_and_never_replayed() {
     assert!(resumed.resume.as_ref().unwrap().no_work);
     assert_eq!(leaves(&resumed), leaves(&payload));
 }
+
+/// A command edits the captured project and the result is merged back. The
+/// edit waits for `go`, so a test can change the project meanwhile.
+const MERGE_BACK: &str = concat!(
+    "\n",
+    giwri_grammar::schema_line!(),
+    r#"[ritual]
+name = "merge-back"
+entries = ["edit"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.edit]
+command = ["sh", "-c", "set -e; cp -R in/project out/work; chmod -R u+w out/work; printf 'theirs\\n' > out/work/incoming/note; __MEANWHILE__"]
+input = [{ from = "project.capture", target = "/in/project", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.work = { path = "/out/work", kind = "tree" }
+[ritual.summon.deliver]
+publish = { from = "edit.work", destination = ".", mode = "merge", base = "project.capture" }
+[ritual.summon.announce]
+command = ["true"]
+when = { producer = "deliver", disposition = "resolved" }
+[ritual.summon.reconcile]
+command = ["true"]
+when = { producer = "deliver", disposition = "publish_conflict" }
+"#
+);
+
+/// A Publish Summon merges a result into the project's own root: the edited
+/// file is replaced, and an edit made elsewhere during the run stands.
+#[test]
+fn a_publish_merges_a_result_into_the_project_root() {
+    let project = prepared();
+    let root = project.path().display().to_string();
+    let text = MERGE_BACK.replace(
+        "__MEANWHILE__",
+        &format!("printf 'mine\\\\n' > {root}/released/mine"),
+    );
+    let (payload, sound) = awaken(project.path(), &text).expect("the merge runs");
+    assert!(sound, "{payload:?}");
+    assert_eq!(attempted(&payload, "deliver"), ["resolved"]);
+    assert_eq!(attempted(&payload, "announce"), ["resolved"]);
+    assert_eq!(attempted(&payload, "reconcile"), Vec::<String>::new());
+    let read = |path: &str| fs::read_to_string(project.path().join(path)).unwrap();
+    assert_eq!(read("incoming/note"), "theirs\n");
+    assert_eq!(read("released/mine"), "mine\n");
+    assert!(project.path().join(".giwri").is_dir());
+}
+
+/// When the project changed the same file meanwhile, the Publish settles
+/// `publish_conflict`, changes nothing, and admits the consumer that names it.
+#[test]
+fn a_conflicting_merge_changes_nothing_and_admits_its_consumer() {
+    let project = prepared();
+    let root = project.path().display().to_string();
+    let text = MERGE_BACK.replace(
+        "__MEANWHILE__",
+        &format!("printf 'mine\\\\n' > {root}/incoming/note"),
+    );
+    let (payload, _) = awaken(project.path(), &text).expect("the merge runs");
+    assert_eq!(attempted(&payload, "deliver"), ["publish_conflict"]);
+    assert_eq!(attempted(&payload, "announce"), Vec::<String>::new());
+    assert_eq!(attempted(&payload, "reconcile"), ["resolved"]);
+    assert_eq!(
+        fs::read(project.path().join("incoming/note")).unwrap(),
+        b"mine\n"
+    );
+    let failures = recorded(project.path(), RecordKind::BoundaryFailure, |bytes| {
+        giwri_engine::BoundaryFailure::decode(bytes).unwrap()
+    });
+    assert_eq!(
+        failures.len(),
+        1,
+        "the conflict is recorded with its reason"
+    );
+}

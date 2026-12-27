@@ -1080,20 +1080,71 @@ impl CaptureSummon {
     }
 }
 
-/// One safe/create-only publication of an immutable value to project-relative mutable state.
+/// One publication of an immutable value to project-relative mutable state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishSummon {
     pub from: SlotRef,
-    pub destination: CapturePattern,
+    pub destination: PublishDestination,
+}
+
+/// Where a Publish Summon puts its value, and what it may do there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PublishDestination {
+    /// Safe, create-only publication at a project-relative path.
+    Create(CapturePattern),
+    /// A three-way merge into the project's own root, whose base is the
+    /// admission Capture: the project state this run started from.
+    MergeIntoRoot,
+}
+
+impl PublishDestination {
+    /// The project root, as a merge names it.
+    pub const ROOT: &'static str = ".";
+    /// The authored `mode` of a merge.
+    pub const MERGE: &'static str = "merge";
+    /// The authored `base` of a merge.
+    pub const BASE: &'static str = "project.capture";
+
+    /// The destination as the author spells it.
+    #[must_use]
+    pub fn to_authored(&self) -> String {
+        match self {
+            Self::Create(pattern) => pattern.to_authored(),
+            Self::MergeIntoRoot => Self::ROOT.to_owned(),
+        }
+    }
 }
 
 impl PublishSummon {
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
         let from = reader.required(publish_summon::FROM)?.slot_ref()?;
-        let destination = reader
-            .required(publish_summon::DESTINATION)?
-            .capture_pattern()?;
+        let destination = reader.required(publish_summon::DESTINATION)?;
+        let destination = if let Some(mode) = reader.optional(publish_summon::MODE) {
+            // One mode, one destination and one base are supported, and each is
+            // written out, so what a merge may change is never inferred.
+            let base = reader.required(publish_summon::BASE)?;
+            for (value, only, expected) in [
+                (mode, PublishDestination::MERGE, "\"merge\""),
+                (
+                    destination,
+                    PublishDestination::ROOT,
+                    "\".\", the project root",
+                ),
+                (base, PublishDestination::BASE, "\"project.capture\""),
+            ] {
+                let stated = value.string()?;
+                if stated != only {
+                    return Err(value.error(DefinitionErrorKind::UnknownValue {
+                        value: stated.to_owned(),
+                        expected,
+                    }));
+                }
+            }
+            PublishDestination::MergeIntoRoot
+        } else {
+            PublishDestination::Create(destination.capture_pattern()?)
+        };
         reader.finish()?;
         Ok(Self { from, destination })
     }

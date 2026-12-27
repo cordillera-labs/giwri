@@ -208,7 +208,14 @@ A Publish Summon applies one immutable value to a mutable project destination th
 publish = { from = "build.artifacts", destination = "dist/" }
 ```
 
-The `0.3.0` boundary-Summon surface exposes **safe/create-only Publish only**. There is no authored `mode` key: merge and force are implemented as standalone CLI operations (`giwri publish --mode`), and an authored mode field may be added additively when the authoring, provenance, and disposition questions a destructive boundary Summon raises have their own answers. Until then a Ritual cannot express a mode the boundary would have to refuse.
+That form is **safe/create-only**. One other form is authored, a merge into the project's own root:
+
+```toml
+[ritual.summon.release]
+publish = { from = "build.work", destination = ".", mode = "merge", base = "project.capture" }
+```
+
+It merges a tree three ways ([`state-transition-and-dataflow-semantics.md`](state-transition-and-dataflow-semantics.md) §13.2) against the admission Capture and what the root holds now. The base is written rather than assumed, and each key admits only the value shown. A merge whose sides disagree changes nothing and settles `publish_conflict`. Nothing was displaced, so a consumer may resolve the conflict and a later Publish may follow it. Force, and merge into any other destination, remain standalone CLI operations (`giwri publish --mode`), so a Ritual cannot express a mode the boundary would have to refuse.
 
 A Publish Summon:
 
@@ -406,7 +413,8 @@ The architecture is satisfied when:
 - filesystem bindings remain exactly `read` / `edit` / `create` / `scratch` and contain no generic effect case;
 - a Publish Summon has one immutable source, no output slots, and a recorded disposition consumers may be admitted on;
 - no Publish Summon can be admitted automatically on an upstream `publish_ambiguous`;
-- the initial boundary-Summon surface implements safe/create-only Publish without pre-state Capture;
+- a boundary Publish without a `mode` is safe/create-only and takes no pre-state Capture;
+- a merge Publish into the project root changes nothing on a conflict and settles `publish_conflict`;
 - collision refusal that made no external mutation is `execution_failed`;
 - uncertain partial external mutation is `publish_ambiguous` and is never automatically replayed as another Publish;
 - merge/force Publish performs and records its own preservation before destructive mutation rather than relying on an authored predecessor;

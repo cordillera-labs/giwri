@@ -12,9 +12,11 @@ use giwri_domain::{
 };
 use giwri_engine::{
     BoundaryCrossing, BoundaryFailure, ImmutableValue, MaterializationCache, ProjectAnchor,
-    PublishFailure, TerminalDisposition, record_boundary_terminal, safe_publish_disposition,
+    PublishFailure, TerminalDisposition, publish_disposition, record_boundary_terminal,
 };
-use giwri_grammar::{CaptureSummon, Disposition, ProjectConfig, PublishSummon, SlotKind};
+use giwri_grammar::{
+    CaptureSummon, Disposition, ProjectConfig, PublishDestination, PublishSummon, SlotKind,
+};
 use giwri_store::{ContentStore, DurableRecordRegistry, LocalObjectStore};
 use std::path::Path;
 
@@ -115,6 +117,8 @@ pub(super) struct Crossings<'a> {
     pub(super) cache: &'a MaterializationCache,
     /// The mutable project root every destination is relative to.
     pub(super) project_root: &'a Path,
+    /// The project state this run was admitted on: the base of every merge.
+    pub(super) admitted: giwri_domain::ContentDigest,
     pub(super) continuation: ExecutionContinuationId,
     /// The execution environment that physically performs every crossing.
     pub(super) executor_instance: ExecutorInstanceId,
@@ -191,8 +195,8 @@ impl Crossings<'_> {
         }
     }
 
-    /// Performs one Publish Summon's safe, create-only application of the
-    /// immutable `source` to the mutable project destination.
+    /// Performs one Publish Summon's application of the immutable `source` to
+    /// the mutable project: create-only at a path, or a merge into the root.
     pub(super) fn publish(
         &self,
         activation: ActivationId,
@@ -229,25 +233,41 @@ impl Crossings<'_> {
         if let Err(displaced) = self.anchor.confirm() {
             return Crossed::execution_failed(aimed, displaced.to_string());
         }
-        let destination = self.project_root.join(publish.destination.path().as_str());
         let authority = self.authority(activation);
-        let applied = if matches!(source.kind(), giwri_domain::TreeEntryKind::Directory) {
-            giwri_engine::publish_safe(
-                &source.content(),
-                &destination,
+        let applied = match &publish.destination {
+            PublishDestination::MergeIntoRoot => giwri_engine::publish_merge(
+                giwri_engine::Displacement {
+                    source_tree: &source.content(),
+                    base: Some(&self.admitted),
+                    destination: self.project_root,
+                    project_root: self.project_root,
+                },
                 authority,
                 self.content,
                 self.cache,
                 self.registry,
-            )
-        } else {
-            giwri_engine::publish_safe_file(
-                source.content(),
-                &destination,
-                authority,
-                self.content,
-                self.registry,
-            )
+            ),
+            PublishDestination::Create(at) => {
+                let destination = self.project_root.join(at.path().as_str());
+                if matches!(source.kind(), giwri_domain::TreeEntryKind::Directory) {
+                    giwri_engine::publish_safe(
+                        &source.content(),
+                        &destination,
+                        authority,
+                        self.content,
+                        self.cache,
+                        self.registry,
+                    )
+                } else {
+                    giwri_engine::publish_safe_file(
+                        source.content(),
+                        &destination,
+                        authority,
+                        self.content,
+                        self.registry,
+                    )
+                }
+            }
         };
 
         // The authored destination, not the host path composed above: the
@@ -255,7 +275,7 @@ impl Crossings<'_> {
         // every machine that runs the graph.
         match applied {
             Ok(outcome) => {
-                let disposition = safe_publish_disposition(outcome.outcome());
+                let disposition = publish_disposition(outcome.outcome());
                 let failure = (disposition != Disposition::Resolved).then(|| CrossingFailure {
                     location: aimed,
                     refusal: outcome.outcome().to_string(),
@@ -298,10 +318,12 @@ impl Crossings<'_> {
             // attention on a destination nobody touched.
             Err(failure) => {
                 let refusal = publish_failure_reason(&failure);
-                let established = failure
-                    .unrecorded()
-                    .map_or_else(Vec::new, |(outcome, _)| outcome.created().to_vec());
-                let ambiguous = !established.is_empty();
+                let unrecorded = failure.unrecorded().map(|(outcome, _)| outcome);
+                let ambiguous =
+                    unrecorded.is_some_and(giwri_engine::PublishAttemptOutcome::mutated);
+                let established = unrecorded.map_or_else(Vec::new, |outcome| {
+                    [outcome.created(), outcome.replaced(), outcome.removed()].concat()
+                });
                 Crossed {
                     disposition: if ambiguous {
                         Disposition::PublishAmbiguous

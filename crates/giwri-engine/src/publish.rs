@@ -155,7 +155,7 @@ impl<T> Refused<T> for Result<T, CacheError> {
     }
 }
 
-/// The terminal disposition one completed safe-Publish outcome determines.
+/// The terminal disposition one completed Publish outcome determines.
 ///
 /// `docs/boundary-summon-semantics.md` §6 draws the line, and this is the only
 /// place it is drawn: `execution_failed` is used only when the attempt can
@@ -163,13 +163,15 @@ impl<T> Refused<T> for Result<T, CacheError> {
 /// that distinction cannot be established the disposition must be
 /// `publish_ambiguous`.
 ///
-/// - `created` — the whole source is at the destination. `resolved`.
+/// - `created`, `applied` — the destination holds what was asked. `resolved`.
 /// - `refused_collision` — the pre-flight established occupied paths and wrote
-///   nothing, so the destination is exactly as the caller left it.
-///   `execution_failed`, and the destination is unchanged.
-/// - `partial` — creation had already begun when something refused it. Whatever
-///   `created` lists is at the destination and stays there, and GIWRI cannot
-///   establish the destination as either the prior state or the intended one.
+///   nothing. `reverted` — the attempt restored everything it had changed. In
+///   both the destination is exactly as it was found: `execution_failed`.
+/// - `merge_conflicted` — the merge's operands disagree and nothing was
+///   changed. `publish_conflict`, so a consumer can resolve it and publish
+///   again.
+/// - `partial`, `ambiguous` — something changed, and GIWRI cannot establish the
+///   destination as either the prior state or the intended one.
 ///   `publish_ambiguous`, with its progress retained and no automatic replay.
 ///
 /// A Publish that never reached an outcome at all is not this function's
@@ -177,30 +179,20 @@ impl<T> Refused<T> for Result<T, CacheError> {
 /// touched, so it is an `execution_failed` with no attempt record to map.
 ///
 /// The match is exhaustive over the whole outcome vocabulary rather than
-/// defaulted, so a future merge or force mode that widens
-/// [`PublishAttemptOutcome`] cannot inherit a mapping written for create-only
-/// semantics: it fails to compile here, at the one function that decides what
-/// an outcome means, which is the strongest refusal a defaulted arm could not
-/// give.
+/// defaulted, so a new outcome cannot inherit a mapping written for another.
 #[must_use]
-pub const fn safe_publish_disposition(outcome: &PublishAttemptOutcome) -> Disposition {
+pub const fn publish_disposition(outcome: &PublishAttemptOutcome) -> Disposition {
     match outcome {
-        PublishAttemptOutcome::Created { .. } => Disposition::Resolved,
-        PublishAttemptOutcome::RefusedCollision { .. } => Disposition::ExecutionFailed,
+        PublishAttemptOutcome::Created { .. } | PublishAttemptOutcome::Applied { .. } => {
+            Disposition::Resolved
+        }
+        PublishAttemptOutcome::RefusedCollision { .. } | PublishAttemptOutcome::Reverted { .. } => {
+            Disposition::ExecutionFailed
+        }
+        PublishAttemptOutcome::MergeConflicted { .. } => Disposition::PublishConflict,
         PublishAttemptOutcome::Partial { .. } | PublishAttemptOutcome::Ambiguous { .. } => {
             Disposition::PublishAmbiguous
         }
-        // The three displacing-mode outcomes that are not already ambiguous. A boundary Activation authors no
-        // `mode` key at all (§13), so safe is the only mode it can reach and
-        // none of these can arrive here from an authored graph. One that did
-        // would mean the engine had run a mode the authored surface cannot
-        // express, which is a defect in the contract between the two rather
-        // than anything the destination did — so it is the typed
-        // `contract_failed`, stated here once, and never a disposition that
-        // reads as an ordinary execution outcome.
-        PublishAttemptOutcome::Applied { .. }
-        | PublishAttemptOutcome::MergeConflicted { .. }
-        | PublishAttemptOutcome::Reverted { .. } => Disposition::ContractFailed,
     }
 }
 

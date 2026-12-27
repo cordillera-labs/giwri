@@ -2640,7 +2640,7 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
             .filter(|(_, named)| *named == id)
             .map(|(continuation, _)| (continuation, attempt))
     }) {
-        let ambiguous = giwri_engine::safe_publish_disposition(attempt.outcome())
+        let ambiguous = giwri_engine::publish_disposition(attempt.outcome())
             == giwri_grammar::Disposition::PublishAmbiguous;
         return Ok(WhyBoundary {
             activation: id.to_string(),
@@ -2685,7 +2685,9 @@ pub fn explain_boundary(recorded: &Recorded, value: &str) -> Result<WhyBoundary,
 const fn boundary_failure_disposition(disposition: giwri_grammar::Disposition) -> bool {
     matches!(
         disposition,
-        giwri_grammar::Disposition::ExecutionFailed | giwri_grammar::Disposition::PublishAmbiguous
+        giwri_grammar::Disposition::ExecutionFailed
+            | giwri_grammar::Disposition::PublishConflict
+            | giwri_grammar::Disposition::PublishAmbiguous
     )
 }
 
@@ -9125,7 +9127,10 @@ mod tests {
             .map(giwri_grammar::Disposition::key)
             .collect();
         claimed.sort_unstable();
-        assert_eq!(claimed, ["execution_failed", "publish_ambiguous"]);
+        assert_eq!(
+            claimed,
+            ["execution_failed", "publish_ambiguous", "publish_conflict"]
+        );
     }
 
     /// The ambiguous half of the terminal-only vocabulary reads back the same

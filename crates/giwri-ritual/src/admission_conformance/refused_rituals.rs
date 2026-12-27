@@ -635,6 +635,14 @@ fn a_boundary_summon_neither_decides_nor_loops() {
             ],
         );
     }
+    assert_refused(
+        Code::InvalidBoundary,
+        "ritual.summon.p.publish.from",
+        &[
+            &a,
+            "[ritual.summon.p]\npublish = { from = \"a.f\", destination = \".\", mode = \"merge\", base = \"project.capture\" }\n",
+        ],
+    );
 }
 
 #[test]

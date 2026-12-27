@@ -1782,7 +1782,7 @@ fn every_safe_publish_outcome_maps_to_exactly_one_disposition() {
     let mut seen: Vec<&'static str> = Vec::new();
     for (outcome, expected) in rows {
         let shape = outcome.keyword();
-        assert_eq!(safe_publish_disposition(&outcome), expected, "for {shape}");
+        assert_eq!(publish_disposition(&outcome), expected, "for {shape}");
         seen.push(shape);
     }
     seen.sort_unstable();
@@ -3134,7 +3134,7 @@ fn a_rollback_path_taken_back_by_a_racer_is_named_rather_than_overwritten() {
     );
     assert_eq!(displaced[0].1.2, b"before\n", "and it holds what it held");
     assert_eq!(
-        safe_publish_disposition(outcome.outcome()),
+        publish_disposition(outcome.outcome()),
         Disposition::PublishAmbiguous
     );
     assert!(verify(&bench.store, &bench.registry).is_clean());
@@ -3997,7 +3997,7 @@ fn every_displacing_outcome_round_trips_and_maps_to_one_disposition() {
                 removed: vec![PathBuf::from("out/gone")],
                 residue: vec![PathBuf::from("out/.giwri-publish.1.0.displaced.x")],
             },
-            Disposition::ContractFailed,
+            Disposition::Resolved,
             true,
         ),
         (
@@ -4007,7 +4007,7 @@ fn every_displacing_outcome_round_trips_and_maps_to_one_disposition() {
                 removed: Vec::new(),
                 residue: Vec::new(),
             },
-            Disposition::ContractFailed,
+            Disposition::Resolved,
             false,
         ),
         // Residue alone is somebody else's leftover, reported and untouched:
@@ -4019,7 +4019,7 @@ fn every_displacing_outcome_round_trips_and_maps_to_one_disposition() {
                 removed: Vec::new(),
                 residue: vec![PathBuf::from("out/.giwri-publish.1.0.displaced.x")],
             },
-            Disposition::ContractFailed,
+            Disposition::Resolved,
             false,
         ),
         (
@@ -4031,12 +4031,12 @@ fn every_displacing_outcome_round_trips_and_maps_to_one_disposition() {
                     NodeState::Symlink,
                 )],
             },
-            Disposition::ContractFailed,
+            Disposition::PublishConflict,
             false,
         ),
         (
             PublishAttemptOutcome::Reverted { refusal: refusal() },
-            Disposition::ContractFailed,
+            Disposition::ExecutionFailed,
             false,
         ),
         (
@@ -4053,7 +4053,7 @@ fn every_displacing_outcome_round_trips_and_maps_to_one_disposition() {
     let mut seen: Vec<&'static str> = Vec::new();
     for (outcome, expected, mutated) in rows {
         let shape = outcome.keyword();
-        assert_eq!(safe_publish_disposition(&outcome), expected, "for {shape}");
+        assert_eq!(publish_disposition(&outcome), expected, "for {shape}");
         assert_eq!(outcome.mutated(), mutated, "for {shape}");
         let record = PublishAttempt::new(
             PublishAttemptId::generate(),
