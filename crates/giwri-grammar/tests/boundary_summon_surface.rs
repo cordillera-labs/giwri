@@ -126,7 +126,7 @@ fn boundary_summon_fields_parse_into_the_exact_typed_contract() {
 }
 
 #[test]
-fn boundary_summons_reject_command_only_fields_and_publish_has_no_mode() {
+fn boundary_summons_reject_command_only_fields_and_publish_modes_are_closed() {
     for extra in [
         "reuse = \"never\"",
         "reuse = \"exact\"",
@@ -155,8 +155,13 @@ fn boundary_summons_reject_command_only_fields_and_publish_has_no_mode() {
     }
 
     assert_eq!(
-        kind("publish = { from = \"build.artifacts\", destination = \"dist/\", mode = \"safe\" }"),
-        DefinitionErrorKind::UnknownKey("mode".to_owned())
+        kind(
+            "publish = { from = \"build.artifacts\", destination = \".\", mode = \"force\", base = \"project.capture\" }"
+        ),
+        DefinitionErrorKind::UnknownValue {
+            value: "force".to_owned(),
+            expected: "\"merge\""
+        }
     );
 
     // A boundary Summon has no reuse key at all, so it can never be a

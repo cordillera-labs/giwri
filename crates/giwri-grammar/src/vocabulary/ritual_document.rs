@@ -287,9 +287,13 @@ pub mod publish_summon {
     pub const FROM: &str = "from";
     /// The project-relative destination.
     pub const DESTINATION: &str = "destination";
+    /// How what is already at the destination is treated.
+    pub const MODE: &str = "mode";
+    /// The state both sides of a merge came from.
+    pub const BASE: &str = "base";
 
     /// Every key a Publish Summon admits.
-    pub const KEYS: &[&str] = &[FROM, DESTINATION];
+    pub const KEYS: &[&str] = &[FROM, DESTINATION, MODE, BASE];
 }
 
 /// One `[ritual.expansion.<name>]` site.

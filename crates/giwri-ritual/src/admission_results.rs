@@ -14,7 +14,7 @@ use giwri_domain::{
 };
 use giwri_grammar::{
     AdmissionValueSource, AttemptTest, BoundarySummon, ConsumerRitual, ConsumerSummon,
-    DetailEvidence, DetailTest, GateSelector, JsonShape, Name, ValueComparison,
+    DetailEvidence, DetailTest, GateSelector, JsonShape, Name, PublishDestination, ValueComparison,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -243,8 +243,13 @@ fn cohort_results(
 fn possible_failures(summon: &ConsumerSummon) -> BTreeSet<Disposition> {
     match &summon.boundary {
         Some(BoundarySummon::Capture(_)) => BTreeSet::from([Disposition::ExecutionFailed]),
-        Some(BoundarySummon::Publish(_)) => {
-            BTreeSet::from([Disposition::ExecutionFailed, Disposition::PublishAmbiguous])
+        Some(BoundarySummon::Publish(publish)) => {
+            let mut failures =
+                BTreeSet::from([Disposition::ExecutionFailed, Disposition::PublishAmbiguous]);
+            if publish.destination == PublishDestination::MergeIntoRoot {
+                failures.insert(Disposition::PublishConflict);
+            }
+            failures
         }
         None => command_failure_dispositions(summon),
     }

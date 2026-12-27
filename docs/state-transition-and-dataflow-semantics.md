@@ -553,7 +553,7 @@ A Publish boundary Summon has no value slots: it is a dataflow sink. Consumers m
 
 ## 13. Publication modes
 
-The architecture defines safe/create-only, merge, and force as semantic publication modes. All three are implemented. The `0.3.0` **boundary-Summon authored surface exposes only safe/create-only Publish and therefore has no `mode` key**: merge and force are standalone operations (`giwri publish <ref> --to <path> --mode {merge|force} [--base <ref>]`) and may join the Ritual surface additively rather than being accepted as knowingly unexecutable authoring.
+The architecture defines safe/create-only, merge, and force as semantic publication modes. All three are implemented as standalone operations (`giwri publish <ref> --to <path> --mode {merge|force} [--base <ref>]`). A Publish Summon is safe/create-only unless it authors a merge into the project's own root from the admission Capture ([`boundary-summon-semantics.md`](boundary-summon-semantics.md) §5).
 
 ### 13.1 Safe/create-only Publish
 
@@ -753,12 +753,14 @@ PublishAttempt begins
         |
 external filesystem mutation
         |
-resolved / execution_failed / publish_ambiguous
+resolved / execution_failed / publish_conflict / publish_ambiguous
 ```
 
 If external mutation fails after an immutable merge result or source was preserved, that immutable state remains valid regardless of destination outcome.
 
 `execution_failed` means the Publish attempt can establish failure without uncertain external mutation — for example a safe-mode collision established before the colliding state is changed.
+
+`publish_conflict` means a merge's operands disagree about at least one path. The destination is exactly as it was found and all three operands are preserved, so publishing again after the conflict is resolved is not a retry of an uncertain effect.
 
 `publish_ambiguous` means mutation may have occurred but GIWRI cannot establish that the destination reached the complete intended state. A safe Publish that created several paths and then loses power can therefore be `publish_ambiguous` even though safe mode never overwrites an existing path.
 
@@ -857,7 +859,7 @@ This freeze does not determine:
 - exact platform mechanism used for preservation-first replacement; the Capture/Publish descriptor walk and project-root containment are settled;
 - content-defined chunking, delta packing, remote storage, or physical representation;
 - future clean/prune semantics for destination-only files;
-- the future authored spelling of merge/force mode once those modes are implemented.
+- the authored spelling of force, and of merge into a destination other than the project root.
 
 Whether Capture/Publish boundary Summons may be expansion templates is no longer open either: [`boundary-summon-expansion-template-decision.md`](boundary-summon-expansion-template-decision.md) prohibits it for `0.3.0`, graph validation enforces the prohibition, and the frozen GatherPopulation disposition encoding is therefore unchanged.
 

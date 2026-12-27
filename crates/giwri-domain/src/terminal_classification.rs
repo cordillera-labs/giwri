@@ -13,17 +13,20 @@ pub enum Disposition {
     ContractFailed,
     Abandoned,
     PublishAmbiguous,
+    /// A merge Publish whose operands disagree: the destination is unchanged.
+    PublishConflict,
     Cancelled,
 }
 
 impl Disposition {
     /// All registered dispositions, in stable vocabulary order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Resolved,
         Self::ExecutionFailed,
         Self::ContractFailed,
         Self::Abandoned,
         Self::PublishAmbiguous,
+        Self::PublishConflict,
         Self::Cancelled,
     ];
 
@@ -35,6 +38,7 @@ impl Disposition {
             Self::ContractFailed => "contract_failed",
             Self::Abandoned => "abandoned",
             Self::PublishAmbiguous => "publish_ambiguous",
+            Self::PublishConflict => "publish_conflict",
             Self::Cancelled => "cancelled",
         }
     }

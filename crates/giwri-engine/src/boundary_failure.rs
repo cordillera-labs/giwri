@@ -347,7 +347,8 @@ pub enum BoundaryPairError {
     /// The crossing cannot reach that disposition.
     ///
     /// §4 has a Capture resolve or fail; §6 additionally gives Publish
-    /// `publish_ambiguous`, for uncertain partial external mutation. A failure
+    /// `publish_ambiguous`, for uncertain partial external mutation, and
+    /// `publish_conflict`, for a merge that changed nothing. A failure
     /// detail exists only where the crossing did not resolve, so those are the
     /// whole of the vocabulary a detail may accompany.
     UnreachableDisposition {
@@ -392,7 +393,9 @@ impl fmt::Display for BoundaryPairError {
                 crossing.keyword(),
                 match crossing {
                     BoundaryCrossing::Capture => "'execution_failed'",
-                    BoundaryCrossing::Publish => "'execution_failed' or 'publish_ambiguous'",
+                    BoundaryCrossing::Publish => {
+                        "'execution_failed', 'publish_conflict' or 'publish_ambiguous'"
+                    }
                 },
                 disposition.key()
             ),
@@ -528,7 +531,9 @@ fn pairs_truthfully(
         BoundaryCrossing::Capture => disposition.disposition() == Disposition::ExecutionFailed,
         BoundaryCrossing::Publish => matches!(
             disposition.disposition(),
-            Disposition::ExecutionFailed | Disposition::PublishAmbiguous
+            Disposition::ExecutionFailed
+                | Disposition::PublishConflict
+                | Disposition::PublishAmbiguous
         ),
     };
     if reachable {

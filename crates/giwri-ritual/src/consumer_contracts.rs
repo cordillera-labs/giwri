@@ -11,7 +11,7 @@ use crate::view_scopes::{
 use crate::{ConsumerRefusal, ConsumerRefusalCode as Code, GraphErrorKind};
 use giwri_grammar::{
     AdmissionAtom, AdmissionPredicate, AdmissionValueSource, BoundarySummon, ConsumerInputSource,
-    ConsumerRitual, ConsumerSummon, Name, SlotKind,
+    ConsumerRitual, ConsumerSummon, Name, PublishDestination, SlotKind,
 };
 use std::collections::BTreeMap;
 
@@ -257,6 +257,16 @@ fn check_boundary(
                 "publish.from",
                 format!(
                     "'{}.{}' is not a publishable slot of another Summon",
+                    reference.producer, reference.slot
+                ),
+            );
+        }
+        if publish.destination == PublishDestination::MergeIntoRoot && kind != Some(SlotKind::Tree)
+        {
+            return refuse(
+                "publish.from",
+                format!(
+                    "a merge into the project root publishes a tree, and '{}.{}' is a file",
                     reference.producer, reference.slot
                 ),
             );

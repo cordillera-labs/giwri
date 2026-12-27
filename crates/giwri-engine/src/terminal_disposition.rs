@@ -101,9 +101,9 @@ impl TerminalDisposition {
     /// Whether a Waking stands behind this disposition, and therefore whether
     /// there is any physical attempt retry could repeat.
     ///
-    /// `publish_ambiguous` is never retried automatically, and `cancelled` can
-    /// be either started or not, so a disposition alone cannot establish a
-    /// retryable Waking for either.
+    /// A Publish has no Waking, whether it is ambiguous or in conflict, and
+    /// `cancelled` can be either started or not, so a disposition alone cannot
+    /// establish a retryable Waking for any of them.
     #[must_use]
     pub const fn is_waking_backed(&self) -> bool {
         match self.disposition {
@@ -112,7 +112,10 @@ impl TerminalDisposition {
             }
             // `resolved` may or may not have had a Waking — exact substitution
             // resolves an Activation with none — so it is not claimed here.
-            Disposition::Resolved | Disposition::Cancelled | Disposition::PublishAmbiguous => false,
+            Disposition::Resolved
+            | Disposition::Cancelled
+            | Disposition::PublishAmbiguous
+            | Disposition::PublishConflict => false,
         }
     }
 
@@ -263,6 +266,7 @@ mod tests {
             (Disposition::ContractFailed, true),
             (Disposition::Abandoned, true),
             (Disposition::PublishAmbiguous, false),
+            (Disposition::PublishConflict, false),
             (Disposition::Cancelled, false),
         ] {
             let other = TerminalDisposition::new(
@@ -281,7 +285,7 @@ mod tests {
                     .contains(disposition.key())
             );
         }
-        assert_eq!(Disposition::ALL.len(), 6);
+        assert_eq!(Disposition::ALL.len(), 7);
     }
 
     /// A strict full decoder refuses a member this build does not read, and a

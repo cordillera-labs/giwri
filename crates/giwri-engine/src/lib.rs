@@ -467,8 +467,8 @@ pub use process_environment::{
 };
 pub use publish::{
     Collision, DestinationEvidence, Displacement, PublicationMode, PublishAttempt,
-    PublishAttemptOutcome, PublishFailure, PublishOutcome, Refusal, publish_force, publish_merge,
-    publish_safe, publish_safe_file, safe_publish_disposition,
+    PublishAttemptOutcome, PublishFailure, PublishOutcome, Refusal, publish_disposition,
+    publish_force, publish_merge, publish_safe, publish_safe_file,
 };
 pub use publish_mutation::MergeConflict;
 pub use settlement_staging::{STAGING_DIRECTORY, SettlementStaging};

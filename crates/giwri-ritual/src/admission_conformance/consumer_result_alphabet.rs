@@ -245,6 +245,18 @@ fn requirement_scan_ignores_other_producers_and_refuses_unsupported_sources() {
         failures(&derived(&boundary, "deliver")),
         BTreeSet::from([Disposition::ExecutionFailed, Disposition::PublishAmbiguous])
     );
+    let merging = ritual(
+        "name='boundary'\nentries=['observe']\n[summon.observe]\ncapture={source='external/'}\nslots.snapshot={kind='tree'}\n[summon.deliver]\npublish={from='observe.snapshot',destination='.',mode='merge',base='project.capture'}",
+    );
+    assert_eq!(
+        failures(&derived(&merging, "deliver")),
+        BTreeSet::from([
+            Disposition::ExecutionFailed,
+            Disposition::PublishAmbiguous,
+            Disposition::PublishConflict
+        ]),
+        "only a merge can conflict"
+    );
 }
 
 #[test]

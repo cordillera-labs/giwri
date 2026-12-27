@@ -96,8 +96,8 @@ use giwri_grammar::FaultOverlay;
 use giwri_grammar::Name;
 use giwri_grammar::SlotRef;
 use giwri_grammar::{
-    Adapter, Binding, BoundarySummon, CaptureSummon, NameService, PublishSummon, RuntimeDefinition,
-    SummonSlot,
+    Adapter, Binding, BoundarySummon, CaptureSummon, NameService, PublishDestination,
+    PublishSummon, RuntimeDefinition, SummonSlot,
 };
 use std::fmt;
 
@@ -364,13 +364,24 @@ pub(crate) fn capture_summon_record(capture: &CaptureSummon) -> CanonicalJson {
 }
 
 pub(crate) fn publish_summon_record(publish: &PublishSummon) -> CanonicalJson {
-    CanonicalJson::object_of_distinct_members(vec![
+    let mut members = vec![
         member("from", CanonicalJson::string(publish.from.to_string())),
         member(
             "destination",
             CanonicalJson::string(publish.destination.to_authored()),
         ),
-    ])
+    ];
+    if publish.destination == PublishDestination::MergeIntoRoot {
+        members.push(member(
+            "mode",
+            CanonicalJson::string(PublishDestination::MERGE),
+        ));
+        members.push(member(
+            "base",
+            CanonicalJson::string(PublishDestination::BASE),
+        ));
+    }
+    CanonicalJson::object_of_distinct_members(members)
 }
 
 /// The members of a command or boundary Summon's process contract: what runs, under which

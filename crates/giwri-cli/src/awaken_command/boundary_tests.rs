@@ -1001,3 +1001,67 @@ fn a_boundary_activation_creates_no_waking_and_no_activation_resolution() {
         "a resolved boundary Capture's observation is its own resolution fact"
     );
 }
+
+/// The same law for a merge, which may create nothing at all: replacing a
+/// file is a mutation, so an attempt that could not be recorded is ambiguous
+/// and names the path it replaced.
+#[test]
+fn a_merge_whose_attempt_cannot_be_recorded_is_ambiguous_and_names_what_it_replaced() {
+    let workspace = TempDir::new().expect("a temporary workspace");
+    let text = concat!(
+        "\n",
+        giwri_grammar::schema_line!(),
+        r#"[ritual]
+name = "merge-back"
+entries = ["edit"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.summon.edit]
+command = ["sh", "-c", "set -e; cp -R in/project out/work; chmod -R u+w out/work; echo new > out/work/incoming/edited"]
+input = [{ from = "project.capture", target = "/in/project", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.work = { path = "/out/work", kind = "tree" }
+[ritual.summon.release]
+publish = { from = "edit.work", destination = ".", mode = "merge", base = "project.capture" }
+"#
+    );
+    let (project, payload) = (1..40)
+        .find_map(|nth| {
+            let project = project();
+            std::fs::create_dir_all(project.path().join("incoming")).unwrap();
+            std::fs::write(project.path().join("incoming/edited"), "old\n").unwrap();
+            let path = write_ritual(project.path(), text);
+            let recorder = Arc::new(StopAtNthTransaction::new(
+                RegistryFailPoint::BeforeFinalizationBarrier,
+                nth,
+            ));
+            let (payload, _) = run_observed(
+                &held(project.path()),
+                &path,
+                &[],
+                true,
+                &[],
+                DurabilityObservation::by(recorder),
+                workspace.path(),
+                &mut Vec::new(),
+            )
+            .ok()?;
+            (disposition_of(&payload, "release") == "publish_ambiguous")
+                .then_some((project, payload))
+        })
+        .expect("an interruption reached the Publish attempt record");
+    let visit = payload
+        .visits
+        .iter()
+        .find(|visit| visit.summon == "release")
+        .expect("the Publish was visited");
+    assert_eq!(
+        visit.created,
+        Some(1),
+        "the replaced path is what the attempt established"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.path().join("incoming/edited")).unwrap(),
+        "new\n"
+    );
+}
