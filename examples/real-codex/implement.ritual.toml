@@ -347,7 +347,8 @@ mkdir -p /tmp/codex
 cp "$GIWRI_SECRET_FILE_CODEX_AUTH" /tmp/codex/auth.json
 chmod 600 /tmp/codex/auth.json
 export CODEX_HOME=/tmp/codex
-diff -ruN "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" > /tmp/change.diff || [ $? -eq 1 ]
+# A project may hold a broken link, which following would make an error.
+diff --no-dereference -ruN "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" > /tmp/change.diff || [ $? -eq 1 ]
 earlier=
 [ -z "$FEEDBACK" ] || earlier="
 
@@ -383,7 +384,8 @@ when = { all = [{ producer = "checks", outcome = "pass" }, { producer = "attempt
 command = ["bash", "-c", '''set -euo pipefail
 bash "$GIWRI_SCOPE_IN_ORIGINAL"/examples/real-codex/install-claude.sh
 export CLAUDE_CONFIG_DIR=/tmp/claude DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-diff -ruN "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" > /tmp/change.diff || [ $? -eq 1 ]
+# A project may hold a broken link, which following would make an error.
+diff --no-dereference -ruN "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" > /tmp/change.diff || [ $? -eq 1 ]
 earlier=
 [ -z "$FEEDBACK" ] || earlier="
 
