@@ -9,7 +9,7 @@
 
 use crate::document_loading::FileArgs;
 use crate::why_execution_command::{ExplainedQuestion, RecordedQuestion};
-use clap::{Parser, Subcommand};
+use clap::{ArgGroup, Parser, Subcommand};
 use std::path::PathBuf;
 
 /// Static analysis of GIWRI Ritual documents — parse, validate, render the
@@ -192,12 +192,18 @@ pub enum Command {
     ///
     /// Each selected leaf continuation is reported separately; terminal
     /// occurrences shared by sibling histories are counted only once.
+    #[command(group(ArgGroup::new("run_selection").args(["graph_instance", "latest"])))]
     Report {
         /// The typed `GraphInstance` record id to report; omit it to list recent runs.
         graph_instance: Option<String>,
+        /// Report the project's most recent run, the first one `list runs`
+        /// lists, without typing its ID.
+        #[arg(long)]
+        latest: bool,
         /// Also list every leaf, unclaimed fact and claimant with its record
         /// identity beneath the run's tree. `--json` always carries them.
-        #[arg(long, requires = "graph_instance")]
+        /// Needs a run: a `graph_instance` ID or `--latest`.
+        #[arg(long, requires = "run_selection")]
         verbose: bool,
     },
     /// Release engine-held provider realization content the recorded history
@@ -1423,20 +1429,73 @@ mod tests {
                 graph_instance: Some(
                     "graph_instance:01920000-0000-7000-8000-000000000001".to_owned()
                 ),
+                latest: false,
                 verbose: false,
             }
-        );
-        assert!(
-            Cli::try_parse_from(["giwri", "report", "--verbose"]).is_err(),
-            "the list of runs has no further detail to show"
         );
         assert!(matches!(
             Cli::try_parse_from(["giwri", "report"]).unwrap().command,
             Command::Report {
                 graph_instance: None,
+                latest: false,
                 verbose: false,
             }
         ));
+    }
+
+    /// `--latest` names the newest run without an ID, so it stands alone.
+    /// `--verbose` parses with either selection and is refused by the parser
+    /// without one, because the list of runs has no further detail to show.
+    #[test]
+    fn report_latest_is_a_selection_of_its_own() {
+        let id = "graph_instance:01920000-0000-7000-8000-000000000001";
+        assert!(matches!(
+            Cli::try_parse_from(["giwri", "report", "--latest"])
+                .unwrap()
+                .command,
+            Command::Report {
+                graph_instance: None,
+                latest: true,
+                verbose: false,
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["giwri", "report", "--latest", "--verbose"])
+                .unwrap()
+                .command,
+            Command::Report {
+                graph_instance: None,
+                latest: true,
+                verbose: true,
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["giwri", "report", "--verbose", id])
+                .unwrap()
+                .command,
+            Command::Report {
+                graph_instance: Some(_),
+                latest: false,
+                verbose: true,
+            }
+        ));
+        for conflicting in [
+            ["giwri", "report", "--latest", id],
+            ["giwri", "report", id, "--latest"],
+        ] {
+            let error = Cli::try_parse_from(conflicting).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::ArgumentConflict,
+                "{conflicting:?}"
+            );
+        }
+        let alone = Cli::try_parse_from(["giwri", "report", "--verbose"]).unwrap_err();
+        assert_eq!(
+            alone.kind(),
+            clap::error::ErrorKind::MissingRequiredArgument,
+            "--verbose alone is refused by the parser"
+        );
     }
 
     #[test]

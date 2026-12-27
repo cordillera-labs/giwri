@@ -10,11 +10,19 @@ uses plain ASCII text.
 `giwri report <graph-instance>` draws the run as a tree of its loops, their
 visits, and the Activations and groups inside them, from the same runtime
 overlay that `giwri graph <graph-instance>` serializes. A finished visit folds
-to one line naming the facts that sent its loop round again, consecutive
-visits with the same reason share a line, and only the latest visit of a loop
-is open. Below the tree, every leaf that is not a success is named.
-`--verbose` adds the leaves, unclaimed facts and claimants with their record
-identities, which `--json` always carries.
+to one line naming the facts that sent its loop round again, consecutive visits
+with the same reason share a line, and only the latest visit of a loop is open.
+Below the tree, every leaf that is not a success is named. `--verbose` adds the
+leaves, unclaimed facts and claimants with their record identities, which
+`--json` always carries.
+
+`giwri report --latest` reports the project's most recent run without its ID:
+it is the run that `giwri list runs` lists first, and its output, with or
+without `--verbose` and with `--json`, is exactly what `giwri report <that-id>`
+prints. `--latest` and an ID are mutually exclusive. `--verbose` needs a run,
+an ID or `--latest`; without one it is a usage error (exit status 2). A project
+with no recorded run is refused with exit status 1 and the `no_recorded_run`
+error code, and nothing is created. Bare `giwri report` lists recent runs.
 
 Each symbol and color in the tree stands for something GIWRI recorded, never
 for an outcome's authored name, which is printed as written:

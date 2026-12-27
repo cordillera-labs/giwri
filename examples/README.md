@@ -75,7 +75,7 @@ history answers questions:
 ```sh
 giwri --json invoke ritual.toml --unlinked        # the outcome names every leaf and the fact it is a leaf of
 giwri why activation 'activation:<uuid>'         # how it was admitted, what it read, which Waking resolved it
-giwri report 'graph_instance:<uuid>'              # the recorded outcome, named by `why activation`
+giwri report --latest                             # the recorded outcome of the run just invoked
 giwri graph 'graph_instance:<uuid>'               # the run overlaid on the definition it pinned
 giwri graph 'definition-text:b3:<hex>'            # that definition's static topology, from the store
 giwri why graph-instance 'graph_instance:<uuid>'  # every Activation and Waking of the run
@@ -103,7 +103,8 @@ the run's records under the definition it pinned. The outputs below are from
 a real run of `feature-loop` with its defaults, with each identity's UUID
 shortened to `…`.
 
-**1. What happened?** `giwri report 'graph_instance:…'` draws the run as a tree
+**1. What happened?** `giwri report --latest` (or
+`giwri report 'graph_instance:…'` for an earlier run) draws the run as a tree
 of its loops and their visits. With `--verbose` it also names the leaves, and
 every claimant the frontier closed with its first failed check:
 
