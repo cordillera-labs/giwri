@@ -117,7 +117,7 @@ Engine-side Publish and RuntimeResolution are separate authority-bearing operati
 
 ## 4. Ordinary retry remains ordinary
 
-An effectful Summon may still use normal retry policy.
+An effectful Summon may still use normal retry policy: its authored `retry` key, which names the known failures that another Waking may follow and how many Wakings the Activation may have in all ([`authored-surface-schema.md`](authored-surface-schema.md)).
 
 For example:
 
@@ -143,6 +143,8 @@ no WakingResult
 ```
 
 has no terminal result class for ordinary retry policy to evaluate. Only the effective `ambiguous_retry` policy answers whether automatic replay is permitted.
+
+A replay of an ambiguous Waking is an attempt like any other, so it counts toward the total `retry` permits. The total does not decide whether the replay runs. When the last permitted attempt is itself ambiguous and the effective policy is `safe`, it is replayed, and whatever the replay comes to settles the Activation.
 
 Thus the two policies are orthogonal:
 

@@ -36,7 +36,7 @@ fn overlay_bytes(root: &Path, instance: &str) -> (ExitCode, Vec<u8>) {
 }
 
 /// The overlay payload of the project's one instance, and its text view.
-fn overlay(root: &Path) -> (Value, String) {
+pub(super) fn overlay(root: &Path) -> (Value, String) {
     let instance = graph_instance(root);
     let (code, bytes) = overlay_bytes(root, &instance);
     assert_eq!(
@@ -544,7 +544,7 @@ fn nested_visits_name_their_parent() {
 }
 
 /// `report`'s text through the real command line, with `more` arguments.
-fn report_text(root: &Path, more: &[&str]) -> String {
+pub(super) fn report_text(root: &Path, more: &[&str]) -> String {
     let instance = graph_instance(root);
     let mut args = vec!["giwri", "--project", root.to_str().unwrap(), "report"];
     args.push(&instance);

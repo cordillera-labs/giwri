@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Every recorded body of `kind`.
-fn bodies(root: &Path, kind: RecordKind) -> Vec<Vec<u8>> {
+pub(super) fn bodies(root: &Path, kind: RecordKind) -> Vec<Vec<u8>> {
     let Some(objects) = LocalObjectStore::open_existing(root).unwrap() else {
         return Vec::new();
     };
@@ -105,7 +105,7 @@ pub(super) fn child_of(payload: &AwakenPayload) -> ExecutionContinuationId {
 }
 
 /// Each recorded Waking of `summon`, as (ordinal, previous attempt).
-fn attempts_of(root: &Path, summon: &str) -> Vec<(u32, Option<giwri_domain::WakingId>)> {
+pub(super) fn attempts_of(root: &Path, summon: &str) -> Vec<(u32, Option<giwri_domain::WakingId>)> {
     let mut found: Vec<_> = bodies(root, RecordKind::Waking)
         .iter()
         .map(|bytes| giwri_engine::Waking::decode(bytes).unwrap())

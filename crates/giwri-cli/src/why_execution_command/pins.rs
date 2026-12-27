@@ -177,6 +177,7 @@ mod tests {
             scope: String::new(),
             state: "settled".to_owned(),
             result: None,
+            attempts: None,
             admission,
             timing_dependent: Vec::new(),
         }

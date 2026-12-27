@@ -31,6 +31,14 @@ for an outcome's authored name, which is printed as written:
 "In progress" says that work remains in the recorded history. It does not say
 that a process is alive: an interrupted run reads the same until it is resumed.
 
+A step that was attempted more than once says so: `try 2 of 3` while it is not
+settled, and `3 tries` once it is. The first number counts recorded Wakings, so
+a step that waits to try again shows the attempts it has made. The second is
+the total its Summon's `retry` permits. It is left out without a policy, and
+when the replay of an ambiguous last attempt goes past it. In the overlay the
+Activation carries them as `attempts`, `{ "made": 2, "permitted": 3 }`, which is
+absent when there was only one attempt.
+
 The machine-readable `--json` envelope is currently protocol version 2,
 versioned by `protocol_version`.
 Consumers should reject or explicitly handle versions they do not support.

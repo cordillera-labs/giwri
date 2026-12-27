@@ -14,7 +14,9 @@ use giwri_engine::consumer_admission::{
     AdmissionFault, AdmissionMiss, AdmissionProjection, ConsumerScheduler, FactFamily,
     LeafAnnotation,
 };
-use giwri_protocol::{OverlayActivation, OverlayAdmission, OverlayResult, OverlayVisit};
+use giwri_protocol::{
+    OverlayActivation, OverlayAdmission, OverlayAttempts, OverlayResult, OverlayVisit,
+};
 use giwri_ritual::ConsumerExecutionPlan;
 use giwri_store::{ContentStore, LocalObjectStore};
 use std::collections::HashSet;
@@ -275,6 +277,7 @@ pub(crate) fn branch_overlay(
             outcome,
         } = derivation;
         let plan = pinned.validated.execution_plan();
+        let summons = &pinned.validated.ritual().summons;
         let visits = overlay_visits(plan, &recovered);
         let timing = pinned.validated.timing_dependent_inputs();
         let mut activations: Vec<OverlayActivation> = recovered
@@ -310,6 +313,18 @@ pub(crate) fn branch_overlay(
                             .as_ref()
                             .map(|labels| labels.iter().map(ToString::to_string).collect()),
                     }),
+                    attempts: recovered
+                        .wakings
+                        .get(&id)
+                        .filter(|wakings| wakings.len() > 1)
+                        .map(|wakings| OverlayAttempts {
+                            made: u32::try_from(wakings.len())
+                                .expect("an Activation has no more Wakings than ordinals"),
+                            permitted: summons[node]
+                                .retry
+                                .as_ref()
+                                .map(giwri_grammar::RetryPolicy::attempts),
+                        }),
                     admission: admission(id),
                     timing_dependent: timing
                         .iter()

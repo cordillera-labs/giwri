@@ -123,12 +123,27 @@ pub struct OverlayActivation {
     /// Its settled result, once settled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<OverlayResult>,
+    /// Its attempts, present when it had more than one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<OverlayAttempts>,
     /// Its recorded admission, as `why activation` renders it.
     pub admission: OverlayAdmission,
     /// The input positions validation lists as timing-dependent (plan
     /// §4.1, §4.8): a fail-fast stop can decide whether they are present.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timing_dependent: Vec<usize>,
+}
+
+/// The attempts of an Activation that had more than one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayAttempts {
+    /// How many Wakings are recorded, a replay after an ambiguous one
+    /// included.
+    pub made: u32,
+    /// How many its Summon's `retry` permits; absent without a policy, where
+    /// only an ambiguous Waking is followed by another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permitted: Option<u32>,
 }
 
 /// A settled Activation's result.

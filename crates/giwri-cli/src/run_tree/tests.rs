@@ -233,6 +233,41 @@ start  3 of 5
     );
 }
 
+/// More than one attempt is counted: on a step that has not settled against
+/// what its policy permits, and on a settled one after how it ended.
+#[test]
+fn a_retried_step_counts_its_attempts() {
+    let tried = |mut activation: Value, made: u32, permitted: Option<u32>| {
+        activation["attempts"] = json!({ "made": made, "permitted": permitted });
+        activation
+    };
+    let nodes = ["a", "b", "c", "d", "e", "f"].map(|node| (node, "summon"));
+    let branch = branch(
+        &[],
+        &[
+            tried(unsettled("a", "", "active"), 2, Some(3)),
+            tried(unsettled("b", "", "active"), 2, None),
+            tried(unsettled("c", "", "active"), 4, Some(3)),
+            tried(settled("d", "", "resolved", &["pear"]), 3, Some(3)),
+            tried(settled("e", "", "execution_failed", &[]), 3, Some(3)),
+            tried(unsettled("f", "", "held"), 2, Some(3)),
+        ],
+        &[],
+    );
+    assert_eq!(
+        drawn(&topology(&nodes, &[], &[]), &[branch], PLAIN),
+        "\
+demo  * in progress
+
+* a  in progress, try 2 of 3
+* b  in progress, try 2
+* c  in progress, try 4
++ d: pear  3 tries
+x e  execution_failed, 3 tries
+? f  held, try 2 of 3"
+    );
+}
+
 /// Without Unicode every line still says the same thing in ASCII.
 #[test]
 fn a_plain_tree_is_ascii_and_uncolored() {
