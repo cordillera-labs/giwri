@@ -195,6 +195,10 @@ pub enum Command {
     Report {
         /// The typed `GraphInstance` record id to report; omit it to list recent runs.
         graph_instance: Option<String>,
+        /// Also list every leaf, unclaimed fact and claimant with its record
+        /// identity beneath the run's tree. `--json` always carries them.
+        #[arg(long, requires = "graph_instance")]
+        verbose: bool,
     },
     /// Release engine-held provider realization content the recorded history
     /// says nothing is standing on any more. Durable records are never
@@ -1419,12 +1423,18 @@ mod tests {
                 graph_instance: Some(
                     "graph_instance:01920000-0000-7000-8000-000000000001".to_owned()
                 ),
+                verbose: false,
             }
+        );
+        assert!(
+            Cli::try_parse_from(["giwri", "report", "--verbose"]).is_err(),
+            "the list of runs has no further detail to show"
         );
         assert!(matches!(
             Cli::try_parse_from(["giwri", "report"]).unwrap().command,
             Command::Report {
-                graph_instance: None
+                graph_instance: None,
+                verbose: false,
             }
         ));
     }

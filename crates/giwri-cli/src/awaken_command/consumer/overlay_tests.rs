@@ -543,6 +543,64 @@ fn nested_visits_name_their_parent() {
     assert!(branch["visits"][2]["exhaustion"].is_string());
 }
 
+/// `report`'s text through the real command line, with `more` arguments.
+fn report_text(root: &Path, more: &[&str]) -> String {
+    let instance = graph_instance(root);
+    let mut args = vec!["giwri", "--project", root.to_str().unwrap(), "report"];
+    args.push(&instance);
+    args.extend(more);
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let code = crate::execute(&args, &mut stdout, &mut stderr);
+    assert_eq!(
+        code,
+        ExitCode::SUCCESS,
+        "{}",
+        String::from_utf8_lossy(&stderr)
+    );
+    String::from_utf8(stdout).unwrap()
+}
+
+/// `report` draws a recorded nested run as a tree: the finished outer visit
+/// folds to what its `again` admission recorded, and the latest one opens
+/// its own inner loop. The run and project close it, and `--verbose` adds
+/// the records.
+#[test]
+fn a_report_draws_nested_loops_as_a_tree() {
+    let project = project();
+    let text = NESTED.replace("__INNER__", "").replace("__CLOSE__", "");
+    awaken(project.path(), &text).expect("the nested loops run");
+    let instance = graph_instance(project.path());
+    let report = report_text(project.path(), &[]);
+    let expected = format!(
+        "\
+nested  x failed
+
+outer  2 of 2
+|- 1  <- close: again  (inner ran 2 times)
+`- 2  exhausted
+  |- + outer
+  |- inner  2 of 2
+  | |- 1  <- inner: retry
+  | `- 2  exhausted
+  |   `- + inner: retry
+  `- + close: again
+
+x exhausted: outer at outer#2
+
+{instance}
+"
+    );
+    assert!(report.starts_with(&expected), "{report}");
+    assert!(report.ends_with(" (explicit)\n"), "{report}");
+    assert!(!report.contains("claimant"), "{report}");
+    let verbose = report_text(project.path(), &["--verbose"]);
+    assert!(verbose.starts_with(report.trim_end()), "{verbose}");
+    assert!(
+        verbose.contains("\n    exhausted leaf 'outer' at outer#2: exhaustion:"),
+        "{verbose}"
+    );
+}
+
 /// A stopped group: its result names the stop, the stop is listed with its
 /// occurrence, each member is an Activation with its final result, and a
 /// cancelled member is no leaf. An optional member read the stop decides

@@ -127,6 +127,7 @@ mod publish_command;
 mod publish_transition;
 mod reclaim_command;
 mod ritual_command;
+mod run_tree;
 mod sandbox_warning_report;
 mod status_command;
 mod store_stats_command;
