@@ -21,15 +21,18 @@ for an outcome's authored name, which is printed as written:
 
 | Symbol | ASCII | Meaning |
 |---|---|---|
-| `●` | `*` | admitted and not settled |
+| `●` | `*` | admitted and not settled, including a held step (running or interrupted) |
 | `✓` | `+` | resolved, whatever outcomes it declared |
 | `⊘` | `-` | cancelled |
 | `✗` | `x` | any other failed disposition, or an unsuccessful end |
-| `?` | `?` | held, or a Publish whose effect is ambiguous |
+| `?` | `?` | a Publish whose effect is ambiguous, or an unfinished branch |
 | `↻` | `<-` | the evidence on which the loop's next visit was admitted |
 
 "In progress" says that work remains in the recorded history. It does not say
 that a process is alive: an interrupted run reads the same until it is resumed.
+"Running or interrupted" says the same of a held step: its records cannot tell
+whether it is still running or was interrupted. A step with an external effect
+is not run again automatically after an interruption.
 
 The machine-readable `--json` envelope is currently protocol version 2,
 versioned by `protocol_version`.
