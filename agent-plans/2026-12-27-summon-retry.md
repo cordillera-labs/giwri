@@ -37,24 +37,24 @@ The key belongs to command Summons only. Validation refuses exit code 0, and an 
 
 ## Step 1: tests first (red)
 
-- [ ] Grammar and validation: the accepted form with one test and with a list; each refused case above; `retry` on a boundary Summon; an unchanged identity for a Ritual without the key.
-- [ ] Engine: a matching failure records alone; an unmatched one settles; the last attempt settles; a success after a failure resolves with the later attempt as its basis.
-- [ ] Runs through the real scheduler: fail, fail, succeed; all attempts fail; identical input sets on every attempt while another branch moves on; the delay is observed and holds no slot; a fresh count in each loop visit.
-- [ ] Fail-fast: a matching failure does not stop the group; a stop during an attempt and during the delay cancels the member and starts nothing more.
-- [ ] Crash and resume: after a retryable `WakingResult`, before the next Waking, and during a retry with `ambiguous_retry` safe and unsafe. The resumed run makes no more attempts than the policy allows.
-- [ ] Reporting: the tree and the overlay for a waiting, a running and a settled step.
+- [x] Grammar and validation: the accepted form with one test and with a list; each refused case above; `retry` on a boundary Summon; an unchanged identity for a Ritual without the key.
+- [x] Engine: a matching failure records alone; an unmatched one settles; the last attempt settles; a success after a failure resolves with the later attempt as its basis.
+- [x] Runs through the real scheduler: fail, fail, succeed; all attempts fail; identical input sets on every attempt while another branch moves on; the delay is observed and holds no slot; a fresh count in each loop visit.
+- [x] Fail-fast: a matching failure does not stop the group; a stop during an attempt and during the delay cancels the member and starts nothing more.
+- [x] Crash and resume: after a retryable `WakingResult`, before the next Waking, and during a retry with `ambiguous_retry` safe and unsafe. The resumed run makes no more attempts than the policy allows.
+- [x] Reporting: the tree and the overlay for a waiting, a running and a settled step.
 
 ## Step 2: implementation
 
-- [ ] Grammar, vocabulary, normalization, validation and composition renaming.
-- [ ] The third attempt authority and its settlement.
-- [ ] Scheduling, group arbitration and resume.
-- [ ] The overlay's attempt count and the report.
+- [x] Grammar, vocabulary, normalization, validation and composition renaming.
+- [x] The third attempt authority and its settlement.
+- [x] Scheduling, group arbitration and resume.
+- [x] The overlay's attempt count and the report.
 
 ## Step 3: use it
 
-- [ ] The reviewers in `examples/real-codex/implement.ritual.toml` exit 75 on a service error and declare `retry`. The Claude writer keeps its own loop: it continues its session after an error, and a retry starts again from the same inputs by definition.
-- [ ] Update `docs/authored-surface-schema.md`, the two `docs/bounded-recurrence-v1-contract.md` and `docs/effect-ambiguity-and-retry-semantics.md` passages that speak of an ordinary retry policy, and `docs/cli-presentation-and-machine-contract.md`.
+- [x] The reviewers in `examples/real-codex/implement.ritual.toml` exit 75 on a service error and declare `retry`. The Claude writer keeps its own loop: it continues its session after an error, and a retry starts again from the same inputs by definition.
+- [x] Update `docs/authored-surface-schema.md`, the two `docs/bounded-recurrence-v1-contract.md` and `docs/effect-ambiguity-and-retry-semantics.md` passages that speak of an ordinary retry policy, and `docs/cli-presentation-and-machine-contract.md`.
 
 ## Step 4: validation
 

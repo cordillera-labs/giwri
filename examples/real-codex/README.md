@@ -20,7 +20,8 @@ passes them all:
 3. **`checks`** runs Clippy beside the build and tests. The first to fail stops
    the other, and its output goes to the next attempt.
 4. **`review_codex` or `review_claude`** reads the change against the task. If it
-   asks for changes, its notes go to the next attempt.
+   asks for changes, its notes go to the next attempt. If the model's service
+   fails, the same review is tried again, up to three times a minute apart.
 
 The agent keeps its session from one attempt to the next; the reviewer starts
 afresh each time. `attempts` is one budget for both kinds of return. A check that
