@@ -861,6 +861,41 @@ mod tests {
         );
     }
 
+    /// The project publishes back into its own root: the target's change lands
+    /// beside a file no operand names, and force is still refused there.
+    #[test]
+    fn a_merge_puts_a_result_back_into_the_project_root() {
+        let (source, base) = published("base\n");
+        fs::write(source.path().join("file.txt"), "target\n").unwrap();
+        let target = captured_tree(source.path());
+        fs::write(source.path().join("file.txt"), "base\n").unwrap();
+        fs::write(source.path().join(".env"), "SECRET=1\n").unwrap();
+        let into_root = |mode| {
+            run(
+                true,
+                source.path(),
+                &target.to_string(),
+                source.path(),
+                mode,
+                Some(&base.to_string()),
+            )
+        };
+
+        let refused = into_root(PublicationMode::Force).unwrap_err();
+        assert!(
+            refused.to_string().contains("engine-private root"),
+            "{refused}"
+        );
+        let (rendered, sound) = into_root(PublicationMode::Merge).unwrap();
+        assert!(sound, "{rendered}");
+        let transition = payload_of(&rendered).transition;
+        assert_eq!(transition.replaced.len(), 1, "{transition:?}");
+        assert!(transition.removed.is_empty(), "{transition:?}");
+        let read = |name| fs::read_to_string(source.path().join(name)).unwrap();
+        assert_eq!(read("file.txt"), "target\n");
+        assert_eq!(read(".env"), "SECRET=1\n");
+    }
+
     /// Every `PublishFailure` the library can hand this command has a stable
     /// operator code, the two the command's own guards make unreachable
     /// included. A refusal a build cannot produce today is still a refusal an

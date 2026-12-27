@@ -608,6 +608,10 @@ The V1 algorithm is **whole-file three-way resolution**, and the base `R0` is **
 
 A kind disagreement (a file where a directory is needed, a symlink where a file is) falls out of the same comparison. A resolution that would place a leaf where another resolved path needs a parent directory is not a state a filesystem can hold, and conflicts at the path underneath.
 
+A directory the target deleted stays while it still holds something else: a path the resolution keeps, or a node no operand names. If the target makes a leaf of such a directory, that is a conflict at the node underneath. Neither case moves the node.
+
+**The project's own root is a merge destination.** There the attempt reads, preserves, and changes only the managed paths (§14), which are those the base and target name. Other nodes are known by name alone, so a secret or a build tree beside the work never enters the store, and `.giwri` and `.git` are neither entered nor changed. The preserved pre-state and the merged result therefore describe the managed paths, not the whole root. Force into the project root stays refused, as does any mode into a directory above it.
+
 Intra-file merging is **open**: V1 does not reconcile inside a file, so a file both sides changed to different content is a conflict rather than a hunk-wise reconciliation. A conflict mutates nothing — the destination is exactly as it was found, and all three operands are preserved.
 
 The merged result `R18` is preserved before the first destination byte moves, so it exists whatever becomes of the mutation that follows (§16).
@@ -649,7 +653,7 @@ Publishing a project-state transition should not imply that every destination-on
 
 For a target state `R17` derived from a known base `R0`, the managed transition set is conceptually the paths represented by the relevant base/target project-state scope. `--force` may replace or delete conflicting managed paths so that the managed projection matches `R17`.
 
-Entirely disjoint destination-only files that are outside that managed transition may remain in the mutable tree.
+Entirely disjoint destination-only files that are outside that managed transition remain in the mutable tree, where they were. A managed directory is deleted only when nothing else is left inside it.
 
 Consequently, after successful Publish:
 

@@ -95,8 +95,9 @@
 use crate::materialization_cache::{CacheError, MaterializationCache};
 use crate::name_acquisition::{HostMutations, Mutations};
 use crate::publish_mutation::{
-    Apply, Halted, MergeConflict, Projection, Transition, preserve_destination,
-    preserve_projection, projected, refuse_engine_root, residue, three_way,
+    Apply, Halted, MergeConflict, Projection, Transition, Unmanaged, is_project_root,
+    preserve_destination, preserve_projection, projected, refuse_engine_root, residue, three_way,
+    unmanaged,
 };
 use giwri_domain::AuthorityEnvelopeError;
 use giwri_domain::ENGINE_STATE_DIRECTORY;
@@ -109,6 +110,7 @@ use giwri_store::{
     StoreErrorKind,
 };
 use giwri_threshold::anchored_walk::{Created, Directory, NodeCreation, NodeState};
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fmt;
 use std::io;
@@ -843,13 +845,22 @@ where
         based,
         preserved,
         current,
-    } = reach(source_tree, base, destination, project_root, content, cache)?;
+        unmanaged,
+    } = reach(
+        source_tree,
+        base,
+        destination,
+        project_root,
+        mode,
+        content,
+        cache,
+    )?;
 
     let root = ancestry.destination();
 
     // 4. Resolve, purely. A conflict mutates nothing.
     let (transition, merged_result) =
-        match resolve(mode, &target, based.as_ref(), &current, content)? {
+        match resolve(mode, &target, based.as_ref(), &current, &unmanaged, content)? {
             Resolution::Applicable(transition, merged) => (transition, merged),
             Resolution::Conflicted(conflicts) => {
                 return record_displacing(
@@ -878,7 +889,7 @@ where
         };
 
     // 5. Apply, and 6. verify.
-    let residue = sweep(root, destination);
+    let residue = sweep(root, destination, &current);
     let mut apply = Apply::new(root, destination);
     let outcome = match apply.run(content, cache, &transition, &current, ops) {
         Err(Halted::RolledBack(refusal)) => {
@@ -1002,16 +1013,17 @@ fn resolve<P: PhysicalObjectStore>(
     target: &Projection,
     based: Option<&Projection>,
     current: &Projection,
+    unmanaged: &Unmanaged,
     content: &ContentStore<P>,
 ) -> Result<Resolution, PublishFailure> {
     match mode {
         PublicationMode::Safe | PublicationMode::Force => Ok(Resolution::Applicable(
-            Transition::forced(target, based),
+            Transition::forced(target, based, current, unmanaged),
             None,
         )),
         PublicationMode::Merge => {
             let empty = Projection::new();
-            let resolved = match three_way(based.unwrap_or(&empty), target, current) {
+            let resolved = match three_way(based.unwrap_or(&empty), target, current, unmanaged) {
                 Ok(resolved) => resolved,
                 Err(conflicts) => return Ok(Resolution::Conflicted(conflicts)),
             };
@@ -1043,6 +1055,8 @@ struct Reached {
     preserved: Option<ContentDigest>,
     /// And the same state, as a projection to plan against.
     current: Projection,
+    /// What stands beside it that the projection does not describe.
+    unmanaged: Unmanaged,
 }
 
 /// Resolves the operands, refuses a destination that is engine state, reaches
@@ -1053,6 +1067,7 @@ fn reach<P: PhysicalObjectStore>(
     base: Option<&ContentDigest>,
     destination: &Path,
     project_root: &Path,
+    mode: PublicationMode,
     content: &ContentStore<P>,
     cache: &MaterializationCache,
 ) -> Result<Reached, PublishFailure> {
@@ -1063,14 +1078,23 @@ fn reach<P: PhysicalObjectStore>(
     // 2. The engine's own storage is not publishable destination state, and the
     //    refusal is *here* — before preservation, because a preservation walk
     //    over a destination containing the project would read the content store
-    //    into itself before anything got around to refusing.
+    //    into itself before anything got around to refusing. A merge into the
+    //    project's own root is the exception, because it reads and changes the
+    //    paths its operands name and nothing else (§13.2, §14).
     let Approach {
         anchor,
         steps,
         chain,
     } = approach(destination, &[])?;
-    refuse_engine_root(destination, &project_root.join(ENGINE_STATE_DIRECTORY))
-        .map_err(PublishFailure::Destination)?;
+    let managed: Option<BTreeSet<PathBuf>> =
+        (mode == PublicationMode::Merge && is_project_root(destination, project_root)).then(|| {
+            let named = based.iter().chain([&target]);
+            named.flat_map(Projection::keys).cloned().collect()
+        });
+    if managed.is_none() {
+        refuse_engine_root(destination, &project_root.join(ENGINE_STATE_DIRECTORY))
+            .map_err(PublishFailure::Destination)?;
+    }
 
     // The ancestor chain is reached create-only, exactly as safe Publish
     // reaches it: creating a missing parent displaces nothing, so it owes no
@@ -1110,10 +1134,12 @@ fn reach<P: PhysicalObjectStore>(
     //    project's authored `[capture]` boundary governs what a Capture of the
     //    project takes and has no authority to make somebody else's file
     //    unrecoverable.
-    let preserved = if pre_state == NodeState::Absent {
-        None
-    } else {
-        Some(preserve_destination(content, held(&anchor, &descent.open, deepest), destination)
+    let mut preserved = None;
+    let mut current = Projection::new();
+    let mut beside = Unmanaged::new();
+    if pre_state != NodeState::Absent {
+        let root = held(&anchor, &descent.open, deepest);
+        let digest = preserve_destination(content, root, destination, managed.as_ref())
             .map_err(|error| {
                 PublishFailure::Destination(Refusal::at(
                     destination.to_path_buf(),
@@ -1122,12 +1148,13 @@ fn reach<P: PhysicalObjectStore>(
                     ),
                 ))
             })?
-            .digest())
-    };
-    let current = match preserved {
-        Some(digest) => projected(content, &digest)?,
-        None => Projection::new(),
-    };
+            .digest();
+        current = projected(content, &digest)?;
+        beside = unmanaged(root, &current)
+            .refused_at(destination)
+            .map_err(PublishFailure::Destination)?;
+        preserved = Some(digest);
+    }
 
     let mut ancestors = Vec::new();
     let mut fresh = Vec::new();
@@ -1160,6 +1187,7 @@ fn reach<P: PhysicalObjectStore>(
         based,
         preserved,
         current,
+        unmanaged: beside,
     })
 }
 
@@ -1323,7 +1351,7 @@ fn acquire(
 /// Reports staging-shaped occupants from an earlier publish without removing
 /// them. A name cannot prove GIWRI ownership, so cleanup belongs to the
 /// operator who can inspect the residue.
-fn sweep(root: &Directory, destination: &Path) -> Vec<PathBuf> {
+fn sweep(root: &Directory, destination: &Path, current: &Projection) -> Vec<PathBuf> {
     let mut reported = Vec::new();
     // Deliberately a fallback rather than a propagation, and reachable only if
     // it were not: the destination has already been listed in full by the
@@ -1333,7 +1361,7 @@ fn sweep(root: &Directory, destination: &Path) -> Vec<PathBuf> {
     // nothing — and leaving residue alone is this function's own safe answer,
     // the one it gives for every node whose owner may still be running.
     #[cfg_attr(dylint_lib = "giwri_lints", allow(effect_result_swallowed))]
-    for name in residue(root).unwrap_or_default() {
+    for name in residue(root, current).unwrap_or_default() {
         reported.push(destination.join(&name));
     }
     reported
