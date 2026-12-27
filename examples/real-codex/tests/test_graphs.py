@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +44,9 @@ SECRETS = {"codex": "codex-auth", "claude": "claude-token"}
 
 @unittest.skipUnless(os.environ.get("GIWRI_GRAPH_TESTS") == "1", "requires sandbox and Nix")
 class GraphTests(unittest.TestCase):
-    def run_graph(self, kind, commands, args, harness="codex"):
+    def run_graph(self, kind, commands, args, harness="codex", meanwhile=None):
+        """The run's outcome and what it delivered. `meanwhile` edits the project
+        once the run has captured it."""
         TEST_ROOT.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=TEST_ROOT) as directory:
             root = Path(directory)
@@ -59,6 +63,12 @@ class GraphTests(unittest.TestCase):
             # Only the chosen harness's credential is supplied.
             cmd.extend(["--secret", f"{SECRETS[harness]}=GIWRI_TEST_CREDENTIAL"])
             environment = {**os.environ, "GIWRI_TEST_CREDENTIAL": "not-a-credential"}
+            def edit():
+                while not (root / ".giwri/store/objects/activation").exists():
+                    time.sleep(0.1)
+                meanwhile(root)
+            if meanwhile:
+                threading.Thread(target=edit, daemon=True).start()
             result = subprocess.run(cmd, text=True, capture_output=True, timeout=600, env=environment)
             data = json.loads(result.stdout)
             if "error" in data:
@@ -75,13 +85,19 @@ class GraphTests(unittest.TestCase):
                             dest = root / ("diagnostic-" + digest)
                             subprocess.run(["giwri", "--project", str(root), "publish", digest, "--to", str(dest)], capture_output=True)
                             if dest.exists(): print(dest.read_text(errors="replace"), flush=True)
-            output = root / "giwri-results" / ("implemented" if kind == "implement" else "reviewed")
+            # The implementation loop merges its change into the project itself.
+            output = root if kind == "implement" else root / "giwri-results/reviewed"
             count = (output / "count").read_text() if (output / "count").exists() else None
+            unfinished = root / "giwri-results/unfinished/one"
+            self.saved = {f.name: f.read_text() for f in unfinished.iterdir()} if unfinished.exists() else None
+            self.seed = (root / "seed").read_text()
             return data["payload"]["outcome"], count
 
     # Each visit adds a line saying what sent the last one back.
-    AGENT = '''set -eu; mkdir -p "$GIWRI_SCOPE_OUT/work" "$GIWRI_SCOPE_OUT/session"; cp -a "$GIWRI_SCOPE_IN_WORK/." "$GIWRI_SCOPE_OUT/work/"; chmod -R u+w "$GIWRI_SCOPE_OUT/work"; w="$GIWRI_SCOPE_OUT/work/count"; got=; for f in "${GIWRI_SCOPE_IN_CLIPPY:-}" "${GIWRI_SCOPE_IN_TESTS:-}" "${GIWRI_SCOPE_IN_REVIEW:-}"; do [ ! -f "$f" ] || got="$got ${f##*/}"; done; [ ! -f "$w" ] || test -f "${GIWRI_SCOPE_IN_SESSION:-/missing}/history"; echo x > "$GIWRI_SCOPE_OUT/session/history"; echo "visit$got" >> "$w"; echo summary > "$GIWRI_SCOPE_OUT/summary.txt"'''
+    AGENT = '''set -eu; mkdir -p "$GIWRI_SCOPE_OUT/work" "$GIWRI_SCOPE_OUT/session"; cp -a "$GIWRI_SCOPE_IN_WORK/." "$GIWRI_SCOPE_OUT/work/"; chmod -R u+w "$GIWRI_SCOPE_OUT/work"; w="$GIWRI_SCOPE_OUT/work/count"; got="${FEEDBACK:+ feedback:$FEEDBACK}"; [ ! -f "$w" ] || got=; for f in "${GIWRI_SCOPE_IN_CLIPPY:-}" "${GIWRI_SCOPE_IN_TESTS:-}" "${GIWRI_SCOPE_IN_REVIEW:-}"; do [ ! -f "$f" ] || got="$got ${f##*/}"; done; [ ! -f "$w" ] || test -f "${GIWRI_SCOPE_IN_SESSION:-/missing}/history"; echo x > "$GIWRI_SCOPE_OUT/session/history"; echo "visit$got" >> "$w"; echo summary > "$GIWRI_SCOPE_OUT/summary.txt"'''
     FORMAT = '''set -eu; mkdir -p "$GIWRI_SCOPE_OUT/work"; cp -a "${GIWRI_SCOPE_IN_CODEX:-${GIWRI_SCOPE_IN_CLAUDE:-/missing}}/." "$GIWRI_SCOPE_OUT/work/"'''
+    # Saves the change and names the reports it was given.
+    HANDOFF = '''set -eu; d="$GIWRI_SCOPE_OUT/unfinished/one"; mkdir -p "$d"; cp "$GIWRI_SCOPE_IN_WORK/count" "$d/change.patch"; : > "$d/feedback.txt"; for f in "${GIWRI_SCOPE_IN_CLIPPY:-}" "${GIWRI_SCOPE_IN_TESTS:-}" "${GIWRI_SCOPE_IN_REVIEW_CODEX:-}" "${GIWRI_SCOPE_IN_REVIEW_CLAUDE:-}"; do [ ! -f "$f" ] || echo "${f##*/}" >> "$d/feedback.txt"; done'''
     PASS = 'echo ok > "$GIWRI_SCOPE_OUT/log.txt"'
 
     @staticmethod
@@ -97,11 +113,14 @@ class GraphTests(unittest.TestCase):
         """Run the loop with one harness; the other would fail it if started."""
         other = {"codex": "claude", "claude": "codex"}[harness]
         reviewer = commands.pop("review", self.reviewer(1))
-        payloads = {"candidate": self.FORMAT, "clippy": self.PASS, "build_test": self.PASS, **commands}
-        payloads |= {harness: self.AGENT, other: "exit 42"}
+        meanwhile, feedback = commands.pop("meanwhile", None), commands.pop("feedback", None)
+        payloads = {"candidate": self.FORMAT, "handoff": self.HANDOFF, "clippy": self.PASS, "build_test": self.PASS, **commands}
+        payloads |= {harness: commands.get(harness, self.AGENT), other: "exit 42"}
         payloads |= {f"review_{harness}": reviewer, f"review_{other}": "exit 42"}
         args = ['task="fixture"', f'harness="{harness}"', f"attempts={attempts}"]
-        return self.run_graph("implement", payloads, args, harness)
+        if feedback is not None:
+            args.append("feedback=" + json.dumps(feedback))
+        return self.run_graph("implement", payloads, args, harness, meanwhile)
 
     def test_checks_and_review_each_send_the_change_back(self):
         for harness in ("codex", "claude"):
@@ -110,15 +129,41 @@ class GraphTests(unittest.TestCase):
                 outcome, count = self.implement(harness, 3, **commands)
                 self.assertEqual((outcome["successes"], outcome["failures"]), (1, 0))
                 self.assertEqual(count, "visit\nvisit tests\nvisit review\n")
-                # Asked for changes on the last attempt: never delivered.
+                self.assertIsNone(self.saved)
+                # Asked for changes on the last attempt: saved with the review,
+                # never delivered, and the run fails.
                 outcome, count = self.implement(harness, 2, **commands)
-                self.assertEqual((outcome["successes"], outcome["exhausted"]), (0, 1))
+                self.assertEqual((outcome["successes"], outcome["failures"]), (0, 1))
                 self.assertIsNone(count)
+                self.assertEqual(self.saved, {"change.patch": "visit\nvisit tests\n", "feedback.txt": f"review_{harness}\n"})
 
     def test_failing_checks_are_never_reviewed_or_delivered(self):
         outcome, count = self.implement("claude", 1, clippy=self.check(2), review="exit 42")
-        self.assertEqual((outcome["successes"], outcome["failures"], outcome["exhausted"]), (0, 1, 1))
+        self.assertEqual((outcome["successes"], outcome["failures"]), (0, 1))
         self.assertIsNone(count)
+        self.assertEqual(self.saved, {"change.patch": "visit\n", "feedback.txt": "clippy\n"})
+
+    def test_a_run_continues_from_the_feedback_of_an_earlier_one(self):
+        outcome, count = self.implement("claude", 2, feedback="more", build_test=self.check(2))
+        self.assertEqual((outcome["successes"], outcome["failures"]), (1, 0))
+        self.assertEqual(count, "visit feedback:more\nvisit tests\n", "only the first attempt gets it")
+
+    def test_a_project_edited_during_the_run_keeps_its_edits(self):
+        # The agent changes `seed` too, so only the first edit conflicts.
+        agent = self.AGENT + '; echo theirs > "$GIWRI_SCOPE_OUT/work/seed"; sleep 5'
+        def edit(name):
+            return lambda root: (root / name).write_text("mine\n")
+        with self.subTest("the same file"):
+            outcome, count = self.implement("claude", 1, meanwhile=edit("seed"), claude=agent)
+            self.assertEqual((outcome["successes"], outcome["failures"]), (0, 1))
+            self.assertIsNone(count, "a conflict delivers nothing")
+            self.assertEqual(self.seed, "mine\n")
+            self.assertEqual(self.saved, {"change.patch": "visit\n", "feedback.txt": "review_claude\n"})
+        with self.subTest("another file"):
+            outcome, count = self.implement("claude", 1, meanwhile=edit("note"), claude=agent)
+            self.assertEqual((outcome["successes"], outcome["failures"]), (1, 0))
+            self.assertEqual((count, self.seed), ("visit\n", "theirs\n"))
+            self.assertIsNone(self.saved)
 
     def test_a_crashed_check_ends_the_run_as_a_failure(self):
         outcome, count = self.implement("claude", 2, build_test="exit 42", review="exit 42")

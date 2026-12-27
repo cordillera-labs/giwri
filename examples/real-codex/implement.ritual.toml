@@ -42,6 +42,13 @@ packages = ["bash", "coreutils", "cargo", "rustc", "rustfmt"]
 kind = "json"
 shape = { type = "string", max_bytes = 16384 }
 
+# What sent back an earlier run whose change is already in the project: the
+# `feedback.txt` that run left in giwri-results/unfinished.
+[ritual.argument.feedback]
+kind = "json"
+shape = { type = "string", max_bytes = 65536 }
+default = ""
+
 [ritual.argument.harness]
 kind = "json"
 shape = { type = "enum", values = ["codex", "claude"] }
@@ -104,8 +111,12 @@ for report in "${GIWRI_SCOPE_IN_CLIPPY:-}" "${GIWRI_SCOPE_IN_TESTS:-}" "${GIWRI_
     cat "$report" >> /tmp/feedback.txt
   fi
 done
+# The first attempt of a run that continues an earlier one.
+if [ ! -d "${GIWRI_SCOPE_IN_SESSION:-/dev/null/absent}" ]; then
+  printf '%s' "$FEEDBACK" >> /tmp/feedback.txt
+fi
 if [ -s /tmp/feedback.txt ]; then
-  extra='An earlier attempt was sent back. /tmp/feedback.txt holds the failing check output, the latest review, or both. Fix every problem it reports that still stands.'
+  extra='An earlier attempt was sent back, and its changes are in the workspace. /tmp/feedback.txt holds the failing check output, the latest review, or both. Fix every problem it reports that still stands.'
 else
   extra='This is the first attempt.'
 fi
@@ -132,6 +143,7 @@ input = [
   { from = "build_test.report", target = "/in/tests", access = "read", optional = true },
   { from = "review_codex.assessment", target = "/in/review", access = "read", optional = true },
   { from = "invocation.task", env = "TASK" },
+  { from = "invocation.feedback", env = "FEEDBACK" },
 ]
 binding = [{ kind = "create", path = "/out/" }]
 slots.work = { path = "/out/work", kind = "tree" }
@@ -158,8 +170,12 @@ for report in "${GIWRI_SCOPE_IN_CLIPPY:-}" "${GIWRI_SCOPE_IN_TESTS:-}" "${GIWRI_
     cat "$report" >> /tmp/feedback.txt
   fi
 done
+# The first attempt of a run that continues an earlier one.
+if [ ! -d "${GIWRI_SCOPE_IN_SESSION:-/dev/null/absent}" ]; then
+  printf '%s' "$FEEDBACK" >> /tmp/feedback.txt
+fi
 if [ -s /tmp/feedback.txt ]; then
-  extra='An earlier attempt was sent back. /tmp/feedback.txt holds the failing check output, the latest review, or both. Fix every problem it reports that still stands.'
+  extra='An earlier attempt was sent back, and its changes are in the workspace. /tmp/feedback.txt holds the failing check output, the latest review, or both. Fix every problem it reports that still stands.'
 else
   extra='This is the first attempt.'
 fi
@@ -189,6 +205,7 @@ input = [
   { from = "project.capture", target = "/in/original", access = "read" },
   { from = "invocation.task", env = "TASK" },
   { from = "invocation.claude_model", env = "MODEL" },
+  { from = "invocation.feedback", env = "FEEDBACK" },
 ]
 binding = [{ kind = "create", path = "/out/" }, { kind = "create", path = "/lib64/" }]
 slots.work = { path = "/out/work", kind = "tree" }
@@ -332,6 +349,11 @@ cp "$GIWRI_SECRET_FILE_CODEX_AUTH" /tmp/codex/auth.json
 chmod 600 /tmp/codex/auth.json
 export CODEX_HOME=/tmp/codex
 diff -ruN "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" > /tmp/change.diff || [ $? -eq 1 ]
+earlier=
+[ -z "$FEEDBACK" ] || earlier="
+
+An earlier run made part of this change, so that part is already in the project and not in the diff. It was sent back with this feedback:
+$FEEDBACK"
 printf '%s' '{"type":"object","properties":{"decision":{"type":"string","enum":["done","changes"]},"notes":{"type":"string"}},"required":["decision","notes"],"additionalProperties":false}' > /tmp/schema.json
 prompt="Review a change made for the task below. The change is in /tmp/change.diff and the changed project is in $GIWRI_SCOPE_IN_WORK. It already passed Clippy, the build and the tests, and the project cannot be built here.
 
@@ -340,13 +362,14 @@ Look for: requirements of the task that were not met, bugs, tests that were remo
 Return changes only for problems worth another attempt, each with its file, line and reason. Otherwise return done. Do not send it back for taste. Do not modify any files.
 
 Task:
-$TASK"
+$TASK$earlier"
 codex exec --model gpt-6-luna --ignore-user-config --ephemeral --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --cd "$GIWRI_SCOPE_IN_WORK" --output-schema /tmp/schema.json --output-last-message "$GIWRI_SCOPE_OUT"/review.json "$prompt"
 ''']
 input = [
   { from = "candidate.work", target = "/in/work", access = "read" },
   { from = "project.capture", target = "/in/original", access = "read" },
   { from = "invocation.task", env = "TASK" },
+  { from = "invocation.feedback", env = "FEEDBACK" },
 ]
 binding = [{ kind = "create", path = "/out/" }]
 slots.assessment = { path = "/out/review.json", kind = "json", shape = { type = "object", fields = { decision = { type = "enum", values = ["done", "changes"] }, notes = { type = "string", max_bytes = 65536 } } } }
@@ -362,6 +385,11 @@ command = ["bash", "-c", '''set -euo pipefail
 bash "$GIWRI_SCOPE_IN_ORIGINAL"/examples/real-codex/install-claude.sh
 export CLAUDE_CONFIG_DIR=/tmp/claude DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 diff -ruN "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" > /tmp/change.diff || [ $? -eq 1 ]
+earlier=
+[ -z "$FEEDBACK" ] || earlier="
+
+An earlier run made part of this change, so that part is already in the project and not in the diff. It was sent back with this feedback:
+$FEEDBACK"
 prompt="Review a change made for the task below. The change is in /tmp/change.diff and the changed project is in $GIWRI_SCOPE_IN_WORK. It already passed Clippy, the build and the tests, and the project cannot be built here.
 
 Look for: requirements of the task that were not met, bugs, tests that were removed, narrowed or written so that they hide a problem, broken repository instructions, and unnecessary complexity. Read the code around the change before deciding.
@@ -369,7 +397,7 @@ Look for: requirements of the task that were not met, bugs, tests that were remo
 Return changes only for problems worth another attempt, each with its file, line and reason. Otherwise return done. Do not send it back for taste. Do not modify any files.
 
 Task:
-$TASK"
+$TASK$earlier"
 cd "$GIWRI_SCOPE_IN_WORK"
 /tmp/package/claude --print --model "$MODEL" --dangerously-skip-permissions --output-format json --json-schema '{"type":"object","properties":{"decision":{"type":"string","enum":["done","changes"]},"notes":{"type":"string"}},"required":["decision","notes"],"additionalProperties":false}' "$prompt" < /dev/null > /tmp/result.json
 jq -ce '.structured_output' /tmp/result.json > "$GIWRI_SCOPE_OUT"/review.json
@@ -379,6 +407,7 @@ input = [
   { from = "project.capture", target = "/in/original", access = "read" },
   { from = "invocation.task", env = "TASK" },
   { from = "invocation.claude_review_model", env = "MODEL" },
+  { from = "invocation.feedback", env = "FEEDBACK" },
 ]
 binding = [{ kind = "create", path = "/out/" }, { kind = "create", path = "/lib64/" }]
 slots.assessment = { path = "/out/review.json", kind = "json", shape = { type = "object", fields = { decision = { type = "enum", values = ["done", "changes"] }, notes = { type = "string", max_bytes = 65536 } } } }
@@ -387,19 +416,57 @@ outcomes.changes = { value = "assessment.decision", eq = "changes" }
 timeout = "1h"
 scratch = "8GiB"
 
+# Merges the accepted change into the project itself. Edits made there during the
+# run stand, and a file both sides changed is a conflict that changes nothing.
 [ritual.summon.deliver]
 when = { any = [
   { producer = "review_codex", outcome = "done" },
   { producer = "review_claude", outcome = "done" },
 ] }
-publish = { from = "candidate.work", destination = "giwri-results/implemented" }
+publish = { from = "candidate.work", destination = ".", mode = "merge", base = "project.capture" }
+
+# A change that was not delivered is saved as a patch, with what sent the last
+# attempt back: the attempts ran out, the accepted change conflicts with an edit
+# made in the project meanwhile, or the merge backed out.
+[ritual.summon.handoff]
+when = { any = [
+  { exhausted = "attempt" },
+  { producer = "deliver", disposition = "publish_conflict" },
+  { producer = "deliver", disposition = "execution_failed" },
+] }
+command = ["bash", "-c", '''set -eu
+bash "$GIWRI_SCOPE_IN_ORIGINAL"/examples/real-codex/handoff.sh "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" "$GIWRI_SCOPE_OUT"/unfinished \
+  "${GIWRI_SCOPE_IN_CLIPPY:-}" "${GIWRI_SCOPE_IN_TESTS:-}" "${GIWRI_SCOPE_IN_REVIEW_CODEX:-}" "${GIWRI_SCOPE_IN_REVIEW_CLAUDE:-}"
+''']
+input = [
+  { from = "candidate.work", target = "/in/work", access = "read" },
+  { from = "project.capture", target = "/in/original", access = "read" },
+  { from = "clippy.report", target = "/in/clippy", access = "read", optional = true },
+  { from = "build_test.report", target = "/in/tests", access = "read", optional = true },
+  { from = "review_codex.assessment", target = "/in/review_codex", access = "read", optional = true },
+  { from = "review_claude.assessment", target = "/in/review_claude", access = "read", optional = true },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.unfinished = { path = "/out/unfinished", kind = "tree" }
+
+[ritual.summon.save]
+publish = { from = "handoff.unfinished", destination = "giwri-results/unfinished" }
+
+# Without this, a run that saved its unfinished change would end as a success.
+[ritual.summon.not_delivered]
+runtime = "shell"
+when = { producer = "save", disposition = "resolved" }
+command = ["bash", "-c", "echo 'the change was not delivered; see giwri-results/unfinished' >&2; exit 1"]
 
 [ritual.acknowledge]
-attempt = { unhandled_exhaustion = true, unhandled_failure = ["contract_failed", "execution_failed"] }
+attempt = { unhandled_failure = ["contract_failed", "execution_failed"] }
 codex = { unhandled_failure = ["contract_failed", "execution_failed"] }
 claude = { unhandled_failure = ["contract_failed", "execution_failed"] }
 candidate = { unhandled_failure = ["contract_failed", "execution_failed"] }
 review_codex = { unhandled_failure = ["contract_failed", "execution_failed"] }
 review_claude = { unhandled_failure = ["contract_failed", "execution_failed"] }
 checks_broken = { unhandled_failure = ["execution_failed"] }
-deliver = { unhandled_failure = ["execution_failed", "publish_ambiguous"] }
+deliver = { unhandled_failure = ["publish_ambiguous"] }
+handoff = { unhandled_failure = ["contract_failed", "execution_failed"] }
+save = { unhandled_failure = ["execution_failed", "publish_ambiguous"] }
+not_delivered = { unhandled_failure = ["execution_failed"] }

@@ -6,13 +6,13 @@ argument; the review loop runs Codex only. They use a pinned
 Nix package set and a separately declared network-enabled Runtime. GIWRI
 supplies the Codex authentication file as a secret; it is copied only into
 the Waking's private scratch directory. Claude's token is supplied as an
-environment variable of its own Runtime. Exhaustion and command failures remain
-failure leaves.
+environment variable of its own Runtime. A run that ends without an accepted
+change is a failure.
 
 ## The implementation loop
 
-Each attempt goes through these steps, and is published only if it passes them
-all:
+Each attempt goes through these steps, and is merged into the project only if it
+passes them all:
 
 1. **`codex` or `claude`** makes the change.
 2. **`candidate`** formats it with `cargo fmt`, so no attempt is spent on
@@ -23,14 +23,57 @@ all:
    asks for changes, its notes go to the next attempt.
 
 The agent keeps its session from one attempt to the next; the reviewer starts
-afresh each time. `attempts` is one budget for both kinds of return, so a change
-still being sent back on the last attempt is not published. A check that crashes
-or runs out of time fails the run, because its result says nothing about the
-change. The check scripts come from the original Capture, not the agent's
+afresh each time. `attempts` is one budget for both kinds of return. A check that
+crashes or runs out of time fails the run, because its result says nothing about
+the change. The check scripts come from the original Capture, not the agent's
 modified work tree.
 
 The reviewer is a language model, so its approval is not a deterministic
-correctness check. Read the result before using it.
+correctness check. Read the change before you keep it.
+
+## What the run does to your project
+
+An accepted change is merged into the project's own files. The merge compares
+three states: the project the run started from, the accepted change, and the
+project as it is now. Edits you made meanwhile stand, and files outside the
+Capture grant are neither read nor changed. Start from a clean Git working tree,
+so that `git diff` shows exactly what the run did.
+
+When the attempts run out, or you and the agent changed the same file, nothing in
+your files changes. The run fails and leaves two files in a new directory of
+`giwri-results/unfinished`, named by the time and the change:
+
+- **`change.patch`** is the last attempt, as a patch against the project the run
+  started from.
+- **`feedback.txt`** is what sent that attempt back: the end of the failing
+  check's output, or the review. After a conflict it is the review that accepted
+  the change.
+
+To continue after the attempts ran out, put the change in the project and start
+another run with the feedback:
+
+```sh
+saved=giwri-results/unfinished/<name>
+git apply "$saved"/change.patch
+feedback=$(jq -Rs . "$saved"/feedback.txt)
+```
+
+Then repeat the original command with `--argument "feedback=$feedback"`. The new
+run has a fresh budget and a fresh agent session. Its reviewer is told that part
+of the change was already there. After a conflict, `git apply --3way` merges the
+patch and marks what is left to resolve.
+
+You can leave a saved change for later: other runs save theirs beside it. It is a
+patch against the project as it was, so the more the project has moved on, the
+more likely it needs `--3way`.
+
+## Several runs at once
+
+One project runs one Ritual at a time, and GIWRI refuses a second before it
+starts. To work on several tasks at once, give each its own copy of the project,
+such as a Git worktree with its own `giwri init` and Capture grant, and combine
+the results with Git. Each run's checks saw only its own change, so run them again
+on the combination. The copies share neither history nor build caches.
 
 ## Inputs and records
 
@@ -102,10 +145,10 @@ project source, the scripts in
 `giwri-results`. Inspect the grant with `giwri status` before starting: all
 included files become durable captured content.
 
-The example publishes into new, create-only destinations under
-`giwri-results/`; move or remove a previous result before another successful
-run. The published result is a separate tree within the project; inspect and apply
-it separately when ready. GIWRI's standard secret diagnostics
+The review loop publishes an accepted tree to `giwri-results/reviewed`, and the
+implementation loop saves an undelivered change under `giwri-results/unfinished`.
+The first is create-only: move or remove the previous result before another
+review, or the run cannot publish its own. GIWRI's standard secret diagnostics
 policy discards unclaimed output from the credential-bearing commands; do not
 put secrets in the task, source tree, or agent-produced artifacts.
 
@@ -173,8 +216,8 @@ giwri --json invoke examples/real-codex/implement.ritual.toml --unlinked \
 
 `attempts` defaults to five; set it using `--argument attempts=2`. The task
 must respect the project's own instructions, including plan authorization.
-The output tree is `giwri-results/implemented` only after the checks
-pass and the reviewer accepts. That does not prove the task was fulfilled and
+The change reaches the project only after the checks pass and the reviewer
+accepts. That does not prove the task was fulfilled and
 does not replace the repository's other quality checks, such as coverage.
 
 For review, place the patch to inspect at `review-input/change.diff` before
@@ -201,5 +244,6 @@ GIWRI_GRAPH_TESTS=1 python3 -m unittest discover -s examples/real-codex/tests
 The second command replaces only the command bodies and Runtime with small,
 deterministic stand-ins while preserving the production graph. It requires the
 kernel sandbox and Nix, but no model credential. It checks what sends a change
-back and that the agent receives it, stopping a check, exhaustion, and failure
-without delivery.
+back and that the agent receives it, stopping a check, delivery beside an edit
+made during the run, a conflict, exhaustion, continuing from feedback, and
+failure without delivery.
