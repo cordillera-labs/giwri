@@ -105,7 +105,8 @@ use crate::exec_records::{
     ActivationFate, ActivationResolution, CaptureRetention, CleanupOutcome, EnvelopeSummary,
     EvidenceRetention, ExecutionRecordError, HarvestEvidenceError, HarvestedValue,
     ObtainedRuntimeReference, StdioFacts, StreamFact, Waking, WakingAdmissions, WakingResult,
-    harvest_evidence, publish_staged_terminal, record_terminal, record_waking, stage_terminal,
+    harvest_evidence, publish_staged_result, publish_staged_terminal, record_terminal,
+    record_waking, stage_terminal,
 };
 use crate::execution_view::{ExecutionView, ResolvedScope};
 use crate::hermetic_provider::select_provider;
@@ -654,7 +655,9 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     ///   group is staged rather than recorded;
     /// - the staged group is published into the CAS and admitted only once
     ///   [`SettlementGate::claim_settlement`] has won. A lost claim discards
-    ///   the staging, and nothing the member made reaches the CAS.
+    ///   the staging, and nothing the member made reaches the CAS;
+    /// - a result that leaves the member open to another attempt is published
+    ///   alone, through [`SettlementGate::record_open`].
     ///
     /// # Errors
     ///
@@ -915,8 +918,10 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     }
 
     /// Stages one gated attempt's terminal group, claims its settlement, and
-    /// publishes it when the claim wins. `arbitration` says how the claim
-    /// fared, once it was decided.
+    /// publishes it when the claim wins. A result that leaves the member open
+    /// to another attempt claims nothing: it is published alone, under the
+    /// same arbitration. `arbitration` says how the member fared against a
+    /// stop, once that was decided.
     fn settle_staged(
         &self,
         gate: &dyn SettlementGate,
@@ -933,15 +938,27 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             result,
             fate,
         )?;
-        let fate = fate.expect("a staged terminal group has a fate");
         let objects = staging.objects().map_err(ExecutionRecordError::Storage)?;
-        let binding = SettlementBinding::new(
-            result.waking(),
-            (result.id(), result_body),
-            (fate.id(), fate_body),
-            objects,
-        )
-        .expect("both staged bodies are among the staged objects");
+        let result_reference = (result.id(), result_body);
+        let Some(fate) = fate.zip(fate_body).map(|(fate, body)| (fate.id(), body)) else {
+            let mut record = || {
+                publish_staged_result(
+                    self.content,
+                    staging.content(),
+                    self.registry,
+                    &objects,
+                    result_reference,
+                )
+                .map(drop)
+            };
+            let recorded = gate
+                .record_open(&mut record)
+                .map_err(ExecutionRecordError::Storage)?;
+            *arbitration = Some(recorded);
+            return Ok(());
+        };
+        let binding = SettlementBinding::new(result.waking(), result_reference, fate, objects)
+            .expect("both staged bodies are among the staged objects");
         let claimed = gate
             .claim_settlement(&binding)
             .map_err(ExecutionRecordError::Storage)?;
@@ -1843,7 +1860,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         classification: &TerminalClassification,
         result: &WakingResult,
     ) -> Option<ActivationFate> {
-        if !classification.settles_activation(plan.authority()) {
+        if !classification.settles_activation(result.outcome(), plan.authority()) {
             return None;
         }
         Some(match classification.disposition() {
@@ -1903,6 +1920,17 @@ pub trait SettlementGate: Sync {
     fn claim_settlement(
         &self,
         binding: &SettlementBinding,
+    ) -> Result<SettlementArbitration, giwri_store::StoreError>;
+
+    /// Runs `record` — the admission of a result that leaves the member open
+    /// to another attempt — unless its stop claim came first.
+    ///
+    /// # Errors
+    ///
+    /// Returns what `record` refused with.
+    fn record_open(
+        &self,
+        record: &mut dyn FnMut() -> Result<(), giwri_store::StoreError>,
     ) -> Result<SettlementArbitration, giwri_store::StoreError>;
 }
 
@@ -8394,14 +8422,119 @@ mod tests {
         files
     }
 
-    /// An attempt that would not settle its member (one permitted another
-    /// attempt) has nothing to stage: the gate refuses it as unobserved,
-    /// claims nothing, and leaves no staging behind. The 0.6 driver never
-    /// authorizes such an attempt; this pins that it fails closed.
+    /// A gated attempt that leaves its member open records its result alone,
+    /// under the arbitration a stop answers to: no settlement claim, no
+    /// staging left, and the member still open to its retry or to a stop.
     #[test]
-    fn a_gated_attempt_that_does_not_settle_claims_nothing() {
+    fn a_gated_attempt_that_leaves_its_member_open_records_alone() {
         let engine = engine();
         let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let plan = shell("printf kept > dist/report.txt; exit 1", REPORT)
+            .authorizing(AttemptAuthority::AnotherPermitted);
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let gate = crate::MemberGate::new(
+            &arbiter,
+            key.clone(),
+            member_of(&plan),
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            &engine.store,
+            &registry,
+        );
+        let attempt = executor
+            .execute_staged(&plan, any_effective_runtime(), &gate)
+            .unwrap()
+            .settled()
+            .expect("no stop came first")
+            .expect_attempted();
+        assert!(attempt.left_activation_unresolved());
+        let recorded = registry
+            .enumerate(Some(RecordKind::WakingResult))
+            .unwrap()
+            .into_iter()
+            .map(|record| record.id())
+            .collect::<Vec<_>>();
+        assert_eq!(recorded, [attempt.result().id()]);
+        let kept = ContentDigest::compute(DigestDomain::FileContent, b"kept");
+        assert!(
+            engine.store.contains(&kept).unwrap(),
+            "its evidence is kept"
+        );
+        assert_eq!(staged_kinds(&registry, RecordKind::MemberClaim), 0);
+        assert!(
+            !crate::SettlementStaging::directory_for(
+                engine.cache.engine_root(),
+                attempt.waking().waking()
+            )
+            .exists()
+        );
+        let stopped = arbiter.stop(&key, fates).unwrap();
+        assert_eq!(stopped[0].0, member_of(&plan), "a stop still finds it open");
+    }
+
+    /// A stop that comes first wins over a failure another attempt could
+    /// follow: the result is not recorded and the member is cancelled.
+    #[test]
+    fn a_stop_outranks_a_failure_that_would_have_been_retried() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let plan = shell("sleep 30", "").authorizing(AttemptAuthority::AnotherPermitted);
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let gate = crate::MemberGate::new(
+            &arbiter,
+            key.clone(),
+            member_of(&plan),
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            &engine.store,
+            &registry,
+        );
+        let (outcome, stopped) = std::thread::scope(|scope| {
+            let stopping = scope.spawn(|| {
+                wait_until(|| staged_kinds(&registry, RecordKind::Waking) != 0);
+                arbiter.stop(&key, fates).unwrap()
+            });
+            let outcome = executor
+                .execute_staged(&plan, any_effective_runtime(), &gate)
+                .unwrap();
+            (outcome, stopping.join().unwrap())
+        });
+        let (waking, cancelled) = outcome.stopped().expect("a stopped member is cancelled");
+        assert!(waking.is_some());
+        assert_eq!(cancelled, stopped[0].1);
+        assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 0);
+    }
+
+    /// A failure the gate could not record leaves the Waking unobserved, as
+    /// a crash there would, and no staging behind.
+    #[test]
+    fn a_gated_failure_that_cannot_be_recorded_is_unobserved() {
+        let engine = engine();
+        let registry =
+            MemoryRecordRegistry::observed_by(DurabilityObservation::by(Arc::new(AbortNth {
+                nth: vec![4],
+                seen: Mutex::new(0),
+            })));
         let sandbox = Unsandboxed::new();
         let executor = Executor::new(
             &engine.store,
@@ -8427,13 +8560,57 @@ mod tests {
             .execute_staged(&plan, any_effective_runtime(), &gate)
             .unwrap_err();
         let waking = failure.ambiguous_waking().expect("its Waking was admitted");
-        assert!(
-            failure.to_string().contains("no final record to stage"),
-            "{failure}"
-        );
-        assert_eq!(staged_kinds(&registry, RecordKind::MemberClaim), 0);
+        assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 0);
         assert!(
             !crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking).exists()
+        );
+    }
+
+    /// Fail, then succeed: the first result records alone, and the success
+    /// resolves the Activation with the later attempt as its basis.
+    #[test]
+    fn a_success_after_a_retried_failure_resolves_by_the_later_attempt() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let tried = engine.cache.project_root().join("tried");
+        let body = format!(
+            "if [ -e '{0}' ]; then exit 0; fi; : > '{0}'; exit 75",
+            tried.display()
+        );
+        let retry = "retry = { on = { kind = \"exited\", exit_code = 75 }, attempts = 2 }\n";
+        let policy = summon(&format!("command = [\"true\"]\n{retry}")).retry;
+        let first_try = AttemptCoordinates::first();
+        let plan =
+            shell(&body, retry).authorizing(AttemptAuthority::under(policy.as_ref(), first_try));
+        let attempt = |plan: &ActivationPlan| {
+            executor
+                .execute(plan, any_effective_runtime())
+                .unwrap()
+                .expect_attempted()
+        };
+        let first = attempt(&plan);
+        assert!(first.left_activation_unresolved());
+        let next = AttemptCoordinates::after(1, first.waking().waking());
+        let second = attempt(
+            &plan
+                .clone()
+                .at(next)
+                .authorizing(AttemptAuthority::under(policy.as_ref(), next)),
+        );
+        let resolution = second.fate().and_then(ActivationFate::resolution).unwrap();
+        assert_eq!(resolution.activation(), plan.activation());
+        assert_eq!(
+            resolution.basis(),
+            crate::Basis::Waking(second.waking().waking())
         );
     }
 }

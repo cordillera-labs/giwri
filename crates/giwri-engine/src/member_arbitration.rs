@@ -29,7 +29,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// Where one member's arbitration stands.
 #[derive(Debug, Clone)]
 enum MemberState {
-    /// The launch claim is recorded; no Waking is admitted yet.
+    /// The launch claim is recorded and nothing is running: before the first
+    /// Waking is admitted, or between attempts.
     Dispatched,
     /// The Waking is admitted and the process may be running.
     Running(StopRequest),
@@ -55,10 +56,11 @@ pub enum WakingAdmission<T> {
     Stopped(RecordId),
 }
 
-/// How a member's settlement claim fared.
+/// How a member's finished attempt fared against a stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettlementArbitration {
-    /// The settlement claim was admitted first: the staged result is final.
+    /// The attempt's own write was admitted first: its settlement claim, or
+    /// the result that leaves its member open.
     Won,
     /// A stop claim was admitted first: the member closes `cancelled` with
     /// this fate, and its staging is discarded.
@@ -92,6 +94,12 @@ impl GroupArbiter {
         held(&occurrence)
             .members
             .insert(member, MemberState::Dispatched);
+    }
+
+    /// Whether `member`'s launch claim is recorded in this run.
+    #[must_use]
+    pub fn launched(&self, key: &GroupStopKey, member: RecordId) -> bool {
+        held(&self.occurrence(key)).members.contains_key(&member)
     }
 
     /// The `cancelled` fate `member`'s stop claim names, when its stop claim
@@ -149,13 +157,42 @@ impl GroupArbiter {
         member: RecordId,
         claim: impl FnOnce() -> Result<(), E>,
     ) -> Result<SettlementArbitration, E> {
+        self.arbitrate(key, member, MemberState::Settled, claim)
+    }
+
+    /// Runs `record` — the admission of a result another attempt of `member`
+    /// may follow — unless its stop claim came first, and leaves the member
+    /// open: launched, with nothing running, and stopped by whatever stop
+    /// comes next.
+    ///
+    /// # Errors
+    ///
+    /// Returns what `record` refused with; nothing changes then.
+    pub fn leave_open<E>(
+        &self,
+        key: &GroupStopKey,
+        member: RecordId,
+        record: impl FnOnce() -> Result<(), E>,
+    ) -> Result<SettlementArbitration, E> {
+        self.arbitrate(key, member, MemberState::Dispatched, record)
+    }
+
+    /// Moves `member` to `next` once `write` is admitted, holding the
+    /// occurrence's mutex throughout, unless its stop claim came first.
+    fn arbitrate<E>(
+        &self,
+        key: &GroupStopKey,
+        member: RecordId,
+        next: MemberState,
+        write: impl FnOnce() -> Result<(), E>,
+    ) -> Result<SettlementArbitration, E> {
         let occurrence = self.occurrence(key);
         let mut occurrence = held(&occurrence);
         if let Some(MemberState::Stopped(cancelled)) = occurrence.members.get(&member) {
             return Ok(SettlementArbitration::Lost(*cancelled));
         }
-        claim()?;
-        occurrence.members.insert(member, MemberState::Settled);
+        write()?;
+        occurrence.members.insert(member, next);
         Ok(SettlementArbitration::Won)
     }
 
@@ -289,6 +326,13 @@ where
             .map(drop)
         })
     }
+
+    fn record_open(
+        &self,
+        record: &mut dyn FnMut() -> Result<(), StoreError>,
+    ) -> Result<SettlementArbitration, StoreError> {
+        self.arbiter.leave_open(&self.key, self.member, record)
+    }
 }
 
 #[cfg(test)]
@@ -379,6 +423,41 @@ mod tests {
         assert_eq!(
             arbiter.admit_waking(&key, late, &StopRequest::new(), never),
             Ok(WakingAdmission::Stopped(stopped[0].1))
+        );
+    }
+
+    /// A failed attempt another may follow keeps its member open: a stop
+    /// before its next attempt claims it, and one that came first refuses
+    /// the record.
+    #[test]
+    fn a_member_between_attempts_stays_open_to_a_stop() {
+        let arbiter = GroupArbiter::new();
+        let key = key();
+        let retried = member();
+        assert!(!arbiter.launched(&key, retried));
+        arbiter.dispatched(&key, retried);
+        assert!(arbiter.launched(&key, retried));
+        let request = StopRequest::new();
+        arbiter
+            .admit_waking(&key, retried, &request, || Ok::<_, ()>(()))
+            .unwrap();
+        assert_eq!(
+            arbiter.leave_open(&key, retried, || Err("full")),
+            Err("full")
+        );
+        assert_eq!(
+            arbiter.leave_open(&key, retried, || Ok::<_, ()>(())),
+            Ok(SettlementArbitration::Won)
+        );
+        let stopped = arbiter.stop(&key, fates).unwrap();
+        assert_eq!(stopped[0].0, retried);
+        assert!(
+            !request.is_requested(),
+            "its finished attempt is not stopped"
+        );
+        assert_eq!(
+            arbiter.leave_open(&key, retried, never),
+            Ok(SettlementArbitration::Lost(stopped[0].1))
         );
     }
 

@@ -60,12 +60,6 @@ pub enum TerminalGroupError {
         /// The nonzero code the process returned.
         actual: i32,
     },
-    /// A fail-fast member's attempt did not settle its Activation, so there
-    /// is no final record for a settlement claim to bind.
-    UnsettledStage {
-        /// The attempt whose terminal group was to be staged.
-        attempt: WakingId,
-    },
     /// No admitted `Waking` authorizes the attempt this result reports. A
     /// terminal fact of an attempt that was never launch-authorized is forged
     /// history, whatever its bytes say.
@@ -117,10 +111,6 @@ impl fmt::Display for TerminalGroupError {
             Self::ValueSelectionRequiresZeroExit { resolution, actual } => write!(
                 f,
                 "value-selected resolution {resolution} requires exit code 0, but the attempt exited {actual}"
-            ),
-            Self::UnsettledStage { attempt } => write!(
-                f,
-                "attempt {attempt} does not settle its Activation, so it has no final record to stage"
             ),
             Self::UnauthorizedAttempt { attempt } => write!(
                 f,
@@ -396,17 +386,13 @@ where
 /// [`record_terminal`] does, and preserves its bodies into `staging` rather
 /// than the CAS. Nothing is admitted: the group becomes authoritative only
 /// through [`publish_staged_terminal`], once the member's settlement claim
-/// has won. Returns the two body identities the claim binds.
+/// has won, or through [`publish_staged_result`] when the attempt settles
+/// nothing. Returns the identities of the bodies: the result's, and the
+/// fate's when there is one.
 ///
 /// # Errors
 ///
-/// As [`record_terminal`]; also [`TerminalGroupError::UnsettledStage`] for
-/// an attempt that does not settle its Activation, which has no final record
-/// to stage.
-///
-/// # Panics
-///
-/// Never: a fate checked above has its body preserved beside the result's.
+/// As [`record_terminal`].
 pub fn stage_terminal<P, Q, R>(
     content: &ContentStore<P>,
     staging: &ContentStore<Q>,
@@ -414,27 +400,15 @@ pub fn stage_terminal<P, Q, R>(
     admissions: &WakingAdmissions,
     result: &WakingResult,
     fate: Option<&ActivationFate>,
-) -> Result<(ContentDigest, ContentDigest), ExecutionRecordError>
+) -> Result<(ContentDigest, Option<ContentDigest>), ExecutionRecordError>
 where
     P: PhysicalObjectStore,
     Q: PhysicalObjectStore,
     R: RecordRegistry,
 {
-    if fate.is_none() {
-        return Err(ExecutionRecordError::Group(
-            TerminalGroupError::UnsettledStage {
-                attempt: result.waking(),
-            },
-        ));
-    }
     let (result_body, fate_body) =
         preserve_terminal(content, staging, registry, admissions, result, fate)?;
-    Ok((
-        result_body.digest(),
-        fate_body
-            .expect("a fate was preserved beside its result")
-            .digest(),
-    ))
+    Ok((result_body.digest(), fate_body.map(|body| body.digest())))
 }
 
 /// Publishes a won settlement: every staged object is preserved into the
@@ -465,29 +439,67 @@ where
     Q: PhysicalObjectStore,
     R: RecordRegistry,
 {
-    let mut bodies = (None, None);
-    for digest in binding.staged() {
+    publish_staged(
+        content,
+        staging,
+        registry,
+        binding.staged(),
+        &[binding.result(), binding.fate()],
+    )
+}
+
+/// Publishes the staged result of an attempt that leaves its member open:
+/// every staged object, then the `WakingResult` alone.
+///
+/// Nothing durable claims it first, so a crash before its admission leaves
+/// the Waking without a result, which is ambiguous like any other.
+///
+/// # Errors
+///
+/// As [`publish_staged_terminal`].
+pub(crate) fn publish_staged_result<P, Q, R>(
+    content: &ContentStore<P>,
+    staging: &ContentStore<Q>,
+    registry: &R,
+    staged: &[ContentDigest],
+    result: (RecordId, ContentDigest),
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    Q: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    publish_staged(content, staging, registry, staged, &[result])
+}
+
+/// Preserves every object of `staged` into the CAS, verified, and then
+/// admits `records`, whose bodies are among them, together.
+fn publish_staged<P, Q, R>(
+    content: &ContentStore<P>,
+    staging: &ContentStore<Q>,
+    registry: &R,
+    staged: &[ContentDigest],
+    records: &[(RecordId, ContentDigest)],
+) -> Result<Finalized, StoreError>
+where
+    P: PhysicalObjectStore,
+    Q: PhysicalObjectStore,
+    R: RecordRegistry,
+{
+    let mut bodies = Vec::with_capacity(records.len());
+    for digest in staged {
         let bytes = staging.load(digest)?;
         let preserved = content.preserve(digest.domain(), &bytes)?;
-        if preserved.digest() == binding.result().1 {
-            bodies.0 = Some(preserved);
-        } else if preserved.digest() == binding.fate().1 {
-            bodies.1 = Some(preserved);
-        }
+        let admitted = records.iter().find(|(_, body)| *body == preserved.digest());
+        bodies.extend(admitted.map(|(id, _)| (*id, preserved)));
     }
+    assert_eq!(
+        bodies.len(),
+        records.len(),
+        "every record's body is among the staged objects"
+    );
     let mut transaction = registry.begin()?;
-    for (id, body) in [
-        (
-            binding.result().0,
-            bodies
-                .0
-                .expect("a SettlementBinding stages its WakingResult body"),
-        ),
-        (
-            binding.fate().0,
-            bodies.1.expect("a SettlementBinding stages its fate body"),
-        ),
-    ] {
+    for (id, body) in bodies {
         transaction.admit(id, body)?;
     }
     transaction.finalize()

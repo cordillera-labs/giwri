@@ -170,12 +170,10 @@ impl ReplayDecision {
             // A successor must carry a strictly greater ordinal than the
             // fenced attempt; at u32::MAX there is none, so the ordinal is
             // exhausted and automatic replay stops rather than reusing it.
-            AmbiguousRetry::Safe => match ambiguous.coordinates().ordinal().checked_add(1) {
-                Some(next) => {
-                    ReplayPermission::Fenced(AttemptCoordinates::after(next, ambiguous.waking()))
-                }
-                None => ReplayPermission::Blocked,
-            },
+            AmbiguousRetry::Safe => ambiguous
+                .coordinates()
+                .next(ambiguous.waking())
+                .map_or(ReplayPermission::Blocked, ReplayPermission::Fenced),
             AmbiguousRetry::Unsafe => ReplayPermission::Blocked,
         };
         Self {
