@@ -10,8 +10,9 @@ use crate::view_scopes::{
 };
 use crate::{ConsumerRefusal, ConsumerRefusalCode as Code, GraphErrorKind};
 use giwri_grammar::{
-    AdmissionAtom, AdmissionPredicate, AdmissionValueSource, BoundarySummon, ConsumerInputSource,
-    ConsumerRitual, ConsumerSummon, Name, PublishDestination, SlotKind,
+    AdmissionAtom, AdmissionPredicate, AdmissionValueSource, AttemptTest, BoundarySummon,
+    ConsumerInputSource, ConsumerRitual, ConsumerSummon, GateSelector, Name, PublishDestination,
+    SlotKind,
 };
 use std::collections::BTreeMap;
 
@@ -28,6 +29,7 @@ pub(crate) fn check_contracts(ritual: &ConsumerRitual) -> Result<(), ConsumerRef
     for (name, summon) in &ritual.summons {
         check_inputs(name, summon)?;
         check_boundary(ritual, name, summon)?;
+        check_retry(name, summon)?;
         check_predicates(name, summon)?;
         check_declared_scopes(name, summon)?;
     }
@@ -210,6 +212,32 @@ fn check_inputs(name: &Name, summon: &ConsumerSummon) -> Result<(), ConsumerRefu
             format!("ritual.summon.{name}.stdin"),
             "a Summon's standard input cannot be its own output",
         ));
+    }
+    Ok(())
+}
+
+/// An exit code an outcome claims resolves its attempt, so a retry policy
+/// naming it could never apply.
+fn check_retry(name: &Name, summon: &ConsumerSummon) -> Result<(), ConsumerRefusal> {
+    let (Some(retry), Some(outcomes)) = (&summon.retry, &summon.control.outcomes) else {
+        return Ok(());
+    };
+    for (label, outcome) in outcomes {
+        let GateSelector::Exit(codes) = &outcome.selector else {
+            continue;
+        };
+        let claimed = codes
+            .iter()
+            .find(|code| retry.on().contains(&AttemptTest::Exited(**code)));
+        if let Some(code) = claimed {
+            return Err(ConsumerRefusal::new(
+                Code::InvalidRetry,
+                format!("ritual.summon.{name}.retry.on"),
+                format!(
+                    "outcome '{label}' claims exit code {code}, so an attempt that exits with it resolves and is never retried"
+                ),
+            ));
+        }
     }
     Ok(())
 }

@@ -1252,6 +1252,9 @@ pub struct ConsumerSummon {
     pub boundary: Option<BoundarySummon>,
     pub reuse: Option<ReusePolicy>,
     pub ambiguous_retry: Option<AmbiguousRetry>,
+    /// Which known failures are followed by another Waking, absent when every
+    /// failure settles the Activation.
+    pub retry: Option<crate::RetryPolicy>,
     pub runtime: Option<Name>,
     pub timeout: Option<AuthoredDuration>,
     /// The authored byte half of the scratch footprint, absent when the
@@ -1323,6 +1326,10 @@ impl ConsumerSummon {
             .optional(summon::AMBIGUOUS_RETRY)
             .map(|entry| entry.keyword())
             .transpose()?;
+        let retry = reader
+            .optional(summon::RETRY)
+            .map(|entry| crate::RetryPolicy::parse(&entry))
+            .transpose()?;
         let runtime = reader
             .optional(summon::RUNTIME)
             .map(|entry| entry.name())
@@ -1389,6 +1396,7 @@ impl ConsumerSummon {
         }
         let has_command_fields = reuse.is_some()
             || ambiguous_retry.is_some()
+            || retry.is_some()
             || runtime.is_some()
             || timeout.is_some()
             || scratch.is_some()
@@ -1409,6 +1417,7 @@ impl ConsumerSummon {
             boundary,
             reuse,
             ambiguous_retry,
+            retry,
             runtime,
             timeout,
             scratch,

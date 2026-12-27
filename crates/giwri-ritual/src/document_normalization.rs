@@ -34,7 +34,7 @@
 //!
 //! Record keys mirror the authored key vocabulary (`ritual_schema`,
 //! `fault_overlay_schema`, `default-runtime`, `runtime`, `command`, `reuse`,
-//! `ambiguous_retry`, `timeout`, `scratch`, `input`, `binding`,
+//! `ambiguous_retry`, `retry`, `timeout`, `scratch`, `input`, `binding`,
 //! `slots`, `after`, `summon`, `expansion`, `gather`, `root_seed`,
 //! `derivation`, `rule`), so a record can be read against the surface it came
 //! from. A Summon's `runtime` is the name it selects, not a restatement of what
@@ -54,7 +54,8 @@
 //! - **Metadata arrays** keep their authored order. The metadata domain is
 //!   unconstrained content preserved faithfully, not interpreted.
 //! - **Every other list is a set**: `entries`, `input`, `binding`, `after`,
-//!   each Runtime definition's `capabilities`, and `fault_overlay.rule`.
+//!   each Runtime definition's `capabilities`, a `retry`'s `on`, and
+//!   `fault_overlay.rule`.
 //!   These are ordered by the canonical bytes of each element and
 //!   deduplicated, because a repeated element carries no additional semantic
 //!   content. One rule covers lists of names and lists of records alike.
@@ -65,8 +66,8 @@
 //!
 //! ## Absence
 //!
-//! An omitted `reuse`, `ambiguous_retry`, `runtime`, `timeout`, `scratch`, or
-//! `policy` is absent from the record, so an explicitly authored default and an
+//! An omitted `reuse`, `ambiguous_retry`, `retry`, `runtime`, `timeout`,
+//! `scratch`, or `policy` is absent from the record, so an explicitly authored default and an
 //! omitted field have
 //! distinct normalized identities, exactly as the settled contract requires.
 //! For `ambiguous_retry` that distinction carries a further obligation: AR-03
@@ -88,6 +89,7 @@
 //! than given an invented spelling; integers outside ±(2^53 − 1) and non-finite
 //! floats are refused for the reasons RFC 8785 gives.
 
+use crate::condition_normalization::attempt_record;
 use crate::declaration_normalization::normalized_argument_definitions_record;
 use crate::record_members;
 use giwri_domain::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
@@ -384,6 +386,23 @@ pub(crate) fn publish_summon_record(publish: &PublishSummon) -> CanonicalJson {
     CanonicalJson::object_of_distinct_members(members)
 }
 
+/// The failures as a set, so one test and a list of it are one policy, and
+/// the delay only when authored.
+fn retry_record(retry: &giwri_grammar::RetryPolicy) -> CanonicalJson {
+    let on = retry.on().iter().copied().map(attempt_record).collect();
+    let mut members = vec![
+        member("on", CanonicalJson::array(canonical_set(on))),
+        member(
+            "attempts",
+            CanonicalJson::saturating_integer(i128::from(retry.attempts())),
+        ),
+    ];
+    if let Some(delay) = retry.delay() {
+        members.push(member("delay", CanonicalJson::string(delay.to_string())));
+    }
+    CanonicalJson::object_of_distinct_members(members)
+}
+
 /// The members of a command or boundary Summon's process contract: what runs, under which
 /// Runtime and ceiling, what it may write, and which slots it declares.
 /// Members are sorted by the encoder, so the order they are pushed in carries
@@ -393,6 +412,7 @@ pub(crate) struct ProcessContract<'a> {
     pub(crate) boundary: Option<&'a BoundarySummon>,
     pub(crate) reuse: Option<giwri_grammar::ReusePolicy>,
     pub(crate) ambiguous_retry: Option<giwri_grammar::AmbiguousRetry>,
+    pub(crate) retry: Option<&'a giwri_grammar::RetryPolicy>,
     pub(crate) runtime: Option<&'a Name>,
     pub(crate) timeout: Option<&'a giwri_grammar::AuthoredDuration>,
     pub(crate) scratch: Option<giwri_grammar::ByteLimit>,
@@ -426,6 +446,9 @@ pub(crate) fn process_contract_members(
             "ambiguous_retry",
             CanonicalJson::string(ambiguous_retry.keyword()),
         ));
+    }
+    if let Some(retry) = contract.retry {
+        members.push(member("retry", retry_record(retry)));
     }
     if let Some(runtime) = contract.runtime {
         members.push(member(
@@ -998,6 +1021,33 @@ mod tests {
         assert!(
             !ritual_record(MINIMAL).contains("scratch"),
             "an omitted scratch ceiling is absent from the authored document's identity"
+        );
+
+        // `retry` joins the record only when authored, too, and its failures
+        // are a set: one test and a list of it are one policy.
+        let retry = |on: &str| {
+            ritual_record(&MINIMAL.replace(
+                "command = [\"true\"]\n",
+                &format!(
+                    "command = [\"true\"]\nretry = {{ on = {on}, attempts = 3, delay = \"1m\" }}\n"
+                ),
+            ))
+        };
+        let one = retry("{ kind = \"exited\", exit_code = 75 }");
+        assert!(
+            one.contains(
+                r#""only":{"command":["true"],"retry":{"attempts":3,"delay":"1m","on":[{"code":75,"kind":"exited"}]}}"#
+            ),
+            "{one}"
+        );
+        assert_eq!(one, retry("[{ kind = \"exited\", exit_code = 75 }]"));
+        assert_eq!(
+            retry("[{ kind = \"timed_out\" }, { kind = \"exited\", exit_code = 75 }]"),
+            retry("[{ kind = \"exited\", exit_code = 75 }, { kind = \"timed_out\" }]")
+        );
+        assert!(
+            !ritual_record(MINIMAL).contains("retry"),
+            "an omitted retry policy leaves every existing identity unchanged"
         );
 
         let empty_list = ritual_record(&MINIMAL.replace(
