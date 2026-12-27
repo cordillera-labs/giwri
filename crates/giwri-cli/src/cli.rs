@@ -244,7 +244,8 @@ pub enum Command {
         /// How to treat destination state that is already there: `safe`
         /// creates what is absent and refuses every collision, `merge`
         /// reconciles three ways against `--base`, and `force` applies the
-        /// target over conflicting managed state.
+        /// target over conflicting managed state. Only `merge` may target the
+        /// project's own root.
         #[arg(long = "mode", default_value = "safe")]
         mode: PublicationModeArgument,
         /// The common base, as a bare 64-hex id or a canonical digest.

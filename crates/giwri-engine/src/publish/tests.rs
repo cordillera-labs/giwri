@@ -2371,6 +2371,176 @@ fn a_destination_that_is_holds_or_lies_in_the_engine_root_is_refused_before_pres
     );
 }
 
+/// A project laid out as `entries` beside engine state, Git state, and files
+/// no operand names, with a merge's base and target.
+fn root_bench(
+    base: &[(&str, Laid)],
+    target: &[(&str, Laid)],
+    entries: &[(&str, Laid)],
+) -> (Bench, ContentDigest, ContentDigest) {
+    let bench = Bench::new();
+    let (base, target) = (tree_of(&bench.store, base), tree_of(&bench.store, target));
+    lay_out(bench.project(), entries);
+    lay_out(
+        bench.project(),
+        &[
+            (".git/HEAD", Laid::File(b"ref: refs/heads/main\n")),
+            (".giwri/store/x", Laid::File(b"engine private\n")),
+            (".env", Laid::File(b"SECRET=1\n")),
+            ("target/debug/app", Laid::File(b"build output\n")),
+        ],
+    );
+    (bench, base, target)
+}
+
+/// What no merge may read, store, or change in a project root.
+fn assert_private_state_untouched(bench: &Bench, preserved: ContentDigest) {
+    for (path, bytes) in [
+        (".git/HEAD", &b"ref: refs/heads/main\n"[..]),
+        (".giwri/store/x", b"engine private\n"),
+        (".env", b"SECRET=1\n"),
+        ("target/debug/app", b"build output\n"),
+    ] {
+        assert_eq!(fs::read(bench.project().join(path)).unwrap(), bytes);
+        let value = ContentDigest::compute(DigestDomain::FileContent, bytes);
+        assert!(
+            bench.store.load(&value).is_err(),
+            "{path} never reaches the store"
+        );
+    }
+    let before = projected(&bench.store, &preserved).expect("the pre-state reads back");
+    for private in [".git", ".giwri", ".env", "target"] {
+        assert!(before.keys().all(|path| !path.starts_with(private)));
+    }
+}
+
+/// The project's own root is a merge destination (§13.2). Only the paths the
+/// base and target name are read, preserved and changed: engine and Git state,
+/// a secret and a build tree are neither stored nor touched, and an edit the
+/// target did not make stands.
+#[test]
+fn a_merge_into_the_project_root_touches_only_the_paths_it_manages() {
+    let (bench, base, target) = root_bench(
+        &[
+            ("src/lib.rs", Laid::File(b"old\n")),
+            ("src/mine.rs", Laid::File(b"base\n")),
+            ("src/gone.rs", Laid::File(b"gone\n")),
+        ],
+        &[
+            ("src/lib.rs", Laid::File(b"new\n")),
+            ("src/mine.rs", Laid::File(b"base\n")),
+            ("src/added.rs", Laid::File(b"added\n")),
+        ],
+        &[
+            ("src/lib.rs", Laid::File(b"old\n")),
+            ("src/mine.rs", Laid::File(b"my edit\n")),
+            ("src/gone.rs", Laid::File(b"gone\n")),
+            ("src/note.txt", Laid::File(b"unmanaged\n")),
+        ],
+    );
+    let project = bench.project().to_path_buf();
+    let applied = bench
+        .merge(&target, &base, &project)
+        .expect("the project root is a merge destination");
+    assert_eq!(applied.outcome().keyword(), "applied");
+    let read = |path: &str| fs::read(project.join(path)).unwrap();
+    assert_eq!(read("src/lib.rs"), b"new\n");
+    assert_eq!(read("src/mine.rs"), b"my edit\n");
+    assert_eq!(read("src/added.rs"), b"added\n");
+    assert_eq!(read("src/note.txt"), b"unmanaged\n");
+    assert!(!project.join("src/gone.rs").exists());
+    assert_private_state_untouched(
+        &bench,
+        applied.record().preserved_pre_state().expect("preserved"),
+    );
+}
+
+/// A conflict at the project root leaves every file as it was found.
+#[test]
+fn a_conflicted_merge_into_the_project_root_changes_nothing() {
+    let (bench, base, target) = root_bench(
+        &[("a.txt", Laid::File(b"base\n"))],
+        &[
+            ("a.txt", Laid::File(b"theirs\n")),
+            ("b.txt", Laid::File(b"new\n")),
+        ],
+        &[("a.txt", Laid::File(b"mine\n"))],
+    );
+    let project = bench.project().to_path_buf();
+    let refused = bench
+        .merge(&target, &base, &project)
+        .expect("a conflict is an outcome");
+    assert_eq!(refused.outcome().keyword(), "merge_conflicted");
+    assert_eq!(fs::read(project.join("a.txt")).unwrap(), b"mine\n");
+    assert!(!project.join("b.txt").exists());
+    assert_private_state_untouched(
+        &bench,
+        refused.record().preserved_pre_state().expect("preserved"),
+    );
+}
+
+/// A directory the target deleted stays when it still holds something the
+/// merge does not manage, and nothing in it moves. The rule is the same at the
+/// project root, where such a node is known only by its name.
+#[test]
+fn a_deleted_directory_that_holds_an_unmanaged_file_stays() {
+    let base = [
+        ("old/a.txt", Laid::File(b"a\n")),
+        ("old/deep/b.txt", Laid::File(b"b\n")),
+        ("keep.txt", Laid::File(b"k\n")),
+    ];
+    let present = [
+        ("old/a.txt", Laid::File(b"a\n")),
+        ("old/deep/b.txt", Laid::File(b"b\n")),
+        ("old/deep/mine.txt", Laid::File(b"mine\n")),
+        ("keep.txt", Laid::File(b"k\n")),
+    ];
+    let (bench, base, target) = root_bench(&base, &[("keep.txt", Laid::File(b"k\n"))], &present);
+    let elsewhere = bench.destination("elsewhere", &present);
+    let forced = bench.destination("forced", &present);
+    let project = bench.project().to_path_buf();
+    for (at, outcome) in [
+        (&elsewhere, bench.merge(&target, &base, &elsewhere)),
+        (&project, bench.merge(&target, &base, &project)),
+        (&forced, bench.force(&target, Some(&base), &forced)),
+    ] {
+        let outcome = outcome.expect("the attempt completes");
+        assert_eq!(outcome.outcome().keyword(), "applied");
+        assert_eq!(fs::read(at.join("old/deep/mine.txt")).unwrap(), b"mine\n");
+        assert!(!at.join("old/a.txt").exists());
+        assert!(!at.join("old/deep/b.txt").exists());
+        assert_eq!(fs::read_dir(at.join("old")).unwrap().count(), 1);
+    }
+}
+
+/// A target that makes a leaf of a directory conflicts when the directory
+/// holds something the merge does not manage: applying it would move that away.
+#[test]
+fn a_directory_becoming_a_file_over_an_unmanaged_file_conflicts() {
+    let (bench, base, target) = root_bench(
+        &[("thing/a.txt", Laid::File(b"a\n"))],
+        &[("thing", Laid::File(b"now a file\n"))],
+        &[
+            ("thing/a.txt", Laid::File(b"a\n")),
+            ("thing/mine.txt", Laid::File(b"mine\n")),
+        ],
+    );
+    let project = bench.project().to_path_buf();
+    let refused = bench
+        .merge(&target, &base, &project)
+        .expect("a conflict is an outcome");
+    let PublishAttemptOutcome::MergeConflicted { conflicts } = refused.outcome() else {
+        panic!("{:?}", refused.outcome());
+    };
+    let [conflict] = conflicts.as_slice() else {
+        panic!("{conflicts:?}");
+    };
+    assert_eq!(conflict.path(), Path::new("thing/mine.txt"));
+    assert_eq!(conflict.target(), NodeState::File);
+    assert_eq!(conflict.destination(), NodeState::File);
+    assert_eq!(fs::read(project.join("thing/mine.txt")).unwrap(), b"mine\n");
+}
+
 /// A destination that contains a whole *other* project is ordinary content
 /// — except for that project's engine-private storage, which the
 /// operator-anchored walk refuses at every depth rather than reading as

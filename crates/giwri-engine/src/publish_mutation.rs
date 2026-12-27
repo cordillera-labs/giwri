@@ -56,12 +56,15 @@
 //! its staging name — recorded in the attempt, and recoverable from the CAS
 //! besides.
 
-use crate::capture_walk::{CaptureError, WholeRoot, preserve_anchored_at};
+use crate::capture_walk::{
+    Boundary, BoundaryDisposition, CaptureError, WholeRoot, preserve_anchored_at,
+};
 use crate::materialization_cache::MaterializationCache;
 use crate::name_acquisition::{Acquired, Mutations, acquire, release, substituted, vacate};
 use crate::publish::{PlannedNode, PublishFailure, Refusal, Refused as _};
 use crate::reserved_name_policy::ReservedNamePolicy;
 use giwri_domain::{ContentDigest, DigestDomain, TreeEntry, TreeEntryKind, TreeRecord};
+use giwri_grammar::CapturePattern;
 use giwri_store::{ContentStore, PhysicalObjectStore, Preserved, StoreError};
 use giwri_threshold::anchored_walk::{
     AccessState, Directory, NodeCreation, NodeIdentity, NodeState,
@@ -391,12 +394,17 @@ fn side(node: Option<&PlannedNode>) -> NodeState {
 /// place a leaf where another resolved path needs a parent directory is not a
 /// state a filesystem can hold, so it conflicts at the path underneath.
 ///
-/// The result depends on the three operands and nothing else — no filesystem,
-/// no host tooling, no locale, no clock.
+/// A directory also survives its own deletion while anything is left inside it:
+/// a path the resolution keeps, or a node of `unmanaged`, which the destination
+/// holds and no operand describes. Deleting it would move that node away.
+///
+/// The result depends on the operands and nothing else — no filesystem, no host
+/// tooling, no locale, no clock.
 pub(crate) fn three_way(
     base: &Projection,
     target: &Projection,
     destination: &Projection,
+    unmanaged: &Unmanaged,
 ) -> Result<Projection, Vec<MergeConflict>> {
     let mut resolved = Projection::new();
     let mut conflicts = Vec::new();
@@ -427,7 +435,24 @@ pub(crate) fn three_way(
         }
     }
 
-    conflicts.extend(unholdable(&resolved));
+    let occupied: BTreeSet<PathBuf> = resolved
+        .keys()
+        .chain(unmanaged.keys())
+        .flat_map(|path| path.ancestors().skip(1))
+        .filter(|above| !resolved.contains_key(*above))
+        .filter(|above| {
+            [target, destination]
+                .iter()
+                .any(|side| side.get(*above) == Some(&PlannedNode::Directory))
+        })
+        .map(Path::to_path_buf)
+        .collect();
+    resolved.extend(
+        occupied
+            .into_iter()
+            .map(|above| (above, PlannedNode::Directory)),
+    );
+    conflicts.extend(unholdable(&resolved, unmanaged));
     if conflicts.is_empty() {
         return Ok(resolved);
     }
@@ -442,7 +467,16 @@ pub(crate) fn three_way(
 /// as a conflict is the honest answer: the operands genuinely disagree about
 /// what `a` is, and neither side's reading can be applied without discarding
 /// the other's.
-fn unholdable(resolved: &Projection) -> Vec<MergeConflict> {
+fn unholdable(resolved: &Projection, unmanaged: &Unmanaged) -> Vec<MergeConflict> {
+    let displaced = unmanaged.iter().filter_map(|(path, state)| {
+        let above = resolved.get(path.parent()?)?;
+        (*above != PlannedNode::Directory).then(|| MergeConflict {
+            path: path.clone(),
+            base: NodeState::Absent,
+            target: above.needed(),
+            destination: *state,
+        })
+    });
     resolved
         .iter()
         .filter_map(|(path, node)| {
@@ -455,6 +489,7 @@ fn unholdable(resolved: &Projection) -> Vec<MergeConflict> {
                 destination: above.needed(),
             })
         })
+        .chain(displaced)
         .collect()
 }
 
@@ -476,14 +511,30 @@ pub(crate) struct Transition {
 
 impl Transition {
     /// The transition force applies: the target, plus — with a base — the
-    /// deletion of every managed path the target no longer names.
-    pub(crate) fn forced(target: &Projection, base: Option<&Projection>) -> Self {
-        let removals = base.map_or_else(BTreeSet::new, |base| {
+    /// deletion of every managed path the target no longer names. A directory
+    /// that still holds something outside the managed set is not deleted.
+    pub(crate) fn forced(
+        target: &Projection,
+        base: Option<&Projection>,
+        destination: &Projection,
+        unmanaged: &Unmanaged,
+    ) -> Self {
+        let mut removals = base.map_or_else(BTreeSet::new, |base| {
             base.keys()
                 .filter(|path| !target.contains_key(*path))
                 .cloned()
                 .collect()
         });
+        let staying: Vec<&PathBuf> = destination
+            .keys()
+            .filter(|path| !removals.contains(*path))
+            .chain(unmanaged.keys())
+            .collect();
+        let occupied: BTreeSet<&Path> = staying
+            .iter()
+            .flat_map(|path| path.ancestors().skip(1))
+            .collect();
+        removals.retain(|path| !occupied.contains(path.as_path()));
         Self {
             intended: target.clone(),
             removals,
@@ -583,6 +634,11 @@ pub(crate) fn refuse_engine_root(destination: &Path, engine_root: &Path) -> Resu
     Ok(())
 }
 
+/// Whether `destination` names the project's own root.
+pub(crate) fn is_project_root(destination: &Path, project_root: &Path) -> bool {
+    resolved_prefix(destination) == resolved_prefix(project_root)
+}
+
 /// `path` made absolute, with its deepest existing ancestor resolved through
 /// the host's own view of links and the rest appended verbatim.
 ///
@@ -630,7 +686,9 @@ fn resolved_prefix(path: &Path) -> PathBuf {
 /// The boundary is [`WholeRoot`], which takes every node: the
 /// project's authored `[capture]` grant governs what a Capture of the *project*
 /// takes and has no authority to make an unrelated destination file
-/// unrecoverable.
+/// unrecoverable. With `managed`, it is those paths alone. That is how a merge
+/// into the project's own root preserves everything it could displace without
+/// storing the secrets and build output that stand beside it.
 ///
 /// # Errors
 ///
@@ -647,14 +705,72 @@ pub(crate) fn preserve_destination<P: PhysicalObjectStore>(
     content: &ContentStore<P>,
     held: &Directory,
     destination: &Path,
+    managed: Option<&BTreeSet<PathBuf>>,
 ) -> Result<Preserved, CaptureError> {
-    preserve_anchored_at(
-        content,
-        held,
-        destination,
-        WholeRoot,
-        ReservedNamePolicy::EveryDepth,
-    )
+    let policy = ReservedNamePolicy::EveryDepth;
+    match managed {
+        Some(paths) => {
+            preserve_anchored_at(content, held, destination, ManagedPaths(paths), policy)
+        }
+        None => preserve_anchored_at(content, held, destination, WholeRoot, policy),
+    }
+}
+
+/// Exactly the destination paths a transition's recorded operands name.
+#[derive(Clone, Copy)]
+struct ManagedPaths<'a>(&'a BTreeSet<PathBuf>);
+
+impl Boundary for ManagedPaths<'_> {
+    fn participation(&self, pattern: &CapturePattern) -> BoundaryDisposition {
+        if self.0.contains(Path::new(pattern.path().as_str())) {
+            BoundaryDisposition::Included
+        } else {
+            BoundaryDisposition::Unmapped
+        }
+    }
+}
+
+/// What stands in the destination's managed directories that its projection
+/// does not describe, by path: engine and Git state always, and at the project
+/// root everything outside the managed paths. Each is known by name and kind,
+/// and its contents are never read.
+pub(crate) type Unmanaged = BTreeMap<PathBuf, NodeState>;
+
+/// The [`Unmanaged`] nodes of the destination `held`, whose projection is
+/// `current`.
+///
+/// # Errors
+///
+/// Returns the operating system's refusal when a managed directory cannot be
+/// listed, inspected, or descended.
+pub(crate) fn unmanaged(held: &Directory, current: &Projection) -> io::Result<Unmanaged> {
+    let mut found = Unmanaged::new();
+    let mut visit = |directory: &Directory, path: &Path, name: &OsStr| {
+        if !current.contains_key(path) {
+            found.insert(path.to_path_buf(), directory.observe(name)?);
+        }
+        Ok(())
+    };
+    each_managed_name(held, Path::new(""), current, &mut visit)?;
+    Ok(found)
+}
+
+/// Visits every name in the destination's root and in each directory `current`
+/// describes, descending nowhere else.
+fn each_managed_name(
+    directory: &Directory,
+    prefix: &Path,
+    current: &Projection,
+    visit: &mut dyn FnMut(&Directory, &Path, &OsStr) -> io::Result<()>,
+) -> io::Result<()> {
+    for name in directory.entry_names()? {
+        let path = prefix.join(&name);
+        visit(directory, &path, &name)?;
+        if current.get(&path) == Some(&PlannedNode::Directory) {
+            each_managed_name(&directory.descend(&name)?, &path, current, visit)?;
+        }
+    }
+    Ok(())
 }
 
 /// Flattens the tree `digest` names into one path-keyed projection, proving
@@ -924,7 +1040,9 @@ pub(crate) const fn fresh_mode(executable: bool) -> u32 {
 /// person, reused by another process, or left by an attempt whose history is
 /// unavailable. Callers must therefore leave every such occupant in place.
 ///
-/// The walk is recursive because staging is: a leaf is always staged in the
+/// Only the directories `current` describes are entered, so engine state, Git
+/// state, and a project's unmanaged directories are not searched. The walk is
+/// recursive because staging is: a leaf is always staged in the
 /// directory it is going into, so an attempt whose settlement was refused deep
 /// in a tree leaves its occupant deep in that tree. Listing only the immediate
 /// names would have made whether an operator is told about stranded state a
@@ -939,28 +1057,15 @@ pub(crate) const fn fresh_mode(executable: bool) -> u32 {
 ///
 /// Returns the operating system's refusal when a directory beneath the start
 /// cannot be listed, inspected, or descended.
-pub(crate) fn residue(directory: &Directory) -> io::Result<Vec<PathBuf>> {
+pub(crate) fn residue(directory: &Directory, current: &Projection) -> io::Result<Vec<PathBuf>> {
     let mut found = Vec::new();
-    gather_residue(directory, Path::new(""), &mut found)?;
+    each_managed_name(directory, Path::new(""), current, &mut |_, path, name| {
+        if is_staging(name) {
+            found.push(path.to_path_buf());
+        }
+        Ok(())
+    })?;
     Ok(found)
-}
-
-/// One directory's staging-shaped occupants and those of everything beneath it.
-fn gather_residue(
-    directory: &Directory,
-    prefix: &Path,
-    found: &mut Vec<PathBuf>,
-) -> io::Result<()> {
-    for name in directory.entry_names()? {
-        let path = prefix.join(&name);
-        if is_staging(&name) {
-            found.push(path.clone());
-        }
-        if directory.observe(&name)? == NodeState::Directory {
-            gather_residue(&directory.descend(&name)?, &path, found)?;
-        }
-    }
-    Ok(())
 }
 
 /// Sorted destination-relative directory paths, so the walk opens each once.
@@ -2065,7 +2170,7 @@ mod tests {
         std::fs::write(root.path().join("top"), b"top\n").expect("written");
 
         let held = Directory::open(root.path()).expect("the fixture root opens");
-        let preserved = preserve_destination(&store, &held, root.path())
+        let preserved = preserve_destination(&store, &held, root.path(), None)
             .expect("the destination pre-state is preserved");
         let listed: Vec<String> = store
             .load_tree(&preserved.digest())
@@ -2151,8 +2256,8 @@ mod tests {
             ("destination-only", file(b"destination")),
         ]);
 
-        let conflicts =
-            three_way(&base, &target, &destination).expect_err("two paths cannot be settled");
+        let conflicts = three_way(&base, &target, &destination, &Unmanaged::new())
+            .expect_err("two paths cannot be settled");
         assert_eq!(
             conflicts
                 .iter()
@@ -2182,8 +2287,13 @@ mod tests {
                 .map(|(path, node)| (path.clone(), node.clone()))
                 .collect()
         };
-        let resolved = three_way(&without(&base), &without(&target), &without(&destination))
-            .expect("nothing is left to conflict about");
+        let resolved = three_way(
+            &without(&base),
+            &without(&target),
+            &without(&destination),
+            &Unmanaged::new(),
+        )
+        .expect("nothing is left to conflict about");
         assert_eq!(resolved.get(Path::new("agreed")), Some(&file(b"base")));
         assert_eq!(
             resolved.get(Path::new("target-moved")),
@@ -2229,7 +2339,7 @@ mod tests {
             ("a/mine", file(b"disjoint")),
         ]);
 
-        let conflicts = three_way(&base, &target, &destination)
+        let conflicts = three_way(&base, &target, &destination, &Unmanaged::new())
             .expect_err("a file at `a` and a file at `a/mine` is not a state");
         assert_eq!(
             conflicts
@@ -2251,16 +2361,16 @@ mod tests {
         let target = projection(&[("one", file(b"target")), ("two", file(b"base"))]);
         let destination = projection(&[("one", file(b"base")), ("two", file(b"destination"))]);
 
-        let first = three_way(&base, &target, &destination).expect("resolvable");
+        let first = three_way(&base, &target, &destination, &Unmanaged::new()).expect("resolvable");
         for _ in 0..8 {
             assert_eq!(
-                three_way(&base, &target, &destination).expect("resolvable"),
+                three_way(&base, &target, &destination, &Unmanaged::new()).expect("resolvable"),
                 first,
                 "the same three operands always resolve to the same state"
             );
         }
         // And an empty base is a base: everything either side holds is novel.
-        let conflicts = three_way(&Projection::new(), &target, &destination)
+        let conflicts = three_way(&Projection::new(), &target, &destination, &Unmanaged::new())
             .expect_err("both sides introduced different content at both paths");
         assert_eq!(conflicts.len(), 2);
         assert_eq!(conflicts[0].base(), NodeState::Absent);
@@ -2274,14 +2384,14 @@ mod tests {
         let base = projection(&[("kept", file(b"base")), ("retired", file(b"base"))]);
         let target = projection(&[("kept", file(b"target"))]);
 
-        let unbased = Transition::forced(&target, None);
+        let unbased = Transition::forced(&target, None, &base, &Unmanaged::new());
         assert_eq!(unbased.intended, target);
         assert!(
             unbased.removals.is_empty(),
             "force without a base deletes nothing at all"
         );
 
-        let based = Transition::forced(&target, Some(&base));
+        let based = Transition::forced(&target, Some(&base), &base, &Unmanaged::new());
         assert_eq!(based.intended, target);
         assert_eq!(
             based.removals.iter().collect::<Vec<_>>(),
