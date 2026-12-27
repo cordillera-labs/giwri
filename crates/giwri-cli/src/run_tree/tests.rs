@@ -422,7 +422,7 @@ demo  ● in progress
 ✗ d  contract_failed
 ✗ e  abandoned
 ? f  publish_ambiguous
-? g  held"
+● g  running or interrupted"
     );
     let text = drawn(&topology, &[branch], COLOR);
     assert!(text.contains("\u{1b}[31m✗\u{1b}[0m c"), "{text:?}");
@@ -455,7 +455,7 @@ fn the_headline_and_the_unsuccessful_ends_say_how_the_run_ended() {
     let mut held = run();
     held["quiescent"] = json!(true);
     held["claimants"] = json!([claimant("held")]);
-    assert_eq!(headline(held), "demo  ? held");
+    assert_eq!(headline(held), "demo  ● running or interrupted");
 
     let mut finished = ended(
         run(),
