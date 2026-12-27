@@ -103,7 +103,8 @@ the run's records under the definition it pinned. The outputs below are from
 a real run of `feature-loop` with its defaults, with each identity's UUID
 shortened to `…`.
 
-**1. What happened?** `giwri report 'graph_instance:…'` names the leaves, and
+**1. What happened?** `giwri report 'graph_instance:…'` draws the run as a tree
+of its loops and their visits. With `--verbose` it also names the leaves, and
 every claimant the frontier closed with its first failed check:
 
 ```text

@@ -1,0 +1,444 @@
+//! `giwri report`'s picture of one recorded run: a tree of its loops, their
+//! visits, and the Activations and groups inside them.
+//!
+//! It is drawn from the runtime overlay `giwri graph <graph-instance>`
+//! serializes, so it is a view and never a second source of truth. A finished
+//! visit folds to one line saying what sent its loop round again, and only a
+//! loop's latest visit is open, so the tree's height follows how deeply the
+//! run is nested rather than how long it has gone on.
+//!
+//! A symbol or color stands for something GIWRI itself recorded: how an
+//! Activation settled, that a result was the evidence for another visit, or
+//! what class of leaf ended a branch. An outcome's name belongs to the
+//! Ritual's author, so it is printed as written and decides nothing here.
+
+use crate::awaken_command::{OutcomeFrontier, OutcomeReport};
+use crate::execute::PresentationPolicy;
+use giwri_protocol::{
+    OverlayActivation, OverlayBranch, OverlayCohort, OverlayLeaf, OverlayVisit, RuntimeOverlay,
+    StaticTopology,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+const BOLD: &str = "\u{1b}[1m";
+const DIM: &str = "\u{1b}[2m";
+const RED: &str = "\u{1b}[31m";
+const GREEN: &str = "\u{1b}[32m";
+const YELLOW: &str = "\u{1b}[33m";
+
+/// A symbol, as Unicode and as ASCII, and its color.
+type Mark = (&'static str, &'static str, &'static str);
+
+const LIVE: Mark = ("●", "*", YELLOW);
+const FINISHED: Mark = ("✓", "+", GREEN);
+const CANCELLED: Mark = ("⊘", "-", DIM);
+const BROKEN: Mark = ("✗", "x", RED);
+const UNDECIDED: Mark = ("?", "?", YELLOW);
+const ROUND_AGAIN: Mark = ("↻", "<-", YELLOW);
+
+/// The tree of every branch of `overlay`, under a headline.
+pub(crate) fn render(
+    topology: &StaticTopology,
+    overlay: &RuntimeOverlay,
+    policy: PresentationPolicy,
+) -> String {
+    let ranks = dataflow_ranks(topology);
+    let name = policy.paint(BOLD, &topology.ritual);
+    if let [branch] = overlay.branches.as_slice() {
+        let tree = Tree::new(branch, &ranks, policy);
+        return format!("{name}  {}{}", tree.standing(), tree.body());
+    }
+    let mut text = format!("{name}  {} branches", overlay.branches.len());
+    for branch in &overlay.branches {
+        let tree = Tree::new(branch, &ranks, policy);
+        let _ = write!(
+            text,
+            "\n\n{}  {}{}",
+            branch.leaf_continuation,
+            tree.standing(),
+            tree.body()
+        );
+    }
+    text
+}
+
+/// Each node's depth along the forward edges: the order in which a visit's
+/// nodes read, which no clock or completion order can change.
+fn dataflow_ranks(topology: &StaticTopology) -> BTreeMap<&str, usize> {
+    let mut ranks: BTreeMap<&str, usize> = topology
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), 0))
+        .collect();
+    // The forward edges are acyclic, so no path is longer than the node list.
+    for _ in &topology.nodes {
+        for edge in topology.edges.iter().filter(|edge| !edge.back_edge) {
+            let after = ranks[edge.source.as_str()] + 1;
+            let rank = ranks.entry(edge.target.as_str()).or_default();
+            *rank = (*rank).max(after);
+        }
+    }
+    ranks
+}
+
+/// One line and the lines beneath it.
+struct Item {
+    text: String,
+    children: Vec<Self>,
+}
+
+/// A name with its outcomes, or with whatever else it ended as.
+fn told(name: &str, outcomes: &[String], otherwise: &str) -> String {
+    if !outcomes.is_empty() {
+        format!("{name}: {}", outcomes.join(", "))
+    } else if otherwise.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} {otherwise}")
+    }
+}
+
+/// An Activation's outcomes, and its disposition unless it finished normally.
+fn ending(activation: &OverlayActivation) -> (&[String], &str) {
+    activation.result.as_ref().map_or((&[], ""), |result| {
+        let disposition = match result.disposition.as_str() {
+            "resolved" => "",
+            other => other,
+        };
+        (result.outcomes.as_deref().unwrap_or_default(), disposition)
+    })
+}
+
+struct Tree<'a> {
+    branch: &'a OverlayBranch,
+    ranks: &'a BTreeMap<&'a str, usize>,
+    policy: PresentationPolicy,
+}
+
+impl<'a> Tree<'a> {
+    const fn new(
+        branch: &'a OverlayBranch,
+        ranks: &'a BTreeMap<&'a str, usize>,
+        policy: PresentationPolicy,
+    ) -> Self {
+        Self {
+            branch,
+            ranks,
+            policy,
+        }
+    }
+
+    fn mark(&self, (unicode, ascii, color): Mark) -> String {
+        self.policy.paint(color, self.policy.symbol(unicode, ascii))
+    }
+
+    /// How the branch stands, counted as `report` counts it.
+    fn standing(&self) -> String {
+        let branch = self.branch;
+        let outcome = OutcomeReport::of_consumer(
+            Vec::new(),
+            branch.quiescent,
+            branch.leaves.clone(),
+            branch.unclaimed.clone(),
+            branch.claimants.clone(),
+        );
+        let ((unicode, ascii, color), words) = match outcome.frontier {
+            _ if !outcome.quiescent => (LIVE, "in progress".to_owned()),
+            OutcomeFrontier::Open => (UNDECIDED, "held".to_owned()),
+            OutcomeFrontier::Unfinished => (UNDECIDED, "unfinished".to_owned()),
+            OutcomeFrontier::Closed if outcome.failures == 0 => (FINISHED, "succeeded".to_owned()),
+            OutcomeFrontier::Closed if outcome.successes == 0 => (BROKEN, "failed".to_owned()),
+            OutcomeFrontier::Closed => (
+                BROKEN,
+                format!(
+                    "partly succeeded, {} of {} ends",
+                    outcome.successes,
+                    outcome.leaves.len()
+                ),
+            ),
+        };
+        let symbol = self.policy.symbol(unicode, ascii);
+        self.policy.paint(color, &format!("{symbol} {words}"))
+    }
+
+    /// The branch's root scope, then every end that is not a success.
+    fn body(&self) -> String {
+        let mut text = String::new();
+        let items = self.scope(None);
+        if !items.is_empty() {
+            text.push('\n');
+        }
+        for item in items {
+            let _ = write!(text, "\n{}", item.text);
+            self.draw(&item.children, "", &mut text);
+        }
+        let unsuccessful: Vec<_> = self
+            .branch
+            .leaves
+            .iter()
+            .filter(|leaf| leaf.class != "success")
+            .collect();
+        if !unsuccessful.is_empty() {
+            text.push('\n');
+        }
+        for leaf in unsuccessful {
+            let _ = write!(text, "\n{}", self.unsuccessful(leaf));
+        }
+        text
+    }
+
+    fn unsuccessful(&self, leaf: &OverlayLeaf) -> String {
+        let mut line = format!("{} {}: {}", self.mark(BROKEN), leaf.class, leaf.node);
+        if !leaf.scope.is_empty() {
+            let _ = write!(line, " at {}", leaf.scope);
+        }
+        if let Some(claimant) = &leaf.stranded_by {
+            let _ = write!(line, "  ('{claimant}' became impossible)");
+        }
+        if !leaf.unsatisfied.is_empty() {
+            let _ = write!(line, "  (unsatisfied {})", leaf.unsatisfied.join(", "));
+        }
+        line
+    }
+
+    fn draw(&self, items: &[Item], indent: &str, text: &mut String) {
+        for (position, item) in items.iter().enumerate() {
+            let last = position + 1 == items.len();
+            let (guide, beneath) = if last {
+                (self.policy.symbol("└ ", "`- "), "  ")
+            } else {
+                (
+                    self.policy.symbol("├ ", "|- "),
+                    self.policy.symbol("│ ", "| "),
+                )
+            };
+            let _ = write!(text, "\n{indent}{guide}{}", item.text);
+            self.draw(&item.children, &format!("{indent}{beneath}"), text);
+        }
+    }
+
+    /// What happened directly in one visit, or at the root: its Activations,
+    /// its groups with their members, and the loops nested in it.
+    fn scope(&self, visit: Option<&OverlayVisit>) -> Vec<Item> {
+        let path = visit.map_or("", |visit| visit.path.as_str());
+        let mut items = Vec::new();
+        let mut groups: BTreeMap<(&str, Option<&str>), Vec<&OverlayActivation>> = BTreeMap::new();
+        for activation in self.branch.activations.iter().filter(|it| it.scope == path) {
+            if let Some(group) = &activation.admission.group {
+                groups
+                    .entry((&group.group, group.result.as_deref()))
+                    .or_default()
+                    .push(activation);
+            } else {
+                items.push((
+                    self.rank(&activation.node),
+                    &*activation.node,
+                    self.activation(activation),
+                ));
+            }
+        }
+        for ((group, result), members) in groups {
+            let members = self.in_dataflow_order(members);
+            items.push((
+                self.rank(&members[0].node),
+                group,
+                self.group(group, result, &members),
+            ));
+        }
+        for entry in self.loops_in(visit) {
+            items.push((self.rank(entry), entry, self.recurrence(entry, visit)));
+        }
+        items.sort_by_key(|(rank, name, _)| (*rank, *name));
+        items.into_iter().map(|(_, _, item)| item).collect()
+    }
+
+    fn rank(&self, node: &str) -> usize {
+        self.ranks[node]
+    }
+
+    fn in_dataflow_order<'b>(
+        &self,
+        mut members: Vec<&'b OverlayActivation>,
+    ) -> Vec<&'b OverlayActivation> {
+        members.sort_by_key(|member| (self.rank(&member.node), &member.node));
+        members
+    }
+
+    fn activation(&self, activation: &OverlayActivation) -> Item {
+        let (outcomes, disposition) = ending(activation);
+        let (mark, state) = match (activation.state.as_str(), disposition) {
+            ("active", _) => (LIVE, "in progress"),
+            ("held", _) => (UNDECIDED, "held"),
+            (_, "") => (FINISHED, ""),
+            (_, "cancelled") => (CANCELLED, disposition),
+            (_, "publish_ambiguous") => (UNDECIDED, disposition),
+            _ => (BROKEN, disposition),
+        };
+        let mut text = format!(
+            "{} {}",
+            self.mark(mark),
+            told(&activation.node, outcomes, "")
+        );
+        if !state.is_empty() {
+            let _ = write!(text, "  {}", self.policy.paint(mark.2, state));
+        }
+        Item {
+            text,
+            children: Vec::new(),
+        }
+    }
+
+    fn group(&self, group: &str, result: Option<&str>, members: &[&OverlayActivation]) -> Item {
+        let settled = result.and_then(|result| self.cohort(result));
+        let outcomes = settled.map_or(&[][..], |cohort| &cohort.outcomes);
+        let mut text = told(&self.policy.paint(BOLD, group), outcomes, "");
+        if settled.is_some_and(|cohort| cohort.stop.is_some()) {
+            let _ = write!(text, "  {}", self.policy.paint(DIM, "stopped early"));
+        }
+        Item {
+            text,
+            children: members
+                .iter()
+                .map(|member| self.activation(member))
+                .collect(),
+        }
+    }
+
+    fn cohort(&self, result: &str) -> Option<&'a OverlayCohort> {
+        self.branch
+            .cohorts
+            .iter()
+            .find(|cohort| cohort.result == result)
+    }
+
+    /// The visits of one loop in one parent visit, by ordinal.
+    fn visits(&self, entry: &str, parent: Option<&OverlayVisit>) -> Vec<&'a OverlayVisit> {
+        let parent = parent.map(|parent| &parent.path);
+        self.branch
+            .visits
+            .iter()
+            .filter(|visit| visit.entry == entry && visit.parent.as_ref() == parent)
+            .collect()
+    }
+
+    fn loops_in(&self, parent: Option<&OverlayVisit>) -> BTreeSet<&'a str> {
+        let parent = parent.map(|parent| &parent.path);
+        self.branch
+            .visits
+            .iter()
+            .filter(|visit| visit.parent.as_ref() == parent)
+            .map(|visit| visit.entry.as_str())
+            .collect()
+    }
+
+    /// One loop: a line per run of finished visits that went round for the
+    /// same reason, then its latest visit, open.
+    fn recurrence(&self, entry: &str, parent: Option<&OverlayVisit>) -> Item {
+        let visits = self.visits(entry, parent);
+        let (latest, finished) = visits.split_last().expect("a listed loop has a visit");
+        let mut folded: Vec<(u32, u32, String)> = Vec::new();
+        for (visit, next) in finished.iter().zip(&visits[1..]) {
+            let reason = self.reason(visit, next);
+            match folded.last_mut() {
+                Some((_, last, same)) if *same == reason => *last = visit.ordinal,
+                _ => folded.push((visit.ordinal, visit.ordinal, reason)),
+            }
+        }
+        let mut children: Vec<Item> = folded
+            .into_iter()
+            .map(|(first, last, reason)| {
+                let ordinals = if first == last {
+                    first.to_string()
+                } else {
+                    format!("{first}{}{last}", self.policy.symbol("–", "-"))
+                };
+                Item {
+                    text: format!("{ordinals}  {reason}"),
+                    children: Vec::new(),
+                }
+            })
+            .collect();
+        let mut open = latest.ordinal.to_string();
+        if latest.exhaustion.is_some() {
+            let _ = write!(open, "  {}", self.policy.paint(YELLOW, "exhausted"));
+        }
+        children.push(Item {
+            text: open,
+            children: self.scope(Some(latest)),
+        });
+        Item {
+            text: format!(
+                "{}  {} of {}",
+                self.policy.paint(BOLD, entry),
+                latest.ordinal,
+                latest.budget
+            ),
+            children,
+        }
+    }
+
+    /// Why `next` followed `visit`: the facts its entry's admission recorded
+    /// as evidence, then what stood behind them.
+    fn reason(&self, visit: &OverlayVisit, next: &OverlayVisit) -> String {
+        let evidence = self
+            .branch
+            .activations
+            .iter()
+            .find(|it| it.scope == next.path && it.node == next.entry)
+            .map_or(&[][..], |entry| &entry.admission.evidence);
+        let mut causes = Vec::new();
+        let mut details = Vec::new();
+        for fact in evidence.iter().map(|evidence| &evidence.fact) {
+            causes.push(self.cause(&fact.fact, &fact.of));
+            let members = self.branch.activations.iter().filter(|it| {
+                let group = it.admission.group.as_ref();
+                group.is_some_and(|group| group.result.as_ref() == Some(&fact.fact))
+            });
+            for member in self.in_dataflow_order(members.collect()) {
+                let (outcomes, disposition) = ending(member);
+                details.push(told(&member.node, outcomes, disposition));
+            }
+        }
+        if causes.is_empty() {
+            causes.push("continued".to_owned());
+        }
+        for entry in self.loops_in(Some(visit)) {
+            let runs = self.visits(entry, Some(visit)).len();
+            let times = if runs == 1 { "time" } else { "times" };
+            details.push(format!("{entry} ran {runs} {times}"));
+        }
+        let mut reason = format!("{} {}", self.mark(ROUND_AGAIN), causes.join(", "));
+        if !details.is_empty() {
+            let details = self.policy.paint(DIM, &format!("({})", details.join(", ")));
+            let _ = write!(reason, "  {details}");
+        }
+        reason
+    }
+
+    /// One fact an admission read, by what it is a fact of.
+    fn cause(&self, fact: &str, of: &str) -> String {
+        if let Some(cohort) = self.cohort(fact) {
+            return told(of, &cohort.outcomes, "");
+        }
+        let settled = self
+            .branch
+            .activations
+            .iter()
+            .find(|it| it.activation == fact);
+        if let Some(activation) = settled {
+            let (outcomes, disposition) = ending(activation);
+            return told(of, outcomes, disposition);
+        }
+        let exhausted = |visit: &OverlayVisit| visit.exhaustion.as_deref() == Some(fact);
+        let otherwise = if self.branch.visits.iter().any(exhausted) {
+            "exhausted"
+        } else {
+            ""
+        };
+        told(of, &[], otherwise)
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -542,11 +542,18 @@ after = ["fork"]
         .expect("the CLI binary builds")
         .arg("--project")
         .arg(root)
-        .args(["report", &graph_instance])
+        .args(["report", &graph_instance, "--verbose"])
         .output()
         .expect("the human report command runs");
     assert!(human_report_output.status.success());
     let human_report = String::from_utf8_lossy(&human_report_output.stdout);
+    assert!(
+        human_report
+            .lines()
+            .next()
+            .is_some_and(|line| line.ends_with("  x partly succeeded, 1 of 2 ends")),
+        "the tree's headline states the same fraction: {human_report}"
+    );
     assert!(
         human_report.contains("ritual partially succeeded: 1 successes out of 2 leaves"),
         "human report explains the fractional terminal outcome: {human_report}"
