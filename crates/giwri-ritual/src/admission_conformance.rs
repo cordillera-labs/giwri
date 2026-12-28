@@ -33,6 +33,7 @@ mod consumer_undeliverable_extraction;
 mod consumer_undeliverable_fixpoint;
 mod consumer_undeliverable_input;
 mod consumer_work_ceiling;
+mod generated_rituals;
 mod reference_model;
 mod refused_rituals;
 mod validated_fixtures;

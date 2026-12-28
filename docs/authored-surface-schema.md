@@ -769,13 +769,22 @@ escalate = { timing_dependent_input = ["unit_tests.report"] }
 
 | Limit | Value |
 |---|---|
-| Abstract states in one scope | 100,000 |
+| Abstract states in one loop | 100,000 |
 | Transitions between them | 1,000,000 |
+| Combinations of results at once, checking one node of the root | 100,000 |
+| Moves from one combination to the next, for the whole root | 1,000,000 |
 | Result classes of one producer | 4,096 |
 | Alternatives of one predicate, after `any` is expanded | 256 |
 | Loop nesting | 8 |
 | Summon Activations one GraphInstance may admit | 100,000 |
 | Members one Expansion counts for in that ceiling | 1,000 |
+
+A loop's visits are analyzed as one state space, so what runs side by side in a
+loop multiplies. The root is not: each of its nodes is checked against the
+nodes before it, and a node that has nothing to do with it costs it nothing.
+Hundreds of parallel Summons, and a group or a report over all of them, are
+therefore fine in the root. What still counts there is how many different
+results one node's admission has to keep apart at the same time.
 
 It also refuses these forms, which the surface otherwise describes: a value
 test whose source is not a JSON slot; `optional = true` on a source that is not
