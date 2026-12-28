@@ -107,7 +107,7 @@ class GraphTests(unittest.TestCase):
 
     @staticmethod
     def reviewer(accepts_from):
-        return f'''set -eu; n=0; while read -r _; do n=$((n+1)); done < "$GIWRI_SCOPE_IN_WORK/count"; d=changes; [ "$n" -lt {accepts_from} ] || d=done; printf '{{"decision":"%s","notes":"n"}}' "$d" > "$GIWRI_SCOPE_OUT/review.json"'''
+        return f'''set -eu; n=0; while read -r _; do n=$((n+1)); done < "$GIWRI_SCOPE_IN_WORK/count"; d=changes; [ "$n" -lt {accepts_from} ] || d=done; printf '{{"decision":"%s","notes":"n"}}' "$d" > "$GIWRI_SCOPE_OUT/review.json"; echo answer > "$GIWRI_SCOPE_OUT/answer.json"'''
 
     def implement(self, harness, attempts, **commands):
         """Run the loop with one harness; the other would fail it if started."""
@@ -170,6 +170,15 @@ class GraphTests(unittest.TestCase):
         self.assertEqual((outcome["successes"], outcome["exhausted"]), (0, 0))
         self.assertGreater(outcome["failures"], 0)
         self.assertIsNone(count)
+        self.assertEqual(self.saved, {"change.patch": "visit\n", "feedback.txt": ""}, "one attempt, saved")
+
+    def test_a_crashed_review_saves_the_change(self):
+        for harness in ("codex", "claude"):
+            with self.subTest(harness=harness):
+                outcome, count = self.implement(harness, 2, review="exit 42")
+                self.assertEqual((outcome["successes"], outcome["failures"]), (0, 1))
+                self.assertIsNone(count)
+                self.assertEqual(self.saved, {"change.patch": "visit\n", "feedback.txt": ""})
 
     def test_a_clippy_failure_stops_the_tests(self):
         # The tests would outlast the run if they were not stopped.
@@ -180,10 +189,11 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(count, "visit\nvisit clippy\n")
 
     def test_an_invalid_assessment_never_delivers(self):
-        outcome, count = self.implement("claude", 2, review='printf not-json > "$GIWRI_SCOPE_OUT/review.json"')
+        outcome, count = self.implement("claude", 2, review='echo answer > "$GIWRI_SCOPE_OUT/answer.json"; printf not-json > "$GIWRI_SCOPE_OUT/review.json"')
         self.assertEqual(outcome["successes"], 0)
         self.assertGreater(outcome["failures"], 0)
         self.assertIsNone(count)
+        self.assertEqual(self.saved["change.patch"], "visit\n")
 
     def test_agent_failure_never_delivers(self):
         for harness in ("codex", "claude"):
