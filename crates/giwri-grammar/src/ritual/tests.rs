@@ -1,11 +1,12 @@
 use super::*;
+use crate::attempt_test::AttemptTest;
 use crate::authored_duration::AuthoredDurationError;
 use crate::document::ConsumerRitualDocument;
 use crate::error::DefinitionError;
 use crate::name::{NameError, SlotRefError};
 use crate::scope::ViewPathError;
 use crate::secret_requirement::{EnvironmentVariableNameError, SecretFileNameError};
-use crate::vocabulary::ritual_document::{input, stdin};
+use crate::vocabulary::ritual_document::{input, retry, stdin};
 
 fn name(value: &str) -> Name {
     Name::new(value).unwrap()
@@ -747,6 +748,79 @@ fn payload_identity_has_stable_namespace_local_uid_and_gid() {
     );
     assert_eq!(<PayloadIdentity as Keyword>::from_keyword("user"), None);
     assert_eq!(<PayloadIdentity as Keyword>::from_keyword("admin"), None);
+}
+
+/// A retry policy names the failures its author calls temporary, by one test
+/// or a list of them, and how many Wakings the Activation may have in all.
+#[test]
+fn a_retry_policy_names_its_failures_its_total_and_its_delay() {
+    let retry = |body: &str| summon(body).unwrap().retry.unwrap();
+    let one = retry(
+        "retry = { on = { kind = \"exited\", exit_code = 75 }, attempts = 3, delay = \"1m\" }\n",
+    );
+    assert_eq!(one.on(), [AttemptTest::Exited(75)]);
+    assert_eq!(one.attempts(), 3);
+    assert_eq!(one.delay(), AuthoredDuration::parse("1m").ok());
+
+    let listed = retry(
+        "retry = { on = [{ kind = \"timed_out\" }, { kind = \"signalled\", signal = 9 }], attempts = 10 }\n",
+    );
+    assert_eq!(
+        listed.on(),
+        [AttemptTest::TimedOut, AttemptTest::Signalled(9)]
+    );
+    assert_eq!(listed.attempts(), 10);
+    assert_eq!(listed.delay(), None);
+    assert_eq!(summon("").unwrap().retry, None);
+}
+
+#[test]
+fn a_malformed_retry_policy_is_refused_where_it_is_wrong() {
+    const ON: &str = "on = { kind = \"exited\", exit_code = 75 }";
+    let refused = |body: &str| {
+        let error = summon(&format!("retry = {{ {body} }}\n")).unwrap_err();
+        (error.location().to_owned(), error.kind().clone())
+    };
+    for (body, member, message) in [
+        (
+            format!("{ON}, attempts = 1"),
+            "attempts",
+            "attempts must be from 2 to 10",
+        ),
+        (
+            format!("{ON}, attempts = 11"),
+            "attempts",
+            "attempts must be from 2 to 10",
+        ),
+        (
+            "on = [{ kind = \"timed_out\" }, { kind = \"exited\", exit_code = 0 }], attempts = 2"
+                .to_owned(),
+            "on[1]",
+            "exit code 0 is not a failure",
+        ),
+    ] {
+        assert_eq!(
+            refused(&body),
+            (
+                format!("ritual.summon.only.retry.{member}"),
+                DefinitionErrorKind::InvalidRetry(message.to_owned())
+            )
+        );
+    }
+    assert_eq!(
+        refused(&format!("{ON}, attempts = 2, delay = \"0s\"")),
+        (
+            "ritual.summon.only.retry.delay".to_owned(),
+            DefinitionErrorKind::InvalidRetry(AuthoredDurationError::ZeroCount.to_string())
+        )
+    );
+    assert!(matches!(
+        refused("on = { kind = \"other\" }, attempts = 2"),
+        (at, DefinitionErrorKind::InvalidAttemptTest(_)) if at.starts_with("ritual.summon.only.retry.on")
+    ));
+    for incomplete in ["attempts = 2", ON, "on = [], attempts = 2"] {
+        summon(&format!("retry = {{ {incomplete} }}\n")).unwrap_err();
+    }
 }
 
 /// §2.1: the two members of the retired per-Summon `runtime` table
@@ -3121,6 +3195,10 @@ fn a_summon_claims_exactly_its_declared_keys() {
             ),
             (summon::REUSE, "\"never\""),
             (summon::AMBIGUOUS_RETRY, "\"never\""),
+            (
+                summon::RETRY,
+                "{ on = { kind = \"timed_out\" }, attempts = 2 }",
+            ),
             (summon::RUNTIME, "\"local\""),
             (summon::TIMEOUT, "\"30s\""),
             (summon::SCRATCH, "\"1GiB\""),
@@ -3149,6 +3227,26 @@ fn a_summon_claims_exactly_its_declared_keys() {
             document_kind(&format!(
                 "{CONSTRUCT_BASE}[ritual.summon.probe]\n{}\n",
                 lines(entries)
+            ))
+        },
+    );
+}
+
+#[test]
+fn a_retry_policy_claims_exactly_its_declared_keys() {
+    closed_table(
+        "summon retry",
+        retry::KEYS,
+        &[
+            (retry::ON, "{ kind = \"timed_out\" }"),
+            (retry::ATTEMPTS, "2"),
+            (retry::DELAY, "\"30s\""),
+        ],
+        &[retry::ON, retry::ATTEMPTS],
+        |entries| {
+            document_kind(&format!(
+                "{CONSTRUCT_BASE}retry = {{ {} }}\n",
+                inline(entries)
             ))
         },
     );

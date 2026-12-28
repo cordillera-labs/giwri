@@ -105,7 +105,8 @@ use crate::exec_records::{
     ActivationFate, ActivationResolution, CaptureRetention, CleanupOutcome, EnvelopeSummary,
     EvidenceRetention, ExecutionRecordError, HarvestEvidenceError, HarvestedValue,
     ObtainedRuntimeReference, StdioFacts, StreamFact, Waking, WakingAdmissions, WakingResult,
-    harvest_evidence, publish_staged_terminal, record_terminal, record_waking, stage_terminal,
+    harvest_evidence, publish_staged_result, publish_staged_terminal, record_terminal,
+    record_waking, stage_terminal,
 };
 use crate::execution_view::{ExecutionView, ResolvedScope};
 use crate::hermetic_provider::select_provider;
@@ -457,6 +458,7 @@ pub struct Executor<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandb
     registry: &'engine R,
     sandbox: &'engine S,
     cache: &'engine MaterializationCache,
+    /// Holds one directory per Waking, named by it.
     workspace: PathBuf,
     /// Named `instance` rather than `executor` because the struct already says
     /// what it is; the recorded member is still `executor`.
@@ -654,7 +656,9 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     ///   group is staged rather than recorded;
     /// - the staged group is published into the CAS and admitted only once
     ///   [`SettlementGate::claim_settlement`] has won. A lost claim discards
-    ///   the staging, and nothing the member made reaches the CAS.
+    ///   the staging, and nothing the member made reaches the CAS;
+    /// - a result that leaves the member open to another attempt is published
+    ///   alone, through [`SettlementGate::record_open`].
     ///
     /// # Errors
     ///
@@ -764,7 +768,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         }
         let reuse = ReuseOutcome::Miss;
 
-        let attempt_root = self.workspace.join(plan.activation().to_string());
+        // Each Waking's own directory: what an earlier attempt of the same
+        // Activation left behind, or a child it left running, never meets the
+        // view of the next.
+        let waking_id = plan.mint_waking();
+        let attempt_root = self.workspace.join(waking_id.to_string());
         let view_root = attempt_root.join("view");
         let view = assemble(plan.view(), self.content, self.cache, &view_root)
             .map_err(|error| ExecutionFailure::Staging(Box::new(error)))?;
@@ -781,7 +789,6 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let sandbox_root = self.sandbox_root(&attempt_root, &view);
         let projections = runtime_projections(obtained.realization());
 
-        let waking_id = plan.mint_waking();
         let waking = Waking::new(
             plan.mint_record(RecordKind::Waking),
             waking_id,
@@ -915,8 +922,10 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
     }
 
     /// Stages one gated attempt's terminal group, claims its settlement, and
-    /// publishes it when the claim wins. `arbitration` says how the claim
-    /// fared, once it was decided.
+    /// publishes it when the claim wins. A result that leaves the member open
+    /// to another attempt claims nothing: it is published alone, under the
+    /// same arbitration. `arbitration` says how the member fared against a
+    /// stop, once that was decided.
     fn settle_staged(
         &self,
         gate: &dyn SettlementGate,
@@ -933,15 +942,27 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             result,
             fate,
         )?;
-        let fate = fate.expect("a staged terminal group has a fate");
         let objects = staging.objects().map_err(ExecutionRecordError::Storage)?;
-        let binding = SettlementBinding::new(
-            result.waking(),
-            (result.id(), result_body),
-            (fate.id(), fate_body),
-            objects,
-        )
-        .expect("both staged bodies are among the staged objects");
+        let result_reference = (result.id(), result_body);
+        let Some(fate) = fate.zip(fate_body).map(|(fate, body)| (fate.id(), body)) else {
+            let mut record = || {
+                publish_staged_result(
+                    self.content,
+                    staging.content(),
+                    self.registry,
+                    &objects,
+                    result_reference,
+                )
+                .map(drop)
+            };
+            let recorded = gate
+                .record_open(&mut record)
+                .map_err(ExecutionRecordError::Storage)?;
+            *arbitration = Some(recorded);
+            return Ok(());
+        };
+        let binding = SettlementBinding::new(result.waking(), result_reference, fate, objects)
+            .expect("both staged bodies are among the staged objects");
         let claimed = gate
             .claim_settlement(&binding)
             .map_err(ExecutionRecordError::Storage)?;
@@ -1843,7 +1864,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         classification: &TerminalClassification,
         result: &WakingResult,
     ) -> Option<ActivationFate> {
-        if !classification.settles_activation(plan.authority()) {
+        if !classification.settles_activation(result.outcome(), plan.authority()) {
             return None;
         }
         Some(match classification.disposition() {
@@ -1903,6 +1924,17 @@ pub trait SettlementGate: Sync {
     fn claim_settlement(
         &self,
         binding: &SettlementBinding,
+    ) -> Result<SettlementArbitration, giwri_store::StoreError>;
+
+    /// Runs `record` — the admission of a result that leaves the member open
+    /// to another attempt — unless its stop claim came first.
+    ///
+    /// # Errors
+    ///
+    /// Returns what `record` refused with.
+    fn record_open(
+        &self,
+        record: &mut dyn FnMut() -> Result<(), giwri_store::StoreError>,
     ) -> Result<SettlementArbitration, giwri_store::StoreError>;
 }
 
@@ -3075,7 +3107,7 @@ mod tests {
                 vec![
                     "/bin/sh".to_owned(),
                     "-c".to_owned(),
-                    "while :; do sleep 1; done".to_owned(),
+                    "trap 'exit 75' TERM; while :; do sleep 1; done".to_owned(),
                 ],
                 spec.timeout(),
             )
@@ -3621,8 +3653,10 @@ mod tests {
             ExecutorInstanceId::generate(),
         );
 
+        let plan =
+            shell("exit 75", "").authorizing(retrying("{ kind = \"exited\", exit_code = 75 }"));
         let attempt = executor
-            .execute(&shell("exit 0", ""), any_effective_runtime())
+            .execute(&plan, any_effective_runtime())
             .expect("a stopped Waking is a known, recorded outcome");
         let told = attempt.engine_diagnostic().expect("the stop is explained");
         assert!(told.ends_with("'closed' in it cannot be read"), "{told}");
@@ -3632,6 +3666,10 @@ mod tests {
         assert_eq!(
             classification.detail().map(DispositionDetail::code),
             Some(DetailCode::ScratchUnmeasurable)
+        );
+        assert!(
+            !attempt.left_activation_unresolved(),
+            "a policy never retries what the watchdog stopped, however it exited"
         );
         assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Removed);
         // Reopened so the test's own directory can be removed.
@@ -4410,7 +4448,7 @@ mod tests {
         assert!(
             !engine
                 .workspace()
-                .join(plan.activation().to_string())
+                .join(attempt.waking().waking().to_string())
                 .exists(),
             "the private execution state is gone"
         );
@@ -8394,14 +8432,119 @@ mod tests {
         files
     }
 
-    /// An attempt that would not settle its member (one permitted another
-    /// attempt) has nothing to stage: the gate refuses it as unobserved,
-    /// claims nothing, and leaves no staging behind. The 0.6 driver never
-    /// authorizes such an attempt; this pins that it fails closed.
+    /// A gated attempt that leaves its member open records its result alone,
+    /// under the arbitration a stop answers to: no settlement claim, no
+    /// staging left, and the member still open to its retry or to a stop.
     #[test]
-    fn a_gated_attempt_that_does_not_settle_claims_nothing() {
+    fn a_gated_attempt_that_leaves_its_member_open_records_alone() {
         let engine = engine();
         let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let plan = shell("printf kept > dist/report.txt; exit 1", REPORT)
+            .authorizing(AttemptAuthority::AnotherPermitted);
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let gate = crate::MemberGate::new(
+            &arbiter,
+            key.clone(),
+            member_of(&plan),
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            &engine.store,
+            &registry,
+        );
+        let attempt = executor
+            .execute_staged(&plan, any_effective_runtime(), &gate)
+            .unwrap()
+            .settled()
+            .expect("no stop came first")
+            .expect_attempted();
+        assert!(attempt.left_activation_unresolved());
+        let recorded = registry
+            .enumerate(Some(RecordKind::WakingResult))
+            .unwrap()
+            .into_iter()
+            .map(|record| record.id())
+            .collect::<Vec<_>>();
+        assert_eq!(recorded, [attempt.result().id()]);
+        let kept = ContentDigest::compute(DigestDomain::FileContent, b"kept");
+        assert!(
+            engine.store.contains(&kept).unwrap(),
+            "its evidence is kept"
+        );
+        assert_eq!(staged_kinds(&registry, RecordKind::MemberClaim), 0);
+        assert!(
+            !crate::SettlementStaging::directory_for(
+                engine.cache.engine_root(),
+                attempt.waking().waking()
+            )
+            .exists()
+        );
+        let stopped = arbiter.stop(&key, fates).unwrap();
+        assert_eq!(stopped[0].0, member_of(&plan), "a stop still finds it open");
+    }
+
+    /// A stop that comes first wins over a failure another attempt could
+    /// follow: the result is not recorded and the member is cancelled.
+    #[test]
+    fn a_stop_outranks_a_failure_that_would_have_been_retried() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let plan = shell("sleep 30", "").authorizing(AttemptAuthority::AnotherPermitted);
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let gate = crate::MemberGate::new(
+            &arbiter,
+            key.clone(),
+            member_of(&plan),
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            &engine.store,
+            &registry,
+        );
+        let (outcome, stopped) = std::thread::scope(|scope| {
+            let stopping = scope.spawn(|| {
+                wait_until(|| staged_kinds(&registry, RecordKind::Waking) != 0);
+                arbiter.stop(&key, fates).unwrap()
+            });
+            let outcome = executor
+                .execute_staged(&plan, any_effective_runtime(), &gate)
+                .unwrap();
+            (outcome, stopping.join().unwrap())
+        });
+        let (waking, cancelled) = outcome.stopped().expect("a stopped member is cancelled");
+        assert!(waking.is_some());
+        assert_eq!(cancelled, stopped[0].1);
+        assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 0);
+    }
+
+    /// A failure the gate could not record leaves the Waking unobserved, as
+    /// a crash there would, and no staging behind.
+    #[test]
+    fn a_gated_failure_that_cannot_be_recorded_is_unobserved() {
+        let engine = engine();
+        let registry =
+            MemoryRecordRegistry::observed_by(DurabilityObservation::by(Arc::new(AbortNth {
+                nth: vec![4],
+                seen: Mutex::new(0),
+            })));
         let sandbox = Unsandboxed::new();
         let executor = Executor::new(
             &engine.store,
@@ -8427,13 +8570,157 @@ mod tests {
             .execute_staged(&plan, any_effective_runtime(), &gate)
             .unwrap_err();
         let waking = failure.ambiguous_waking().expect("its Waking was admitted");
-        assert!(
-            failure.to_string().contains("no final record to stage"),
-            "{failure}"
-        );
-        assert_eq!(staged_kinds(&registry, RecordKind::MemberClaim), 0);
+        assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 0);
         assert!(
             !crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking).exists()
+        );
+    }
+
+    /// A result whose Waking this registry never admitted cannot be staged,
+    /// so it is refused before anything is claimed or recorded.
+    #[test]
+    fn a_result_without_its_waking_is_refused_before_any_claim() {
+        let engine = engine();
+        let plan = shell("exit 1", "").authorizing(AttemptAuthority::AnotherPermitted);
+        let attempt = attempted(&engine, &plan);
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let gate = crate::MemberGate::new(
+            &arbiter,
+            key,
+            member_of(&plan),
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            &engine.store,
+            &registry,
+        );
+        let waking = attempt.waking().waking();
+        let staging = crate::SettlementStaging::create(engine.cache.engine_root(), waking).unwrap();
+        let mut arbitration = None;
+        let refused =
+            executor.settle_staged(&gate, &staging, attempt.result(), None, &mut arbitration);
+        assert!(refused.is_err());
+        assert_eq!(arbitration, None);
+        assert_eq!(staged_kinds(&registry, RecordKind::MemberClaim), 0);
+        assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 0);
+    }
+
+    /// Whatever an attempt leaves behind is that attempt's own: its retry
+    /// gets a private view of its own, so an occupied one stops nothing.
+    #[test]
+    fn a_retry_never_shares_the_view_of_the_attempt_before_it() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let views = engine.cache.project_root().join("views");
+        let plan = shell(&format!("pwd >> '{}'; exit 1", views.display()), "")
+            .authorizing(AttemptAuthority::AnotherPermitted);
+        let view_of = |attempt: usize| {
+            let views = std::fs::read_to_string(&views).unwrap();
+            PathBuf::from(views.lines().nth(attempt).unwrap())
+        };
+        let first = executor
+            .execute(&plan, any_effective_runtime())
+            .unwrap()
+            .expect_attempted();
+        std::fs::create_dir_all(view_of(0)).unwrap();
+        let next = AttemptCoordinates::after(1, first.waking().waking());
+        let second = executor
+            .execute(&plan.at(next), any_effective_runtime())
+            .expect("what the first attempt left behind is not in the way")
+            .expect_attempted();
+        assert_eq!(second.waking().coordinates(), next);
+        assert_ne!(view_of(0), view_of(1));
+    }
+
+    /// The retry authority of `on` over a Summon's first attempt.
+    fn retrying(on: &str) -> AttemptAuthority {
+        let retry = format!("command = [\"true\"]\nretry = {{ on = {on}, attempts = 3 }}\n");
+        AttemptAuthority::under(summon(&retry).retry.as_ref(), AttemptCoordinates::first())
+    }
+
+    /// The engine ended the payload for passing its capture ceiling, so what
+    /// the process then exited with is no failure of its own to retry.
+    #[test]
+    fn a_capture_breach_is_final_whatever_the_policy_names() {
+        let plan = shell(
+            "trap 'exit 75' TERM PIPE; head -c 200000 /dev/zero | tr '\\\\0' x; exit 75",
+            "slots.said = { stream = \"stdout\", limit = \"16B\", kind = \"file\" }\n",
+        )
+        .authorizing(retrying(
+            "[{ kind = \"exited\", exit_code = 75 }, { kind = \"timed_out\" }, { kind = \"signalled\", signal = 9 }, { kind = \"signalled\", signal = 15 }]",
+        ));
+        let attempt = attempted(&engine(), &plan);
+        assert_eq!(
+            attempt.result().classification().detail().unwrap().code(),
+            DetailCode::StdioCaptureLimitExceeded
+        );
+        assert!(!attempt.left_activation_unresolved());
+    }
+
+    /// Fail, then succeed: the first result records alone, and the success
+    /// resolves the Activation with the later attempt as its basis.
+    #[test]
+    fn a_success_after_a_retried_failure_resolves_by_the_later_attempt() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let tried = engine.cache.project_root().join("tried");
+        let body = format!(
+            "if [ -e '{0}' ]; then exit 0; fi; : > '{0}'; exit 75",
+            tried.display()
+        );
+        let retry = "retry = { on = { kind = \"exited\", exit_code = 75 }, attempts = 2 }\n";
+        let policy = summon(&format!("command = [\"true\"]\n{retry}")).retry;
+        let first_try = AttemptCoordinates::first();
+        let plan =
+            shell(&body, retry).authorizing(AttemptAuthority::under(policy.as_ref(), first_try));
+        let attempt = |plan: &ActivationPlan| {
+            executor
+                .execute(plan, any_effective_runtime())
+                .unwrap()
+                .expect_attempted()
+        };
+        let first = attempt(&plan);
+        assert!(first.left_activation_unresolved());
+        let next = AttemptCoordinates::after(1, first.waking().waking());
+        let second = attempt(
+            &plan
+                .clone()
+                .at(next)
+                .authorizing(AttemptAuthority::under(policy.as_ref(), next)),
+        );
+        let resolution = second.fate().and_then(ActivationFate::resolution).unwrap();
+        assert_eq!(resolution.activation(), plan.activation());
+        assert_eq!(
+            resolution.basis(),
+            crate::Basis::Waking(second.waking().waking())
         );
     }
 }

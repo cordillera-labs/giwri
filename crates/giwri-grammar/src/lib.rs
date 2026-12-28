@@ -54,6 +54,7 @@ mod project;
 mod reader;
 mod recurrence_annotation;
 mod report_acknowledgement;
+mod retry_policy;
 mod ritual;
 mod runtime_source;
 mod scope;
@@ -105,6 +106,7 @@ pub use project::{
 };
 pub use recurrence_annotation::{MaxVisitsDeclaration, StateDeclaration};
 pub use report_acknowledgement::{Acknowledged, Acknowledgements, ReportKind, ReportQualifier};
+pub use retry_policy::RetryPolicy;
 pub use ritual::{
     AccessMode, Adapter, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability,
     CapabilityClass, CaptureSummon, ConsumerExpansion, ConsumerGather, ConsumerRitual,

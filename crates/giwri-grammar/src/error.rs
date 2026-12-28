@@ -79,6 +79,8 @@ pub enum DefinitionErrorKind {
     InvalidValueComparison(String),
     /// An attempt test has an invalid kind or typed subtype.
     InvalidAttemptTest(String),
+    /// A `retry` policy whose failures, total or delay it cannot mean.
+    InvalidRetry(String),
     /// A detail test has an invalid code/evidence pairing.
     InvalidDetailTest(String),
     /// An admission predicate has incompatible or missing members.
@@ -268,6 +270,7 @@ impl fmt::Display for DefinitionErrorKind {
             Self::InvalidAttemptTest(message) => {
                 write!(f, "invalid attempt predicate: {message}")
             }
+            Self::InvalidRetry(message) => write!(f, "invalid retry policy: {message}"),
             Self::InvalidDetailTest(message) => {
                 write!(f, "invalid detail predicate: {message}")
             }
@@ -577,6 +580,10 @@ mod tests {
             (
                 DefinitionErrorKind::InvalidAttemptTest("unknown attempt kind".to_owned()),
                 "invalid attempt predicate: unknown attempt kind",
+            ),
+            (
+                DefinitionErrorKind::InvalidRetry("attempts must be from 2 to 10".to_owned()),
+                "invalid retry policy: attempts must be from 2 to 10",
             ),
             (
                 DefinitionErrorKind::InvalidDetailTest("evidence mismatch".to_owned()),

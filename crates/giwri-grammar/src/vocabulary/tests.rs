@@ -23,6 +23,7 @@ const CLOSED_TABLES: &[(&str, &[&str])] = &[
     ("runtime source", ritual_document::runtime_source::KEYS),
     ("nix package set", ritual_document::nix_package_set::KEYS),
     ("[ritual.summon.<name>]", ritual_document::summon::KEYS),
+    ("summon retry", ritual_document::retry::KEYS),
     ("summon binding entry", ritual_document::binding::KEYS),
     ("summon input entry", ritual_document::input::KEYS),
     ("summon stdin", ritual_document::stdin::KEYS),

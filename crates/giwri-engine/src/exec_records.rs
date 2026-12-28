@@ -68,6 +68,7 @@ pub use activation_resolution::{
     ActivationFate, ActivationResolution, ActivationResolutionFacts, Basis,
     OutcomeSelectionEvidence, recorded_slot_values,
 };
+pub(crate) use admission::publish_staged_result;
 pub use admission::{
     ExecutionRecordError, TerminalGroupError, WakingAdmissions, publish_staged_terminal,
     record_terminal, record_waking, stage_terminal,

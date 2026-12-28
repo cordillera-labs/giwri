@@ -132,6 +132,7 @@ fn a_tracked_0_6_ritual_links_its_run_through_resume_and_every_reader() {
         &marker,
         &[],
         AssociationRequest::Automatic,
+        1,
     );
     let [(_, linked)] = links(project.path())
         .into_iter()

@@ -25,12 +25,13 @@ use giwri_engine::consumer_admission::{
 use giwri_engine::{
     ActivationOutcome, ActivationPlan, ActivationRecord, AdmissionKind, AdmissionParts,
     AdmissionRecord, AdmissionRecordKey, AdmittedCondition, AdmittedEvidence, AdmittedInput,
-    BoundInput, BoundaryCrossing, CleanupOutcome, ConsumerAdmissionWrite, ConsumerFactWrite,
-    EffectiveConfigurationSnapshot, ExecutionContinuationRecord, Executor, ExhaustionRecord,
-    GraphInstanceRecord, GroupResultRecord, GroupStopKey, GroupStopRecord, ImmutableValue,
-    InputGuardProof, InvocationValues, InvocationValuesRecord, LoopVisitRecord,
-    MaterializationCache, OutcomeContract, PredecessorValue, ProjectAnchor,
-    record_consumer_admission, record_consumer_fact, resolve_inputs,
+    AttemptAuthority, AttemptCoordinates, BoundInput, BoundaryCrossing, CleanupOutcome,
+    ConsumerAdmissionWrite, ConsumerFactWrite, EffectiveConfigurationSnapshot,
+    ExecutionContinuationRecord, Executor, ExhaustionRecord, GraphInstanceRecord,
+    GroupResultRecord, GroupStopKey, GroupStopRecord, ImmutableValue, InputGuardProof,
+    InvocationValues, InvocationValuesRecord, LoopVisitRecord, MaterializationCache,
+    OutcomeContract, PredecessorValue, ProjectAnchor, record_consumer_admission,
+    record_consumer_fact, resolve_inputs,
 };
 use giwri_grammar::{
     AdmissionValueSource, BoundarySummon, ConsumerInputSource, ConsumerRitual, ConsumerSummon,
@@ -44,6 +45,7 @@ use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, Lo
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use super::report::{AwakenPayload, AwakenVisit, OutcomeReport, disposition_keyword};
 
@@ -338,6 +340,8 @@ pub(super) fn run(
         fates: HashMap::new(),
         node_of: HashMap::new(),
         queue: VecDeque::new(),
+        waiting: Vec::new(),
+        told: HashMap::new(),
         visits_report: Vec::new(),
         stops: HashMap::new(),
         attempts: HashMap::new(),
@@ -361,17 +365,7 @@ pub(super) fn run(
     #[cfg(test)]
     tests::observe_projection(&driver.facts);
     let outcome = driver.outcome();
-    let retained_scratch = driver
-        .attempts
-        .values()
-        .filter_map(|attempt| {
-            retained_scratch_path(
-                invocation.anchored.path(),
-                attempt.evidence.cleanup(),
-                attempt.evidence.waking(),
-            )
-        })
-        .collect();
+    let retained_scratch = retained_scratch(invocation.anchored.path(), &driver.attempts);
     let payload = AwakenPayload {
         graph_instance: instance.id().to_string(),
         entries: entries.iter().map(ToString::to_string).collect(),
@@ -511,6 +505,14 @@ enum Work<'r> {
     Publish(&'r giwri_grammar::PublishSummon, ImmutableValue),
 }
 
+/// The next attempt of an Activation whose last one failed as its Summon's
+/// `retry` names. It holds no worker slot until it is launched, and its
+/// failure is already recorded, so a run that ends here loses only the wait.
+struct Retry<'r> {
+    due: Instant,
+    job: Job<'r>,
+}
+
 struct Driver<'r, 'e> {
     /// Arbitration between each fail-fast occurrence's stop and its running
     /// members' settlements, shared with the workers running them.
@@ -531,7 +533,12 @@ struct Driver<'r, 'e> {
     /// Each settled Activation's fate record and, when resolved, its values.
     fates: HashMap<RecordId, (RecordId, Option<ResolvedValues>)>,
     node_of: HashMap<RecordId, usize>,
+    /// Admitted and never attempted.
     queue: VecDeque<Job<'r>>,
+    /// Between two attempts, in this run or since one it resumes.
+    waiting: Vec<Retry<'r>>,
+    /// What the engine said of each open Activation's earlier attempts.
+    told: HashMap<RecordId, Told>,
     visits_report: Vec<AwakenVisit>,
     /// Each stopped group occurrence's `GroupStop`.
     stops: HashMap<Occurrence, RecordId>,
@@ -565,7 +572,7 @@ impl<'r> Driver<'r, '_> {
                 self.step()?;
                 let mut settled_here = false;
                 while in_flight < max_in_flight.max(1)
-                    && let Some(job) = self.queue.pop_front()
+                    && let Some(job) = self.next_job()
                 {
                     // A boundary crossing is engine work with no Waking: it
                     // runs here, and its settlement is decided on before
@@ -593,7 +600,8 @@ impl<'r> Driver<'r, '_> {
                     if let Some(outcome) =
                         reuse_tests::substituted(&plan, self.content, self.registry)
                     {
-                        self.complete(job.fact, Ok(giwri_engine::StagedOutcome::Settled(outcome)))?;
+                        let outcome = Ok(giwri_engine::StagedOutcome::Settled(outcome));
+                        self.complete(job.fact, *plan, runtime, outcome)?;
                         settled_here = true;
                         continue;
                     }
@@ -601,6 +609,8 @@ impl<'r> Driver<'r, '_> {
                     let sender = sender.clone();
                     let (arbiter, content, registry) = (self.arbiter, self.content, self.registry);
                     let owner = self.continuation_record.id();
+                    #[cfg(test)]
+                    let held = retry_tests::held_report(&plan);
                     scope.spawn(move || {
                         // A fail-fast member answers to its occurrence's
                         // arbitration; every other Activation runs as ever.
@@ -616,21 +626,43 @@ impl<'r> Driver<'r, '_> {
                                 ),
                             ),
                         };
-                        let _ = sender.send((job.fact, outcome));
+                        #[cfg(test)]
+                        retry_tests::hold(held, registry);
+                        let _ = sender.send((job.fact, plan, runtime, outcome));
                     });
                     in_flight += 1;
                 }
                 if settled_here {
                     continue;
                 }
-                if in_flight == 0 {
+                if in_flight == 0 && self.waiting.is_empty() {
                     return Ok(());
                 }
-                let (fact, outcome) = receiver.recv().expect("a launched worker always reports");
-                in_flight -= 1;
-                self.complete(fact, outcome)?;
+                // A free slot waits for a report no longer than the earliest
+                // retry; with none free, no retry could start anyway.
+                let due = self.waiting.iter().map(|retry| retry.due).min();
+                let reported = match due.filter(|_| in_flight < max_in_flight.max(1)) {
+                    Some(due) => receiver
+                        .recv_timeout(due.saturating_duration_since(Instant::now()))
+                        .ok(),
+                    None => Some(receiver.recv().expect("a launched worker always reports")),
+                };
+                if let Some((fact, plan, runtime, outcome)) = reported {
+                    in_flight -= 1;
+                    self.complete(fact, *plan, runtime, outcome)?;
+                }
             }
         })
+    }
+
+    /// The next job to launch: a retry that is due, or the longest queued.
+    fn next_job(&mut self) -> Option<Job<'r>> {
+        let now = Instant::now();
+        let due = self.waiting.iter().position(|retry| retry.due <= now);
+        match due {
+            Some(due) => Some(self.waiting.remove(due).job),
+            None => self.queue.pop_front(),
+        }
     }
 
     /// The run's outcome: §6's derived frontier of its projection. A run
@@ -772,13 +804,24 @@ impl<'r> Driver<'r, '_> {
             .map(|group| (group, fact.scope.clone(), fact.anchors.clone()))
     }
 
-    /// A fail-fast member's launch claim, recorded at dispatch, before it
-    /// can start; answers the occurrence the member's worker answers to.
+    /// The key of the fail-fast occurrence `member` belongs to.
+    fn member_key(&self, member: RecordId) -> Result<Option<GroupStopKey>, GiwriError> {
+        stop_key_for_occurrence(
+            self.fail_fast_occurrence(member),
+            |group, scope, anchors| self.occurrence_key(group, &scope, &anchors),
+        )
+    }
+
+    /// A fail-fast member's launch claim, recorded at its first dispatch,
+    /// before it can start; answers the occurrence the member's worker
+    /// answers to. A retry goes on under the claim its first attempt made.
     fn claim_launch(&self, member: RecordId) -> Result<Option<GroupStopKey>, GiwriError> {
-        let Some((group, scope, anchors)) = self.fail_fast_occurrence(member) else {
+        let Some(key) = self.member_key(member)? else {
             return Ok(None);
         };
-        let key = self.occurrence_key(group, &scope, &anchors)?;
+        if self.arbiter.launched(&key, member) {
+            return Ok(Some(key));
+        }
         let claim = giwri_engine::MemberClaimRecord::new(
             RecordId::generate(RecordKind::MemberClaim),
             self.continuation_record.id(),
@@ -812,13 +855,14 @@ impl<'r> Driver<'r, '_> {
     ) -> Result<(), GiwriError> {
         self.fates.insert(member, (fate, None));
         let node = self.node_of[&member];
+        let told = self.told.remove(&member).unwrap_or_default();
         self.visits_report.push(AwakenVisit {
             summon: self.plan.nodes()[node].name.to_string(),
             disposition: disposition_keyword(Disposition::Cancelled).to_owned(),
             attempted,
-            diagnostic: None,
+            diagnostic: told.diagnostic(),
             created: None,
-            caches: Vec::new(),
+            caches: told.caches,
         });
         self.facts
             .settle(member, SettledResult::failed(Disposition::Cancelled))
@@ -831,7 +875,8 @@ impl<'r> Driver<'r, '_> {
     /// `cancelled` fate for every member still queued. Only then is each
     /// running member's stop request delivered; its runner reports back and
     /// is closed `cancelled` in [`Self::complete`]. Queued members never
-    /// start.
+    /// start, and a member waiting for its next attempt has no runner to
+    /// report, so it is closed here.
     fn stop(
         &mut self,
         group: usize,
@@ -875,7 +920,8 @@ impl<'r> Driver<'r, '_> {
             .expect("a stop's claims are of their families")
         };
         let (content, registry) = (self.content, self.registry);
-        self.arbiter
+        let stopped = self
+            .arbiter
             .stop(&key, |open| {
                 let fates: Vec<RecordId> = open
                     .iter()
@@ -905,6 +951,13 @@ impl<'r> Driver<'r, '_> {
             .insert((group, scope.to_vec(), anchors.to_vec()), record.id());
         for (member, fate) in queued.into_iter().zip(queued_fates) {
             self.settle_cancelled(member, fate.id(), false)?;
+        }
+        for (member, fate) in stopped {
+            let waiting = self.waiting.iter().position(|it| it.job.fact == member);
+            if let Some(waiting) = waiting {
+                self.waiting.remove(waiting);
+                self.close_stopped(member, fate, true)?;
+            }
         }
         Ok(())
     }
@@ -1061,7 +1114,7 @@ impl<'r> Driver<'r, '_> {
             &pinned,
             &set,
             &plan_values,
-            giwri_engine::AttemptCoordinates::first(),
+            AttemptCoordinates::first(),
         );
         self.queue.push_back(job?);
         Ok(activation_id)
@@ -1075,7 +1128,7 @@ impl<'r> Driver<'r, '_> {
         pinned: &Pinned<'_>,
         set: &giwri_engine::ResolvedInputSet,
         plan_values: &PlanValues,
-        coordinates: giwri_engine::AttemptCoordinates,
+        coordinates: AttemptCoordinates,
     ) -> Result<Job<'r>, GiwriError> {
         let node = &self.plan.nodes()[pinned.node];
         let location = self.location(pinned.node);
@@ -1122,7 +1175,8 @@ impl<'r> Driver<'r, '_> {
             view,
         )
         .with_environment_additions(plan_values.typed.environment())
-        .at(coordinates);
+        .at(coordinates)
+        .authorizing(AttemptAuthority::under(summon.retry.as_ref(), coordinates));
         if let Some(stdin) = set.stdin() {
             plan = plan.reading(stdin.value().content());
         }
@@ -1141,11 +1195,13 @@ impl<'r> Driver<'r, '_> {
     /// Queue an admitted Activation the recorded facts leave unsettled, as
     /// its admission pinned it: its typed deliveries are prepared afresh
     /// from those pins (a pure function of the facts they name), and it runs
-    /// against the input set its admission recorded.
+    /// against the input set its admission recorded. One that was attempted
+    /// is between attempts and due at once, and a fail-fast member among them
+    /// is open to a stop, under the launch claim it already has.
     fn requeue(
         &mut self,
         item: &Unsettled,
-        coordinates: giwri_engine::AttemptCoordinates,
+        coordinates: AttemptCoordinates,
     ) -> Result<(), GiwriError> {
         let pinned = Pinned {
             node: item.node,
@@ -1163,7 +1219,18 @@ impl<'r> Driver<'r, '_> {
             &plan_values,
             coordinates,
         );
-        self.queue.push_back(job?);
+        let job = job?;
+        if coordinates.previous().is_none() {
+            self.queue.push_back(job);
+            return Ok(());
+        }
+        if let Some(key) = self.member_key(item.activation)? {
+            self.arbiter.dispatched(&key, item.activation);
+        }
+        self.waiting.push(Retry {
+            due: Instant::now(),
+            job,
+        });
         Ok(())
     }
 
@@ -1701,47 +1768,80 @@ impl<'r> Driver<'r, '_> {
         .expect("a disposition is authoritative by the record that settled it")
     }
 
+    /// Queue the attempt that follows `failed`, whose result left its
+    /// Activation open: the same plan, so the same inputs and envelope, one
+    /// ordinal on and after the policy's delay.
+    fn retry(
+        &mut self,
+        fact: RecordId,
+        plan: ActivationPlan,
+        runtime: giwri_ritual::EffectiveRuntime<'r>,
+        failed: &giwri_engine::Waking,
+    ) {
+        let policy = self.ritual.summons[failed.summon()]
+            .retry
+            .as_ref()
+            .expect("only a retry policy leaves an Activation open");
+        let next = failed
+            .coordinates()
+            .next(failed.waking())
+            .expect("a retry policy leaves an Activation open for ten attempts at most");
+        let plan = plan
+            .at(next)
+            .authorizing(AttemptAuthority::under(Some(policy), next));
+        // No run outlives the cap, and an `Instant` past it may not exist.
+        let delay = policy
+            .delay()
+            .map_or(Duration::ZERO, giwri_grammar::AuthoredDuration::to_duration)
+            .min(Duration::from_secs(u64::from(u32::MAX)));
+        self.waiting.push(Retry {
+            due: Instant::now() + delay,
+            job: Job {
+                fact,
+                work: Work::Waking {
+                    plan: Box::new(plan),
+                    runtime,
+                },
+            },
+        });
+    }
+
     fn complete(
         &mut self,
         fact: RecordId,
+        plan: ActivationPlan,
+        runtime: giwri_ritual::EffectiveRuntime<'r>,
         outcome: Result<giwri_engine::StagedOutcome, giwri_engine::ExecutionFailure>,
     ) -> Result<(), GiwriError> {
         let node = self.node_of[&fact];
         let location = self.location(node);
         // A member whose stop claim won is `cancelled` however its attempt
         // ended — even one the engine could not finish observing.
-        let stopped =
-            stop_key_for_occurrence(self.fail_fast_occurrence(fact), |group, scope, anchors| {
-                self.occurrence_key(group, &scope, &anchors)
-            })?
+        let stopped = self
+            .member_key(fact)?
             .and_then(|key| self.arbiter.stopped_fate(&key, fact));
         let outcome = match member_end(outcome, stopped).at(&location)? {
             MemberEnd::Stopped { fate, attempted } => {
+                let attempted = attempted || plan.coordinates().ordinal() > 0;
                 return self.close_stopped(fact, fate, attempted);
             }
             MemberEnd::Settled(outcome) => *outcome,
         };
-        // The plan keeps final authority, so an attempt settles its
-        // Activation with a resolution or a terminal fate; an exact
-        // substitution resolves it with no attempt, and so with no governing
-        // `WakingResult` for a test or evidence to read.
-        let diagnostic = outcome.engine_diagnostic();
-        let caches = match &outcome {
-            // A published cache is the ordinary case and says nothing; one
-            // that ran empty or threw its writes away is a diagnostic.
-            ActivationOutcome::Attempted(attempt) => attempt
-                .cache_reports()
-                .iter()
-                .filter(|report| {
-                    !matches!(
-                        report.outcome(),
-                        giwri_engine::CacheOutcome::Published { .. }
-                    )
-                })
-                .map(ToString::to_string)
-                .collect(),
-            ActivationOutcome::Substituted { .. } => Vec::new(),
-        };
+        if let ActivationOutcome::Attempted(attempt) = &outcome
+            && attempt.left_activation_unresolved()
+        {
+            let tried = plan.coordinates().ordinal() + 1;
+            let label = format!("try {tried}: ");
+            self.told.entry(fact).or_default().of(&label, &outcome);
+            self.retry(fact, plan, runtime, attempt.waking());
+            return Ok(());
+        }
+        // Any other attempt settles its Activation with a resolution or a
+        // terminal fate, and governs it; an exact substitution resolves it
+        // with no attempt, and so with no governing `WakingResult` for a test
+        // or evidence to read.
+        let mut told = self.told.remove(&fact).unwrap_or_default();
+        told.of("", &outcome);
         let (fate, resolution, disposition, governing) = match outcome {
             ActivationOutcome::Substituted { resolution, .. } => (
                 resolution.id(),
@@ -1752,7 +1852,7 @@ impl<'r> Driver<'r, '_> {
             ActivationOutcome::Attempted(attempt) => {
                 let fate = attempt
                     .fate()
-                    .expect("a final attempt settles its Activation");
+                    .expect("an attempt that left its Activation open is retried above");
                 (
                     fate.id(),
                     fate.resolution().cloned(),
@@ -1781,9 +1881,9 @@ impl<'r> Driver<'r, '_> {
             summon: self.plan.nodes()[node].name.to_string(),
             disposition: disposition_keyword(disposition).to_owned(),
             attempted: governing.is_some(),
-            diagnostic,
+            diagnostic: told.diagnostic(),
             created: None,
-            caches,
+            caches: told.caches,
         });
         if let Some(governing) = governing {
             self.attempts.insert(fact, governing);
@@ -1864,6 +1964,38 @@ impl<'r> Driver<'r, '_> {
     }
 }
 
+/// What the engine said of one Activation's attempts, for its report: why it
+/// ended one itself, and each cache binding that published nothing.
+#[derive(Default)]
+struct Told {
+    ends: Vec<String>,
+    caches: Vec<String>,
+}
+
+impl Told {
+    /// Adds what `outcome` says, each line after `label`.
+    fn of(&mut self, label: &str, outcome: &ActivationOutcome) {
+        let labelled = |line: String| format!("{label}{line}");
+        self.ends.extend(outcome.engine_diagnostic().map(labelled));
+        if let ActivationOutcome::Attempted(attempt) = outcome {
+            // A published cache is the ordinary case and says nothing; one
+            // that ran empty or threw its writes away is a diagnostic.
+            let unpublished = attempt.cache_reports().iter().filter(|report| {
+                !matches!(
+                    report.outcome(),
+                    giwri_engine::CacheOutcome::Published { .. }
+                )
+            });
+            self.caches
+                .extend(unpublished.map(ToString::to_string).map(labelled));
+        }
+    }
+
+    fn diagnostic(&self) -> Option<String> {
+        (!self.ends.is_empty()).then(|| self.ends.join("; "))
+    }
+}
+
 struct PlanValues {
     typed: giwri_engine::PreparedTypedInputs,
 }
@@ -1873,6 +2005,22 @@ struct PlanValues {
 struct Governing {
     conditions: giwri_engine::WakingResultConditionFacts,
     evidence: giwri_engine::WakingResultEvidence,
+}
+
+/// Every scratch directory a lineage's attempts kept for debugging. Only an
+/// attempt the scratch watchdog stopped keeps one, and no `retry` policy
+/// follows such an end, so it is always the governing attempt.
+fn retained_scratch(project_root: &Path, attempts: &HashMap<RecordId, Governing>) -> Vec<String> {
+    attempts
+        .values()
+        .filter_map(|attempt| {
+            retained_scratch_path(
+                project_root,
+                attempt.evidence.cleanup(),
+                attempt.evidence.waking(),
+            )
+        })
+        .collect()
 }
 
 fn retained_scratch_path(
@@ -2092,6 +2240,8 @@ struct Recovered {
     visits: HashMap<VisitPath, LoopVisitRecord>,
     node_of: HashMap<RecordId, usize>,
     stops: HashMap<Occurrence, RecordId>,
+    /// Each attempted Activation's Wakings, in attempt order.
+    wakings: HashMap<RecordId, Vec<giwri_engine::Waking>>,
     /// Every admitted Activation with no fate yet, in admission order.
     unsettled: Vec<Unsettled>,
 }
@@ -2232,6 +2382,16 @@ fn recovered_projection(
     for bytes in load(RecordKind::AdmissionDecision)? {
         decisions.push(AdmissionRecord::decode(&bytes).text()?);
     }
+    let mut wakings: HashMap<RecordId, Vec<giwri_engine::Waking>> = HashMap::new();
+    for bytes in load(RecordKind::Waking)? {
+        let waking = giwri_engine::Waking::decode(&bytes).text()?;
+        let activation = RecordId::new(RecordKind::Activation, waking.activation().as_uuid())
+            .expect("an ActivationId is a UUIDv7");
+        wakings.entry(activation).or_default().push(waking);
+    }
+    for attempts in wakings.values_mut() {
+        attempts.sort_by_key(|waking| waking.coordinates().ordinal());
+    }
     let mut attempts: HashMap<RecordId, Governing> = HashMap::new();
     for bytes in load(RecordKind::WakingResult)? {
         let read = Governing::decode(&bytes)?;
@@ -2240,7 +2400,11 @@ fn recovered_projection(
             read.conditions.activation().as_uuid(),
         )
         .expect("an ActivationId is a UUIDv7");
-        attempts.insert(activation, read);
+        // The last attempt's result governs, by the recorded order.
+        let last = wakings.get(&activation).and_then(|wakings| wakings.last());
+        if last.is_some_and(|last| last.waking() == read.evidence.waking()) {
+            attempts.insert(activation, read);
+        }
     }
     // Each settled Activation's fate, read beside its admission below.
     let mut resolutions: HashMap<RecordId, ResolvedValues> = HashMap::new();
@@ -2331,6 +2495,11 @@ fn recovered_projection(
                 .get(&activation)
                 .map(|(fate, disposition)| (*fate, *disposition, None))
         };
+        // An attempt governs the Activation it settled: not one still open to
+        // another, nor one a stop cancelled after it.
+        if settled.is_none_or(|(_, disposition, _)| disposition == Disposition::Cancelled) {
+            attempts.remove(&activation);
+        }
         let result = settled
             .map(|(_, disposition, resolved)| {
                 settled_result(
@@ -2422,6 +2591,7 @@ fn recovered_projection(
         visits,
         node_of,
         stops,
+        wakings,
         unsettled,
     })
 }
@@ -2485,7 +2655,8 @@ enum MemberEnd {
 
 /// A member whose stop claim won (`stopped` names its fate) is `cancelled`
 /// however its attempt ended — even one the engine could not finish
-/// observing, since the stop claim is authoritative.
+/// observing, or whose recorded failure left it open to another attempt when
+/// the stop came — since the stop claim is authoritative.
 fn member_end(
     outcome: Result<giwri_engine::StagedOutcome, giwri_engine::ExecutionFailure>,
     stopped: Option<RecordId>,
@@ -2497,11 +2668,13 @@ fn member_end(
                 attempted: waking.is_some(),
             })
         }
-        (Err(failure), Some(fate)) => Ok(MemberEnd::Stopped {
+        (outcome, Some(fate)) => Ok(MemberEnd::Stopped {
             fate,
-            attempted: failure.ambiguous_waking().is_some(),
+            attempted: outcome
+                .err()
+                .is_none_or(|failure| failure.ambiguous_waking().is_some()),
         }),
-        (Ok(giwri_engine::StagedOutcome::Settled(outcome)), _) => {
+        (Ok(giwri_engine::StagedOutcome::Settled(outcome)), None) => {
             Ok(MemberEnd::Settled(Box::new(outcome)))
         }
         (Err(failure), None) => Err(failure),
@@ -2738,7 +2911,7 @@ pub(super) fn resume(
             entries,
             sandbox: instance.executor_profile().to_owned(),
             visits: Vec::new(),
-            retained_scratch: Vec::new(),
+            retained_scratch: retained_scratch(project_root, &recovered.attempts),
             outcome: outcome.expect("the resumed projection was just decided without a fault"),
             resume: Some(super::report::ResumeReport {
                 parent: parent.to_string(),
@@ -2818,6 +2991,7 @@ pub(super) fn resume(
         visits,
         node_of,
         stops,
+        wakings,
         unsettled,
     } = recovered;
     let mut driver = Driver {
@@ -2836,6 +3010,8 @@ pub(super) fn resume(
         fates,
         node_of,
         queue: VecDeque::new(),
+        waiting: Vec::new(),
+        told: HashMap::new(),
         visits_report: Vec::new(),
         stops,
         attempts,
@@ -2856,22 +3032,24 @@ pub(super) fn resume(
         },
     };
     for item in &unsettled {
-        let coordinates = resumed_coordinates(branch.frontier().of(activation_of(item.activation)));
-        driver.requeue(item, coordinates)?;
+        // After its last recorded attempt, whose delay is not waited out
+        // again, or first. That attempt either left the Activation open or is
+        // ambiguous, and an ambiguity its recorded policy blocks
+        // (`docs/effect-ambiguity-and-retry-semantics.md`) refused the resume
+        // above.
+        let next = wakings
+            .get(&item.activation)
+            .and_then(|attempts| attempts.last())
+            .map_or_else(AttemptCoordinates::first, |last| {
+                last.coordinates()
+                    .next(last.waking())
+                    .expect("an ambiguity that exhausted the ordinals refuses the resume")
+            });
+        driver.requeue(item, next)?;
     }
     driver.run(&executor, max_in_flight)?;
     let outcome = driver.outcome();
-    let retained_scratch = driver
-        .attempts
-        .values()
-        .filter_map(|attempt| {
-            retained_scratch_path(
-                anchored.path(),
-                attempt.evidence.cleanup(),
-                attempt.evidence.waking(),
-            )
-        })
-        .collect();
+    let retained_scratch = retained_scratch(anchored.path(), &driver.attempts);
     let payload = AwakenPayload {
         graph_instance: instance.id().to_string(),
         entries,
@@ -2888,21 +3066,6 @@ pub(super) fn resume(
     let sound = super::report::is_sound(&payload);
     drop(workspace);
     Ok((payload, sound))
-}
-
-/// Where a relaunched attempt sits: after the ambiguous Waking its recorded
-/// policy fenced (`docs/effect-ambiguity-and-retry-semantics.md`), or first.
-/// A blocked ambiguity refuses the resume before this is asked, and every
-/// 0.6 attempt has final authority, so an observed attempt always settled
-/// its Activation and never reaches here.
-fn resumed_coordinates(state: &giwri_engine::FrontierState) -> giwri_engine::AttemptCoordinates {
-    state
-        .ambiguity()
-        .map_or_else(giwri_engine::AttemptCoordinates::first, |decision| {
-            decision
-                .fencing()
-                .expect("a blocked ambiguity refuses the resume before any relaunch")
-        })
 }
 
 mod explain;
@@ -2922,6 +3085,8 @@ mod explain_tests;
 mod overlay_tests;
 #[cfg(test)]
 mod resume_tests;
+#[cfg(test)]
+mod retry_tests;
 #[cfg(test)]
 mod reuse_tests;
 #[cfg(test)]

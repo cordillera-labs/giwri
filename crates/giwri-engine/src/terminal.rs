@@ -73,12 +73,13 @@
 //! `ambiguous_retry` recovery, whichever of these it recorded; ordinary retry
 //! policy decides whether another attempt follows.
 
+use crate::activation::AttemptCoordinates;
 use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use crate::secret_placement::PlacementError;
 use crate::secret_resolution::{DeliveryFailure, SecretUnresolved};
 use crate::slot_observation::{SlotFailure, SlotObservation};
 use giwri_domain::{AttemptKind, CanonicalJson, PreLaunchReason};
-use giwri_grammar::{Disposition, Name};
+use giwri_grammar::{AttemptTest, Disposition, Name, RetryPolicy};
 use giwri_sandbox::{SandboxError, TerminalOutcome};
 use std::fmt;
 
@@ -681,6 +682,21 @@ impl AttemptOutcome {
         matches!(self, Self::Ended(_))
     }
 
+    /// The closed fact a durable result states of this outcome.
+    #[must_use]
+    pub fn recorded(&self) -> RecordedAttempt {
+        match self {
+            Self::Ended(TerminalOutcome::Exited { code }) => RecordedAttempt::Exited(*code),
+            Self::Ended(TerminalOutcome::Signalled { signal }) => {
+                RecordedAttempt::Signalled(*signal)
+            }
+            Self::Ended(TerminalOutcome::TimedOut { limit }) => {
+                RecordedAttempt::TimedOut(u64::try_from(limit.as_millis()).unwrap_or(u64::MAX))
+            }
+            Self::NeverLaunched(failure) => RecordedAttempt::NeverLaunched(Some(failure.reason())),
+        }
+    }
+
     /// The canonical rendering the `WakingResult` carries.
     #[must_use]
     pub fn to_canonical_value(&self) -> CanonicalJson {
@@ -887,13 +903,11 @@ impl fmt::Display for AttemptOutcome {
 
 /// Whether the Activation authorizes another attempt after this one.
 ///
-/// This is a seam, not a retry budget. M2 schedules one attempt per Activation
-/// and always passes [`AttemptAuthority::Final`]; what the seam preserves is the
-/// distinction the lifecycle turns on — whether a terminal `WakingResult`
-/// determines the Activation's fate, or records alone and leaves it unresolved.
-/// Deciding *how many* attempts an Activation gets is retry policy, and retry
-/// policy is not this slice's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// This is the distinction the lifecycle turns on: whether a terminal
+/// `WakingResult` determines the Activation's fate, or records alone and
+/// leaves it unresolved. It is stated before the attempt runs, because the
+/// transaction that records the result decides it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum AttemptAuthority {
     /// No further attempt is authorized, so this attempt settles the Activation.
     #[default]
@@ -901,6 +915,26 @@ pub enum AttemptAuthority {
     /// Another attempt is authorized, so a failure here leaves the Activation
     /// unresolved.
     AnotherPermitted,
+    /// Another attempt is authorized after one of these failures, and after
+    /// nothing else.
+    AnotherPermittedAfter(Vec<AttemptTest>),
+}
+
+impl AttemptAuthority {
+    /// The authority of the attempt at `coordinates` under a Summon's
+    /// authored `retry` policy.
+    ///
+    /// The ordinal counts every Waking of the Activation, a replay after an
+    /// ambiguous one included, so the attempt that reaches the policy's total
+    /// is final. So is every attempt of a Summon with no policy.
+    #[must_use]
+    pub fn under(retry: Option<&RetryPolicy>, coordinates: AttemptCoordinates) -> Self {
+        retry
+            .filter(|retry| coordinates.ordinal() < retry.attempts() - 1)
+            .map_or(Self::Final, |retry| {
+                Self::AnotherPermittedAfter(retry.on().to_vec())
+            })
+    }
 }
 
 /// The terminal classification of one physical attempt.
@@ -945,14 +979,39 @@ impl TerminalClassification {
     /// Whether this attempt determines the Activation's semantic fate.
     ///
     /// A `resolved` attempt always does: there is nothing left to attempt. A
-    /// failed attempt does unless the Activation authorizes another one, in
-    /// which case its `WakingResult` records alone.
+    /// failed attempt does unless the Activation authorizes another one after
+    /// `outcome`, in which case its `WakingResult` records alone. An attempt
+    /// the engine ended for passing a limit is never one of the failures a
+    /// policy names, whatever the process exited with: that end is the
+    /// engine's doing, and `outcome` is only what it looked like.
     #[must_use]
-    pub const fn settles_activation(&self, authority: AttemptAuthority) -> bool {
-        match self.disposition {
-            Disposition::Resolved => true,
-            _ => matches!(authority, AttemptAuthority::Final),
-        }
+    pub fn settles_activation(
+        &self,
+        outcome: &AttemptOutcome,
+        authority: &AttemptAuthority,
+    ) -> bool {
+        self.disposition == Disposition::Resolved
+            || match authority {
+                AttemptAuthority::Final => true,
+                AttemptAuthority::AnotherPermitted => false,
+                AttemptAuthority::AnotherPermittedAfter(failures) => {
+                    let attempt = outcome.recorded();
+                    self.ended_by_a_limit()
+                        || !failures.iter().any(|failure| attempt.matches(*failure))
+                }
+            }
+    }
+
+    /// Whether the engine ended the payload to enforce a limit.
+    fn ended_by_a_limit(&self) -> bool {
+        self.detail().is_some_and(|detail| {
+            matches!(
+                detail.code(),
+                DetailCode::StdioCaptureLimitExceeded
+                    | DetailCode::ScratchLimitExceeded
+                    | DetailCode::ScratchUnmeasurable
+            )
+        })
     }
 
     /// The canonical `disposition_detail` member: `null` exactly when the
@@ -1028,7 +1087,7 @@ fn unsatisfied_detail(slot: &Name, failure: &SlotFailure) -> DispositionDetail {
 mod tests {
     use super::*;
     use crate::slot_observation::SlotCandidate;
-    use giwri_domain::{ContentDigest, DigestDomain};
+    use giwri_domain::{ContentDigest, DigestDomain, WakingId};
     use giwri_grammar::SlotKind;
     use giwri_sandbox::{Unavailability, UnavailableReason};
     use std::time::Duration;
@@ -1761,23 +1820,86 @@ mod tests {
     #[test]
     fn a_failed_attempt_settles_the_activation_only_when_no_other_is_authorized() {
         let resolved = TerminalClassification::resolved();
-        let failed = classify(
-            &AttemptOutcome::Ended(TerminalOutcome::Exited { code: 1 }),
-            &[],
-        );
+        let outcome = AttemptOutcome::Ended(TerminalOutcome::Exited { code: 1 });
+        let failed = classify(&outcome, &[]);
 
-        assert!(resolved.settles_activation(AttemptAuthority::Final));
+        assert!(resolved.settles_activation(&outcome, &AttemptAuthority::Final));
         assert!(
-            resolved.settles_activation(AttemptAuthority::AnotherPermitted),
+            resolved.settles_activation(&outcome, &AttemptAuthority::AnotherPermitted),
             "a resolved attempt leaves nothing to attempt again"
         );
-        assert!(failed.settles_activation(AttemptAuthority::Final));
+        assert!(failed.settles_activation(&outcome, &AttemptAuthority::Final));
         assert!(
-            !failed.settles_activation(AttemptAuthority::AnotherPermitted),
+            !failed.settles_activation(&outcome, &AttemptAuthority::AnotherPermitted),
             "a retryable failure leaves the Activation unresolved"
         );
         assert_eq!(AttemptAuthority::default(), AttemptAuthority::Final);
         assert!(format!("{:?}", AttemptAuthority::AnotherPermitted).contains("AnotherPermitted"));
+    }
+
+    /// A retry policy permits another attempt only after a failure it names,
+    /// and only while one is left; an ambiguous attempt's replay is counted
+    /// by its ordinal like any other.
+    #[test]
+    fn a_retry_policy_permits_another_attempt_only_after_the_failures_it_names() {
+        let definition: toml::Value = toml::from_str(
+            "command = ['true']\nretry = { on = [{ kind = 'exited', exit_code = 75 }, { kind = 'never_launched', category = 'capture_unenforceable' }], attempts = 3 }",
+        )
+        .unwrap();
+        let retry = giwri_grammar::ConsumerSummon::from_authored(&definition, "summon")
+            .unwrap()
+            .retry
+            .unwrap();
+        let after = |ordinal| AttemptCoordinates::after(ordinal, WakingId::generate());
+        let named = AttemptAuthority::AnotherPermittedAfter(retry.on().to_vec());
+        for (coordinates, authority) in [
+            (AttemptCoordinates::first(), &named),
+            (after(1), &named),
+            (after(2), &AttemptAuthority::Final),
+            (after(3), &AttemptAuthority::Final),
+        ] {
+            assert_eq!(
+                AttemptAuthority::under(Some(&retry), coordinates),
+                *authority
+            );
+        }
+        assert_eq!(
+            AttemptAuthority::under(None, AttemptCoordinates::first()),
+            AttemptAuthority::Final
+        );
+
+        let exited = |code| AttemptOutcome::Ended(TerminalOutcome::Exited { code });
+        let unenforceable = AttemptOutcome::NeverLaunched(PreLaunchFailure::CaptureUnenforceable {
+            detail: String::new(),
+        });
+        let signalled = AttemptOutcome::Ended(TerminalOutcome::Signalled { signal: 75 });
+        let timed_out = AttemptOutcome::Ended(TerminalOutcome::TimedOut {
+            limit: Duration::from_secs(1),
+        });
+        for (outcome, settles) in [
+            (exited(75), false),
+            (unenforceable, false),
+            (exited(1), true),
+            (exited(0), true),
+            (signalled, true),
+            (timed_out, true),
+        ] {
+            assert_eq!(
+                classify(&outcome, &[]).settles_activation(&outcome, &named),
+                settles,
+                "{outcome}"
+            );
+        }
+        for detail in [
+            DispositionDetail::stdio_capture_limit_exceeded(),
+            DispositionDetail::scratch_limit_exceeded(),
+            DispositionDetail::scratch_unmeasurable(),
+        ] {
+            assert!(
+                TerminalClassification::detailed(detail).settles_activation(&exited(75), &named),
+                "an end the engine brought about is not the payload's own failure"
+            );
+        }
     }
 
     /// Immutable history carries only reasons this build enumerates.

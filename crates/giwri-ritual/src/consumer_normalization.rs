@@ -272,6 +272,7 @@ fn summon_record(summon: &ConsumerSummon) -> CanonicalJson {
         boundary: summon.boundary.as_ref(),
         reuse: summon.reuse,
         ambiguous_retry: summon.ambiguous_retry,
+        retry: summon.retry.as_ref(),
         runtime: summon.runtime.as_ref(),
         timeout: summon.timeout.as_ref(),
         scratch: summon.scratch,

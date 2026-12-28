@@ -598,6 +598,34 @@ fn bindings_compose_only_by_their_settled_refinements() {
     }
 }
 
+/// An exit code an outcome claims resolves its attempt, so a retry policy
+/// that names it could never apply.
+#[test]
+fn a_retry_policy_names_no_exit_an_outcome_claims() {
+    let retried = |code: i32| {
+        summon(
+            "a",
+            &format!(
+                "retry = {{ on = [{{ kind = \"timed_out\" }}, {{ kind = \"exited\", exit_code = {code} }}], attempts = 2 }}\noutcomes.ok = {{ exit = 0 }}\noutcomes.odd = {{ exit = [3, 4] }}\n"
+            ),
+        )
+    };
+    assert_accepted(&[&retried(75)]);
+    assert_accepted(&[&summon(
+        "a",
+        "retry = { on = { kind = \"exited\", exit_code = 3 }, attempts = 2 }\n",
+    )]);
+    assert_accepted(&[
+        &summon("a", GATE),
+        "retry = { on = { kind = \"exited\", exit_code = 3 }, attempts = 2 }\n",
+    ]);
+    assert_refused(
+        Code::InvalidRetry,
+        "ritual.summon.a.retry.on",
+        &[&retried(4)],
+    );
+}
+
 #[test]
 fn a_boundary_summon_neither_decides_nor_loops() {
     let publish = |extra: &str| {

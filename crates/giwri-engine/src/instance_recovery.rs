@@ -2905,10 +2905,17 @@ fn row(activation: ActivationId, recorded: &Recorded) -> FrontierState {
 
     // The latest attempt that never reported, by the attempt ordinal the
     // Waking recorded: attempt order is a recorded coordinate, never an
-    // insertion order or a clock reading.
+    // insertion order or a clock reading. One that a recorded attempt already
+    // follows is fenced, so what its replay came to is asked instead.
+    let fenced = |waking: &Waking| {
+        recorded
+            .wakings
+            .iter()
+            .any(|later| later.coordinates().previous() == Some(waking.waking()))
+    };
     let ambiguous = unreported_wakings(&recorded.wakings, &recorded.results)
         .into_iter()
-        .filter(|waking| waking.activation() == activation)
+        .filter(|waking| waking.activation() == activation && !fenced(waking))
         .max_by_key(|waking| waking.coordinates().ordinal());
     if let Some(waking) = ambiguous {
         return FrontierState::Ambiguous(ReplayDecision::of(AmbiguousWaking::of_record(waking)));

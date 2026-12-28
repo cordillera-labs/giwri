@@ -725,6 +725,24 @@ fn ar_03_an_explicit_safe_override_authorizes_replay_and_is_recorded() {
     );
 }
 
+/// An ambiguous attempt its replay already follows is fenced: where the
+/// replay stands is where the Activation stands.
+#[test]
+fn a_fenced_attempt_yields_to_the_replay_that_follows_it() {
+    let project = Project::new();
+    let plan = shell("exit 7", "").authorizing(AttemptAuthority::AnotherPermitted);
+    let fenced = ambiguously(&project, &plan);
+    let replay = plan.clone().at(AttemptCoordinates::after(1, fenced));
+    let replayed = project.run(&replay).expect("the replay completed");
+    assert_eq!(
+        project.frontier().of(plan.activation()),
+        &FrontierState::AttemptObserved {
+            waking: replayed.waking().waking(),
+            disposition: Disposition::ExecutionFailed,
+        }
+    );
+}
+
 /// AR-04. An explicit `unsafe` wins over the mechanical default even where
 /// the sandbox would make replay safe: GIWRI does not reinterpret the
 /// author's stronger policy.

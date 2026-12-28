@@ -209,6 +209,15 @@ impl AttemptCoordinates {
         }
     }
 
+    /// The attempt after this one, whose Waking is `waking`, or `None` when
+    /// this one holds the last ordinal there is.
+    #[must_use]
+    pub fn next(self, waking: WakingId) -> Option<Self> {
+        self.ordinal
+            .checked_add(1)
+            .map(|ordinal| Self::after(ordinal, waking))
+    }
+
     /// Which attempt at this Activation this is, counting from zero.
     #[must_use]
     pub const fn ordinal(self) -> u32 {
@@ -467,7 +476,7 @@ impl ActivationPlan {
     /// The same plan, with `authority` over whether this attempt settles the
     /// Activation.
     #[must_use]
-    pub const fn authorizing(mut self, authority: AttemptAuthority) -> Self {
+    pub fn authorizing(mut self, authority: AttemptAuthority) -> Self {
         self.authority = authority;
         self
     }
@@ -676,8 +685,8 @@ impl ActivationPlan {
 
     /// Whether the Activation authorizes another attempt after this one.
     #[must_use]
-    pub const fn authority(&self) -> AttemptAuthority {
-        self.authority
+    pub const fn authority(&self) -> &AttemptAuthority {
+        &self.authority
     }
 
     /// A fresh identity for this physical attempt.
@@ -907,10 +916,10 @@ mod tests {
             .at(second)
             .authorizing(AttemptAuthority::AnotherPermitted);
         assert_eq!(planned.coordinates(), second);
-        assert_eq!(planned.authority(), AttemptAuthority::AnotherPermitted);
+        assert_eq!(planned.authority(), &AttemptAuthority::AnotherPermitted);
         assert_eq!(
             plan("").authority(),
-            AttemptAuthority::Final,
+            &AttemptAuthority::Final,
             "an attempt settles its Activation unless another is authorized"
         );
     }

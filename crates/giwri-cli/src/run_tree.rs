@@ -167,6 +167,19 @@ fn ending(activation: &OverlayActivation) -> (&[String], &str) {
     })
 }
 
+/// How often an Activation was attempted, when that was more than once. An
+/// ambiguous last attempt's replay goes past what the policy permits, so it
+/// is not counted against it.
+fn tries(activation: &OverlayActivation) -> Option<String> {
+    let attempts = activation.attempts.as_ref()?;
+    let made = attempts.made;
+    Some(match attempts.permitted {
+        _ if activation.result.is_some() => format!("{made} tries"),
+        Some(permitted) if made <= permitted => format!("try {made} of {permitted}"),
+        _ => format!("try {made}"),
+    })
+}
+
 struct Tree<'a> {
     branch: &'a OverlayBranch,
     ranks: &'a BTreeMap<&'a str, usize>,
@@ -308,8 +321,14 @@ impl<'a> Tree<'a> {
             self.mark(mark),
             told(&activation.node, outcomes, "")
         );
-        if !state.is_empty() {
-            let _ = write!(text, "  {}", self.policy.paint(mark.2, state));
+        let color = if state.is_empty() { DIM } else { mark.2 };
+        let notes: Vec<String> = (!state.is_empty())
+            .then(|| state.to_owned())
+            .into_iter()
+            .chain(tries(activation))
+            .collect();
+        if !notes.is_empty() {
+            let _ = write!(text, "  {}", self.policy.paint(color, &notes.join(", ")));
         }
         Item {
             text,

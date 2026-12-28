@@ -3721,21 +3721,6 @@ fn a_staged_terminal_publishes_only_through_its_binding_and_converges() {
         result.candidates(),
     ));
 
-    let unsettled = stage_terminal(
-        &cas,
-        &staging,
-        &registry,
-        &WakingAdmissions::new(),
-        &result,
-        None,
-    )
-    .unwrap_err();
-    assert!(matches!(
-        unsettled,
-        ExecutionRecordError::Group(TerminalGroupError::UnsettledStage { attempt }) if attempt == waking_id
-    ));
-    assert!(unsettled.to_string().contains("no final record to stage"));
-
     let (result_body, fate_body) = stage_terminal(
         &cas,
         &staging,
@@ -3745,6 +3730,7 @@ fn a_staged_terminal_publishes_only_through_its_binding_and_converges() {
         Some(&fate),
     )
     .unwrap();
+    let fate_body = fate_body.expect("a fate stages its body");
     assert!(staging.contains(&result_body).unwrap());
     assert!(
         !cas.contains(&slot).unwrap(),

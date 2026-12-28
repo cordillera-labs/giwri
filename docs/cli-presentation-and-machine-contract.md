@@ -42,6 +42,14 @@ that a process is alive: an interrupted run reads the same until it is resumed.
 whether it is still running or was interrupted. A step with an external effect
 is not run again automatically after an interruption.
 
+A step that was attempted more than once says so: `try 2 of 3` while it is not
+settled, and `3 tries` once it is. The first number counts recorded Wakings, so
+a step that waits to try again shows the attempts it has made. The second is
+the total its Summon's `retry` permits. It is left out without a policy, and
+when the replay of an ambiguous last attempt goes past it. In the overlay the
+Activation carries them as `attempts`, `{ "made": 2, "permitted": 3 }`, which is
+absent when there was only one attempt.
+
 `giwri status` and `giwri list runs` (and a bare `giwri report`, which lists the
 same runs) show each recent run on one line, newest first: the standing that
 `report` gives the run's headline, with the same symbol, words and color, then

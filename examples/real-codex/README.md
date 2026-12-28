@@ -25,9 +25,9 @@ passes them all:
 The agent keeps its session from one attempt to the next; the reviewer starts
 afresh each time. `attempts` is one budget for both kinds of return. A check or a
 review that crashes or runs out of time ends the run, because its result says
-nothing about the change. Claude is tried three times, a minute apart, before a
-service error counts as a crash. The check scripts come from the original Capture, not the agent's
-modified work tree.
+nothing about the change. An answer is tried for three times, a minute apart,
+before a reviewer or the Claude agent counts as crashed. The check scripts come
+from the original Capture, not the agent's modified work tree.
 
 The reviewer is a language model, so its approval is not a deterministic
 correctness check. Read the change before you keep it.

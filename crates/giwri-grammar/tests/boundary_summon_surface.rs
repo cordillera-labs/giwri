@@ -133,6 +133,7 @@ fn boundary_summons_reject_command_only_fields_and_publish_modes_are_closed() {
         "ambiguous_retry = \"safe\"",
         "runtime = \"local\"",
         "timeout = \"1s\"",
+        "retry = { on = { kind = \"timed_out\" }, attempts = 2 }",
         "input = [{ from = \"build.artifacts\", target = \"/in\", access = \"read\" }]",
         "binding = [{ kind = \"scratch\", path = \"/tmp/\" }]",
     ] {

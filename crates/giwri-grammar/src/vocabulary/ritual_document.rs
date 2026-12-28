@@ -129,6 +129,8 @@ pub mod summon {
     pub const REUSE: &str = "reuse";
     /// The ambiguous-Waking retry policy.
     pub const AMBIGUOUS_RETRY: &str = "ambiguous_retry";
+    /// Which known failures are followed by another Waking.
+    pub const RETRY: &str = "retry";
     /// The named Runtime this Summon selects.
     pub const RUNTIME: &str = "runtime";
     /// The bounded-work timeout.
@@ -172,6 +174,7 @@ pub mod summon {
         PUBLISH,
         REUSE,
         AMBIGUOUS_RETRY,
+        RETRY,
         RUNTIME,
         TIMEOUT,
         SCRATCH,
@@ -189,6 +192,19 @@ pub mod summon {
         STATE,
         OUTCOMES,
     ];
+}
+
+/// A Summon's `retry` policy.
+pub mod retry {
+    /// The failures another Waking may follow: one attempt test, or a list.
+    pub const ON: &str = "on";
+    /// The total number of Wakings.
+    pub const ATTEMPTS: &str = "attempts";
+    /// The wait before each retry.
+    pub const DELAY: &str = "delay";
+
+    /// Every key a retry policy admits.
+    pub const KEYS: &[&str] = &[ON, ATTEMPTS, DELAY];
 }
 
 /// One entry of a Summon's `binding` list.

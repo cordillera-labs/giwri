@@ -156,6 +156,7 @@ fn stand_in(
         boundary: None,
         reuse: None,
         ambiguous_retry: None,
+        retry: None,
         runtime: Some(runtime),
         timeout: None,
         scratch: None,

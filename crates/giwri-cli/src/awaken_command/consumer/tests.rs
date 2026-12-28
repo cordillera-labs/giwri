@@ -30,6 +30,30 @@ fn retained_scratch_paths_name_only_explicitly_retained_attempts() {
     );
 }
 
+/// A recorded attempt that kept its scratch is listed from its record alone,
+/// so a resume lists it whether or not it has work to do.
+#[test]
+fn kept_scratch_is_listed_from_the_recorded_attempts() {
+    let project = project();
+    awaken(project.path(), VALUES).expect("the run executes");
+    let listed = |from: &str, to: &str| {
+        let bodies = recorded(project.path(), RecordKind::WakingResult, |bytes| {
+            String::from_utf8(bytes.to_vec()).unwrap().replace(from, to)
+        });
+        let attempt = super::Governing::decode(bodies[0].as_bytes()).unwrap();
+        let waking = attempt.evidence.waking();
+        let activation = giwri_domain::RecordId::generate(RecordKind::Activation);
+        let attempts = std::collections::HashMap::from([(activation, attempt)]);
+        (
+            super::retained_scratch(Path::new("/project"), &attempts),
+            format!("/project/.giwri/scratch/{waking}"),
+        )
+    };
+    assert_eq!(listed("absent", "").0, [] as [String; 0]);
+    let (kept, expected) = listed(r#""outcome":"removed""#, r#""outcome":"retained""#);
+    assert_eq!(kept, [expected]);
+}
+
 pub(super) fn awaken_with(
     root: &Path,
     text: &str,
@@ -821,6 +845,23 @@ fn a_member_whose_stop_won_is_cancelled_however_its_attempt_ended() {
         waking,
         cause: Box::new(std::io::Error::other("the observation failed")),
     };
+    let activation = giwri_domain::ActivationId::generate();
+    let source = giwri_domain::RecordId::generate(RecordKind::ActivationResolution);
+    let finished = giwri_engine::ActivationOutcome::Substituted {
+        decision: Box::new(giwri_engine::ReuseDecision::hit_with_outcome_witnesses(
+            giwri_domain::RecordId::generate(RecordKind::ReuseDecision),
+            activation,
+            None,
+            source,
+            1,
+        )),
+        resolution: giwri_engine::ActivationResolution::of_substitution(
+            giwri_domain::RecordId::generate(RecordKind::ActivationResolution),
+            activation,
+            source,
+            Vec::new(),
+        ),
+    };
     let ends = [
         member_end(
             Ok(StagedOutcome::Cancelled {
@@ -837,13 +878,16 @@ fn a_member_whose_stop_won_is_cancelled_however_its_attempt_ended() {
             Some(fate),
         ),
         member_end(Err(unobserved()), Some(fate)),
+        // It had finished, and its Activation was still open: a stop between
+        // its report and its retry.
+        member_end(Ok(StagedOutcome::Settled(finished)), Some(fate)),
     ];
-    let [before, running, unobserved_end] = ends;
+    let [before, running, unobserved_end, finished_end] = ends;
     assert!(matches!(
         before,
         Ok(MemberEnd::Stopped { fate: closed, attempted: false }) if closed == fate
     ));
-    for end in [running, unobserved_end] {
+    for end in [running, unobserved_end, finished_end] {
         assert!(matches!(
             end,
             Ok(MemberEnd::Stopped { fate: closed, attempted: true }) if closed == fate
@@ -1318,13 +1362,22 @@ fn a_recovered_projection_reads_what_the_live_one_did() {
         NESTED.to_owned(),
     ] {
         let project = project();
-        PROJECTIONS.with(|all| all.borrow_mut().clear());
-        awaken(project.path(), &text).expect("the run executes");
-        resume(project.path()).expect("the run is settled");
-        let [live, recovered] = PROJECTIONS
-            .with(std::cell::RefCell::take)
-            .try_into()
-            .unwrap();
-        assert_eq!(recovered, live);
+        compared_projections(|| {
+            awaken(project.path(), &text).expect("the run executes");
+            resume(project.path()).expect("the run is settled")
+        });
     }
+}
+
+/// Asserts that the resume `runs` ends with reads the projection the live
+/// run before it admitted from.
+pub(super) fn compared_projections<T>(runs: impl FnOnce() -> T) -> T {
+    PROJECTIONS.with(|all| all.borrow_mut().clear());
+    let ran = runs();
+    let [live, recovered] = PROJECTIONS
+        .with(std::cell::RefCell::take)
+        .try_into()
+        .unwrap();
+    assert_eq!(recovered, live);
+    ran
 }
