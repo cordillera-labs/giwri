@@ -381,6 +381,8 @@ The fan-out control semantics and V1 `GatherPopulation` encoding are settled. [`
 
 **Boundary-Summon reconciliation:** `publish_ambiguous` widens the generic Activation disposition vocabulary but does not silently widen `GatherPopulation` schema 1. That independent canonical encoding still has exactly `resolved`, `execution_failed`, `contract_failed`, `input_conflicted`, `abandoned`, and `skipped`. Before a Capture or Publish Summon may be used as an expansion template, architecture/implementation must either (a) prohibit boundary Summons as expansion templates and leave schema 1 unchanged, or (b) explicitly version/evolve the population encoding so the new terminal class can be represented. No seventh class may be smuggled into schema 1.
 
+**Schema 2 (2026-12-28, owner decision).** Schema 1 was never implemented and is retired; its derivation context is burned. The live encoding is schema 2, which has exactly `resolved`, `execution_failed`, `contract_failed`, `abandoned`, and `cancelled`, and adds each member's outcome labels and the Gather's cohort result. Statements below about schema 1 are kept as history. [`mapped-expansion-runtime-semantics.md`](mapped-expansion-runtime-semantics.md) fixes the `ExpansionInstance`, `MappedOccurrence`, and `GatherResolution` records, and `GatherResolution` is the provenance manifest this section requires.
+
 The first schema must represent at least:
 
 - stable authored expansion-site identity;
@@ -428,10 +430,10 @@ Transition encoding is **terminal-fact only**:
 
 Gather consumption follows a **projection-defined envelope** model:
 
-- Each supplied Gather projection is its own canonical value (JCS-encoded under its own digest domain), reproducible from the semantic population by an ordinary Summon.
+- Each supplied Gather projection is its own canonical value, reproducible from the semantic population by an ordinary Summon.
 - The reuse envelope of a downstream consumer is defined by exactly the projection(s) it binds — no more, no less.
-- The **default projection is minimal**: resolved member value bindings plus the mapped key when declared. Ordinals, per-member dispositions/details, cardinality, failure counts, candidate evidence, timestamps, and observation identities are not in the default projection.
-- A workflow that consumes population facts beyond the default (counts, dispositions/details, mapped items, ordering, retained candidate evidence) must bind a projection that contains them — for example a population-stats or failure-evidence projection — and thereby correctly invalidates when those facts change. Consuming population facts out-of-band without binding them is a dataflow violation, not a reuse bug.
+- **[Amended 2026-12-28, owner decision]** The default projection is no longer minimal. `population` delivers every member's key, disposition, detail, and outcomes with its `member-slot` value, and the cohort result. It is an ordinary immutable `tree` value, so it needs no digest domain of its own. Ordinals, mapped items, candidate evidence, timestamps, and observation identities stay outside it.
+- A workflow that consumes population facts beyond the default (mapped items, ordering, retained candidate evidence) must bind a projection that contains them and thereby correctly invalidates when those facts change. Consuming population facts out-of-band without binding them is a dataflow violation, not a reuse bug.
 
 ### Semantic population versus full provenance representation
 
