@@ -8576,6 +8576,45 @@ mod tests {
         );
     }
 
+    /// A result whose Waking this registry never admitted cannot be staged,
+    /// so it is refused before anything is claimed or recorded.
+    #[test]
+    fn a_result_without_its_waking_is_refused_before_any_claim() {
+        let engine = engine();
+        let plan = shell("exit 1", "").authorizing(AttemptAuthority::AnotherPermitted);
+        let attempt = attempted(&engine, &plan);
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let arbiter = crate::GroupArbiter::new();
+        let key = occurrence();
+        arbiter.dispatched(&key, member_of(&plan));
+        let gate = crate::MemberGate::new(
+            &arbiter,
+            key,
+            member_of(&plan),
+            RecordId::generate(RecordKind::ExecutionContinuation),
+            &engine.store,
+            &registry,
+        );
+        let waking = attempt.waking().waking();
+        let staging = crate::SettlementStaging::create(engine.cache.engine_root(), waking).unwrap();
+        let mut arbitration = None;
+        let refused =
+            executor.settle_staged(&gate, &staging, attempt.result(), None, &mut arbitration);
+        assert!(refused.is_err());
+        assert_eq!(arbitration, None);
+        assert_eq!(staged_kinds(&registry, RecordKind::MemberClaim), 0);
+        assert_eq!(staged_kinds(&registry, RecordKind::WakingResult), 0);
+    }
+
     /// Whatever an attempt leaves behind is that attempt's own: its retry
     /// gets a private view of its own, so an occupied one stops nothing.
     #[test]
