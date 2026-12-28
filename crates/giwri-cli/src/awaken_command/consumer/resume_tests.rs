@@ -41,17 +41,18 @@ pub(super) fn bodies(root: &Path, kind: RecordKind) -> Vec<Vec<u8>> {
 /// Run `text` until a payload creates `marker`, then refuse every
 /// registry transaction: the run stops there.
 pub(super) fn interrupted(root: &Path, text: &str, marker: &Path, entry: &[String]) {
-    interrupted_with(root, text, marker, entry, AssociationRequest::Unlinked);
+    interrupted_with(root, text, marker, entry, AssociationRequest::Unlinked, 1);
 }
 
 /// [`interrupted`], answering the history-association question with
-/// `association`.
+/// `association`, with `max_in_flight` workers.
 pub(super) fn interrupted_with(
     root: &Path,
     text: &str,
     marker: &Path,
     entry: &[String],
     association: AssociationRequest,
+    max_in_flight: usize,
 ) {
     let path = write_ritual(root, text);
     let search = crate::local_config::LocalConfigSearch::of_this_process();
@@ -71,7 +72,7 @@ pub(super) fn interrupted_with(
         &search,
         association,
         &mut choose,
-        1,
+        max_in_flight,
         false,
     );
     assert!(marker.exists(), "the payload reached the cut: {crashed:?}");

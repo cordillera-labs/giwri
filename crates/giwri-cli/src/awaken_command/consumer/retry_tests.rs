@@ -5,11 +5,43 @@
 use super::super::AwakenPayload;
 use super::super::tests::project;
 use super::overlay_tests::{overlay, report_text};
-use super::resume_tests::{attempts_of, bodies, interrupted};
+use super::resume_tests::{attempts_of, bodies, interrupted, interrupted_with};
 use super::tests::{attempted, awaken_in_flight, compared_projections, leaves, message, resume};
 use crate::history_association::AssociationRequest;
 use giwri_domain::{Disposition, RecordKind};
-use std::path::Path;
+use giwri_engine::{ActivationPlan, MemberClaim};
+use giwri_store::{DurableRecordRegistry, RecordRegistry as _};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+thread_local! {
+    /// Where the next attempt of `flaky` this thread's run launches says that
+    /// its result is recorded, before it reports to the driver.
+    static HELD_REPORT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// What [`hold`] holds of the attempt of `plan`, if anything.
+pub(super) fn held_report(plan: &ActivationPlan) -> Option<PathBuf> {
+    if plan.summon().as_str() != "flaky" {
+        return None;
+    }
+    HELD_REPORT.with(RefCell::take)
+}
+
+/// Says at `recorded` that the attempt is recorded, and keeps its report from
+/// the driver until a stop is.
+pub(super) fn hold(recorded: Option<PathBuf>, registry: &DurableRecordRegistry) {
+    if let Some(recorded) = recorded {
+        std::fs::write(recorded, "").unwrap();
+        while registry
+            .enumerate(Some(RecordKind::GroupStop))
+            .unwrap()
+            .is_empty()
+        {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
 
 /// `body` as a Ritual whose Summon `flaky` counts its Wakings in `count` and
 /// ends the nth one as the nth of `ends` says; every later one exits 9.
@@ -160,6 +192,85 @@ fn a_temporary_failure_is_retried_with_the_same_inputs_and_holds_no_slot() {
     assert_eq!(reported(root, "other").1, serde_json::Value::Null);
 }
 
+/// A child the first attempt left running writes only where that attempt ran.
+#[test]
+fn a_leftover_child_cannot_write_into_the_next_attempt() {
+    let project = project();
+    let root = project.path();
+    let script = root.join("flaky.sh");
+    std::fs::write(
+        &script,
+        r#"cd out; view=$PWD; cd "$ROOT"
+if [ ! -e first ]; then
+  : > first
+  setsid sh -c "while [ ! -e second ]; do sleep 0.02; done; mkdir -p '$view'; printf stale > '$view/value'; : > written" > /dev/null 2>&1 < /dev/null &
+  exit 75
+fi
+printf fresh > "$view/value"
+: > second
+while [ ! -e written ]; do sleep 0.02; done
+"#
+        .replace("$ROOT", &root.display().to_string()),
+    )
+    .unwrap();
+    let body = r#"[ritual.summon.flaky]
+command = ["sh", "__SCRIPT__"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.value = { path = "/out/value", kind = "file" }
+retry = { on = __TEMPORARY__, attempts = 2 }
+[ritual.summon.reader]
+command = ["sh", "-c", "test \"$(cat in/value)\" = fresh"]
+input = [{ from = "flaky.value", target = "/in/value", access = "read" }]
+"#
+    .replace("__SCRIPT__", &script.display().to_string());
+    let (payload, sound) = run(root, &ritual(root, "\"flaky\"", &[], &body), 1);
+    assert!(sound, "{payload:?}");
+    assert_eq!(attempted(&payload, "reader"), ["resolved"]);
+}
+
+/// What the engine said of an attempt is told however its retry ends: a
+/// cache it ran without, and why it never launched.
+#[test]
+fn a_retried_attempt_keeps_its_diagnostics() {
+    let project = project();
+    let root = project.path();
+    let text = ritual(
+        root,
+        "\"flaky\"",
+        &["exit 75", "exit 0"],
+        r#"[ritual.runtime.secret]
+secrets = [{ ref = "missing", env = "MISSING" }]
+[ritual.summon.flaky]
+__FLAKY__
+retry = { on = __TEMPORARY__, attempts = 2 }
+binding = [{ kind = "cache", name = "target", path = "/cache/target" }]
+[ritual.summon.unlaunched]
+command = ["true"]
+runtime = "secret"
+retry = { on = { kind = "never_launched", category = "secret_unresolved" }, attempts = 2 }
+when = { producer = "flaky", disposition = "resolved" }
+"#,
+    );
+    let (payload, _) = run(root, &text, 1);
+    let visit = |summon: &str| {
+        payload
+            .visits
+            .iter()
+            .find(|visit| visit.summon == summon)
+            .unwrap()
+    };
+    let caches = &visit("flaky").caches;
+    assert_eq!(caches.len(), 2, "{caches:?}");
+    assert!(caches[0].starts_with("try 1: cache 'target'"), "{caches:?}");
+    assert!(caches[1].starts_with("cache 'target'"), "{caches:?}");
+    let told = visit("unlaunched").diagnostic.as_deref().unwrap();
+    assert!(
+        told.starts_with("try 1: the required secret 'missing'"),
+        "{told}"
+    );
+    assert_eq!(told.matches("the required secret 'missing'").count(), 2);
+}
+
 const HANDLED: &str = r#"[ritual.summon.flaky]
 __FLAKY__
 retry = { on = __TEMPORARY__, attempts = 3 }
@@ -288,6 +399,132 @@ fn a_stop_cancels_a_member_waiting_for_its_retry() {
     });
     assert!(resumed.resume.unwrap().no_work);
     assert_eq!(ordinals(root, "flaky"), [0]);
+}
+
+/// What `summon`'s one member claimed, in record order.
+fn claims(root: &Path, summon: &str) -> Vec<MemberClaim> {
+    let member = wakings(root, summon)[0].activation().as_uuid();
+    bodies(root, RecordKind::MemberClaim)
+        .iter()
+        .map(|bytes| giwri_engine::MemberClaimRecord::decode(bytes).unwrap())
+        .filter(|claim| claim.member().as_uuid() == member)
+        .map(|claim| claim.claim())
+        .collect()
+}
+
+/// A stop between a failure's record and its report: the member is already
+/// between attempts, so it closes `cancelled` when it reports and is never
+/// tried again.
+#[test]
+fn a_stop_before_a_recorded_failure_is_reported_cancels_its_member() {
+    let project = project();
+    let root = project.path();
+    let recorded = root.join("recorded");
+    let peer = format!(
+        "while [ ! -e '{}' ]; do sleep 0.02; done; exit 1",
+        recorded.display()
+    );
+    let text = group(root, &["exit 75", "exit 0"], "", &peer);
+    HELD_REPORT.with(|held| *held.borrow_mut() = Some(recorded));
+    let (payload, _) = run(root, &text, 2);
+    assert_eq!(
+        cancelled(&payload, "flaky"),
+        [("cancelled".to_owned(), true)]
+    );
+    assert_eq!(ordinals(root, "flaky"), [0]);
+    assert_eq!(
+        bodies(root, RecordKind::WakingResult).len(),
+        4,
+        "seed, flaky's failure, peer and cut"
+    );
+    assert_eq!(
+        claims(root, "flaky"),
+        [MemberClaim::Launch, MemberClaim::Stop]
+    );
+}
+
+/// The stop a resumed run decides on finds each launched member as the
+/// interrupted run left it: between attempts, or in one that never reported.
+/// It was launched, so the stop claims it, and nothing more of it starts.
+#[test]
+fn a_resumed_stop_claims_a_member_that_already_had_an_attempt() {
+    for (flaky, peer, in_flight) in [
+        ("exit 75", "exit 1", 1),
+        (
+            "while [ ! -e __STOP__ ]; do sleep 0.02; done; exit 0",
+            "exit 1",
+            2,
+        ),
+    ] {
+        let project = project();
+        let root = project.path();
+        // The run is cut once its `GroupStop` is written and not admitted.
+        let stop = root.join(".giwri/store/objects/group-stop");
+        let flaky = flaky.replace("__STOP__", &format!("'{}'", stop.display()));
+        let text = group(root, &[&flaky], ", delay = \"1h\"", peer);
+        interrupted_with(
+            root,
+            &text,
+            &stop,
+            &[],
+            AssociationRequest::Unlinked,
+            in_flight,
+        );
+        assert_eq!(bodies(root, RecordKind::GroupStop).len(), 0);
+        let (resumed, _) = resume(root).expect("the undecided stop resumes");
+        assert_eq!(
+            cancelled(&resumed, "flaky"),
+            [("cancelled".to_owned(), true)]
+        );
+        assert_eq!(ordinals(root, "flaky"), [0]);
+        assert_eq!(
+            claims(root, "flaky"),
+            [MemberClaim::Launch, MemberClaim::Stop]
+        );
+    }
+}
+
+/// A resumed retry that fails for good stops its group: a peer that waited
+/// for its own retry when the first run was cut is claimed like any launched
+/// member.
+#[test]
+fn a_peer_between_attempts_is_stopped_by_a_resumed_member() {
+    let project = project();
+    let root = project.path();
+    let text = ritual(
+        root,
+        "\"seed\"",
+        &["exit 75", "exit 4"],
+        r#"[ritual.summon.seed]
+command = ["true"]
+[ritual.summon.flaky]
+__FLAKY__
+retry = { on = __TEMPORARY__, attempts = 3, delay = "1h" }
+when = { producer = "seed", disposition = "resolved" }
+[ritual.summon.peer]
+command = ["sh", "-c", "exit 75"]
+retry = { on = __TEMPORARY__, attempts = 3, delay = "1h" }
+when = { producer = "seed", disposition = "resolved" }
+[ritual.summon.zcut]
+command = ["sh", "-c", ": > '__MARKER__'"]
+when = { producer = "seed", disposition = "resolved" }
+[ritual.group.suites]
+members = ["flaky", "peer"]
+fail-fast = { stop-on = [{ disposition = "execution_failed" }] }
+outcomes.stopped = "stopped"
+"#,
+    );
+    interrupted(root, &text, &root.join("marker"), &[]);
+    let (resumed, _) = resume(root).expect("both retries resume");
+    assert_eq!(attempted(&resumed, "flaky"), ["execution_failed"]);
+    assert_eq!(
+        cancelled(&resumed, "peer"),
+        [("cancelled".to_owned(), true)]
+    );
+    assert_eq!(
+        claims(root, "peer"),
+        [MemberClaim::Launch, MemberClaim::Stop]
+    );
 }
 
 /// The same stop, cut before anything it admits is recorded: the resume

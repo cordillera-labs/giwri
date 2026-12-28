@@ -18,7 +18,8 @@ pub struct AwakenVisit {
     /// engine still held when the attempt was decided — a refused sandbox
     /// specification, an unstartable image, an undeliverable secret — which
     /// would otherwise be invisible until someone re-derived it. Absent for
-    /// every attempt whose payload ran and was left to end itself.
+    /// every attempt whose payload ran and was left to end itself. A retried
+    /// attempt's reason is kept, after `try <n>: `, however the last one ends.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub diagnostic: Option<String>,
     /// How many destination paths an engine-side boundary crossing brought
@@ -30,7 +31,8 @@ pub struct AwakenVisit {
     /// One diagnostic line per cache binding that did not publish — a
     /// discard, a miss, or the empty fallback the Waking ran against instead.
     /// An annotation like `diagnostic`, not a recorded fact: cache contents
-    /// are tool-owned and never enter history. Absent for a visit whose
+    /// are tool-owned and never enter history. A retried attempt's line
+    /// follows `try <n>: `. Absent for a visit whose
     /// caches all published, or that bound none.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub caches: Vec<String>,

@@ -30,6 +30,30 @@ fn retained_scratch_paths_name_only_explicitly_retained_attempts() {
     );
 }
 
+/// A recorded attempt that kept its scratch is listed from its record alone,
+/// so a resume lists it whether or not it has work to do.
+#[test]
+fn kept_scratch_is_listed_from_the_recorded_attempts() {
+    let project = project();
+    awaken(project.path(), VALUES).expect("the run executes");
+    let listed = |from: &str, to: &str| {
+        let bodies = recorded(project.path(), RecordKind::WakingResult, |bytes| {
+            String::from_utf8(bytes.to_vec()).unwrap().replace(from, to)
+        });
+        let attempt = super::Governing::decode(bodies[0].as_bytes()).unwrap();
+        let waking = attempt.evidence.waking();
+        let activation = giwri_domain::RecordId::generate(RecordKind::Activation);
+        let attempts = std::collections::HashMap::from([(activation, attempt)]);
+        (
+            super::retained_scratch(Path::new("/project"), &attempts),
+            format!("/project/.giwri/scratch/{waking}"),
+        )
+    };
+    assert_eq!(listed("absent", "").0, [] as [String; 0]);
+    let (kept, expected) = listed(r#""outcome":"removed""#, r#""outcome":"retained""#);
+    assert_eq!(kept, [expected]);
+}
+
 pub(super) fn awaken_with(
     root: &Path,
     text: &str,
