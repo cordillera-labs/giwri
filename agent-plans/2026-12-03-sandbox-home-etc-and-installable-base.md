@@ -9,7 +9,7 @@
 
 Together these keep the law that a sandboxed Waking sees no ambient host state. Each Waking gets only what GIWRI creates, plus what the declared network grant already implies, and the Waking records both.
 **Consumes:** `docs/execution-sandbox-isolation.md` (the facilities `/proc`, `/dev`, `/tmp` and the secret facility; projection precedence; the coarse network grant); `docs/runtime-environment-and-secret-semantics.md` §4.1 (the Nix provider), §8 (secret facility) and the environment composition rule (provider default, then authored `env`, with authored winning); `docs/authored-surface-schema.md` §Runtimes (`source.nix`); `crates/giwri-sandbox/src/spec.rs` (`GIWRI_FACILITIES`, `facilities()`), `crates/giwri-sandbox/src/bin/giwri-sandbox-helper.rs` (root construction, Landlock writable set), `crates/giwri-engine/src/process_environment.rs` (`EffectiveEnvironment::compose`) and `crates/giwri-engine/src/hermetic_store_resolution.rs` (nix invocation).
-**Unblocks:** steps 0.2 to 0.4 of `agent-plans/2026-12-02-review-fix-loop-dogfood.md`, where `cargo` refuses to run without `HOME` and the network-granted agent cannot resolve DNS.
+**Unblocks:** steps 0.2 to 0.4 of `agent-plans/shelved/2026-12-02-review-fix-loop-dogfood.md`, where `cargo` refuses to run without `HOME` and the network-granted agent cannot resolve DNS.
 **Does not implement:**
 - a graduated network grant, which remains deferred: a grant still keeps the engine's network namespace;
 - persisting anything from the home across Wakings;
