@@ -264,7 +264,7 @@ demo  * in progress
 * c  in progress, try 4
 + d: pear  3 tries
 x e  execution_failed, 3 tries
-? f  held, try 2 of 3"
+* f  running or interrupted, try 2 of 3"
     );
 }
 
