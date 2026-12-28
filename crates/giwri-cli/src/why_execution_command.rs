@@ -3543,6 +3543,38 @@ pub(crate) fn run_anchored(
     })
 }
 
+const LISTED_RUNS: &str = "runs.graph-instance";
+
+/// The one-line form of each named run for `status` and `list runs`, in the
+/// order given.
+///
+/// The recorded history is read once for the whole list, and each run is then
+/// resolved from that read. A run whose history cannot be read keeps its line,
+/// with a note in place of its standing, so the list never fails on one run.
+/// An empty list reads nothing at all.
+pub(crate) fn listed_runs(
+    anchored: &ProjectAnchor,
+    graph_instances: &[&str],
+    policy: crate::execute::PresentationPolicy,
+) -> Vec<String> {
+    if graph_instances.is_empty() {
+        return Vec::new();
+    }
+    let recorded = Recorded::read(LISTED_RUNS, anchored);
+    graph_instances
+        .iter()
+        .map(|graph_instance| {
+            let view = recorded.as_ref().ok().and_then(|recorded| {
+                overlay::instance_view(recorded, graph_instance, LISTED_RUNS, anchored.path()).ok()
+            });
+            view.map_or_else(
+                || crate::run_tree::unreadable(graph_instance, policy),
+                |view| crate::run_tree::listed(&view.topology, &view.overlay, policy),
+            )
+        })
+        .collect()
+}
+
 pub(crate) fn run_report_anchored(
     json: bool,
     anchored: &ProjectAnchor,

@@ -176,6 +176,49 @@ mod tests {
         assert_eq!(overview.capture, "captured");
     }
 
+    /// A run whose recorded body cannot be decoded keeps its line in the list,
+    /// with a note in place of its standing, and asking for it fails nothing.
+    #[test]
+    fn a_run_whose_history_cannot_be_read_is_listed_with_a_note() {
+        use giwri_domain::DigestDomain;
+        use giwri_store::{
+            ContentStore, DurableRecordRegistry, LocalObjectStore, RecordRegistry as _,
+            RecordTransaction as _,
+        };
+        use std::sync::Arc;
+
+        let root = tempfile::tempdir().unwrap();
+        project(root.path());
+        let content = Arc::new(ContentStore::new(
+            LocalObjectStore::create(root.path()).unwrap(),
+        ));
+        let holder = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+        let body = content
+            .preserve(DigestDomain::FileContent, b"not a graph instance")
+            .unwrap();
+        let instance = giwri_domain::RecordId::generate(RecordKind::GraphInstance);
+        let mut transaction = holder.begin().unwrap();
+        transaction.admit(instance, body).unwrap();
+        transaction.finalize().unwrap();
+        drop(holder);
+
+        let id = instance.to_string();
+        let listed = runs(root.path()).unwrap();
+        let ids: Vec<&str> = listed.iter().map(|run| run.id.as_str()).collect();
+        assert_eq!(ids, [id.as_str()]);
+
+        let anchored = crate::project_resolution::anchor_project(root.path()).unwrap();
+        let policy = crate::execute::PresentationPolicy::PLAIN;
+        assert_eq!(
+            crate::why_execution_command::listed_runs(&anchored, &ids, policy),
+            vec![format!("{id}  (recorded history could not be read)")]
+        );
+        assert!(
+            crate::why_execution_command::listed_runs(&anchored, &[], policy).is_empty(),
+            "an empty list reads nothing"
+        );
+    }
+
     /// A store whose objects exist but whose registry was never written has
     /// recorded no runs, and asking does not write one.
     #[test]
