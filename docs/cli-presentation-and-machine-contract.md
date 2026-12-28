@@ -10,26 +10,37 @@ uses plain ASCII text.
 `giwri report <graph-instance>` draws the run as a tree of its loops, their
 visits, and the Activations and groups inside them, from the same runtime
 overlay that `giwri graph <graph-instance>` serializes. A finished visit folds
-to one line naming the facts that sent its loop round again, consecutive
-visits with the same reason share a line, and only the latest visit of a loop
-is open. Below the tree, every leaf that is not a success is named.
-`--verbose` adds the leaves, unclaimed facts and claimants with their record
-identities, which `--json` always carries.
+to one line naming the facts that sent its loop round again, consecutive visits
+with the same reason share a line, and only the latest visit of a loop is open.
+Below the tree, every leaf that is not a success is named. `--verbose` adds the
+leaves, unclaimed facts and claimants with their record identities, which
+`--json` always carries.
+
+`giwri report --latest` reports the project's most recent run without its ID:
+it is the run that `giwri list runs` lists first, and its output, with or
+without `--verbose` and with `--json`, is exactly what `giwri report <that-id>`
+prints. `--latest` and an ID are mutually exclusive. `--verbose` needs a run,
+an ID or `--latest`; without one it is a usage error (exit status 2). A project
+with no recorded run is refused with exit status 1 and the `no_recorded_run`
+error code, and nothing is created. Bare `giwri report` lists recent runs.
 
 Each symbol and color in the tree stands for something GIWRI recorded, never
 for an outcome's authored name, which is printed as written:
 
 | Symbol | ASCII | Meaning |
 |---|---|---|
-| `●` | `*` | admitted and not settled |
+| `●` | `*` | admitted and not settled, including a held step (running or interrupted) |
 | `✓` | `+` | resolved, whatever outcomes it declared |
 | `⊘` | `-` | cancelled |
 | `✗` | `x` | any other failed disposition, or an unsuccessful end |
-| `?` | `?` | held, or a Publish whose effect is ambiguous |
+| `?` | `?` | a Publish whose effect is ambiguous, or an unfinished branch |
 | `↻` | `<-` | the evidence on which the loop's next visit was admitted |
 
 "In progress" says that work remains in the recorded history. It does not say
 that a process is alive: an interrupted run reads the same until it is resumed.
+"Running or interrupted" says the same of a held step: its records cannot tell
+whether it is still running or was interrupted. A step with an external effect
+is not run again automatically after an interruption.
 
 A step that was attempted more than once says so: `try 2 of 3` while it is not
 settled, and `3 tries` once it is. The first number counts recorded Wakings, so

@@ -191,7 +191,14 @@ if [ -d "${GIWRI_SCOPE_IN_SESSION:-/dev/null/absent}" ]; then
   chmod -R u+w /tmp/claude/projects
   resume=(--continue)
 fi
-/tmp/package/claude --print "${resume[@]}" --model "$MODEL" --dangerously-skip-permissions --output-format stream-json --verbose "$prompt" < /dev/null | tee /tmp/events.jsonl
+# A passing service error must not cost the attempt: the session goes on.
+tries=1
+until /tmp/package/claude --print "${resume[@]}" --model "$MODEL" --dangerously-skip-permissions --output-format stream-json --verbose "$prompt" < /dev/null | tee /tmp/events.jsonl; do
+  [ "$tries" -lt 3 ] || exit 1
+  tries=$((tries + 1))
+  sleep 60
+  [ ! -d /tmp/claude/projects ] || resume=(--continue)
+done
 jq -r 'select(.type == "result") | .result // empty' /tmp/events.jsonl > "$GIWRI_SCOPE_OUT"/summary.txt
 mkdir -p "$GIWRI_SCOPE_OUT"/session
 cp -a /tmp/claude/projects/. "$GIWRI_SCOPE_OUT"/session/
@@ -243,14 +250,6 @@ fail-fast = { stop-on = ["fail"] }
 outcomes.pass = { all = "pass" }
 outcomes.fail = "stopped"
 outcomes.broken = { any = { disposition = ["contract_failed", "execution_failed"] } }
-
-# A check that crashed or ran out of time says nothing about the change, so the
-# agent is not asked to fix it. Without this the run would end as a success that
-# delivered nothing.
-[ritual.summon.checks_broken]
-runtime = "shell"
-when = { producer = "checks", outcome = "broken" }
-command = ["bash", "-c", "echo 'a check did not finish; see its log' >&2; exit 1"]
 
 [ritual.summon.clippy]
 ambiguous_retry = "safe"
@@ -339,8 +338,8 @@ scratch = "64GiB"
 
 # A reviewer starts afresh each time, sees only the task and the change, and
 # runs only on a change that passed. It reads GIWRI's own copy, which it cannot
-# modify. When its service fails for a reason that can pass, it exits 75 and is
-# tried again on the same change.
+# modify. When its model fails to answer it exits 75 and is tried again on the
+# same change.
 [ritual.summon.review_codex]
 runtime = "codex"
 retry = { on = { kind = "exited", exit_code = 75 }, attempts = 3, delay = "1m" }
@@ -350,7 +349,8 @@ mkdir -p /tmp/codex
 cp "$GIWRI_SECRET_FILE_CODEX_AUTH" /tmp/codex/auth.json
 chmod 600 /tmp/codex/auth.json
 export CODEX_HOME=/tmp/codex
-diff -ruN "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" > /tmp/change.diff || [ $? -eq 1 ]
+# A project may hold a broken link, which following would make an error.
+diff --no-dereference -ruN "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" > /tmp/change.diff || [ $? -eq 1 ]
 earlier=
 [ -z "$FEEDBACK" ] || earlier="
 
@@ -365,15 +365,7 @@ Return changes only for problems worth another attempt, each with its file, line
 
 Task:
 $TASK$earlier"
-set -o pipefail
-status=0
-{ codex exec --model gpt-6-luna --ignore-user-config --ephemeral --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --cd "$GIWRI_SCOPE_IN_WORK" --output-schema /tmp/schema.json --output-last-message "$GIWRI_SCOPE_OUT"/review.json "$prompt" 2>&1 >&3 | tee /tmp/codex.log >&2; } 3>&1 || status=$?
-# A rate limit, a server error or a dropped connection. Only the last lines tell:
-# above them, the log repeats whatever the reviewer read.
-if [ "$status" -ne 0 ] && tail -n 5 /tmp/codex.log | grep -Eq 'status:? (429|5[0-9]{2})|stream disconnected|high demand'; then
-  exit 75
-fi
-exit "$status"
+codex exec --model gpt-6-luna --ignore-user-config --ephemeral --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --cd "$GIWRI_SCOPE_IN_WORK" --output-schema /tmp/schema.json --output-last-message "$GIWRI_SCOPE_OUT"/review.json "$prompt" || exit 75
 ''']
 input = [
   { from = "candidate.work", target = "/in/work", access = "read" },
@@ -395,7 +387,8 @@ when = { all = [{ producer = "checks", outcome = "pass" }, { producer = "attempt
 command = ["bash", "-c", '''set -euo pipefail
 bash "$GIWRI_SCOPE_IN_ORIGINAL"/examples/real-codex/install-claude.sh
 export CLAUDE_CONFIG_DIR=/tmp/claude DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-diff -ruN "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" > /tmp/change.diff || [ $? -eq 1 ]
+# A project may hold a broken link, which following would make an error.
+diff --no-dereference -ruN "$GIWRI_SCOPE_IN_ORIGINAL" "$GIWRI_SCOPE_IN_WORK" > /tmp/change.diff || [ $? -eq 1 ]
 earlier=
 [ -z "$FEEDBACK" ] || earlier="
 
@@ -410,14 +403,11 @@ Return changes only for problems worth another attempt, each with its file, line
 Task:
 $TASK$earlier"
 cd "$GIWRI_SCOPE_IN_WORK"
-status=0
-/tmp/package/claude --print --model "$MODEL" --dangerously-skip-permissions --output-format json --json-schema '{"type":"object","properties":{"decision":{"type":"string","enum":["done","changes"]},"notes":{"type":"string"}},"required":["decision","notes"],"additionalProperties":false}' "$prompt" < /dev/null > /tmp/result.json || status=$?
-# A rate limit, an overload or another server error.
-if jq -e '.is_error and (.api_error_status // 0 | . == 429 or . >= 500)' /tmp/result.json > /dev/null; then
-  exit 75
-fi
-[ "$status" -eq 0 ] || exit "$status"
-jq -ce '.structured_output' /tmp/result.json > "$GIWRI_SCOPE_OUT"/review.json
+# Any failure to answer is worth another try. The last answer is kept, so a
+# review that still fails says why.
+/tmp/package/claude --print --model "$MODEL" --dangerously-skip-permissions --output-format json --json-schema '{"type":"object","properties":{"decision":{"type":"string","enum":["done","changes"]},"notes":{"type":"string"}},"required":["decision","notes"],"additionalProperties":false}' "$prompt" < /dev/null > "$GIWRI_SCOPE_OUT"/answer.json &&
+  jq -ce '.structured_output | objects' "$GIWRI_SCOPE_OUT"/answer.json > /tmp/review.json || exit 75
+cp /tmp/review.json "$GIWRI_SCOPE_OUT"/review.json
 ''']
 input = [
   { from = "candidate.work", target = "/in/work", access = "read" },
@@ -427,6 +417,7 @@ input = [
   { from = "invocation.feedback", env = "FEEDBACK" },
 ]
 binding = [{ kind = "create", path = "/out/" }, { kind = "create", path = "/lib64/" }]
+slots.answer = { path = "/out/answer.json", kind = "file" }
 slots.assessment = { path = "/out/review.json", kind = "json", shape = { type = "object", fields = { decision = { type = "enum", values = ["done", "changes"] }, notes = { type = "string", max_bytes = 65536 } } } }
 outcomes.done = { value = "assessment.decision", eq = "done" }
 outcomes.changes = { value = "assessment.decision", eq = "changes" }
@@ -444,10 +435,17 @@ publish = { from = "candidate.work", destination = ".", mode = "merge", base = "
 
 # A change that was not delivered is saved as a patch, with what sent the last
 # attempt back: the attempts ran out, the accepted change conflicts with an edit
-# made in the project meanwhile, or the merge backed out.
+# made in the project meanwhile, or the merge backed out. So is a change whose
+# check or review crashed or ran out of time. That says nothing about the change,
+# so the agent is not asked to fix it.
 [ritual.summon.handoff]
 when = { any = [
   { exhausted = "attempt" },
+  { producer = "checks", outcome = "broken" },
+  { producer = "review_codex", disposition = "execution_failed" },
+  { producer = "review_codex", disposition = "contract_failed" },
+  { producer = "review_claude", disposition = "execution_failed" },
+  { producer = "review_claude", disposition = "contract_failed" },
   { producer = "deliver", disposition = "publish_conflict" },
   { producer = "deliver", disposition = "execution_failed" },
 ] }
@@ -480,9 +478,6 @@ attempt = { unhandled_failure = ["contract_failed", "execution_failed"] }
 codex = { unhandled_failure = ["contract_failed", "execution_failed"] }
 claude = { unhandled_failure = ["contract_failed", "execution_failed"] }
 candidate = { unhandled_failure = ["contract_failed", "execution_failed"] }
-review_codex = { unhandled_failure = ["contract_failed", "execution_failed"] }
-review_claude = { unhandled_failure = ["contract_failed", "execution_failed"] }
-checks_broken = { unhandled_failure = ["execution_failed"] }
 deliver = { unhandled_failure = ["publish_ambiguous"] }
 handoff = { unhandled_failure = ["contract_failed", "execution_failed"] }
 save = { unhandled_failure = ["execution_failed", "publish_ambiguous"] }

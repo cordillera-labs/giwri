@@ -83,6 +83,9 @@ pub enum CliErrorKind {
     /// vocabulary does not admit. Located at the file itself, because the
     /// operator's next action is to edit it.
     MalformedLocalConfig(String),
+    /// `report --latest`: the project has no recorded run, so there is none to
+    /// report. Nothing is created to answer it.
+    NoRecordedRun,
 }
 
 impl fmt::Display for CliErrorKind {
@@ -158,6 +161,9 @@ impl fmt::Display for CliErrorKind {
             Self::NoEnclosingProject => f.write_str(
                 "no initialized project here or in any enclosing directory; \
                  establish one with `giwri init`, or name one with --project",
+            ),
+            Self::NoRecordedRun => f.write_str(
+                "the project has no recorded run to report; start one with `giwri invoke <ritual>`",
             ),
             Self::MalformedLocalConfig(message) => write!(
                 f,

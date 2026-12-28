@@ -272,6 +272,7 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::ProjectNotInitialized => "project_not_initialized",
         CliErrorKind::NoEnclosingProject => "no_enclosing_project",
         CliErrorKind::MalformedLocalConfig(_) => "malformed_local_config",
+        CliErrorKind::NoRecordedRun => "no_recorded_run",
     }
 }
 
@@ -1176,6 +1177,7 @@ mod tests {
                 "project_not_initialized",
             ),
             (CliErrorKind::NoEnclosingProject, "no_enclosing_project"),
+            (CliErrorKind::NoRecordedRun, "no_recorded_run"),
             (
                 CliErrorKind::MalformedLocalConfig(String::new()),
                 "malformed_local_config",
