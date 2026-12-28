@@ -23,9 +23,10 @@ passes them all:
    asks for changes, its notes go to the next attempt.
 
 The agent keeps its session from one attempt to the next; the reviewer starts
-afresh each time. `attempts` is one budget for both kinds of return. A check that
-crashes or runs out of time fails the run, because its result says nothing about
-the change. The check scripts come from the original Capture, not the agent's
+afresh each time. `attempts` is one budget for both kinds of return. A check or a
+review that crashes or runs out of time ends the run, because its result says
+nothing about the change. Claude is tried three times, a minute apart, before a
+service error counts as a crash. The check scripts come from the original Capture, not the agent's
 modified work tree.
 
 The reviewer is a language model, so its approval is not a deterministic
@@ -39,18 +40,19 @@ project as it is now. Edits you made meanwhile stand, and files outside the
 Capture grant are neither read nor changed. Start from a clean Git working tree,
 so that `git diff` shows exactly what the run did.
 
-When the attempts run out, or you and the agent changed the same file, nothing in
-your files changes. The run fails and leaves two files in a new directory of
+When the attempts run out, a check or review crashes, or you and the agent
+changed the same file, nothing in your files changes. The run fails and leaves two files in a new directory of
 `giwri-results/unfinished`, named by the time and the change:
 
 - **`change.patch`** is the last attempt, as a patch against the project the run
   started from.
 - **`feedback.txt`** is what sent that attempt back: the end of the failing
-  check's output, or the review. After a conflict it is the review that accepted
-  the change.
+  check's output, or the review. It is empty when a check or review crashed;
+  `giwri why waking` on a crashed Claude review names its last answer. After a
+  conflict it is the review that accepted the change.
 
-To continue after the attempts ran out, put the change in the project and start
-another run with the feedback:
+To continue after the attempts ran out or something crashed, put the change in
+the project and start another run with the feedback:
 
 ```sh
 saved=giwri-results/unfinished/<name>
