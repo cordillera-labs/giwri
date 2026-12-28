@@ -2,13 +2,13 @@
 
 **Date:** 2026-12-04
 **Status:** In Progress
-**Scope:** Three small, independent changes that step 0 of `2026-12-02-review-fix-loop-dogfood.md` found a real workload needs. Each is an owner decision of 2026-12-04:
+**Scope:** Three small, independent changes that step 0 of `agent-plans/shelved/2026-12-02-review-fix-loop-dogfood.md` found a real workload needs. Each is an owner decision of 2026-12-04:
 1. A Summon may author its scratch byte ceiling.
 2. A Nix Runtime whose output carries a CA bundle exports it by default.
 3. The `capture_unmapped` warning asks the author for an explicit decision and says why GIWRI won't guess.
 
 **Consumes:** `docs/waking-resource-ceiling-semantics.md` §4, §8 (the scratch row) and §9; `crates/giwri-engine/src/resource_ceilings.rs`; `crates/giwri-grammar/src/byte_limit.rs`; `crates/giwri-engine/src/hermetic_provider.rs` (the N4 `PATH` contribution); `crates/giwri-cli/src/capture_warning_report.rs`; `docs/runtime-environment-and-secret-semantics.md`; `docs/authored-surface-schema.md`.
-**Unblocks:** steps 1–3 of `2026-12-02-review-fix-loop-dogfood.md`.
+**Unblocks:** steps 1–3 of `agent-plans/shelved/2026-12-02-review-fix-loop-dogfood.md`.
 **Does not implement:**
 - an authored *entry* ceiling: the entry bound also caps the watchdog's walk cost (`waking-resource-ceiling-semantics.md` §8), so it stays engine policy;
 - a Ritual- or Runtime-level scratch default;
