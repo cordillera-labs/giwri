@@ -1628,6 +1628,6 @@
   "definition_text": "definition-text:b3:13f36ddaf4d81f9db0b5eceec4716a61ac4ee6a9e69eaa845208427cd0f616b8",
   "graph_instance": "graph_instance:<instance>",
   "normalized_definition": "normalized-definition:b3:0d87193d325ade2cb0c97978d4212a8ef1b3796fa352b022d066de0db98fafd7",
-  "overlay_schema": 1,
+  "overlay_schema": 2,
   "snapshot": "json-value:<snapshot>"
 }

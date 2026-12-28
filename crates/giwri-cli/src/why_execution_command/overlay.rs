@@ -14,11 +14,11 @@
 use super::{Recorded, continuation_record_id, instance_branches, map_record_storage};
 use crate::awaken_command::{PinnedRun, consumer_branch_overlay, path_key, pinned_definition};
 use crate::cli_error::GiwriError;
-use giwri_domain::{CanonicalJson, ContentDigest, DigestDomain, RecordId};
-use giwri_engine::ProjectAnchor;
+use giwri_domain::{CanonicalJson, ContentDigest, DigestDomain, Disposition, RecordId};
+use giwri_engine::{DispositionDetail, ExpansionInstanceRecord, ProjectAnchor};
 use giwri_protocol::{
-    MachineEnvelope, OverlayBranch, OverlayCohort, OverlayStop, RUNTIME_OVERLAY_SCHEMA,
-    RuntimeOverlay, StaticTopology,
+    MachineEnvelope, OverlayBranch, OverlayCohort, OverlayExpansion, OverlayStop,
+    RUNTIME_OVERLAY_SCHEMA, RuntimeOverlay, StaticTopology,
 };
 use giwri_store::{ContentStore, LocalObjectStore};
 use std::collections::BTreeSet;
@@ -139,36 +139,8 @@ pub(super) fn instance_view(
         };
         let derived =
             consumer_branch_overlay(recorded.content(), branch, project_root, &admission)?;
-        let mut cohorts: Vec<OverlayCohort> = recorded
-            .group_results
-            .iter()
-            .filter(|result| visible(result.id()))
-            .map(|result| OverlayCohort {
-                result: result.id().to_string(),
-                group: result.key().group().to_string(),
-                scope: recorded.visit_text(result.key().scope_path()),
-                outcomes: result.outcomes().iter().map(ToString::to_string).collect(),
-                members: result.members().iter().map(ToString::to_string).collect(),
-                stop: result.stop().map(|stop| stop.to_string()),
-            })
-            .collect();
-        by_place(&mut cohorts, |item| (&item.scope, &item.group));
-        let mut stops: Vec<OverlayStop> = branch
-            .group_stops()
-            .iter()
-            .map(|stop| OverlayStop {
-                stop: stop.id().to_string(),
-                group: stop.key().group().to_string(),
-                scope: recorded.visit_text(stop.key().scope_path()),
-                anchors: stop
-                    .key()
-                    .anchors()
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect(),
-            })
-            .collect();
-        by_place(&mut stops, |item| (&item.scope, &item.group));
+        let (expansions, cohorts) = recorded.overlay_populations(&visible);
+        let stops = recorded.overlay_stops(branch);
         let quiescent = derived.outcome.quiescent;
         let mut claimants = derived.outcome.claimants;
         // A claimant is one Summon in one scope (a loop entry's scope ends
@@ -188,6 +160,7 @@ pub(super) fn instance_view(
             visits: derived.visits,
             claimants,
             activations: derived.activations,
+            expansions,
             cohorts,
             stops,
             leaves,
@@ -212,6 +185,111 @@ pub(super) fn instance_view(
         stopping,
         pinned: pinned.expect("a GraphInstance has at least its root branch"),
     })
+}
+
+fn strings(names: &[giwri_grammar::Name]) -> Vec<String> {
+    names.iter().map(ToString::to_string).collect()
+}
+
+impl Recorded {
+    /// The expansions and cohort results of the lineage `visible` selects.
+    fn overlay_populations(
+        &self,
+        visible: &dyn Fn(RecordId) -> bool,
+    ) -> (Vec<OverlayExpansion>, Vec<OverlayCohort>) {
+        let mut cohorts: Vec<OverlayCohort> = self
+            .group_results
+            .iter()
+            .filter(|result| visible(result.id()))
+            .map(|result| OverlayCohort {
+                result: result.id().to_string(),
+                group: result.key().group().to_string(),
+                scope: self.visit_text(result.key().scope_path()),
+                outcomes: strings(result.outcomes()),
+                members: result.members().iter().map(ToString::to_string).collect(),
+                stop: result.stop().map(|stop| stop.to_string()),
+            })
+            .collect();
+        cohorts.extend(
+            self.populations
+                .gathers
+                .iter()
+                .filter(|gather| visible(gather.id()))
+                .map(|gather| OverlayCohort {
+                    result: gather.id().to_string(),
+                    group: gather.parts().key.consumer().to_string(),
+                    scope: self.visit_text(gather.parts().key.scope_path()),
+                    outcomes: strings(&gather.parts().outcomes),
+                    members: gather
+                        .parts()
+                        .members
+                        .iter()
+                        .map(|member| member.activation.to_string())
+                        .collect(),
+                    stop: None,
+                }),
+        );
+        by_place(&mut cohorts, |item| (&item.scope, &item.group));
+        let mut expansions: Vec<OverlayExpansion> = self
+            .populations
+            .expansions
+            .iter()
+            .filter(|expansion| visible(expansion.id()))
+            .map(|expansion| self.overlay_expansion(expansion))
+            .collect();
+        by_place(&mut expansions, |item| (&item.scope, &item.site));
+        (expansions, cohorts)
+    }
+
+    fn overlay_stops(&self, branch: &giwri_engine::BranchRecovery) -> Vec<OverlayStop> {
+        let mut stops: Vec<OverlayStop> = branch
+            .group_stops()
+            .iter()
+            .map(|stop| OverlayStop {
+                stop: stop.id().to_string(),
+                group: stop.key().group().to_string(),
+                scope: self.visit_text(stop.key().scope_path()),
+                anchors: stop
+                    .key()
+                    .anchors()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
+            })
+            .collect();
+        by_place(&mut stops, |item| (&item.scope, &item.group));
+        stops
+    }
+
+    fn overlay_expansion(&self, record: &ExpansionInstanceRecord) -> OverlayExpansion {
+        let parts = record.parts();
+        let [producer] = parts.key.anchors() else {
+            unreachable!("an expansion is recorded on its collection's one producer")
+        };
+        OverlayExpansion {
+            expansion: record.id().to_string(),
+            site: parts.key.consumer().to_string(),
+            scope: self.visit_text(parts.key.scope_path()),
+            producer: self.fact_of(*producer),
+            disposition: record
+                .failure()
+                .map_or(Disposition::Resolved, DispositionDetail::disposition)
+                .key()
+                .to_owned(),
+            detail: record.failure().map(ToString::to_string),
+            members: record
+                .occurrences()
+                .unwrap_or_default()
+                .iter()
+                .map(|occurrence| {
+                    self.member(*occurrence)
+                        .expect("an expansion is recorded with its members")
+                        .key()
+                        .to_owned()
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Sorts one list of an overlay branch by visit path (numeric ordinals),

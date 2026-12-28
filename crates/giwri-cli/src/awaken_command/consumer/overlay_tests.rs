@@ -168,7 +168,7 @@ fn agrees_on_definition(root: &Path, payload: &Value, text: &str) -> Value {
 /// static document, and a text view that begins with the static one.
 pub(super) fn agrees(root: &Path, text: &str) -> Value {
     let (payload, view) = overlay(root);
-    assert_eq!(payload["overlay_schema"], 1);
+    assert_eq!(payload["overlay_schema"], 2);
     assert_eq!(payload["graph_instance"], graph_instance(root));
     let topology = agrees_on_definition(root, &payload, text);
     let (report, _) = reported(root);

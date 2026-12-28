@@ -158,7 +158,12 @@ pub(crate) fn input_contract(
     path: &AdmissionValuePath,
 ) -> Result<Option<ValueContract>, &'static str> {
     let mut contract = match &path.source {
-        AdmissionValueSource::ExpansionItem => return Ok(None),
+        // An element of a collection has no declared shape, so no field of
+        // it is known to exist.
+        AdmissionValueSource::ExpansionItem if path.fields.is_empty() => return Ok(None),
+        AdmissionValueSource::ExpansionItem => {
+            return Err("an expansion item has no declared JSON field");
+        }
         AdmissionValueSource::Disposition(producer) => {
             let summon = ritual.summons.contains_key(producer);
             let cohort =
@@ -176,7 +181,9 @@ pub(crate) fn input_contract(
                     } else {
                         matches!(field.as_str(), "disposition" | "outcomes" | "detail")
                     };
-                if !exists {
+                // Nothing beneath a field is declared: `detail` and `n` may
+                // be null.
+                if !exists || path.fields.len() > 1 {
                     return Err("unknown disposition field");
                 }
             }

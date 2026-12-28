@@ -674,3 +674,54 @@ fn an_unreadable_run_is_listed_by_its_identity_with_a_note() {
     assert!(plain.is_ascii() && !plain.contains('\u{1b}'), "{plain}");
     assert!(unreadable("graph_instance:1", COLOR).contains("\u{1b}[2m"));
 }
+
+/// Members that ended alike share one line whatever their number, and only
+/// the first few are named; a key is printed escaped.
+#[test]
+fn a_population_folds_by_how_its_members_ended() {
+    let keys: Vec<String> = (0..7)
+        .map(|n| format!("k{n}"))
+        .chain(["a\u{1b}b".to_owned()])
+        .collect();
+    let members: Vec<Value> = keys
+        .iter()
+        .map(|key| {
+            let mut member = settled("each", "", "resolved", &["plum"]);
+            if key.starts_with('a') {
+                member = unsettled("each", "", "active");
+            }
+            member["activation"] = json!(key);
+            member["member"] = json!({
+                "expansion": "expansion_instance:1", "occurrence": key, "key": key,
+            });
+            member
+        })
+        .collect();
+    let mut branch = branch(&[], &members, &[]);
+    let expansion = |site: &str, id: &str, members: &[String]| {
+        json!({
+            "expansion": id, "site": site, "scope": "",
+            "producer": { "fact": "activation:0", "of": "split" },
+            "disposition": "resolved", "members": members,
+        })
+    };
+    branch["expansions"] = json!([
+        expansion("other", "expansion_instance:2", &keys[..1]),
+        expansion("sites", "expansion_instance:1", &keys),
+    ]);
+    let nodes = [
+        ("each", "summon"),
+        ("other", "expansion"),
+        ("sites", "expansion"),
+    ];
+    assert_eq!(
+        drawn(&topology(&nodes, &[], &[]), &[branch], PLAIN),
+        "\
+demo  * in progress
+
+other  1 member
+sites  8 members
+|- + each: plum  (7: k0, k1, k2, k3, k4, 2 more)
+`- * each  in progress  (1: a\\u{1b}b)"
+    );
+}

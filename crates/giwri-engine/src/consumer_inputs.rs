@@ -98,7 +98,7 @@ impl AdmittedInput {
     ///
     /// # Errors
     ///
-    /// Refuses a fact that is not an `Activation` or `GroupResult`, a visit
+    /// Refuses a fact of a family no input reads, a visit
     /// that is not a `LoopVisit`, a malformed proof, or a guard whose
     /// selection disagrees with the position (a selected guard with no value,
     /// an unselected one with a value).
@@ -111,11 +111,14 @@ impl AdmittedInput {
             } => {
                 if !matches!(
                     fact.kind(),
-                    RecordKind::Activation | RecordKind::GroupResult
+                    RecordKind::Activation
+                        | RecordKind::GroupResult
+                        | RecordKind::ExpansionInstance
+                        | RecordKind::GatherResolution
                 ) {
                     return Err(BodyReader::wrong_shape(
                         "admission.fact",
-                        "an Activation or GroupResult",
+                        "an Activation, GroupResult, ExpansionInstance or GatherResolution",
                     ));
                 }
                 if let Some(proof) = guard {

@@ -100,6 +100,10 @@ fn each_undeliverable_input_names_its_reason() {
             "unknown disposition field",
         ),
         (
+            "input=[{from='expansion.item.title',target='/in',access='read'}]",
+            "an expansion item has no declared JSON field",
+        ),
+        (
             "input=[{from='source.iteration.number',env='N'}]",
             "iteration source requires a bounded loop entry",
         ),

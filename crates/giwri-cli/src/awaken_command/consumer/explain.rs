@@ -299,6 +299,10 @@ pub(crate) fn branch_overlay(
                     activation: id.to_string(),
                     node: node.to_string(),
                     scope: scope_text(plan, &fact.scope),
+                    member: fact
+                        .occurrences
+                        .first()
+                        .map(|occurrence| recovered.populations.overlay_member(*occurrence)),
                     state: state.to_owned(),
                     result: fact.result.as_ref().map(|result| OverlayResult {
                         fate: recovered
@@ -338,6 +342,7 @@ pub(crate) fn branch_overlay(
             path_key(&left.scope)
                 .cmp(&path_key(&right.scope))
                 .then_with(|| left.node.cmp(&right.node))
+                .then_with(|| key(left).cmp(&key(right)))
         });
         let stopping = stopping_members(plan, &recovered);
         Ok(BranchOverlay {
@@ -352,6 +357,11 @@ pub(crate) fn branch_overlay(
             stopping,
         })
     })
+}
+
+/// The mapped key of the member an Activation runs.
+fn key(activation: &OverlayActivation) -> Option<&str> {
+    activation.member.as_ref().map(|member| member.key.as_str())
 }
 
 /// Each recorded stop's members whose settled, uncancelled result matches
@@ -380,7 +390,7 @@ fn stopping_members(
                 .filter(|id| {
                     let fact = facts.fact(**id).expect("a projection lists only its facts");
                     fact.family == FactFamily::Activation
-                        && cohort.members.contains(&fact.node)
+                        && plan.nodes()[fact.node].group_of == Some(*node)
                         && fact.scope == *scope
                         && fact.anchors == *anchors
                         && fact.result.as_ref().is_some_and(|result| {
@@ -445,7 +455,7 @@ fn overlay_visits(plan: &ConsumerExecutionPlan, recovered: &super::Recovered) ->
                     FactFamily::Exhaustion if fact.scope == *path => {
                         exhaustion = Some(id.to_string());
                     }
-                    FactFamily::Activation
+                    FactFamily::Activation | FactFamily::Expansion
                         if !sibling(&fact.scope)
                             && fact.anchors.iter().any(|anchor| {
                                 facts

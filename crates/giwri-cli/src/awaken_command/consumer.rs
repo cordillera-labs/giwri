@@ -19,8 +19,8 @@ use giwri_domain::{
     ExecutorInstanceId, ObservationTimestamp, RecordId, RecordKind, WakingId,
 };
 use giwri_engine::consumer_admission::{
-    AdmissionProjection, ConsumerDecision, ConsumerScheduler, FactFamily, PinnedInput,
-    PlannedAdmission, SettledResult, VisitPath, cohort_result,
+    AdmissionProjection, ConsumerDecision, ConsumerFact, ConsumerScheduler, FactFamily,
+    PinnedInput, PlannedAdmission, SettledResult, VisitPath, cohort_fact, cohort_result,
 };
 use giwri_engine::{
     ActivationOutcome, ActivationPlan, ActivationRecord, AdmissionKind, AdmissionParts,
@@ -39,7 +39,9 @@ use giwri_grammar::{
     ValueSource as SemanticValueSource, VisitValue,
 };
 use giwri_protocol::MachineWarning;
-use giwri_ritual::{ConsumerExecutionPlan, DocumentIdentity, ValidatedConsumerRitual};
+use giwri_ritual::{
+    ConsumerExecutionPlan, DocumentIdentity, PlanNodeKind, ValidatedConsumerRitual,
+};
 use giwri_sandbox::Sandbox as _;
 use giwri_store::{ContentStore, DurabilityObservation, DurableRecordRegistry, LocalObjectStore};
 use std::borrow::Cow;
@@ -121,6 +123,13 @@ fn refuse_unsupported(ritual: &ConsumerRitual) -> Result<(), GiwriError> {
         .values()
         .filter(|group| group.fail_fast.is_some())
         .flat_map(|group| &group.members)
+        // A group over an expansion governs its template's members.
+        .map(|member| {
+            ritual
+                .expansions
+                .get(member)
+                .map_or(member, |site| &site.template)
+        })
         .collect();
     for (name, summon) in &ritual.summons {
         let location = format!("ritual.summon.{name}");
@@ -349,6 +358,8 @@ pub(super) fn run(
         invocation_record: invocation_record.id(),
         capture: (admission.observation, admission.tree),
         captured: HashMap::new(),
+        populations: mapped::Populations::default(),
+        started: HashSet::new(),
         crossings: super::Crossings {
             anchor: invocation.anchored,
             config: invocation.config,
@@ -474,6 +485,8 @@ struct Pinned<'a> {
     scope: &'a VisitPath,
     inputs: &'a [PinnedInput],
     states: &'a [PinnedInput],
+    /// The `MappedOccurrence` a member of an expansion runs.
+    occurrence: Option<RecordId>,
 }
 
 impl<'a> Pinned<'a> {
@@ -483,6 +496,7 @@ impl<'a> Pinned<'a> {
             scope: &admission.scope,
             inputs: admission.inputs.as_slice(),
             states: admission.states.as_slice(),
+            occurrence: admission.occurrence,
         }
     }
 }
@@ -551,6 +565,10 @@ struct Driver<'r, 'e> {
     capture: (RecordId, ContentDigest),
     /// Each resolved boundary Capture Activation's observation and tree.
     captured: HashMap<RecordId, (RecordId, ContentDigest)>,
+    /// Every recorded expansion's membership, and every Gather's delivery.
+    populations: mapped::Populations,
+    /// Every cancelled Activation whose Waking had begun.
+    started: HashSet<RecordId>,
     /// This run's engine-side boundary crossings.
     crossings: super::Crossings<'e>,
 }
@@ -703,6 +721,7 @@ impl<'r> Driver<'r, '_> {
         let fact = decision.fact(self.plan);
         let id = match decision {
             ConsumerDecision::Admit(admission) => self.admit(admission)?,
+            ConsumerDecision::Expand(admission) => return self.expand(admission),
             ConsumerDecision::Exhaust {
                 loop_index,
                 scope,
@@ -726,6 +745,15 @@ impl<'r> Driver<'r, '_> {
                 )
                 .at("Ritual")?;
                 record.id()
+            }
+            ConsumerDecision::Cohort {
+                node,
+                scope,
+                anchors,
+                members,
+                outcomes,
+            } if self.plan.nodes()[*node].kind == PlanNodeKind::Gather => {
+                self.gather(*node, scope, anchors, members, outcomes)?
             }
             ConsumerDecision::Cohort {
                 node,
@@ -767,7 +795,10 @@ impl<'r> Driver<'r, '_> {
             } => return self.stop(*node, scope, anchors),
         };
         self.facts
-            .insert(id, fact.expect("every decision but a stop records a fact"))
+            .insert(
+                id,
+                fact.expect("every decision but a stop and an expansion records its own fact"),
+            )
             .at("Ritual")
     }
 
@@ -793,13 +824,14 @@ impl<'r> Driver<'r, '_> {
             .facts
             .fact(member)
             .expect("a queued member is admitted");
-        self.plan
-            .nodes()
-            .iter()
-            .position(|group| {
-                group.cohort.as_ref().is_some_and(|cohort| {
-                    cohort.fail_fast.is_some() && cohort.members.contains(&fact.node)
-                })
+        let nodes = self.plan.nodes();
+        nodes[fact.node]
+            .group_of
+            .filter(|group| {
+                nodes[*group]
+                    .cohort
+                    .as_ref()
+                    .is_some_and(|cohort| cohort.fail_fast.is_some())
             })
             .map(|group| (group, fact.scope.clone(), fact.anchors.clone()))
     }
@@ -854,10 +886,14 @@ impl<'r> Driver<'r, '_> {
         attempted: bool,
     ) -> Result<(), GiwriError> {
         self.fates.insert(member, (fate, None));
+        if attempted {
+            self.started.insert(member);
+        }
         let node = self.node_of[&member];
         let told = self.told.remove(&member).unwrap_or_default();
         self.visits_report.push(AwakenVisit {
             summon: self.plan.nodes()[node].name.to_string(),
+            member: self.mapped_key(member),
             disposition: disposition_keyword(Disposition::Cancelled).to_owned(),
             attempted,
             diagnostic: told.diagnostic(),
@@ -1040,31 +1076,27 @@ impl<'r> Driver<'r, '_> {
 
         let pinned = Pinned::of(admission);
         let (set, plan_values) = self.inputs(&pinned, summon, activation, visit.as_ref())?;
-        let alternative = if admission.kind == AdmissionKind::Again {
-            &node.again[admission.alternative]
-        } else {
-            &node.first[admission.alternative]
+        let conditions = match admission.kind {
+            AdmissionKind::Again => node.again[admission.alternative].conditions.as_slice(),
+            // A member has no alternative: its occurrence admits it.
+            AdmissionKind::Member => &[],
+            _ => node.first[admission.alternative].conditions.as_slice(),
         };
-        let conditions: Option<Vec<AdmittedCondition>> = alternative
-            .conditions
-            .iter()
-            .map(AdmittedCondition::of)
-            .collect();
+        let evidence =
+            admission_evidence(conditions, &admission.evidence, &self.fates, &self.attempts)
+                .at(&location)?;
+        let conditions: Option<Vec<AdmittedCondition>> =
+            conditions.iter().map(AdmittedCondition::of).collect();
         let conditions = conditions
             .filter(|conditions| conditions.len() == admission.evidence.len())
             .expect("the scheduler admits only on the outcome, disposition and exhaustion atoms it holds evidence for");
-        let evidence = admission_evidence(
-            &alternative.conditions,
-            &admission.evidence,
-            &self.fates,
-            &self.attempts,
-        )
-        .at(&location)?;
         let record_key = AdmissionRecordKey::new(
             self.scope,
             node.name.clone(),
             self.visit_ids(key_scope),
-            admission.anchors.clone(),
+            admission
+                .occurrence
+                .map_or_else(|| admission.anchors.clone(), |occurrence| vec![occurrence]),
         )
         .at(&location)?;
         let decision = AdmissionRecord::new(
@@ -1208,6 +1240,7 @@ impl<'r> Driver<'r, '_> {
             scope: &item.scope,
             inputs: &item.inputs,
             states: &item.states,
+            occurrence: item.occurrence,
         };
         let summon = &self.ritual.summons[&self.plan.nodes()[item.node].name];
         let (_, plan_values) =
@@ -1457,8 +1490,14 @@ impl<'r> Driver<'r, '_> {
             (PinnedInput::Given, AdmissionValueSource::Invocation(argument)) => {
                 Supplied::Typed(self.invocation_value(argument, &path.fields))
             }
-            // The scheduler refuses expansions, so the other given value is
-            // the project Capture.
+            (PinnedInput::Given, AdmissionValueSource::ExpansionItem) => Supplied::Typed(
+                self.item_value(
+                    admission
+                        .occurrence
+                        .expect("validation lets only a template read the expansion item"),
+                ),
+            ),
+            // The other given value is the project Capture.
             (PinnedInput::Given, _) => Supplied::Value(self.admission_capture()),
             (PinnedInput::VisitNumber { number, visit }, _) => Supplied::Typed(Self::visit_value(
                 VisitValue::Number,
@@ -1592,6 +1631,9 @@ impl<'r> Driver<'r, '_> {
         fields: &[Name],
         whole: bool,
     ) -> Result<Supplied, GiwriError> {
+        if let Some(population) = self.gathered_slot(fact, &reference.slot) {
+            return Ok(Supplied::Value(population));
+        }
         let declared = &self.ritual.summons[&reference.producer].slots[&reference.slot];
         if matches!(
             (declared.kind, whole),
@@ -1681,7 +1723,8 @@ impl<'r> Driver<'r, '_> {
     /// `<producer>.disposition` (decision log, 2026-11-26): a Summon's
     /// `{ detail, disposition, outcomes, schema }`, with `detail` null when it
     /// has none and `outcomes` null unless it resolved; a cohort's
-    /// `{ n, outcomes, schema }`. It is authoritative by the record that
+    /// `{ n, outcomes, schema }`; and an expansion site's
+    /// `{ detail, disposition, n, schema }`, with `n` null when it failed. It is authoritative by the record that
     /// settled the fact.
     fn disposition_value(
         &self,
@@ -1706,15 +1749,40 @@ impl<'r> Driver<'r, '_> {
             .result
             .as_ref()
             .expect("a disposition read pins a settled fact");
-        let (value, provenance) = if recorded.family == FactFamily::Group {
+        let count = |members: &[RecordId]| {
+            CanonicalJson::saturating_integer(
+                i128::try_from(members.len()).expect("a cohort size fits"),
+            )
+        };
+        let detail_of = |detail: Option<&giwri_engine::DispositionDetail>| {
+            detail.map_or_else(
+                CanonicalJson::null,
+                giwri_engine::DispositionDetail::to_canonical_value,
+            )
+        };
+        let disposition = member(
+            "disposition",
+            CanonicalJson::string(result.disposition.key()),
+        );
+        let (value, provenance) = if recorded.family == FactFamily::Expansion {
+            let failure = self.populations.failure(fact);
+            let n = match failure {
+                Some(_) => CanonicalJson::null(),
+                None => count(&recorded.occurrences),
+            };
             (
                 CanonicalJson::object_of_distinct_members(vec![
-                    member(
-                        "n",
-                        CanonicalJson::saturating_integer(
-                            i128::try_from(recorded.reads.len()).expect("a cohort size fits"),
-                        ),
-                    ),
+                    member("detail", detail_of(failure)),
+                    disposition,
+                    member("n", n),
+                    schema,
+                ]),
+                fact,
+            )
+        } else if matches!(recorded.family, FactFamily::Group | FactFamily::Gather) {
+            (
+                CanonicalJson::object_of_distinct_members(vec![
+                    member("n", count(&recorded.reads)),
                     member(
                         "outcomes",
                         labels(result.labels.as_ref().expect("a cohort result has a set")),
@@ -1736,21 +1804,15 @@ impl<'r> Driver<'r, '_> {
             } else {
                 CanonicalJson::null()
             };
-            let detail = self
-                .attempts
-                .get(&fact)
-                .and_then(|governing| governing.conditions.classification().detail())
-                .map_or_else(
-                    CanonicalJson::null,
-                    giwri_engine::DispositionDetail::to_canonical_value,
-                );
+            let detail = detail_of(
+                self.attempts
+                    .get(&fact)
+                    .and_then(|governing| governing.conditions.classification().detail()),
+            );
             (
                 CanonicalJson::object_of_distinct_members(vec![
                     member("detail", detail),
-                    member(
-                        "disposition",
-                        CanonicalJson::string(result.disposition.key()),
-                    ),
+                    disposition,
                     member("outcomes", outcomes),
                     schema,
                 ]),
@@ -1879,6 +1941,7 @@ impl<'r> Driver<'r, '_> {
         self.fates.insert(fact, (fate, resolution));
         self.visits_report.push(AwakenVisit {
             summon: self.plan.nodes()[node].name.to_string(),
+            member: self.mapped_key(fact),
             disposition: disposition_keyword(disposition).to_owned(),
             attempted: governing.is_some(),
             diagnostic: told.diagnostic(),
@@ -1933,6 +1996,7 @@ impl<'r> Driver<'r, '_> {
         .at(&location)?;
         self.visits_report.push(AwakenVisit {
             summon: name.to_string(),
+            member: None,
             disposition: disposition_keyword(disposition).to_owned(),
             attempted: false,
             diagnostic,
@@ -2106,7 +2170,8 @@ fn settled_result(
                 &node.tests[*test],
                 disposition,
                 output,
-                conditions,
+                conditions.and_then(|conditions| conditions.classification().detail()),
+                conditions.map(giwri_engine::WakingResultConditionFacts::attempt),
             )
         })
         .collect();
@@ -2240,6 +2305,8 @@ struct Recovered {
     visits: HashMap<VisitPath, LoopVisitRecord>,
     node_of: HashMap<RecordId, usize>,
     stops: HashMap<Occurrence, RecordId>,
+    /// Every recorded membership and Gather.
+    populations: mapped::Populations,
     /// Each attempted Activation's Wakings, in attempt order.
     wakings: HashMap<RecordId, Vec<giwri_engine::Waking>>,
     /// Every admitted Activation with no fate yet, in admission order.
@@ -2254,6 +2321,8 @@ struct Unsettled {
     scope: VisitPath,
     inputs: Vec<PinnedInput>,
     states: Vec<PinnedInput>,
+    /// The `MappedOccurrence` it runs, when it is a member of an expansion.
+    occurrence: Option<RecordId>,
     set: giwri_engine::ResolvedInputSet,
 }
 
@@ -2446,7 +2515,7 @@ fn recovered_projection(
     let mut captured = HashMap::new();
     let mut node_of = HashMap::new();
     let mut unsettled = Vec::new();
-    let mut pending: Vec<(RecordId, giwri_engine::consumer_admission::ConsumerFact)> = Vec::new();
+    let (populations, mut pending) = mapped::recover(&load, plan, &scope_of)?;
     for decision in &decisions {
         let node = pinned_node(plan, decision.key().consumer(), decision.id())?;
         let mut scope = scope_of(decision.key().scope_path())?;
@@ -2462,6 +2531,12 @@ fn recovered_projection(
         let split = positions.len().saturating_sub(declared);
         let states = positions[split..].iter().map(PinnedInput::fact).collect();
         let reads = giwri_engine::consumer_admission::admission_reads(&positions);
+        let member = mapped::member_anchor(&populations, decision)?;
+        let anchors = match member {
+            Some((expansion, _)) => vec![expansion],
+            None => decision.key().anchors().to_vec(),
+        };
+        let occurrence = member.map(|(_, occurrence)| occurrence);
         let activation = decision.activation();
         node_of.insert(activation, node);
         if let giwri_engine::FrontierState::BoundaryResolved { observation } =
@@ -2522,19 +2597,21 @@ fn recovered_projection(
                 scope: scope.clone(),
                 inputs: inputs.to_vec(),
                 states: states.to_vec(),
+                occurrence,
                 set: set.clone(),
             });
         }
         pending.push((
             activation,
-            giwri_engine::consumer_admission::ConsumerFact {
-                family: giwri_engine::consumer_admission::FactFamily::Activation,
+            ConsumerFact {
+                family: FactFamily::Activation,
                 node,
                 scope,
-                anchors: decision.key().anchors().to_vec(),
+                anchors,
                 reads,
                 result,
                 states,
+                occurrences: occurrence.into_iter().collect(),
             },
         ));
     }
@@ -2544,14 +2621,15 @@ fn recovered_projection(
         let loop_index = scope.last().expect("a final visit is a visit").0;
         pending.push((
             record.id(),
-            giwri_engine::consumer_admission::ConsumerFact {
-                family: giwri_engine::consumer_admission::FactFamily::Exhaustion,
+            ConsumerFact {
+                family: FactFamily::Exhaustion,
                 node: plan.loops()[loop_index].exhaustion,
                 scope,
                 anchors: record.anchors().to_vec(),
                 reads: Vec::new(),
                 result: Some(SettledResult::recorded(None)),
                 states: Vec::new(),
+                occurrences: Vec::new(),
             },
         ));
     }
@@ -2560,15 +2638,14 @@ fn recovered_projection(
         let node = pinned_node(plan, record.key().group(), record.id())?;
         pending.push((
             record.id(),
-            giwri_engine::consumer_admission::ConsumerFact {
-                family: giwri_engine::consumer_admission::FactFamily::Group,
+            cohort_fact(
+                &plan.nodes()[node],
                 node,
-                scope: scope_of(record.key().scope_path())?,
-                anchors: record.key().anchors().to_vec(),
-                reads: record.members().to_vec(),
-                result: Some(cohort_result(record.outcomes().iter().cloned())),
-                states: Vec::new(),
-            },
+                scope_of(record.key().scope_path())?,
+                record.key().anchors().to_vec(),
+                record.members().to_vec(),
+                record.outcomes().iter().cloned(),
+            ),
         ));
     }
     let mut facts = AdmissionProjection::default();
@@ -2591,6 +2668,7 @@ fn recovered_projection(
         visits,
         node_of,
         stops,
+        populations,
         wakings,
         unsettled,
     })
@@ -2609,7 +2687,7 @@ fn pinned_node(
 /// Join recorded facts in causal order: each once everything it names has.
 fn join_in_causal_order(
     projection: &mut AdmissionProjection,
-    mut pending: Vec<(RecordId, giwri_engine::consumer_admission::ConsumerFact)>,
+    mut pending: Vec<(RecordId, ConsumerFact)>,
 ) -> Result<(), String> {
     while !pending.is_empty() {
         let before = pending.len();
@@ -2991,9 +3069,12 @@ pub(super) fn resume(
         visits,
         node_of,
         stops,
+        mut populations,
         wakings,
         unsettled,
     } = recovered;
+    populations.load_items(content).map_err(refuse)?;
+    let started = wakings.keys().copied().collect();
     let mut driver = Driver {
         arbiter: &arbiter,
         ritual,
@@ -3019,6 +3100,8 @@ pub(super) fn resume(
         invocation_record: invocation_record.id(),
         capture: (admission_capture.id(), admission_capture.tree()),
         captured,
+        populations,
+        started,
         crossings: super::Crossings {
             anchor: anchored,
             config: &config,
@@ -3069,6 +3152,7 @@ pub(super) fn resume(
 }
 
 mod explain;
+mod mapped;
 
 pub(crate) use explain::branch_outcome as consumer_branch_outcome;
 pub(crate) use explain::{branch_overlay as consumer_branch_overlay, path_key};
@@ -3081,6 +3165,8 @@ mod condition_tests;
 mod delivery_tests;
 #[cfg(test)]
 mod explain_tests;
+#[cfg(test)]
+mod mapped_tests;
 #[cfg(test)]
 mod overlay_tests;
 #[cfg(test)]

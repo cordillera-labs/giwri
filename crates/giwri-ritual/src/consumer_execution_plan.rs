@@ -81,7 +81,7 @@ impl PlanSource {
 }
 
 /// One input of a node, in authored order: the declared inputs, then stdin,
-/// then a Publish boundary's source.
+/// then a Publish boundary's source. A site's one input is its collection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanInput {
     /// What the input reads.
@@ -181,6 +181,8 @@ pub struct PlanCohort {
     pub fail_fast: Option<FailFast>,
     /// The declared count outcomes.
     pub outcomes: BTreeMap<Name, CohortOutcome>,
+    /// The slots a Gather resolves; a group has none.
+    pub slots: BTreeSet<Name>,
 }
 
 /// One node of the plan.
@@ -202,6 +204,8 @@ pub struct PlanNode {
     pub group_of: Option<usize>,
     /// The expansion site it is the template of.
     pub template_of: Option<usize>,
+    /// The template a site admits once per member.
+    pub template: Option<usize>,
     /// A continuation-only member anchored at or after the decision point:
     /// it is admitted only when a continuation follows.
     pub runs_only_when_continuing: bool,
@@ -258,6 +262,7 @@ impl ConsumerExecutionPlan {
                 exhaustion_of: node.exhaustion_of,
                 group_of: node.group_of,
                 template_of: node.template_of,
+                template: node.template,
                 runs_only_when_continuing: model.continuation_only[index]
                     && model.runs_before_continuation[index],
                 inputs: node
@@ -270,6 +275,13 @@ impl ConsumerExecutionPlan {
                         previous: input.previous,
                         previous_loop: input.previous_loop,
                     })
+                    .chain(node.collection.iter().map(|collection| PlanInput {
+                        source: PlanSource::of(collection),
+                        optional: false,
+                        guard: None,
+                        previous: false,
+                        previous_loop: None,
+                    }))
                     .collect(),
                 states: node
                     .states
@@ -287,6 +299,7 @@ impl ConsumerExecutionPlan {
                     site: cohort.site,
                     fail_fast: cohort.fail_fast.clone(),
                     outcomes: cohort.outcomes.clone(),
+                    slots: alphabets.derived[&node.name][0].slots.clone(),
                 }),
                 tests: alphabets.tests.get(&node.name).cloned().unwrap_or_default(),
             })

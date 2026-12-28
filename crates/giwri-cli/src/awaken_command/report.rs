@@ -9,6 +9,9 @@ use std::fmt::Write as _;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AwakenVisit {
     pub summon: String,
+    /// The mapped key of the member of an expansion this Activation ran.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub member: Option<String>,
     pub disposition: String,
     pub attempted: bool,
     /// The live reason for an end the engine brought about itself, rendered for
@@ -36,6 +39,16 @@ pub struct AwakenVisit {
     /// caches all published, or that bound none.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub caches: Vec<String>,
+}
+
+impl AwakenVisit {
+    /// The Summon, and which member of its expansion this was.
+    fn name(&self) -> String {
+        self.member.as_ref().map_or_else(
+            || self.summon.clone(),
+            |member| giwri_protocol::mapped_name(&self.summon, member),
+        )
+    }
 }
 
 pub(super) fn disposition_keyword(disposition: Disposition) -> &'static str {
@@ -511,13 +524,15 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
         );
     }
     if outcome.frontier == OutcomeFrontier::Open || outcome.failures + outcome.ambiguous > 0 {
-        // A Waking attempted, or a boundary crossing begun (which reports
-        // what it created), that did not resolve.
+        // Everything that did not resolve, except a member cancelled before
+        // it began: a Waking attempted, a boundary crossing, or an expansion
+        // site whose collection has no membership.
         let details: Vec<String> = payload
             .visits
             .iter()
             .filter(|visit| {
-                (visit.attempted || visit.created.is_some()) && visit.disposition != "resolved"
+                visit.disposition != "resolved"
+                    && (visit.attempted || visit.disposition != "cancelled")
             })
             .map(render_unresolved_visit)
             .collect();
@@ -531,7 +546,7 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
     // operator may expect.
     for visit in &payload.visits {
         for cache in &visit.caches {
-            let _ = write!(summary, "; {}: {cache}", visit.summon);
+            let _ = write!(summary, "; {}: {cache}", visit.name());
         }
     }
     if !outcome.cycles.is_empty() {
@@ -562,9 +577,10 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
 /// changed its destination says so, and says that a Summon declaring that
 /// outcome is what consumes it.
 fn render_unresolved_visit(visit: &AwakenVisit) -> String {
+    let name = visit.name();
     let mut rendered = match &visit.diagnostic {
-        Some(diagnostic) => format!("{} ({}: {diagnostic})", visit.summon, visit.disposition),
-        None => format!("{} ({})", visit.summon, visit.disposition),
+        Some(diagnostic) => format!("{name} ({}: {diagnostic})", visit.disposition),
+        None => format!("{name} ({})", visit.disposition),
     };
     if visit.disposition == disposition_keyword(Disposition::PublishAmbiguous) {
         rendered.push_str(
@@ -662,6 +678,7 @@ mod tests {
             sandbox: "linux".to_owned(),
             visits: vec![AwakenVisit {
                 summon: "review".to_owned(),
+                member: None,
                 disposition: "execution_failed".to_owned(),
                 attempted: true,
                 diagnostic: None,
@@ -752,6 +769,7 @@ mod tests {
             sandbox: "linux".to_owned(),
             visits: vec![AwakenVisit {
                 summon: "build".to_owned(),
+                member: None,
                 disposition: "resolved".to_owned(),
                 attempted: true,
                 diagnostic: None,
@@ -784,6 +802,7 @@ mod tests {
             visits: vec![
                 AwakenVisit {
                     summon: "prepare".to_owned(),
+                    member: None,
                     disposition: "execution_failed".to_owned(),
                     attempted: true,
                     diagnostic: Some("sandbox unavailable".to_owned()),
@@ -792,6 +811,7 @@ mod tests {
                 },
                 AwakenVisit {
                     summon: "publish".to_owned(),
+                    member: None,
                     disposition: "publish_ambiguous".to_owned(),
                     attempted: true,
                     diagnostic: None,
@@ -800,6 +820,7 @@ mod tests {
                 },
                 AwakenVisit {
                     summon: "never".to_owned(),
+                    member: None,
                     disposition: "cancelled".to_owned(),
                     attempted: false,
                     diagnostic: None,

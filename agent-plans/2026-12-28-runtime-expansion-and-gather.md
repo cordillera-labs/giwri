@@ -30,9 +30,9 @@ The owner settled five decisions on 2026-12-28 and authorized implementation the
 - [x] 1.1 Population codec: both worked examples byte-for-byte, order independence, and each refusal in the encoding's conformance obligation 4 and 5.
 - [x] 1.2 Membership decision: limit, invalid key, duplicate key, which failure wins, the empty collection, duplicate content, reorder.
 - [x] 1.3 Validator and reference model: a site's failure is reachable, its handler is admissible, its population's consumers are not admitted beside it, and an unhandled failure is reported.
-- [ ] 1.4 Scheduler: membership before members, one admission per occurrence, zero members, a Gather only after every member, per-visit expansion.
-- [ ] 1.5 Real-binary fixture 16: `split` → expansion → Gather → consumer, including failed members and the delivered directory.
-- [ ] 1.6 Resume: interruption before and after membership, partly settled members, no producer rerun.
+- [x] 1.4 Scheduler: membership before members, one admission per occurrence, zero members, a Gather only after every member, per-visit expansion.
+- [x] 1.5 Real-binary fixture 16: `split` → expansion → Gather → consumer, including failed members and the delivered directory.
+- [x] 1.6 Resume: interruption before and after membership, partly settled members, no producer rerun.
 
 Each group is written, and seen to fail, immediately before the phase that satisfies it.
 
@@ -52,15 +52,15 @@ Each group is written, and seen to fail, immediately before the phase that satis
 ## Phase 4: Execution
 
 - [x] 4.1 The pure membership decision.
-- [ ] 4.2 The scheduler expands sites and admits members.
-- [ ] 4.3 The driver records membership, delivers `expansion.item`, and settles sites, failed ones included.
-- [ ] 4.4 The Gather records its population and resolution, and delivers the directory.
-- [ ] 4.5 `invoke` accepts Expansions and Gathers.
+- [x] 4.2 The scheduler expands sites and admits members.
+- [x] 4.3 The driver records membership, delivers `expansion.item`, and settles sites, failed ones included.
+- [x] 4.4 The Gather records its population and resolution, and delivers the directory.
+- [x] 4.5 `invoke` accepts Expansions and Gathers.
 
 ## Phase 5: Resume and groups
 
 - [ ] 5.1 Recovery rebuilds expansions, members, and Gathers from records alone.
-- [ ] 5.2 Groups over an expansion, fail-fast included, live and resumed.
+- [x] 5.2 Groups over an expansion, fail-fast included, live and resumed.
 
 ## Phase 6: Inspection and examples
 

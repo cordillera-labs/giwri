@@ -560,6 +560,7 @@ fn recorded_facts_outside_the_pinned_plan_or_lineage_are_refused() {
         reads: Vec::new(),
         result: None,
         states: Vec::new(),
+        occurrences: Vec::new(),
     };
     let mut projection = giwri_engine::consumer_admission::AdmissionProjection::default();
     assert!(

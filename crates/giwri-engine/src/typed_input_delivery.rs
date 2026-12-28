@@ -958,6 +958,9 @@ fn reject_target_collision(
 /// The reserved slot name of the engine-projected disposition fact.
 const DISPOSITION_SLOT: &str = "disposition";
 
+/// The reserved producer of `expansion.item`.
+const EXPANSION: &str = "expansion";
+
 /// The source a recorded descriptor names. A loop-visit counter is spelled
 /// `visit.number` or `visit.max_visits`, which is also how a resolution of a
 /// Summon named `visit` is spelled, so the record the descriptor names, a
@@ -992,8 +995,15 @@ fn check_provenance(
             RecordKind::ActivationResolution,
             RecordKind::TerminalDisposition,
             RecordKind::GroupResult,
+            RecordKind::GatherResolution,
+            RecordKind::ExpansionInstance,
             RecordKind::Capture,
         ],
+        // `expansion` is a reserved producer name, so this names only the
+        // item one member of an expansion was mapped from.
+        ValueSource::Resolution(reference) if reference.producer.as_str() == EXPANSION => {
+            &[RecordKind::MappedOccurrence]
+        }
         ValueSource::Resolution(_) => &[RecordKind::ActivationResolution],
     };
     if required.contains(&provenance.kind()) {

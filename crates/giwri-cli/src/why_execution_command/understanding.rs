@@ -29,9 +29,11 @@ use giwri_protocol::{
     ExhaustionBranch, ExhaustionExplanation, FACT_USE_SCHEMA, FactUse, FactUseBranch, FactUser,
     GROUP_RESULT_EXPLANATION_SCHEMA, GROUP_STOP_EXPLANATION_SCHEMA, GroupResultBranch,
     GroupResultExplanation, GroupStopBranch, GroupStopExplanation, MachineEnvelope,
-    OverlayActivation, OverlayBranch, OverlayFact, OverlayInput, SUMMON_EXPLANATION_SCHEMA,
-    SummonBranch, SummonExplanation, SummonScope, TopologyThreshold, TraceNode, TraceStep,
+    OverlayActivation, OverlayBranch, OverlayFact, OverlayInput, OverlayResult,
+    SUMMON_EXPLANATION_SCHEMA, SummonBranch, SummonExplanation, SummonScope, TopologyThreshold,
+    TraceNode, TraceStep,
 };
+use giwri_ritual::PlanNodeKind;
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::fmt::Write as _;
 
@@ -195,6 +197,18 @@ fn continuation_of(recorded: &Recorded, fact: RecordId) -> Option<RecordId> {
             .iter()
             .find(|record| record.id() == fact)
             .map(giwri_engine::GroupResultRecord::owner),
+        RecordKind::ExpansionInstance => recorded
+            .populations
+            .expansions
+            .iter()
+            .find(|record| record.id() == fact)
+            .map(|record| record.parts().owner),
+        RecordKind::GatherResolution => recorded
+            .populations
+            .gathers
+            .iter()
+            .find(|record| record.id() == fact)
+            .map(|record| record.parts().owner),
         _ => recorded
             .group_stops
             .iter()
@@ -209,6 +223,8 @@ const fn family_name(kind: RecordKind) -> &'static str {
         RecordKind::Activation => "Activation",
         RecordKind::Exhaustion => "Exhaustion",
         RecordKind::GroupResult => "GroupResult",
+        RecordKind::ExpansionInstance => "ExpansionInstance",
+        RecordKind::GatherResolution => "GatherResolution",
         _ => "GroupStop",
     }
 }
@@ -267,7 +283,12 @@ fn branch_pins<'v>(recorded: &Recorded, view: &'v InstanceView, index: usize) ->
             anchors,
         })
         .collect();
-    BranchPins::of(&branch.activations, &branch.cohorts, &exhaustions)
+    BranchPins::of(
+        &branch.activations,
+        &branch.expansions,
+        &branch.cohorts,
+        &exhaustions,
+    )
 }
 
 // ── What a pinned position reads ────────────────────────────────────────
@@ -310,6 +331,10 @@ fn reads_of<'r>(name: &'r Name, summon: &'r ConsumerSummon, position: usize) -> 
         .nth(position - control.inputs.len())
         .expect("a pinned position is an input, stdin, or a declared state")
 }
+
+/// The root of a position that reads its member's item, which a trace follows
+/// on to the expansion that recorded it.
+const EXPANSION_ITEM: &str = "expansion_item";
 
 /// One position's authored source, the loop state it selects, its root,
 /// and the producer slot it reads.
@@ -395,19 +420,13 @@ fn position_of(ritual: &ConsumerRitual, consumer: &Name, input: &OverlayInput) -
         "value" => None,
         "absent" => Some("absent"),
         "visit_number" | "visit_limit" => Some("visit_counter"),
-        // A given value is an invocation value or the admission Capture: a
-        // state's seed is answered above, and the Expansion item, the one
-        // other given source, is refused before a run starts.
-        _ => Some(
-            if matches!(
-                path.map(|path| &path.source),
-                Some(AdmissionValueSource::Invocation(_))
-            ) {
-                "invocation"
-            } else {
-                "capture"
-            },
-        ),
+        // A given value is an invocation value, a member's item or the
+        // admission Capture: a state's seed is answered above.
+        _ => Some(match path.map(|path| &path.source) {
+            Some(AdmissionValueSource::Invocation(_)) => "invocation",
+            Some(AdmissionValueSource::ExpansionItem) => EXPANSION_ITEM,
+            _ => "capture",
+        }),
     };
     position
 }
@@ -441,7 +460,12 @@ pub fn explain_summon(
     let node = Name::new(summon)
         .ok()
         .and_then(|name| plan.node_named(&name))
-        .filter(|node| plan.nodes()[*node].kind == giwri_ritual::PlanNodeKind::Summon)
+        .filter(|node| {
+            matches!(
+                plan.nodes()[*node].kind,
+                PlanNodeKind::Summon | PlanNodeKind::Site
+            )
+        })
         .ok_or_else(|| {
             GiwriError::from(ExecError::new(
                 location,
@@ -487,6 +511,26 @@ fn summon_branch(
         })
         .chain(
             branch
+                .expansions
+                .iter()
+                .filter(|expansion| expansion.site == summon)
+                .map(|expansion| SummonScope {
+                    scope: expansion.scope.clone(),
+                    kind: "expansion".to_owned(),
+                    admitted: true,
+                    class: "settled".to_owned(),
+                    activation: None,
+                    admission: None,
+                    result: Some(OverlayResult {
+                        fate: expansion.expansion.clone(),
+                        disposition: expansion.disposition.clone(),
+                        outcomes: None,
+                    }),
+                    misses: Vec::new(),
+                }),
+        )
+        .chain(
+            branch
                 .claimants
                 .iter()
                 .filter(|claimant| claimant.summon == summon && claimant.activation.is_none())
@@ -507,10 +551,17 @@ fn summon_branch(
             .cmp(&crate::awaken_command::path_key(&right.scope))
     });
     let never_reachable = scopes.is_empty().then(|| {
+        let plan = view.pinned.validated().execution_plan();
+        // A template is claimed only by its site's recorded members.
+        if let Some(site) = plan.nodes()[node].template_of {
+            return format!(
+                "no recorded expansion of '{}' has a member in this branch",
+                plan.nodes()[site].name
+            );
+        }
         // A Summon in the root scope always has a claimant or a fact, and
         // so does one in a loop with a recorded visit: with neither, some
         // enclosing loop was never entered. Name the outermost.
-        let plan = view.pinned.validated().execution_plan();
         let mut enclosing = Vec::new();
         let mut scope = plan.nodes()[node].scope;
         while let Some(loop_index) = scope {
@@ -625,17 +676,44 @@ fn trace_node(
             steps,
         };
     }
+    if let Some(expansion) = branch
+        .expansions
+        .iter()
+        .find(|expansion| expansion.expansion == current)
+    {
+        let step = TraceStep {
+            position: 0,
+            source: collection_of(ritual, &expansion.site).to_string(),
+            state: None,
+            resolution: "collection".to_owned(),
+            fact: Some(expansion.producer.fact.clone()),
+            root: None,
+            seed: None,
+        };
+        return TraceNode {
+            fact: current,
+            summon: expansion.site.clone(),
+            scope: expansion.scope.clone(),
+            continuation,
+            boundary: None,
+            steps: vec![step],
+        };
+    }
     let activation = branch
         .activations
         .iter()
         .find(|item| item.activation == current)
-        .expect("a pinned fact of a branch is one of its Activations or group results");
+        .expect("a pinned fact of a branch is an Activation, an expansion or a cohort's result");
     let consumer = name(&activation.node);
     let steps = pins
         .backward(&current)
         .iter()
         .map(|input| {
             let position = position_of(ritual, &consumer, input);
+            let item = activation
+                .member
+                .as_ref()
+                .filter(|_| position.root == Some(EXPANSION_ITEM));
             TraceStep {
                 position: input.position,
                 source: position.source,
@@ -644,7 +722,9 @@ fn trace_node(
                     .resolution
                     .clone()
                     .unwrap_or_else(|| input.kind.clone()),
-                fact: input.fact.as_ref().map(|fact| fact.fact.clone()),
+                fact: item
+                    .map(|member| member.expansion.clone())
+                    .or_else(|| input.fact.as_ref().map(|fact| fact.fact.clone())),
                 root: position.root.map(str::to_owned),
                 seed: position.seed,
             }
@@ -652,7 +732,7 @@ fn trace_node(
         .collect();
     TraceNode {
         fact: current,
-        summon: activation.node.clone(),
+        summon: activation.name(),
         scope: activation.scope.clone(),
         continuation,
         boundary: ritual.summons[&consumer]
@@ -778,6 +858,10 @@ fn consumer_place(branch: &OverlayBranch, recorded: &Recorded, consumer: &str) -
     if let Some(cohort) = branch.cohorts.iter().find(|item| item.result == consumer) {
         return (cohort.group.clone(), cohort.scope.clone());
     }
+    let mut expansions = branch.expansions.iter();
+    if let Some(expansion) = expansions.find(|item| item.expansion == consumer) {
+        return (expansion.site.clone(), expansion.scope.clone());
+    }
     let visit = branch
         .visits
         .iter()
@@ -795,18 +879,31 @@ fn user(
     item: &Use,
 ) -> FactUser {
     let (of, scope) = consumer_place(branch, recorded, &item.consumer);
-    let source = matches!(item.by, UseKind::Input | UseKind::Guard).then(|| {
-        let input = position_input(branch, item);
-        position_of(ritual, &name(&of), input).source
-    });
+    let source = match item.by {
+        UseKind::Input | UseKind::Guard => {
+            let input = position_input(branch, item);
+            Some(position_of(ritual, &name(&of), input).source)
+        }
+        UseKind::Collection => Some(collection_of(ritual, &of).to_string()),
+        UseKind::Anchor | UseKind::Evidence | UseKind::Member => None,
+    };
+    let member = branch
+        .activations
+        .iter()
+        .find(|activation| activation.activation == item.consumer);
     FactUser {
         consumer: item.consumer.clone(),
-        of,
+        of: member.map_or(of, OverlayActivation::name),
         scope,
         by: item.by.keyword().to_owned(),
         position: item.position,
         source,
     }
+}
+
+/// The collection the site `site` maps.
+fn collection_of<'r>(ritual: &'r ConsumerRitual, site: &str) -> &'r SlotRef {
+    &ritual.expansions[&name(site)].collection
 }
 
 /// The pinned position an input or guard use was recorded at.
@@ -843,12 +940,16 @@ fn uses_in(
     pins.forward(fact)
         .filter(|item| {
             slot.is_none_or(|slot| {
-                item.by == UseKind::Input && {
-                    let (of, _) = consumer_place(branch, recorded, &item.consumer);
-                    position_of(ritual, &name(&of), position_input(branch, item))
-                        .slot
-                        .as_ref()
-                        == Some(slot)
+                let (of, _) = consumer_place(branch, recorded, &item.consumer);
+                match item.by {
+                    UseKind::Input => {
+                        position_of(ritual, &name(&of), position_input(branch, item))
+                            .slot
+                            .as_ref()
+                            == Some(slot)
+                    }
+                    UseKind::Collection => collection_of(ritual, &of).slot == *slot,
+                    _ => false,
                 }
             })
         })
@@ -939,14 +1040,12 @@ pub fn explain_fact(
     let (of, scope) = consumer_place(first, recorded, &fact);
     let slot = slot
         .map(|slot| {
-            let declared = (id.kind() == RecordKind::Activation)
-                .then(|| Name::new(slot).ok())
-                .flatten()
-                .filter(|slot| {
-                    view.pinned.validated().ritual().summons[&name(&of)]
-                        .slots
-                        .contains_key(slot)
-                });
+            let ritual = view.pinned.validated().ritual();
+            let declared = Name::new(slot).ok().filter(|slot| match id.kind() {
+                RecordKind::Activation => ritual.summons[&name(&of)].slots.contains_key(slot),
+                RecordKind::GatherResolution => ritual.gathers[&name(&of)].slots.contains_key(slot),
+                _ => false,
+            });
             declared.ok_or_else(|| {
                 GiwriError::from(ExecError::new(
                     location,
@@ -974,6 +1073,10 @@ pub fn explain_fact(
             }
         })
         .collect();
+    let mut activations = first.activations.iter();
+    let of = activations
+        .find(|activation| activation.activation == fact)
+        .map_or(of, OverlayActivation::name);
     Ok(FactUse {
         fact_schema: FACT_USE_SCHEMA,
         graph_instance: view.overlay.graph_instance.clone(),
@@ -1259,7 +1362,7 @@ fn member_line(prefix: &str, member: &OverlayActivation, state: bool) -> String 
     let mut line = format!(
         "  {prefix} {} ({} at {}):",
         member.activation,
-        member.node,
+        member.name(),
         place(&member.scope),
     );
     if state {
@@ -1366,14 +1469,21 @@ pub fn explain_group_stop(
                 .activations
                 .iter()
                 .filter(|activation| {
-                    declared.members.contains(&activation.node)
+                    // A population's members are anchored on the expansion
+                    // of the site the group is over, static ones on their
+                    // own facts.
+                    let own = activation.admission.anchors.iter();
+                    let anchors: Vec<&String> = activation.member.as_ref().map_or_else(
+                        || own.map(|anchor| &anchor.fact).collect(),
+                        |member| vec![&member.expansion],
+                    );
+                    let belongs = match &declared.template {
+                        Some(template) => *template == activation.node,
+                        None => declared.members.contains(&activation.node),
+                    };
+                    belongs
                         && activation.scope == stop.scope
-                        && activation
-                            .admission
-                            .anchors
-                            .iter()
-                            .map(|anchor| &anchor.fact)
-                            .eq(stop.anchors.iter())
+                        && anchors.into_iter().eq(stop.anchors.iter())
                 })
                 .collect();
             let pick = |keep: &dyn Fn(&OverlayActivation) -> bool| -> Vec<OverlayActivation> {
@@ -1440,7 +1550,7 @@ pub fn group_stop_text(answer: &GroupStopExplanation) -> String {
             lines.push(format!(
                 "  cancelled {} ({} at {})",
                 member.activation,
-                member.node,
+                member.name(),
                 place(&member.scope)
             ));
         }

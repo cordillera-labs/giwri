@@ -7,6 +7,9 @@
 //! loop's latest visit is open, so the tree's height follows how deeply the
 //! run is nested rather than how long it has gone on.
 //!
+//! An expansion's members fold the same way, one line for all that ended
+//! alike, so a population of a thousand is as readable as one of three.
+//!
 //! A symbol or color stands for something GIWRI itself recorded: how an
 //! Activation settled, that a result was the evidence for another visit, or
 //! what class of leaf ended a branch. An outcome's name belongs to the
@@ -15,8 +18,8 @@
 use crate::awaken_command::{OutcomeFrontier, OutcomeReport};
 use crate::execute::PresentationPolicy;
 use giwri_protocol::{
-    OverlayActivation, OverlayBranch, OverlayCohort, OverlayLeaf, OverlayVisit, RuntimeOverlay,
-    StaticTopology,
+    OverlayActivation, OverlayBranch, OverlayCohort, OverlayExpansion, OverlayLeaf, OverlayVisit,
+    RuntimeOverlay, StaticTopology,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -46,12 +49,12 @@ pub(crate) fn render(
     let ranks = dataflow_ranks(topology);
     let name = policy.paint(BOLD, &topology.ritual);
     if let [branch] = overlay.branches.as_slice() {
-        let tree = Tree::new(branch, &ranks, policy);
+        let tree = Tree::new(branch, &ranks, topology, policy);
         return format!("{name}  {}{}", standing(branch, policy), tree.body());
     }
     let mut text = format!("{name}  {} branches", overlay.branches.len());
     for branch in &overlay.branches {
-        let tree = Tree::new(branch, &ranks, policy);
+        let tree = Tree::new(branch, &ranks, topology, policy);
         let _ = write!(
             text,
             "\n\n{}  {}{}",
@@ -180,9 +183,27 @@ fn tries(activation: &OverlayActivation) -> Option<String> {
     })
 }
 
+/// How many of the members that ended alike are named.
+const NAMED_MEMBERS: usize = 5;
+
+/// The mapped keys of `members`, the first few by name.
+fn keys(members: &[&OverlayActivation]) -> String {
+    let mut named: Vec<String> = members
+        .iter()
+        .take(NAMED_MEMBERS)
+        .filter_map(|member| member.member.as_ref())
+        .map(|member| member.key.escape_debug().to_string())
+        .collect();
+    if members.len() > NAMED_MEMBERS {
+        named.push(format!("{} more", members.len() - NAMED_MEMBERS));
+    }
+    named.join(", ")
+}
+
 struct Tree<'a> {
     branch: &'a OverlayBranch,
     ranks: &'a BTreeMap<&'a str, usize>,
+    topology: &'a StaticTopology,
     policy: PresentationPolicy,
 }
 
@@ -190,11 +211,13 @@ impl<'a> Tree<'a> {
     const fn new(
         branch: &'a OverlayBranch,
         ranks: &'a BTreeMap<&'a str, usize>,
+        topology: &'a StaticTopology,
         policy: PresentationPolicy,
     ) -> Self {
         Self {
             branch,
             ranks,
+            topology,
             policy,
         }
     }
@@ -265,10 +288,16 @@ impl<'a> Tree<'a> {
         let path = visit.map_or("", |visit| visit.path.as_str());
         let mut items = Vec::new();
         let mut groups: BTreeMap<(&str, Option<&str>), Vec<&OverlayActivation>> = BTreeMap::new();
+        let mut mapped: BTreeMap<&str, Vec<&OverlayActivation>> = BTreeMap::new();
         for activation in self.branch.activations.iter().filter(|it| it.scope == path) {
             if let Some(group) = &activation.admission.group {
                 groups
                     .entry((&group.group, group.result.as_deref()))
+                    .or_default()
+                    .push(activation);
+            } else if let Some(member) = &activation.member {
+                mapped
+                    .entry(&member.expansion)
                     .or_default()
                     .push(activation);
             } else {
@@ -286,6 +315,23 @@ impl<'a> Tree<'a> {
                 group,
                 self.group(group, result, &members),
             ));
+        }
+        for expansion in self.branch.expansions.iter().filter(|it| it.scope == path) {
+            let members = mapped.remove(&*expansion.expansion).unwrap_or_default();
+            items.push((
+                self.rank(&expansion.site),
+                &expansion.site,
+                self.expansion(expansion, &members),
+            ));
+        }
+        for cohort in self.branch.cohorts.iter().filter(|it| it.scope == path) {
+            if self.topology.is_gather(&cohort.group) {
+                items.push((
+                    self.rank(&cohort.group),
+                    &cohort.group,
+                    self.group(&cohort.group, Some(&cohort.result), &[]),
+                ));
+            }
         }
         for entry in self.loops_in(visit) {
             items.push((self.rank(entry), entry, self.recurrence(entry, visit)));
@@ -343,13 +389,64 @@ impl<'a> Tree<'a> {
         if settled.is_some_and(|cohort| cohort.stop.is_some()) {
             let _ = write!(text, "  {}", self.policy.paint(DIM, "stopped early"));
         }
+        let (mapped, single): (Vec<_>, Vec<_>) =
+            members.iter().partition(|member| member.member.is_some());
+        let mut children: Vec<Item> = single
+            .into_iter()
+            .map(|member| self.activation(member))
+            .collect();
+        children.extend(self.population(&mapped));
+        Item { text, children }
+    }
+
+    /// One expansion: how many members it has, or why it has none, and the
+    /// members no group shows, folded by how they ended.
+    fn expansion(&self, expansion: &OverlayExpansion, members: &[&OverlayActivation]) -> Item {
+        let text = match &expansion.detail {
+            Some(detail) => format!(
+                "{} {}  {}",
+                self.mark(BROKEN),
+                self.policy.paint(BOLD, &expansion.site),
+                self.policy.paint(RED, detail)
+            ),
+            None => format!(
+                "{}  {} member{}",
+                self.policy.paint(BOLD, &expansion.site),
+                expansion.members.len(),
+                if expansion.members.len() == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            ),
+        };
         Item {
             text,
-            children: members
-                .iter()
-                .map(|member| self.activation(member))
-                .collect(),
+            children: self.population(members),
         }
+    }
+
+    /// Members of one expansion, one line for all that ended alike.
+    fn population(&self, members: &[&OverlayActivation]) -> Vec<Item> {
+        let mut alike: Vec<(String, Vec<&OverlayActivation>)> = Vec::new();
+        for member in members {
+            let text = self.activation(member).text;
+            match alike.iter_mut().find(|(line, _)| *line == text) {
+                Some((_, same)) => same.push(member),
+                None => alike.push((text, vec![member])),
+            }
+        }
+        alike
+            .into_iter()
+            .map(|(line, same)| Item {
+                text: format!(
+                    "{line}  {}",
+                    self.policy
+                        .paint(DIM, &format!("({}: {})", same.len(), keys(&same)))
+                ),
+                children: Vec::new(),
+            })
+            .collect()
     }
 
     fn cohort(&self, result: &str) -> Option<&'a OverlayCohort> {
@@ -442,10 +539,26 @@ impl<'a> Tree<'a> {
                 let group = it.admission.group.as_ref();
                 group.is_some_and(|group| group.result.as_ref() == Some(&fact.fact))
             });
+            let gathered = self
+                .cohort(&fact.fact)
+                .filter(|cohort| self.topology.is_gather(&cohort.group));
+            let members = members.chain(gathered.into_iter().flat_map(|cohort| {
+                let all = self.branch.activations.iter();
+                all.filter(|it| cohort.members.contains(&it.activation))
+            }));
+            let mut endings: Vec<(String, usize)> = Vec::new();
             for member in self.in_dataflow_order(members.collect()) {
                 let (outcomes, disposition) = ending(member);
-                details.push(told(&member.node, outcomes, disposition));
+                let text = told(&member.node, outcomes, disposition);
+                match endings.last_mut() {
+                    Some((same, count)) if *same == text && member.member.is_some() => *count += 1,
+                    _ => endings.push((text, 1)),
+                }
             }
+            details.extend(endings.into_iter().map(|(text, count)| match count {
+                1 => text,
+                _ => format!("{count} {text}"),
+            }));
         }
         if causes.is_empty() {
             causes.push("continued".to_owned());

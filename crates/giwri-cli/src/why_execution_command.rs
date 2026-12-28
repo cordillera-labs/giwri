@@ -55,7 +55,9 @@ use giwri_engine::{
     ReuseDecision, RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition,
     Waking, WakingResultEvidence,
 };
-use giwri_engine::{AdmissionRecord, ExhaustionRecord, GroupResultRecord, MemberClaimRecord};
+use giwri_engine::{
+    AdmissionRecord, ExhaustionRecord, GroupResultRecord, GroupStopRecord, MemberClaimRecord,
+};
 use giwri_history::{HistoryClosure, HistoryIdentity, RitualRevisionId};
 use giwri_store::{ContentStore, LocalObjectStore, Promised, RegisteredRecord, RegistrySnapshot};
 use serde::{Deserialize, Serialize};
@@ -892,7 +894,8 @@ pub struct Recorded {
     exhaustions: Vec<ExhaustionRecord>,
     group_results: Vec<GroupResultRecord>,
     member_claims: Vec<MemberClaimRecord>,
-    group_stops: Vec<giwri_engine::GroupStopRecord>,
+    populations: Populations,
+    group_stops: Vec<GroupStopRecord>,
     snapshot: Vec<RegisteredRecord>,
     frontier: ExecutionFrontier,
     definition_history: HistoryClosure,
@@ -998,6 +1001,33 @@ fn map_record_storage<T>(
     })
 }
 
+/// Every recorded expansion, its members, and every Gather over one.
+#[derive(Debug, Default)]
+struct Populations {
+    expansions: Vec<giwri_engine::ExpansionInstanceRecord>,
+    members: Vec<giwri_engine::MappedOccurrenceRecord>,
+    gathers: Vec<giwri_engine::GatherResolutionRecord>,
+}
+
+impl Populations {
+    fn read(reads: &Reads<'_>) -> Result<Self, GiwriError> {
+        Ok(Self {
+            expansions: reads.family(
+                RecordKind::ExpansionInstance,
+                giwri_engine::ExpansionInstanceRecord::decode,
+            )?,
+            members: reads.family(
+                RecordKind::MappedOccurrence,
+                giwri_engine::MappedOccurrenceRecord::decode,
+            )?,
+            gathers: reads.family(
+                RecordKind::GatherResolution,
+                giwri_engine::GatherResolutionRecord::decode,
+            )?,
+        })
+    }
+}
+
 impl Recorded {
     /// Reads every family this surface can answer from, through the ordinary
     /// trusted reads, and classifies the frontier through the one
@@ -1051,10 +1081,9 @@ impl Recorded {
         let input_sets = reads.family(RecordKind::ResolvedInputSet, ResolvedInputSet::decode)?;
         let runtime_resolutions =
             reads.family(RecordKind::RuntimeResolution, RuntimeResolution::decode)?;
-        let runtime_resolution_results = reads.family(
-            RecordKind::RuntimeResolutionResult,
-            RuntimeResolutionResult::decode,
-        )?;
+        let results = RuntimeResolutionResult::decode;
+        let runtime_resolution_results =
+            reads.family(RecordKind::RuntimeResolutionResult, results)?;
         let frontier = match giwri_engine::reconstruct_from_snapshot(
             reads.content,
             reads.snapshot,
@@ -1090,8 +1119,8 @@ impl Recorded {
         let exhaustions = reads.family(RecordKind::Exhaustion, ExhaustionRecord::decode)?;
         let group_results = reads.family(RecordKind::GroupResult, GroupResultRecord::decode)?;
         let member_claims = reads.family(RecordKind::MemberClaim, MemberClaimRecord::decode)?;
-        let group_stops =
-            reads.family(RecordKind::GroupStop, giwri_engine::GroupStopRecord::decode)?;
+        let populations = Populations::read(&reads)?;
+        let group_stops = reads.family(RecordKind::GroupStop, GroupStopRecord::decode)?;
         let definition_history = giwri_history::load_history(reads.content, &registry)
             .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
         Ok(Self {
@@ -1117,6 +1146,7 @@ impl Recorded {
             exhaustions,
             group_results,
             member_claims,
+            populations,
             group_stops,
             snapshot,
             frontier,

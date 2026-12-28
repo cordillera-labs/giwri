@@ -9,7 +9,9 @@
 
 use super::Recorded;
 use giwri_domain::{RecordId, RecordKind};
-use giwri_engine::{AdmittedCondition, AdmittedInput};
+use giwri_engine::{
+    AdmittedCondition, AdmittedInput, ExpansionInstanceRecord, MappedOccurrenceRecord,
+};
 use std::fmt::Write as _;
 
 /// The recorded admission's shapes are the runtime overlay's (plan §7.4),
@@ -22,7 +24,8 @@ pub use giwri_protocol::{
 
 impl Recorded {
     /// What a recorded fact is a fact of: an Activation's Summon, a
-    /// `GroupResult`'s group, or an `Exhaustion`'s loop entry.
+    /// `GroupResult`'s group, an `ExpansionInstance`'s site, a member of one,
+    /// a `GatherResolution`'s Gather, or an `Exhaustion`'s loop entry.
     pub(super) fn fact_of(&self, fact: RecordId) -> WhyAdmittedFact {
         let of = match fact.kind() {
             RecordKind::Activation => self
@@ -35,6 +38,28 @@ impl Recorded {
                 .iter()
                 .find(|record| record.id() == fact)
                 .map(|record| record.key().group().to_string()),
+            RecordKind::ExpansionInstance => self
+                .populations
+                .expansions
+                .iter()
+                .find(|record| record.id() == fact)
+                .map(|record| record.parts().key.consumer().to_string()),
+            RecordKind::MappedOccurrence => {
+                self.member(fact)
+                    .zip(self.expansion_of(fact))
+                    .map(|(member, expansion)| {
+                        giwri_protocol::mapped_name(
+                            expansion.parts().key.consumer().as_str(),
+                            member.key(),
+                        )
+                    })
+            }
+            RecordKind::GatherResolution => self
+                .populations
+                .gathers
+                .iter()
+                .find(|record| record.id() == fact)
+                .map(|record| record.parts().key.consumer().to_string()),
             _ => self
                 .exhaustions
                 .iter()
@@ -45,6 +70,23 @@ impl Recorded {
             fact: fact.to_string(),
             of: of.expect("a verified admission names only recorded facts"),
         }
+    }
+
+    /// The recorded member `occurrence` names.
+    pub(super) fn member(&self, occurrence: RecordId) -> Option<&MappedOccurrenceRecord> {
+        self.populations
+            .members
+            .iter()
+            .find(|record| record.id() == occurrence)
+    }
+
+    /// The expansion the recorded member `occurrence` belongs to.
+    fn expansion_of(&self, occurrence: RecordId) -> Option<&ExpansionInstanceRecord> {
+        let expansion = self.member(occurrence)?.expansion();
+        self.populations
+            .expansions
+            .iter()
+            .find(|record| record.id() == expansion)
     }
 
     /// A visit path, rendered from its `LoopVisit` records.
