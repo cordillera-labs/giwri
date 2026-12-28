@@ -281,6 +281,30 @@
     {
       "cases": [
         {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "shards",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "shard_runs"
+    },
+    {
+      "cases": [
+        {
           "case": "outcome",
           "claimants": [],
           "claimed": "none",
@@ -362,6 +386,30 @@
         }
       ],
       "producer": "voter"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "votes",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "voters"
     },
     {
       "cases": [
@@ -538,6 +586,24 @@
       "message": "no declared outcome of 'shards' holds when 0 members: , so the cohort resolves with no label",
       "nodes": [
         "shards"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.expansion.shard_runs",
+      "message": "results of 'shard_runs' ending contract_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "shard_runs"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.expansion.voters",
+      "message": "results of 'voters' ending contract_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "voters"
       ]
     },
     {

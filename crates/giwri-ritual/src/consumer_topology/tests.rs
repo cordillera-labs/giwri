@@ -195,6 +195,35 @@ fn a_vacuous_outcome_and_a_fewer_than_count_are_spelled() {
     assert_eq!(roles, &[TopologyRole::Template]);
 }
 
+/// A site's failure is reported until something admits on it.
+#[test]
+fn an_expansion_that_can_fail_unhandled_is_reported() {
+    let site = [
+        summon(
+            "a",
+            "binding = [{ kind = \"create\", path = \"/out/\" }]\nslots.items = { path = \"/out/items\", kind = \"collection\" }\n",
+        ),
+        "[ritual.expansion.each]\ntemplate = \"t\"\ncollection = \"a.items\"\nkey = \"id\"\n".to_owned(),
+        summon(
+            "t",
+            "input = [{ from = \"expansion.item\", target = \"/in/item.json\", access = \"read\" }]\n",
+        ),
+    ]
+    .concat();
+    let reported = |handler: &str| {
+        let topology = topology(&[&site, handler]);
+        topology.diagnostics.iter().any(|found| {
+            found.code == TopologyReport::UnhandledFailure
+                && found.subject.to_string().contains("each")
+        })
+    };
+    assert!(reported(""));
+    assert!(!reported(&summon(
+        "h",
+        "when = { producer = \"each\", disposition = \"contract_failed\" }\n"
+    )));
+}
+
 const LOOP: &str =
     "[ritual.argument.n]\nkind = \"json\"\nshape = { type = \"integer\", min = 1, max = 3 }\n";
 const DECIDE: &str = "input = [{ from = \"a.iteration.number\", env = \"N\" }]\noutcomes.more = { exit = 0 }\noutcomes.stop = { exit = 1 }\n";

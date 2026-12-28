@@ -142,15 +142,19 @@ pub fn derive_result_alphabets(
     for (name, summon) in &ritual.summons {
         let tests = alphabets.tests.get(name).cloned().unwrap_or_default();
         let resolved = resolved_results(name, summon, &tests)?;
-        let derived = with_failures(name, summon, &resolved, possible_failures(summon), &tests)?;
+        let reports = |code| can_report(summon, code);
+        let derived = with_failures(name, &reports, &resolved, possible_failures(summon), &tests)?;
         let mut every = BTreeSet::from([Disposition::ExecutionFailed, Disposition::ContractFailed]);
         every.extend(possible_failures(summon));
-        let all_failures = with_failures(name, summon, &resolved, every, &tests)?;
+        let all_failures = with_failures(name, &reports, &resolved, every, &tests)?;
         alphabets.derived.insert(name.clone(), derived);
         alphabets.all_failures.insert(name.clone(), all_failures);
     }
     for name in ritual.expansions.keys() {
-        alphabets.add_fixed(name, vec![plain_resolution(BTreeSet::new())]);
+        let tests = alphabets.tests.get(name).cloned().unwrap_or_default();
+        let results = site_results(name, &tests)?;
+        alphabets.derived.insert(name.clone(), results.clone());
+        alphabets.all_failures.insert(name.clone(), results);
     }
     derive_cohort_alphabets(ritual, &mut alphabets)?;
     Ok(alphabets)
@@ -200,11 +204,18 @@ pub fn derive_cohort_alphabets(
     Ok(())
 }
 
-impl ResultAlphabets {
-    fn add_fixed(&mut self, name: &Name, results: Vec<NodeResult>) {
-        self.derived.insert(name.clone(), results.clone());
-        self.all_failures.insert(name.clone(), results);
-    }
+/// An expansion site resolves with a membership, or its collection has none.
+fn site_results(
+    name: &Name,
+    tests: &[AdmissionCondition],
+) -> Result<Vec<NodeResult>, ResultAlphabetError> {
+    with_failures(
+        name,
+        &DetailCode::is_of_expansion_site,
+        &BTreeSet::from([plain_resolution(BTreeSet::new())]),
+        BTreeSet::from([Disposition::ContractFailed]),
+        tests,
+    )
 }
 
 fn plain_resolution(slots: BTreeSet<Name>) -> NodeResult {
@@ -257,7 +268,7 @@ fn possible_failures(summon: &ConsumerSummon) -> BTreeSet<Disposition> {
 
 fn with_failures(
     name: &Name,
-    summon: &ConsumerSummon,
+    reports: &dyn Fn(DetailCode) -> bool,
     resolved: &BTreeSet<NodeResult>,
     failures: BTreeSet<Disposition>,
     tests: &[AdmissionCondition],
@@ -265,7 +276,7 @@ fn with_failures(
     let mut results = resolved.clone();
     for disposition in failures {
         results.extend(
-            failure_classes(summon, disposition, tests)
+            failure_classes(reports, disposition, tests)
                 .into_iter()
                 .map(|class| NodeResult::failed(disposition, class.satisfied(tests))),
         );
@@ -563,6 +574,8 @@ fn can_report(summon: &ConsumerSummon, code: DetailCode) -> bool {
             .iter()
             .flat_map(BTreeMap::values)
             .any(|outcome| matches!(outcome.selector, GateSelector::Value { .. })),
+        // Only an expansion site decides a membership.
+        code if code.is_of_expansion_site() => false,
         // `group_stop` is spelled only with `cancelled`, which is never a
         // member's own failure class, so it is never asked about here.
         _ => true,
@@ -574,7 +587,7 @@ fn can_report(summon: &ConsumerSummon, code: DetailCode) -> bool {
 /// Some combinations cannot occur together. Keeping them only makes the
 /// analysis refuse more.
 fn failure_classes(
-    summon: &ConsumerSummon,
+    reports: &dyn Fn(DetailCode) -> bool,
     disposition: Disposition,
     tests: &[AdmissionCondition],
 ) -> Vec<FailureClass> {
@@ -594,7 +607,7 @@ fn failure_classes(
             continue;
         }
         if let Some(detail) = detail
-            && can_report(summon, detail.code)
+            && reports(detail.code)
         {
             for evidence in [None, detail.evidence.clone()] {
                 let class = Some((detail.code, evidence));

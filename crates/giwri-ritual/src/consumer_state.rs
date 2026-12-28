@@ -26,6 +26,13 @@ pub enum StateContractError {
         state: Name,
         side: StateSourceSide,
     },
+    /// A Gather's population is a directory computed for its consumers, not
+    /// one immutable value a later visit could carry.
+    Population {
+        entry: Name,
+        state: Name,
+        side: StateSourceSide,
+    },
     Incompatible {
         entry: Name,
         state: Name,
@@ -43,6 +50,10 @@ impl fmt::Display for StateContractError {
             Self::InvalidProjection { entry, state, side } => write!(
                 f,
                 "state '{entry}.{state}' {side:?} projects an undeclared JSON field"
+            ),
+            Self::Population { entry, state, side } => write!(
+                f,
+                "state '{entry}.{state}' {side:?} cannot carry a Gather's population"
             ),
             Self::Incompatible {
                 entry,
@@ -77,6 +88,15 @@ pub fn validate_state_contracts(ritual: &ConsumerRitual) -> Result<(), StateCont
                 (StateSourceSide::Initial, &state.initial),
                 (StateSourceSide::Previous, &state.previous),
             ] {
+                if let AdmissionValueSource::Slot(reference) = &path.source
+                    && ritual.gathers.contains_key(&reference.producer)
+                {
+                    return Err(StateContractError::Population {
+                        entry: entry.clone(),
+                        state: name.clone(),
+                        side,
+                    });
+                }
                 let unknown = || StateContractError::UnknownSource {
                     entry: entry.clone(),
                     state: name.clone(),

@@ -3466,6 +3466,98 @@ labels = []
 slots = []
 
 [[case]]
+name = "failed-expansion-handled"
+codes = []
+refined = []
+scopes = {  }
+ritual = '''
+giwri_schema = "0.6.0"
+[ritual]
+name = "case"
+entries = ["split"]
+default-runtime = "local"
+[ritual.runtime.local]
+[ritual.runtime.networked]
+capabilities = ["network"]
+[ritual.summon.split]
+command = ["run"]
+input = [{ from = "project.capture", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.items = { path = "/out/items", kind = "collection" }
+[ritual.summon.part]
+command = ["run"]
+input = [{ from = "expansion.item", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.report = { path = "/out/report", kind = "file" }
+[ritual.summon.fold]
+command = ["run"]
+input = [{ from = "collected.population", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.o = { path = "/out/o", kind = "file" }
+[ritual.summon.give_up]
+command = ["run"]
+when = { producer = "parts", disposition = "contract_failed" }
+input = [{ from = "split.items", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.note = { path = "/out/note", kind = "file" }
+[ritual.summon.repair]
+command = ["run"]
+when = { producer = "parts", disposition = "contract_failed", detail = { code = "mapped_key_invalid" } }
+input = [{ from = "split.items", target = "/in/0", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.items = { path = "/out/items", kind = "file" }
+[ritual.summon.report]
+command = ["run"]
+when = { any = [{ producer = "collected", disposition = "resolved" }, { producer = "parts", disposition = "contract_failed" }] }
+input = [{ from = "collected.population", target = "/in/0", access = "read", optional = true }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.o = { path = "/out/o", kind = "file" }
+[ritual.expansion.parts]
+template = "part"
+collection = "split.items"
+key = "id"
+[ritual.gather.collected]
+expansion = "parts"
+member-slot = "report"
+slots.population = { kind = "collection" }
+'''
+[[case.result]]
+summon = "split"
+disposition = "resolved"
+labels = []
+slots = ["items"]
+[[case.result]]
+summon = "part"
+disposition = "resolved"
+labels = []
+slots = ["report"]
+[[case.result]]
+summon = "part"
+disposition = "execution_failed"
+labels = []
+slots = []
+[[case.result]]
+summon = "fold"
+disposition = "resolved"
+labels = []
+slots = ["o"]
+[[case.result]]
+summon = "give_up"
+disposition = "resolved"
+labels = []
+slots = ["note"]
+[[case.result]]
+summon = "repair"
+disposition = "resolved"
+labels = []
+slots = ["items"]
+[[case.result]]
+summon = "report"
+disposition = "resolved"
+labels = []
+slots = ["o"]
+
+[[case]]
 name = "fallback-or-gathered"
 codes = []
 refined = []
@@ -19887,7 +19979,7 @@ labels = []
 slots = []
 
 [[case]]
-name = "conditional-mixed-gather~static_review-reads-task"
+name = "failed-expansion-handled~repair-reads-part"
 codes = ["TemplateSlotReadOutside", "UndeliverableInput"]
 refined = ["TemplateSlotReadOutside", "UndeliverableInput"]
 scopes = {  }
@@ -19895,95 +19987,88 @@ ritual = '''
 giwri_schema = "0.6.0"
 [ritual]
 name = "case"
-entries = ["classify"]
+entries = ["split"]
 default-runtime = "local"
 [ritual.runtime.local]
 [ritual.runtime.networked]
 capabilities = ["network"]
-[ritual.summon.classify]
+[ritual.summon.split]
 command = ["run"]
 input = [{ from = "project.capture", target = "/in/0", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
-slots.flags = { path = "/out/flags", kind = "file" }
-outcomes.map_changed = { exit = [1, 3] }
-outcomes.static_changed = { exit = [2, 3] }
-[ritual.summon.prepare_collection]
-command = ["run"]
-when = { producer = "classify", outcome = "map_changed" }
-input = [{ from = "classify.flags", target = "/in/0", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
 slots.items = { path = "/out/items", kind = "collection" }
-[ritual.summon.task]
+[ritual.summon.part]
 command = ["run"]
 input = [{ from = "expansion.item", target = "/in/0", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
 slots.report = { path = "/out/report", kind = "file" }
-outcomes.ok = { exit = [0] }
-[ritual.summon.static_review]
+[ritual.summon.fold]
 command = ["run"]
-when = { producer = "classify", outcome = "static_changed" }
-input = [{ from = "classify.flags", target = "/in/0", access = "read" }, { from = "task.report", target = "/in/1", access = "read", optional = true }]
+input = [{ from = "collected.population", target = "/in/0", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
-slots.report = { path = "/out/report", kind = "file" }
-[ritual.summon.join]
+slots.o = { path = "/out/o", kind = "file" }
+[ritual.summon.give_up]
 command = ["run"]
-input = [{ from = "classify.flags", target = "/in/0", access = "read" }, { from = "collected.population", target = "/in/1", access = "read", when = { producer = "classify", outcome = "map_changed" } }, { from = "static_review.report", target = "/in/2", access = "read", when = { producer = "classify", outcome = "static_changed" } }]
+when = { producer = "parts", disposition = "contract_failed" }
+input = [{ from = "split.items", target = "/in/0", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]
-slots.joined = { path = "/out/joined", kind = "file" }
-[ritual.expansion.tasks]
-template = "task"
-collection = "prepare_collection.items"
+slots.note = { path = "/out/note", kind = "file" }
+[ritual.summon.repair]
+command = ["run"]
+when = { producer = "parts", disposition = "contract_failed", detail = { code = "mapped_key_invalid" } }
+input = [{ from = "split.items", target = "/in/0", access = "read" }, { from = "part.report", target = "/in/1", access = "read", optional = true }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.items = { path = "/out/items", kind = "file" }
+[ritual.summon.report]
+command = ["run"]
+when = { any = [{ producer = "collected", disposition = "resolved" }, { producer = "parts", disposition = "contract_failed" }] }
+input = [{ from = "collected.population", target = "/in/0", access = "read", optional = true }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.o = { path = "/out/o", kind = "file" }
+[ritual.expansion.parts]
+template = "part"
+collection = "split.items"
 key = "id"
 [ritual.gather.collected]
-expansion = "tasks"
+expansion = "parts"
 member-slot = "report"
 slots.population = { kind = "collection" }
 '''
 [[case.result]]
-summon = "classify"
-disposition = "resolved"
-labels = []
-slots = ["flags"]
-[[case.result]]
-summon = "classify"
-disposition = "resolved"
-labels = ["map_changed"]
-slots = ["flags"]
-[[case.result]]
-summon = "classify"
-disposition = "resolved"
-labels = ["static_changed"]
-slots = ["flags"]
-[[case.result]]
-summon = "classify"
-disposition = "resolved"
-labels = ["map_changed", "static_changed"]
-slots = ["flags"]
-[[case.result]]
-summon = "prepare_collection"
+summon = "split"
 disposition = "resolved"
 labels = []
 slots = ["items"]
 [[case.result]]
-summon = "task"
+summon = "part"
 disposition = "resolved"
-labels = ["ok"]
+labels = []
 slots = ["report"]
 [[case.result]]
-summon = "task"
+summon = "part"
 disposition = "execution_failed"
 labels = []
 slots = []
 [[case.result]]
-summon = "static_review"
+summon = "fold"
 disposition = "resolved"
 labels = []
-slots = ["report"]
+slots = ["o"]
 [[case.result]]
-summon = "join"
+summon = "give_up"
 disposition = "resolved"
 labels = []
-slots = ["joined"]
+slots = ["note"]
+[[case.result]]
+summon = "repair"
+disposition = "resolved"
+labels = []
+slots = ["items"]
+[[case.result]]
+summon = "report"
+disposition = "resolved"
+labels = []
+slots = ["o"]
 
 [[case]]
 name = "votes~voter-reads-voter"

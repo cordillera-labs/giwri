@@ -2200,3 +2200,40 @@ pub fn guarded_self_read() -> Ritual {
         .ok(&["o"]);
     r
 }
+
+/// C18: an expansion whose collection may have no membership. The Gather
+/// and its reader exist only beside a membership, the handler and the
+/// detail-only handler only beside the failure, and `report` runs either
+/// way, with the population when there is one.
+#[must_use]
+pub fn failed_expansion_handled() -> Ritual {
+    let mut r = Ritual::new("failed-expansion-handled");
+    r.summon("split").input("project.capture").ok(&["items"]);
+    r.site("parts", "part", "split.items", &[0, 2]);
+    r.summon("part")
+        .input("expansion.item")
+        .ok(&["report"])
+        .crash();
+    r.gather("collected", "parts", vec![]);
+    r.summon("fold").input("collected.population").ok(&["o"]);
+    r.summon("give_up")
+        .when(disp("parts", Disp::ContractFailed, None))
+        .input("split.items")
+        .ok(&["note"]);
+    r.summon("repair")
+        .when(disp(
+            "parts",
+            Disp::ContractFailed,
+            Some("mapped_key_invalid"),
+        ))
+        .input("split.items")
+        .ok(&["items"]);
+    r.summon("report")
+        .when(any(vec![
+            after("collected"),
+            disp("parts", Disp::ContractFailed, None),
+        ]))
+        .opt("collected.population")
+        .ok(&["o"]);
+    r
+}

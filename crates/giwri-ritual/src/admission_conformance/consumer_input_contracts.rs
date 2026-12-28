@@ -95,6 +95,11 @@ fn each_undeliverable_input_names_its_reason() {
             "unknown disposition field",
         ),
         (
+            // A site has no labels: it selects no authored outcome.
+            "input=[{from='site.disposition.outcomes',target='/in',access='read'}]",
+            "unknown disposition field",
+        ),
+        (
             "input=[{from='source.iteration.number',env='N'}]",
             "iteration source requires a bounded loop entry",
         ),
@@ -115,7 +120,11 @@ fn each_undeliverable_input_names_its_reason() {
 fn delivered_sources_that_carry_a_contract_are_accepted() {
     for body in [
         "input=[{evidence-from='source.flag',env='FLAG'}]",
-        "input=[{from='site.disposition.anything',target='/in',access='read'}]",
+        "input=[{from='site.disposition',target='/in',access='read'}]",
+        "input=[{from='site.disposition.disposition',target='/in',access='read'}]",
+        "input=[{from='site.disposition.detail',target='/in',access='read'}]",
+        "input=[{from='site.disposition.n',target='/in',access='read'}]",
+        "input=[{from='site.disposition.schema',target='/in',access='read'}]",
         "input=[{from='source.disposition.outcomes',target='/in',access='read'}]",
     ] {
         assert_eq!(inputs(body), Ok(()), "{body}");

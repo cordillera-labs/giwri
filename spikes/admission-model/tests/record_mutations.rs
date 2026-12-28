@@ -86,5 +86,6 @@ fn record_every_mutation() {
         s::conditional_independent_classifiers(),
         s::conditional_mixed_gather(),
         s::conditional_mixed_gather_recurrence(),
+        s::failed_expansion_handled(),
     ]);
 }

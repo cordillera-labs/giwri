@@ -17,7 +17,7 @@ pub struct ConsumerInputError {
 /// Validate declared input and stdin source kinds and delivery adapters.
 ///
 /// Scope, reachability, and optional input decisions are checked separately.
-/// Expansion item and disposition contents have no pinned shape yet, so only
+/// Expansion item and disposition contents have no declared shape, so only
 /// their existence and adapters that require a known scalar/file are checked.
 ///
 /// # Errors
@@ -168,16 +168,13 @@ pub(crate) fn input_contract(
                 return Err("unknown disposition producer");
             }
             if let Some(field) = path.fields.first() {
-                // Expansion disposition contents are not pinned yet; the
-                // producer is a Summon when it is neither cohort nor site.
-                let exists = expansion
+                let exists = field.as_str() == "schema"
                     || if cohort {
-                        matches!(field.as_str(), "outcomes" | "n" | "schema")
+                        matches!(field.as_str(), "outcomes" | "n")
+                    } else if expansion {
+                        matches!(field.as_str(), "disposition" | "detail" | "n")
                     } else {
-                        matches!(
-                            field.as_str(),
-                            "disposition" | "outcomes" | "detail" | "schema"
-                        )
+                        matches!(field.as_str(), "disposition" | "outcomes" | "detail")
                     };
                 if !exists {
                     return Err("unknown disposition field");

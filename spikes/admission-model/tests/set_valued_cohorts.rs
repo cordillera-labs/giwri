@@ -193,13 +193,15 @@ fn overlapping_gather_outcomes_and_vacuous_membership() {
             results.contains("accept+broken") || results.contains("reject+broken"),
             "{results:?}"
         );
+        let mut failed = false;
         for t in &e.terminals {
-            let result = t
+            // A site without a membership has no tally, and none of its labels.
+            let tally = t
                 .facts
                 .keys()
-                .find(|f| e.describe(**f).ends_with(":cohort:tally"))
-                .map(|f| e.result(t, *f))
-                .unwrap();
+                .find(|f| e.describe(**f).ends_with(":cohort:tally"));
+            failed |= tally.is_none();
+            let result = tally.map_or_else(String::new, |f| e.result(t, *f));
             let labels: BTreeSet<&str> = result.split('+').collect();
             assert_eq!(
                 has_fact(&e, t, "repair"),
@@ -212,6 +214,7 @@ fn overlapping_gather_outcomes_and_vacuous_membership() {
                 "{result}"
             );
         }
+        assert!(failed, "one run has no membership");
     }
 }
 
