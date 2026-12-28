@@ -980,7 +980,10 @@ impl TerminalClassification {
     ///
     /// A `resolved` attempt always does: there is nothing left to attempt. A
     /// failed attempt does unless the Activation authorizes another one after
-    /// `outcome`, in which case its `WakingResult` records alone.
+    /// `outcome`, in which case its `WakingResult` records alone. An attempt
+    /// the engine ended for passing a limit is never one of the failures a
+    /// policy names, whatever the process exited with: that end is the
+    /// engine's doing, and `outcome` is only what it looked like.
     #[must_use]
     pub fn settles_activation(
         &self,
@@ -993,9 +996,22 @@ impl TerminalClassification {
                 AttemptAuthority::AnotherPermitted => false,
                 AttemptAuthority::AnotherPermittedAfter(failures) => {
                     let attempt = outcome.recorded();
-                    !failures.iter().any(|failure| attempt.matches(*failure))
+                    self.ended_by_a_limit()
+                        || !failures.iter().any(|failure| attempt.matches(*failure))
                 }
             }
+    }
+
+    /// Whether the engine ended the payload to enforce a limit.
+    fn ended_by_a_limit(&self) -> bool {
+        self.detail().is_some_and(|detail| {
+            matches!(
+                detail.code(),
+                DetailCode::StdioCaptureLimitExceeded
+                    | DetailCode::ScratchLimitExceeded
+                    | DetailCode::ScratchUnmeasurable
+            )
+        })
     }
 
     /// The canonical `disposition_detail` member: `null` exactly when the
@@ -1872,6 +1888,16 @@ mod tests {
                 classify(&outcome, &[]).settles_activation(&outcome, &named),
                 settles,
                 "{outcome}"
+            );
+        }
+        for detail in [
+            DispositionDetail::stdio_capture_limit_exceeded(),
+            DispositionDetail::scratch_limit_exceeded(),
+            DispositionDetail::scratch_unmeasurable(),
+        ] {
+            assert!(
+                TerminalClassification::detailed(detail).settles_activation(&exited(75), &named),
+                "an end the engine brought about is not the payload's own failure"
             );
         }
     }

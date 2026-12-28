@@ -458,6 +458,7 @@ pub struct Executor<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandb
     registry: &'engine R,
     sandbox: &'engine S,
     cache: &'engine MaterializationCache,
+    /// Holds one directory per Waking, named by it.
     workspace: PathBuf,
     /// Named `instance` rather than `executor` because the struct already says
     /// what it is; the recorded member is still `executor`.
@@ -767,7 +768,11 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         }
         let reuse = ReuseOutcome::Miss;
 
-        let attempt_root = self.workspace.join(plan.activation().to_string());
+        // Each Waking's own directory: what an earlier attempt of the same
+        // Activation left behind, or a child it left running, never meets the
+        // view of the next.
+        let waking_id = plan.mint_waking();
+        let attempt_root = self.workspace.join(waking_id.to_string());
         let view_root = attempt_root.join("view");
         let view = assemble(plan.view(), self.content, self.cache, &view_root)
             .map_err(|error| ExecutionFailure::Staging(Box::new(error)))?;
@@ -784,7 +789,6 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
         let sandbox_root = self.sandbox_root(&attempt_root, &view);
         let projections = runtime_projections(obtained.realization());
 
-        let waking_id = plan.mint_waking();
         let waking = Waking::new(
             plan.mint_record(RecordKind::Waking),
             waking_id,
@@ -3103,7 +3107,7 @@ mod tests {
                 vec![
                     "/bin/sh".to_owned(),
                     "-c".to_owned(),
-                    "while :; do sleep 1; done".to_owned(),
+                    "trap 'exit 75' TERM; while :; do sleep 1; done".to_owned(),
                 ],
                 spec.timeout(),
             )
@@ -3649,8 +3653,10 @@ mod tests {
             ExecutorInstanceId::generate(),
         );
 
+        let plan =
+            shell("exit 75", "").authorizing(retrying("{ kind = \"exited\", exit_code = 75 }"));
         let attempt = executor
-            .execute(&shell("exit 0", ""), any_effective_runtime())
+            .execute(&plan, any_effective_runtime())
             .expect("a stopped Waking is a known, recorded outcome");
         let told = attempt.engine_diagnostic().expect("the stop is explained");
         assert!(told.ends_with("'closed' in it cannot be read"), "{told}");
@@ -3660,6 +3666,10 @@ mod tests {
         assert_eq!(
             classification.detail().map(DispositionDetail::code),
             Some(DetailCode::ScratchUnmeasurable)
+        );
+        assert!(
+            !attempt.left_activation_unresolved(),
+            "a policy never retries what the watchdog stopped, however it exited"
         );
         assert_eq!(attempt.result().cleanup(), &CleanupOutcome::Removed);
         // Reopened so the test's own directory can be removed.
@@ -4438,7 +4448,7 @@ mod tests {
         assert!(
             !engine
                 .workspace()
-                .join(plan.activation().to_string())
+                .join(attempt.waking().waking().to_string())
                 .exists(),
             "the private execution state is gone"
         );
@@ -8564,6 +8574,67 @@ mod tests {
         assert!(
             !crate::SettlementStaging::directory_for(engine.cache.engine_root(), waking).exists()
         );
+    }
+
+    /// Whatever an attempt leaves behind is that attempt's own: its retry
+    /// gets a private view of its own, so an occupied one stops nothing.
+    #[test]
+    fn a_retry_never_shares_the_view_of_the_attempt_before_it() {
+        let engine = engine();
+        let registry = MemoryRecordRegistry::new();
+        let sandbox = Unsandboxed::new();
+        let executor = Executor::new(
+            &engine.store,
+            &registry,
+            &sandbox,
+            &engine.cache,
+            engine.workspace(),
+            ExecutorInstanceId::generate(),
+        );
+        let views = engine.cache.project_root().join("views");
+        let plan = shell(&format!("pwd >> '{}'; exit 1", views.display()), "")
+            .authorizing(AttemptAuthority::AnotherPermitted);
+        let view_of = |attempt: usize| {
+            let views = std::fs::read_to_string(&views).unwrap();
+            PathBuf::from(views.lines().nth(attempt).unwrap())
+        };
+        let first = executor
+            .execute(&plan, any_effective_runtime())
+            .unwrap()
+            .expect_attempted();
+        std::fs::create_dir_all(view_of(0)).unwrap();
+        let next = AttemptCoordinates::after(1, first.waking().waking());
+        let second = executor
+            .execute(&plan.at(next), any_effective_runtime())
+            .expect("what the first attempt left behind is not in the way")
+            .expect_attempted();
+        assert_eq!(second.waking().coordinates(), next);
+        assert_ne!(view_of(0), view_of(1));
+    }
+
+    /// The retry authority of `on` over a Summon's first attempt.
+    fn retrying(on: &str) -> AttemptAuthority {
+        let retry = format!("command = [\"true\"]\nretry = {{ on = {on}, attempts = 3 }}\n");
+        AttemptAuthority::under(summon(&retry).retry.as_ref(), AttemptCoordinates::first())
+    }
+
+    /// The engine ended the payload for passing its capture ceiling, so what
+    /// the process then exited with is no failure of its own to retry.
+    #[test]
+    fn a_capture_breach_is_final_whatever_the_policy_names() {
+        let plan = shell(
+            "trap 'exit 75' TERM PIPE; head -c 200000 /dev/zero | tr '\\\\0' x; exit 75",
+            "slots.said = { stream = \"stdout\", limit = \"16B\", kind = \"file\" }\n",
+        )
+        .authorizing(retrying(
+            "[{ kind = \"exited\", exit_code = 75 }, { kind = \"timed_out\" }, { kind = \"signalled\", signal = 9 }, { kind = \"signalled\", signal = 15 }]",
+        ));
+        let attempt = attempted(&engine(), &plan);
+        assert_eq!(
+            attempt.result().classification().detail().unwrap().code(),
+            DetailCode::StdioCaptureLimitExceeded
+        );
+        assert!(!attempt.left_activation_unresolved());
     }
 
     /// Fail, then succeed: the first result records alone, and the success
