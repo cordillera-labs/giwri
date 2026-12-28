@@ -227,6 +227,20 @@ pub(crate) struct AdmissionModel {
     index: BTreeMap<ConsumerGraphNode, usize>,
 }
 
+impl ModelNode {
+    /// The sources every admission of the node waits for, whichever
+    /// alternative holds. `entering` adds what a loop's first visit starts from.
+    pub(crate) fn required_sources(&self, entering: bool) -> impl Iterator<Item = &ModelSource> {
+        let inputs = self.inputs.iter();
+        let required = inputs.filter(|input| !input.optional && input.guard.is_none());
+        let states = self.states.iter().filter(move |_| entering);
+        required
+            .map(|input| &input.source)
+            .chain(states.map(|declared| &declared.initial))
+            .chain(&self.collection)
+    }
+}
+
 impl AdmissionModel {
     /// Assemble the model for one classification of previous-visit inputs.
     ///

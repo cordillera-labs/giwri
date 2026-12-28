@@ -1,16 +1,20 @@
 //! Reachable-state analysis of one scope at a time.
 //!
-//! A scope is the root or one loop's visit. Its abstract state records how far
-//! each node that lives in it has got, what each producer outside it settled
-//! with, and which summary of each directly nested loop holds. Visits are
-//! abstracted by first or later and final or not, so the space does not grow
-//! with budgets.
+//! A scope is the root or one loop's visit. A loop's abstract state records
+//! how far each node that lives in it has got, what each producer outside it
+//! settled with, and which summary of each directly nested loop holds. Visits
+//! are abstracted by first or later and final or not, so the space does not
+//! grow with budgets.
 //!
 //! The explored states include every state a run can reach. They may include
 //! more, which only makes validation refuse more.
+//!
+//! The root is not explored that way, because its size is the size of the
+//! Ritual: [`root`] checks each of its nodes against the ones before it. Tests
+//! hold it to the exploration of the root as one scope.
 
 use crate::admission_model::{
-    AdmissionModel, ModelAlternative, ModelAtom, ModelResults, ModelSource, NodeKind,
+    AdmissionModel, ModelAlternative, ModelAtom, ModelInput, ModelResults, ModelSource, NodeKind,
     carries_evidence,
 };
 use crate::admission_results::disposition_name;
@@ -20,12 +24,17 @@ use crate::{
     is_once_fact_on_continuing_visits, lift_fact_scope,
 };
 use giwri_domain::Disposition;
+use giwri_grammar::Name;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// Largest number of abstract states one scope may have.
+mod root;
+
+/// Largest number of abstract states one loop may have, and of combinations of
+/// results that checking one node of the root may keep apart at once.
 pub const MAX_SCOPE_STATES: usize = 100_000;
 
-/// Largest number of transitions between the states of one scope.
+/// Largest number of transitions between the states of one loop, and of moves
+/// between the combinations of all the root's checks together.
 ///
 /// States alone do not bound the work when results fan out.
 pub const MAX_SCOPE_TRANSITIONS: usize = 1_000_000;
@@ -210,6 +219,58 @@ impl Findings {
             self.refusals.push(refusal);
         }
     }
+
+    fn refuse_overlap(&mut self, model: &AdmissionModel, node: usize, key: &str) {
+        let alternatives = if key == "again" {
+            "again alternatives"
+        } else {
+            "alternatives"
+        };
+        self.refuse(
+            Code::NonExclusiveAlternatives,
+            format!("{}.{key}", model.location(node)),
+            format!(
+                "{alternatives} of {} are not mutually exclusive: two of them hold in one reachable state",
+                model.describe(node)
+            ),
+        );
+    }
+
+    fn refuse_undecided(
+        &mut self,
+        model: &AdmissionModel,
+        node: usize,
+        producer: usize,
+        input: &ModelInput,
+    ) {
+        self.refuse(
+            Code::UndecidedOptionalInput,
+            input.location.clone(),
+            format!(
+                "{} may still run after {} is admitted, so this optional input is not decided at the anchor",
+                model.describe(producer),
+                model.describe(node)
+            ),
+        );
+    }
+
+    fn refuse_unordered(
+        &mut self,
+        model: &AdmissionModel,
+        site: usize,
+        producer: usize,
+        input: &ModelInput,
+    ) {
+        self.refuse(
+            Code::TemplateInputNotAncestor,
+            input.location.clone(),
+            format!(
+                "{} does not precede expansion {} and can run in the same visit, so nothing orders this template input",
+                model.describe(producer),
+                model.describe(site)
+            ),
+        );
+    }
 }
 
 /// The analysis of one model under one set of result classes.
@@ -243,11 +304,9 @@ impl<'m> Reachability<'m> {
         Ok(analysis)
     }
 
-    /// Explore every loop and then the root.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a scope over the limits.
+    /// Explore every loop and then the root, as one scope with every
+    /// combination of its nodes' statuses. The reference `check` is held to.
+    #[cfg(test)]
     pub(crate) fn of_ritual(
         model: &'m AdmissionModel,
         results: &'m ModelResults,
@@ -258,8 +317,27 @@ impl<'m> Reachability<'m> {
         Ok(analysis)
     }
 
-    /// Check every explored state.
-    pub(crate) fn check(&self) -> Findings {
+    /// Check every explored state of the loops, and the root.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a root with a question too large to answer.
+    pub(crate) fn check(&self) -> Result<Findings, ConsumerRefusal> {
+        let mut findings = self.check_explored();
+        self.check_root(&mut findings)?;
+        self.check_satisfiable(&mut findings);
+        Ok(findings)
+    }
+
+    /// Check every explored state, the root's too: what `check` must find.
+    #[cfg(test)]
+    pub(crate) fn check_jointly(&self) -> Findings {
+        let mut findings = self.check_explored();
+        self.check_satisfiable(&mut findings);
+        findings
+    }
+
+    fn check_explored(&self) -> Findings {
         let mut findings = Findings::default();
         for scope in self.scopes.values() {
             let continuation = scope.item.map(|item| self.continuation(item));
@@ -270,7 +348,6 @@ impl<'m> Reachability<'m> {
                 }
             }
         }
-        self.check_satisfiable(&mut findings);
         findings
     }
 
@@ -392,6 +469,20 @@ impl<'m> Reachability<'m> {
             format!(
                 "{} has more than {} abstract states, or {} transitions between them; gate its parallel producers through a group, or test fewer of their results",
                 self.model.describe_scope(item),
+                self.limits.states,
+                self.limits.transitions
+            ),
+        )
+    }
+
+    /// One node of the root depends on too much at once.
+    fn question_too_large(&self, node: usize) -> ConsumerRefusal {
+        ConsumerRefusal::new(
+            Code::StateSpaceTooLarge,
+            self.model.location(node),
+            format!(
+                "checking {} against what runs before it takes more than {} combinations of results at once, or the whole root more than {} moves between them; gate its parallel producers through a group, or test fewer of their results",
+                self.model.describe(node),
                 self.limits.states,
                 self.limits.transitions
             ),
@@ -532,22 +623,24 @@ impl<'m> Reachability<'m> {
         node: usize,
         later: Option<&Vec<bool>>,
     ) -> Status {
-        let possible = |position: usize| later.is_none_or(|later| later[position]);
+        let position = match scope.places[node] {
+            Place::OwnExhaustion if self.exhausted(scope, state) => return Status::Settled(0),
+            Place::OwnExhaustion => return Status::Unadmitted { possible: true },
+            Place::Local(position) | Place::Outside(position) => position,
+            Place::Nested(nested, _) => scope.locals.len() + nested,
+            Place::Nowhere => return Status::Unseen,
+        };
+        let value = state.positions[position];
+        // A fact from outside the scope has always settled.
+        let possible = value != UNADMITTED || later.is_none_or(|later| later[position]);
+        self.status_at(scope, node, value, possible)
+    }
+
+    /// The status of a node when the position that holds it has this value.
+    fn status_at(&self, scope: &Scope, node: usize, value: u32, possible: bool) -> Status {
         match scope.places[node] {
-            Place::OwnExhaustion if self.exhausted(scope, state) => Status::Settled(0),
-            Place::OwnExhaustion => Status::Unadmitted { possible: true },
-            Place::Local(position) | Place::Outside(position) => match state.positions[position] {
-                UNADMITTED => Status::Unadmitted {
-                    possible: possible(position),
-                },
-                PENDING => Status::Pending,
-                CANCELLED => Status::Cancelled,
-                value => Status::Settled(decode(FIRST_RESULT, value)),
-            },
             Place::Nested(nested, shown) => {
-                let position = scope.locals.len() + nested;
-                let value = state.positions[position];
-                if value == UNADMITTED && !possible(position) {
+                if value == UNADMITTED && !possible {
                     return Status::Unadmitted { possible: false };
                 }
                 match shown {
@@ -558,15 +651,25 @@ impl<'m> Reachability<'m> {
                     _ => Status::Unseen,
                 }
             }
-            Place::Nowhere => Status::Unseen,
+            _ => match value {
+                UNADMITTED => Status::Unadmitted { possible },
+                PENDING => Status::Pending,
+                CANCELLED => Status::Cancelled,
+                value => Status::Settled(decode(FIRST_RESULT, value)),
+            },
+        }
+    }
+
+    /// The result a node settled with.
+    fn result_of(&self, node: usize, status: Status) -> Option<&NodeResult> {
+        match status {
+            Status::Settled(class) => self.results.classes[node].get(class),
+            _ => None,
         }
     }
 
     fn settled_result(&self, scope: &Scope, state: &State, node: usize) -> Option<&NodeResult> {
-        match self.status(scope, state, node, None) {
-            Status::Settled(class) => self.results.classes[node].get(class),
-            _ => None,
-        }
+        self.result_of(node, self.status(scope, state, node, None))
     }
 
     fn is_final(&self, scope: &Scope, state: &State, node: usize) -> bool {
@@ -580,17 +683,31 @@ impl<'m> Reachability<'m> {
 
     /// Whether a required source is supplied to `reader` in this state.
     fn supplied(&self, scope: &Scope, state: &State, reader: usize, source: &ModelSource) -> bool {
-        match source {
-            ModelSource::Slot(producer, slot) => self
-                .settled_result(scope, state, *producer)
-                .is_some_and(|result| result.slots.contains(slot)),
-            ModelSource::Evidence(producer, _) => self
-                .settled_result(scope, state, *producer)
-                .is_some_and(|result| carries_evidence(result.disposition)),
+        let own_fact = matches!(
+            source,
             ModelSource::State(producer, _)
-            | ModelSource::Disposition(producer)
-            | ModelSource::VisitNumber(producer) => {
-                *producer == reader || self.is_final(scope, state, *producer)
+                | ModelSource::Disposition(producer)
+                | ModelSource::VisitNumber(producer)
+                if *producer == reader
+        );
+        own_fact
+            || source.producer().is_none_or(|producer| {
+                self.supplies(source, self.status(scope, state, producer, None))
+            })
+    }
+
+    /// Whether a producer with this status supplies the source.
+    fn supplies(&self, source: &ModelSource, status: Status) -> bool {
+        let result = |producer: usize| self.result_of(producer, status);
+        match source {
+            ModelSource::Slot(producer, slot) => {
+                result(*producer).is_some_and(|result| result.slots.contains(slot))
+            }
+            ModelSource::Evidence(producer, _) => {
+                result(*producer).is_some_and(|result| carries_evidence(result.disposition))
+            }
+            ModelSource::State(..) | ModelSource::Disposition(_) | ModelSource::VisitNumber(_) => {
+                status.is_final()
             }
             ModelSource::VisitLimit(_) | ModelSource::Given => true,
         }
@@ -714,13 +831,17 @@ impl<'m> Reachability<'m> {
                 &results.iter().map(|result| (result, 1)).collect::<Vec<_>>(),
                 cohort.fail_fast.as_ref(),
             );
-            let index = self.results.labels_of[node]
-                .iter()
-                .position(|labels| *labels == set)
-                .expect("a cohort's alphabet holds every outcome set its members reach");
-            let class = self.results.class_of[node][index];
-            state.positions[position] = encode(FIRST_RESULT, class);
+            state.positions[position] = encode(FIRST_RESULT, self.outcome_class(node, &set));
         }
+    }
+
+    /// The class of the result a cohort settles with.
+    fn outcome_class(&self, node: usize, outcomes: &BTreeSet<Name>) -> usize {
+        let index = self.results.labels_of[node]
+            .iter()
+            .position(|labels| labels == outcomes)
+            .expect("a cohort's alphabet holds every outcome set its members reach");
+        self.results.class_of[node][index]
     }
 
     fn transitions(&self, scope: &Scope, state: &State) -> Vec<State> {
@@ -935,14 +1056,7 @@ impl Reachability<'_> {
             .collect();
         let holding = admitting.len();
         if holding >= 2 {
-            findings.refuse(
-                Code::NonExclusiveAlternatives,
-                format!("{}.when", model.location(node)),
-                format!(
-                    "alternatives of {} are not mutually exclusive: two of them hold in one reachable state",
-                    model.describe(node)
-                ),
-            );
+            findings.refuse_overlap(model, node, "when");
         }
         if holding == 0 || !unadmitted {
             return;
@@ -973,15 +1087,7 @@ impl Reachability<'_> {
             }
             self.note_timing(scope, state, read, producer, findings);
             if !self.decided(scope, state, producer, later) {
-                findings.refuse(
-                    Code::UndecidedOptionalInput,
-                    input.location.clone(),
-                    format!(
-                        "{} may still run after {} is admitted, so this optional input is not decided at the anchor",
-                        model.describe(producer),
-                        model.describe(node)
-                    ),
-                );
+                findings.refuse_undecided(model, node, producer, input);
             }
         }
     }
@@ -1011,17 +1117,7 @@ impl Reachability<'_> {
                 self.note_claim(scope, state, node, by, anchor, findings);
             }
         }
-        let required = described
-            .inputs
-            .iter()
-            .filter(|input| !input.optional && input.guard.is_none())
-            .map(|input| &input.source);
-        let initial = described
-            .states
-            .iter()
-            .filter(|_| entering)
-            .map(|declared| &declared.initial);
-        for source in required.chain(initial).chain(&described.collection) {
+        for source in described.required_sources(entering) {
             self.note_consumed(scope, state, node, by, source, findings);
         }
         for input in &described.inputs {
@@ -1127,15 +1223,7 @@ impl Reachability<'_> {
                         .status(scope, state, producer, Some(later))
                         .is_impossible()
                 {
-                    findings.refuse(
-                        Code::TemplateInputNotAncestor,
-                        input.location.clone(),
-                        format!(
-                            "{} does not precede expansion {} and can run in the same visit, so nothing orders this template input",
-                            model.describe(producer),
-                            model.describe(site)
-                        ),
-                    );
+                    findings.refuse_unordered(model, site, producer, input);
                 }
             }
         }
@@ -1211,14 +1299,7 @@ impl Reachability<'_> {
             }
         }
         if deciding.len() >= 2 {
-            findings.refuse(
-                Code::NonExclusiveAlternatives,
-                format!("{}.again", model.location(entry)),
-                format!(
-                    "again alternatives of {} are not mutually exclusive: two of them hold in one reachable state",
-                    model.describe(entry)
-                ),
-            );
+            findings.refuse_overlap(model, entry, "again");
         }
         if state.last || deciding.is_empty() {
             return;

@@ -156,6 +156,142 @@ fn extend_cliques(
     }
 }
 
+/// What is known of one count of members before all of them have ended.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+enum Count {
+    /// It can still go either way, after this many members counted.
+    Open(u64),
+    Met,
+    #[default]
+    Missed,
+}
+
+/// The members of a static cohort that have ended, counted only as far as
+/// some outcome or the stop can still tell the counts apart.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub(crate) struct CohortTally {
+    ended: u64,
+    outcomes: Vec<Count>,
+    stop: Count,
+}
+
+/// The rules one static cohort counts its members by.
+pub(crate) struct CohortCounts<'a> {
+    outcomes: &'a BTreeMap<Name, CohortOutcome>,
+    fail_fast: Option<&'a FailFast>,
+    members: u64,
+    /// Per outcome, the counts it holds for.
+    holds: Vec<Option<(u64, u64)>>,
+}
+
+impl<'a> CohortCounts<'a> {
+    pub(crate) fn new(
+        outcomes: &'a BTreeMap<Name, CohortOutcome>,
+        fail_fast: Option<&'a FailFast>,
+        members: u64,
+    ) -> Self {
+        Self {
+            outcomes,
+            fail_fast,
+            members,
+            holds: outcomes
+                .values()
+                .map(|rule| interval(rule, members))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn none_ended(&self) -> CohortTally {
+        CohortTally {
+            ended: 0,
+            outcomes: self
+                .holds
+                .iter()
+                .map(|&holds| Self::outcome(holds, 0, self.members))
+                .collect(),
+            stop: self.stop(0, self.members),
+        }
+    }
+
+    /// The tally after one more member, which ended with `result`, or without
+    /// one that counts.
+    pub(crate) fn after(&self, tally: &CohortTally, result: Option<&MemberResult>) -> CohortTally {
+        let ended = tally.ended + 1;
+        let left = self.members - ended;
+        let counted = |counts: bool| u64::from(counts);
+        let stop = match tally.stop {
+            Count::Open(count) => {
+                let stops = result.is_some_and(|result| stops(self.fail_fast, result));
+                self.stop(count + counted(stops), left)
+            }
+            known => known,
+        };
+        let outcomes = self
+            .outcomes
+            .values()
+            .zip(&self.holds)
+            .zip(&tally.outcomes)
+            .map(|((rule, &holds), &before)| match before {
+                // Nothing but the stop counts once it has fired.
+                _ if stop == Count::Met => Count::Missed,
+                Count::Open(count) => {
+                    let counts = result.is_some_and(|result| counts(rule, result));
+                    Self::outcome(holds, count + counted(counts), left)
+                }
+                known => known,
+            })
+            .collect();
+        CohortTally {
+            ended,
+            outcomes,
+            stop,
+        }
+    }
+
+    fn stop(&self, count: u64, left: u64) -> Count {
+        if stop_fires(self.fail_fast, count, self.members) {
+            Count::Met
+        } else if stop_fires(self.fail_fast, count + left, self.members) {
+            Count::Open(count)
+        } else {
+            Count::Missed
+        }
+    }
+
+    /// Whether a count can still end inside the range an outcome holds for.
+    fn outcome(holds: Option<(u64, u64)>, count: u64, left: u64) -> Count {
+        match holds {
+            Some((least, most)) if count >= least && count + left <= most => Count::Met,
+            Some((least, most)) if count + left >= least && count <= most => Count::Open(count),
+            _ => Count::Missed,
+        }
+    }
+
+    pub(crate) const fn can_stop(&self) -> bool {
+        self.fail_fast.is_some()
+    }
+
+    pub(crate) fn stopped(tally: &CohortTally) -> bool {
+        tally.stop == Count::Met
+    }
+
+    /// The outcomes that hold once every member has ended.
+    pub(crate) fn outcome_set(&self, tally: &CohortTally) -> BTreeSet<Name> {
+        if Self::stopped(tally) {
+            return stopped_set(self.outcomes);
+        }
+        self.outcomes
+            .iter()
+            .zip(&tally.outcomes)
+            .filter(|((_, rule), count)| {
+                **count == Count::Met
+                    || (matches!(rule, CohortOutcome::Vacuous) && self.members == 0)
+            })
+            .map(|((name, _), _)| name.clone())
+            .collect()
+    }
+}
+
 fn stopped_set(outcomes: &BTreeMap<Name, CohortOutcome>) -> BTreeSet<Name> {
     outcomes
         .iter()

@@ -359,7 +359,7 @@ fn analyze_once(
         })
         .collect();
     let findings =
-        Reachability::of_ritual(&model, &model.derived, ExplorationLimits::default())?.check();
+        Reachability::of_loops(&model, &model.derived, ExplorationLimits::default())?.check()?;
     Ok(Analysis {
         model,
         scopes: analysis.scopes,
