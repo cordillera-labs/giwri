@@ -1576,9 +1576,7 @@ fn render_success_with_runs<T: Serialize>(
     after: impl FnOnce(&T) -> String,
 ) -> String {
     if json {
-        return render_success(true, Vec::<MachineWarning>::new(), payload, |_| {
-            String::new()
-        });
+        return render_success(true, Vec::<MachineWarning>::new(), payload, before);
     }
     let mut rendered = present_human(&before(&payload));
     for line in runs {
