@@ -132,13 +132,17 @@ impl PresentationPolicy {
 }
 
 fn present_human(text: &str) -> String {
-    let policy = PRESENTATION.with(std::cell::Cell::get);
     let project_label = project_context().map_or_else(String::new, |project| {
         format!("Project: {} ({})\n", project.root, project.resolution)
     });
-    let text = format!("{project_label}{text}");
+    restyle(&format!("{project_label}{text}"))
+}
+
+/// Styles a human report's lines by their words.
+fn restyle(text: &str) -> String {
+    let policy = PRESENTATION.with(std::cell::Cell::get);
     if !policy.color && !policy.unicode {
-        return text;
+        return text.to_owned();
     }
     let mut rendered = String::with_capacity(text.len() + 64);
     for line in text.split_inclusive('\n') {
@@ -213,6 +217,17 @@ pub(crate) fn present_run(
         crate::run_tree::render(topology, overlay, policy),
         policy.paint("\x1b[2m", &source)
     )
+}
+
+/// The human line of each run `runs` lists, read from one history for the
+/// whole list. See [`crate::why_execution_command::listed_runs`].
+fn run_lines(
+    anchored: &giwri_engine::ProjectAnchor,
+    runs: &[crate::project_overview::RunSummary],
+) -> Vec<String> {
+    let ids: Vec<&str> = runs.iter().map(|run| run.id.as_str()).collect();
+    let policy = PRESENTATION.with(std::cell::Cell::get);
+    crate::why_execution_command::listed_runs(anchored, &ids, policy)
 }
 
 pub(crate) fn set_project_context(root: &Path, explicit: bool) {
@@ -698,13 +713,26 @@ fn dispatch_status(
             .and_then(|(capture, sound)| {
                 crate::project_overview::overview(anchored.path(), capture)
                     .map(|payload| (payload, sound))
+            })
+            .map(|(payload, sound)| {
+                let lines = if cli.json {
+                    Vec::new()
+                } else {
+                    run_lines(&anchored, &payload.recent_runs)
+                        .into_iter()
+                        .map(|line| format!("  {line}"))
+                        .collect()
+                };
+                (payload, sound, lines)
             }),
         Err(reported) => return reported,
     };
     match overview {
-        Ok((payload, sound)) => {
-            let rendered =
-                render_success(cli.json, Vec::<MachineWarning>::new(), payload, |payload| {
+        Ok((payload, sound, lines)) => {
+            let rendered = render_success_with_runs(
+                cli.json,
+                payload,
+                |payload| {
                     let mut report = String::new();
                     report.push_str(if sound {
                         "Health: no Capture boundary refusals\n"
@@ -715,9 +743,11 @@ fn dispatch_status(
                     if payload.recent_runs.is_empty() {
                         report.push_str("  none recorded\n");
                     }
-                    for run in &payload.recent_runs {
-                        let _ = writeln!(report, "  {}", run.id);
-                    }
+                    report
+                },
+                &lines,
+                |payload| {
+                    let mut report = String::new();
                     if let Some(note) = &payload.run_history_note {
                         let _ = writeln!(report, "Run history unavailable: {note}");
                     }
@@ -730,7 +760,8 @@ fn dispatch_status(
                     }
                     report.push_str("Capture mapping: `giwri capture status`\n");
                     report
-                });
+                },
+            );
             let _ = writeln!(out, "{rendered}");
             ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
         }
@@ -777,18 +808,25 @@ fn dispatch_list(
                 struct Payload {
                     runs: Vec<crate::project_overview::RunSummary>,
                 }
+                let lines = if cli.json {
+                    Vec::new()
+                } else {
+                    run_lines(&anchored, &items)
+                };
                 let payload = Payload { runs: items };
-                render_success(cli.json, Vec::<MachineWarning>::new(), payload, |p| {
-                    if p.runs.is_empty() {
-                        return "No recorded runs.\n".to_owned();
-                    }
-                    p.runs
-                        .iter()
-                        .map(|r| r.id.clone())
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                        + "\n"
-                })
+                render_success_with_runs(
+                    cli.json,
+                    payload,
+                    |p| {
+                        if p.runs.is_empty() {
+                            "No recorded runs.\n".to_owned()
+                        } else {
+                            String::new()
+                        }
+                    },
+                    &lines,
+                    |_| String::new(),
+                )
             })
         }
         crate::cli::ListTarget::Rituals => {
@@ -1522,6 +1560,31 @@ pub(crate) fn render_success<T: Serialize>(
         let rendered = human(&payload);
         present_human(&rendered)
     }
+}
+
+/// [`render_success`] for a report with a list of runs in its middle.
+///
+/// `before` and `after` are styled as any human report is. The `runs` lines
+/// already carry the colors of their standing, chosen where each fact is known,
+/// so they are placed as they are: styling them by their words would recolor
+/// them by the Ritual's name.
+fn render_success_with_runs<T: Serialize>(
+    json: bool,
+    payload: T,
+    before: impl FnOnce(&T) -> String,
+    runs: &[String],
+    after: impl FnOnce(&T) -> String,
+) -> String {
+    if json {
+        return render_success(true, Vec::<MachineWarning>::new(), payload, before);
+    }
+    let mut rendered = present_human(&before(&payload));
+    for line in runs {
+        rendered.push_str(line);
+        rendered.push('\n');
+    }
+    rendered.push_str(&restyle(&after(&payload)));
+    rendered
 }
 
 /// The command's output, and whether it succeeded: only `check --strict`
@@ -4352,8 +4415,12 @@ mod tests {
         );
         assert!(invoked.ends_with(&format!("{pointer}\n")), "{invoked}");
 
-        assert_eq!(human(&["list", "runs"]).trim(), run);
-        assert_eq!(human(&["report"]).trim(), run);
+        // Plain output: the standing as `report` words it, the Ritual's name
+        // (`ci` in this fixture), then the run's identity.
+        let listed = format!("+ succeeded  ci  {run}");
+        assert_eq!(human(&["list", "runs"]).trim(), listed);
+        // A bare `report` is the same listing as `list runs`.
+        assert_eq!(human(&["report"]).trim(), listed);
         assert_eq!(
             machine(&["list", "runs"])["runs"],
             serde_json::json!([{ "id": run }])
@@ -4362,7 +4429,7 @@ mod tests {
         let status = human(&["status"]);
         assert!(
             status.contains(&format!(
-                "Recent runs (use `giwri report <graph-instance>`):\n  {run}\n"
+                "Recent runs (use `giwri report <graph-instance>`):\n  {listed}\n"
             )),
             "{status}"
         );
@@ -4371,6 +4438,55 @@ mod tests {
             "{status}"
         );
         assert!(!status.contains("Run history unavailable"), "{status}");
+    }
+
+    /// On a color terminal a run's line keeps the colors of its standing, and
+    /// a Ritual whose name would trip a styling rule (`mismatch` draws a
+    /// warning) is not restyled by that name: the line is exactly the
+    /// headline's standing, the Ritual's name, and the identity.
+    #[test]
+    fn run_lines_keep_their_standing_colors_whatever_the_ritual_is_called() {
+        let (project, ritual) = awaken_project();
+        let root = project.path().to_str().unwrap();
+        let text = std::fs::read_to_string(&ritual)
+            .unwrap()
+            .replace("name = \"ci\"", "name = \"config_mismatch\"");
+        std::fs::write(&ritual, text).unwrap();
+        let (invoked, stderr, invoke_status) = run_args_with_status(&[
+            "giwri",
+            "--project",
+            root,
+            "invoke",
+            &ritual,
+            "--unsandboxed",
+            "--unlinked",
+        ]);
+        assert_eq!(invoke_status, ExitCode::from(EXIT_SUCCESS), "{stderr}");
+        let run = invoked
+            .lines()
+            .find_map(|line| line.strip_prefix("GraphInstance: "))
+            .and_then(|pointer| pointer.split(' ').next())
+            .expect("the invocation names its run")
+            .to_owned();
+
+        let colored = |args: &[&str]| -> String {
+            let mut all = vec!["giwri", "--project", root];
+            all.extend_from_slice(args);
+            PRESENTATION.with(|policy| policy.set(PresentationPolicy::styled(true, true)));
+            let mut out: Vec<u8> = Vec::new();
+            let mut err: Vec<u8> = Vec::new();
+            let code = execute_with_policy(&all, &mut out, &mut err);
+            PRESENTATION.with(|policy| policy.set(PresentationPolicy::PLAIN));
+            assert_eq!(code, ExitCode::from(EXIT_SUCCESS));
+            String::from_utf8(out).unwrap()
+        };
+        let expected =
+            format!("\x1b[32m✓ succeeded\x1b[0m  \x1b[1mconfig_mismatch\x1b[0m  {run}\n");
+
+        let listed = colored(&["list", "runs"]);
+        assert!(listed.contains(&expected), "{listed}");
+        let overview = colored(&["status"]);
+        assert!(overview.contains(&format!("  {expected}")), "{overview}");
     }
 
     /// A bare `invoke` lists Ritual documents, so an option that only means

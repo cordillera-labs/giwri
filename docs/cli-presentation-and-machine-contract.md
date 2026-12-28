@@ -42,6 +42,22 @@ that a process is alive: an interrupted run reads the same until it is resumed.
 whether it is still running or was interrupted. A step with an external effect
 is not run again automatically after an interruption.
 
+`giwri status` and `giwri list runs` (and a bare `giwri report`, which lists the
+same runs) show each recent run on one line, newest first: the standing that
+`report` gives the run's headline, with the same symbol, words and color, then
+the Ritual's name, then the run's identity. A run with several branches gives
+`N branches` in place of a standing, as the headline does, since the standing
+of a run with several branches is given by each branch's own section.
+The standing comes from the same code that draws the headline, and an outcome's
+authored name never affects it. The line is placed as drawn: a color terminal
+shows its colors unchanged, and neither the Ritual's name nor the identity
+restyles it. A run whose recorded history cannot be read
+keeps its line, with `(recorded history could not be read)` in place of the
+standing, and the list still succeeds. The history is read once for the whole
+list. A project with no history lists nothing, and listing creates no state.
+The `--json` output of these commands carries the identities alone and is
+unchanged.
+
 The machine-readable `--json` envelope is currently protocol version 2,
 versioned by `protocol_version`.
 Consumers should reject or explicitly handle versions they do not support.

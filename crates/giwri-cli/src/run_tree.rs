@@ -47,7 +47,7 @@ pub(crate) fn render(
     let name = policy.paint(BOLD, &topology.ritual);
     if let [branch] = overlay.branches.as_slice() {
         let tree = Tree::new(branch, &ranks, policy);
-        return format!("{name}  {}{}", tree.standing(), tree.body());
+        return format!("{name}  {}{}", standing(branch, policy), tree.body());
     }
     let mut text = format!("{name}  {} branches", overlay.branches.len());
     for branch in &overlay.branches {
@@ -56,11 +56,68 @@ pub(crate) fn render(
             text,
             "\n\n{}  {}{}",
             branch.leaf_continuation,
-            tree.standing(),
+            standing(branch, policy),
             tree.body()
         );
     }
     text
+}
+
+/// One recorded run on one line, for `status` and `list runs`: the standing
+/// its headline gives it, then its Ritual's name, then its identity. A run
+/// with other than one branch has no standing of its own, so, as its headline
+/// does, it says how many branches it has in that place.
+pub(crate) fn listed(
+    topology: &StaticTopology,
+    overlay: &RuntimeOverlay,
+    policy: PresentationPolicy,
+) -> String {
+    let summary = match overlay.branches.as_slice() {
+        [branch] => standing(branch, policy),
+        branches => format!("{} branches", branches.len()),
+    };
+    format!(
+        "{summary}  {}  {}",
+        policy.paint(BOLD, &topology.ritual),
+        overlay.graph_instance
+    )
+}
+
+/// A listed run whose recorded history cannot be read: its identity, with a
+/// note where its standing would be.
+pub(crate) fn unreadable(graph_instance: &str, policy: PresentationPolicy) -> String {
+    format!(
+        "{graph_instance}  {}",
+        policy.paint(DIM, "(recorded history could not be read)")
+    )
+}
+
+/// How one branch stands, counted as `report` counts it.
+fn standing(branch: &OverlayBranch, policy: PresentationPolicy) -> String {
+    let outcome = OutcomeReport::of_consumer(
+        Vec::new(),
+        branch.quiescent,
+        branch.leaves.clone(),
+        branch.unclaimed.clone(),
+        branch.claimants.clone(),
+    );
+    let ((unicode, ascii, color), words) = match outcome.frontier {
+        _ if !outcome.quiescent => (LIVE, "in progress".to_owned()),
+        OutcomeFrontier::Open => (LIVE, "running or interrupted".to_owned()),
+        OutcomeFrontier::Unfinished => (UNDECIDED, "unfinished".to_owned()),
+        OutcomeFrontier::Closed if outcome.failures == 0 => (FINISHED, "succeeded".to_owned()),
+        OutcomeFrontier::Closed if outcome.successes == 0 => (BROKEN, "failed".to_owned()),
+        OutcomeFrontier::Closed => (
+            BROKEN,
+            format!(
+                "partly succeeded, {} of {} ends",
+                outcome.successes,
+                outcome.leaves.len()
+            ),
+        ),
+    };
+    let symbol = policy.symbol(unicode, ascii);
+    policy.paint(color, &format!("{symbol} {words}"))
 }
 
 /// Each node's depth along the forward edges: the order in which a visit's
@@ -131,35 +188,6 @@ impl<'a> Tree<'a> {
 
     fn mark(&self, (unicode, ascii, color): Mark) -> String {
         self.policy.paint(color, self.policy.symbol(unicode, ascii))
-    }
-
-    /// How the branch stands, counted as `report` counts it.
-    fn standing(&self) -> String {
-        let branch = self.branch;
-        let outcome = OutcomeReport::of_consumer(
-            Vec::new(),
-            branch.quiescent,
-            branch.leaves.clone(),
-            branch.unclaimed.clone(),
-            branch.claimants.clone(),
-        );
-        let ((unicode, ascii, color), words) = match outcome.frontier {
-            _ if !outcome.quiescent => (LIVE, "in progress".to_owned()),
-            OutcomeFrontier::Open => (LIVE, "running or interrupted".to_owned()),
-            OutcomeFrontier::Unfinished => (UNDECIDED, "unfinished".to_owned()),
-            OutcomeFrontier::Closed if outcome.failures == 0 => (FINISHED, "succeeded".to_owned()),
-            OutcomeFrontier::Closed if outcome.successes == 0 => (BROKEN, "failed".to_owned()),
-            OutcomeFrontier::Closed => (
-                BROKEN,
-                format!(
-                    "partly succeeded, {} of {} ends",
-                    outcome.successes,
-                    outcome.leaves.len()
-                ),
-            ),
-        };
-        let symbol = self.policy.symbol(unicode, ascii);
-        self.policy.paint(color, &format!("{symbol} {words}"))
     }
 
     /// The branch's root scope, then every end that is not a success.
