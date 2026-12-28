@@ -25,7 +25,9 @@
 //! above the objects root is synchronized once when the store is opened,
 //! including the project root's own entry for the engine-private root.
 //!
-//! A writer that finds the name already taken crosses that barrier too. It has
+//! A writer that finds the name already taken stages nothing: its bytes are
+//! compared with the installed ones, and a second copy would be written, forced
+//! to durable media and thrown away. It still crosses the barrier. It has
 //! nothing of its own to install, but it also has no evidence that the writer
 //! which did install the name ever finished: that writer may have been
 //! interrupted between its link and its barrier, leaving a directory entry
@@ -43,12 +45,12 @@
 //! installing writer   before-write, mid-write, before-install,
 //!                     after-install, before-barrier, after-barrier
 //!
-//! converging writer   before-write, mid-write, before-install,
-//!                     before-barrier, after-barrier
+//! converging writer   before-barrier, after-barrier
 //! ```
 //!
-//! A converging writer never reports the logical install, because it did not
-//! perform one.
+//! A writer can also lose the name to another one while its own bytes are
+//! staged. It crosses the installing writer's boundaries except after-install,
+//! because it did not perform the logical install, and converges like any other.
 //!
 //! A writer that is interrupted may leave a file in `incoming` that no identity
 //! names. That is valid residue, not damage: nothing points at it, nothing
@@ -219,6 +221,31 @@ impl LocalObjectStore {
         Ok((format!("{OBJECTS_DIRECTORY}/{value}"), directory))
     }
 
+    /// Forces the name at `location`, inside `directory`, to durable media.
+    ///
+    /// A converging writer crosses the barrier too. The writer that installed
+    /// this name may have been interrupted between its link and its barrier, so
+    /// the directory entry it created is not known to be durable, and
+    /// acknowledging on the strength of somebody else's unfinished insertion
+    /// would promise durability nobody established. Only the directory entry is
+    /// at issue: every writer forces its staged bytes to durable media before
+    /// installing any name, so the object's content is already durable
+    /// whichever writer put it there.
+    fn cross_barrier(&self, directory: &str, location: &str) -> StoreResult<()> {
+        self.observation
+            .pass(FailPoint::BeforeDurabilityBarrier, location)?;
+        // The barrier covers every directory an insertion may have newly
+        // created, not only the one holding the object. One `create_dir_all`
+        // may have created the shard and its domain together, and a synced
+        // child entry inside an unsynced new directory does not survive power
+        // loss any better than an unsynced entry would.
+        for ancestor in barrier_chain(directory) {
+            synchronize_directory(&self.path(ancestor), ancestor)?;
+        }
+        self.observation
+            .pass(FailPoint::AfterDurabilityBarrier, location)
+    }
+
     /// The store-relative path of a fresh staging file.
     fn incoming_location() -> String {
         format!(
@@ -273,6 +300,14 @@ impl PhysicalObjectStore for LocalObjectStore {
     fn put_if_absent(&self, id: &StorageObjectId, bytes: &[u8]) -> StoreResult<PutOutcome> {
         let (location, directory) = Self::placement(id)?;
         let destination = self.path(&location);
+        // An installed object needs no staging: its writer forced the bytes to
+        // durable media before it gave them this name. Anything but a readable
+        // object takes the path below, which reports what is wrong with it.
+        if let Ok(installed) = fs::read(&destination) {
+            let outcome = converge(&installed, bytes, &location)?;
+            self.cross_barrier(&directory, &location)?;
+            return Ok(outcome);
+        }
         self.observation
             .pass(FailPoint::BeforePhysicalWrite, &location)?;
 
@@ -289,21 +324,16 @@ impl PhysicalObjectStore for LocalObjectStore {
         fs::create_dir_all(self.path(&directory)).writing(&directory)?;
         let converged = match fs::hard_link(&staged, &destination) {
             Ok(()) => None,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                Some(converge(&destination, bytes, &location))
-            }
+            // Another writer installed the name while these bytes were staged.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Some(
+                fs::read(&destination)
+                    .reading(&location)
+                    .and_then(|installed| converge(&installed, bytes, &location)),
+            ),
             Err(error) => Some(io::Result::<PutOutcome>::Err(error).writing(&location)),
         };
         fs::remove_file(&staged).writing(&staging)?;
 
-        // A converging writer crosses the barrier too. The writer that
-        // installed this name may have been interrupted between its link and
-        // its barrier, so the directory entry it created is not known to be
-        // durable, and acknowledging on the strength of somebody else's
-        // unfinished insertion would promise durability nobody established.
-        // Only the directory entry is at issue: every writer forces its staged
-        // bytes to durable media before installing any name, so the object's
-        // content is already durable whichever writer put it there.
         let outcome = if let Some(converged) = converged {
             converged?
         } else {
@@ -311,18 +341,7 @@ impl PhysicalObjectStore for LocalObjectStore {
                 .pass(FailPoint::AfterLogicalInstall, &location)?;
             PutOutcome::Stored
         };
-        self.observation
-            .pass(FailPoint::BeforeDurabilityBarrier, &location)?;
-        // The barrier covers every directory this insertion may have newly
-        // created, not only the one holding the object. `create_dir_all` above
-        // may have created the shard and its domain in the same call, and a
-        // synced child entry inside an unsynced new directory does not survive
-        // power loss any better than an unsynced entry would.
-        for ancestor in barrier_chain(&directory) {
-            synchronize_directory(&self.path(ancestor), ancestor)?;
-        }
-        self.observation
-            .pass(FailPoint::AfterDurabilityBarrier, &location)?;
+        self.cross_barrier(&directory, &location)?;
         Ok(outcome)
     }
 
@@ -410,8 +429,8 @@ const fn layout_location(relative: &str) -> &str {
 
 /// Decides what an already-taken identity means: convergence when the installed
 /// object is byte-identical, and an integrity failure otherwise.
-fn converge(destination: &Path, bytes: &[u8], location: &str) -> StoreResult<PutOutcome> {
-    if fs::read(destination).reading(location)? == bytes {
+fn converge(installed: &[u8], bytes: &[u8], location: &str) -> StoreResult<PutOutcome> {
+    if installed == bytes {
         Ok(PutOutcome::AlreadyPresent)
     } else {
         Err(StoreError::new(
@@ -471,7 +490,7 @@ mod tests {
     use super::*;
     use crate::conformance::run_object_store_conformance;
     use crate::content::physical_identity;
-    use crate::durability::RecordingDurability;
+    use crate::durability::{Continue, DurabilityObserver, RecordingDurability};
     use crate::store_error::assert_kind;
     use giwri_domain::{ContentDigest, DigestDomain};
     use std::sync::Arc;
@@ -980,13 +999,10 @@ mod tests {
         assert_eq!(
             converging.reached(),
             vec![
-                FailPoint::BeforePhysicalWrite,
-                FailPoint::MidPhysicalWrite,
-                FailPoint::BeforeLogicalInstall,
                 FailPoint::BeforeDurabilityBarrier,
                 FailPoint::AfterDurabilityBarrier,
             ],
-            "a converging writer crosses the barrier before it acknowledges, and reports no logical install of its own"
+            "a converging writer crosses the barrier before it acknowledges, and writes nothing of its own"
         );
         assert_eq!(second.get(&id).expect("reads"), Some(b"payload".to_vec()));
     }
@@ -1007,9 +1023,94 @@ mod tests {
         assert_eq!(conflict.kind(), &StoreErrorKind::ObjectIdentityConflict);
         assert_eq!(
             observer.reached().last(),
-            Some(&FailPoint::BeforeLogicalInstall),
+            Some(&FailPoint::AfterDurabilityBarrier),
             "a refused write has nothing to make durable and nothing to acknowledge"
         );
+        assert_eq!(
+            observer.reached().len(),
+            FailPoint::ALL.len() - 1,
+            "only the first write crossed a boundary"
+        );
+    }
+
+    #[test]
+    fn an_installed_object_is_never_staged_again() {
+        let (root, store) = store();
+        let id = identity("tree/aa/01");
+        store.put_if_absent(&id, b"payload").expect("stores");
+
+        // With no staging directory, any attempt to stage the bytes fails.
+        fs::remove_dir(engine_path(&root, "store/incoming")).expect("nothing is staged");
+
+        assert_eq!(
+            store.put_if_absent(&id, b"payload"),
+            Ok(PutOutcome::AlreadyPresent)
+        );
+        assert_eq!(
+            store
+                .put_if_absent(&id, b"another")
+                .expect_err("an installed object is never replaced")
+                .kind(),
+            &StoreErrorKind::ObjectIdentityConflict
+        );
+    }
+
+    /// Installs `bytes` under `id` through another store while the observed
+    /// writer has staged its own bytes and not yet linked them.
+    struct Rival {
+        store: LocalObjectStore,
+        id: StorageObjectId,
+        bytes: &'static [u8],
+    }
+
+    impl DurabilityObserver for Rival {
+        fn reach(&self, point: FailPoint) -> Continue {
+            if point == FailPoint::BeforeLogicalInstall {
+                self.store
+                    .put_if_absent(&self.id, self.bytes)
+                    .expect("the rival installs first");
+            }
+            Continue::Proceed
+        }
+    }
+
+    #[test]
+    fn a_writer_that_loses_the_race_after_staging_settles_on_what_was_installed() {
+        for (bytes, outcome) in [
+            (b"payload".as_slice(), Ok(PutOutcome::AlreadyPresent)),
+            (
+                b"another".as_slice(),
+                Err(StoreErrorKind::ObjectIdentityConflict),
+            ),
+        ] {
+            let root = TempDir::new().expect("a temporary directory");
+            let id = identity("tree/aa/01");
+            let rival = Rival {
+                store: LocalObjectStore::create(root.path()).expect("creates the object layout"),
+                id: id.clone(),
+                bytes,
+            };
+            let store = LocalObjectStore::observed_by(
+                root.path(),
+                DurabilityObservation::by(Arc::new(rival)),
+            )
+            .expect("opens the same layout");
+
+            assert_eq!(
+                store
+                    .put_if_absent(&id, b"payload")
+                    .map_err(|error| error.kind().clone()),
+                outcome
+            );
+            assert_eq!(store.get(&id).expect("reads"), Some(bytes.to_vec()));
+            assert_eq!(
+                fs::read_dir(engine_path(&root, "store/incoming"))
+                    .expect("lists")
+                    .count(),
+                0,
+                "the losing writer removes what it staged"
+            );
+        }
     }
 
     #[test]
