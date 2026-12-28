@@ -216,6 +216,7 @@ impl GatherResolutionRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::expansion_records::tests::refuses_any_damage;
     use giwri_domain::ClockQuality;
 
     fn id(kind: RecordKind) -> RecordId {
@@ -271,6 +272,7 @@ mod tests {
         let mut spaced = bytes;
         spaced.push(b' ');
         assert!(GatherResolutionRecord::decode(&spaced).is_err());
+        refuses_any_damage(&record.to_canonical_bytes(), GatherResolutionRecord::decode);
     }
 
     #[test]

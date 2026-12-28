@@ -46,6 +46,12 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** The owed reclamation change contradicts existing tests that may not be edited without the owner.
 - **Status:** Completed (2026-11-25): the owner approved typed reclamation for the three families, and the contradicting assertion now expects the concurrent run to succeed.
 
+## Nested expansion and shared templates (2026-12-28)
+- **Deferred from:** `agent-plans/2026-12-28-runtime-expansion-and-gather.md`; `docs/mapped-expansion-runtime-semantics.md` ("Not in this version").
+- **What remains:** An Expansion whose collection comes from another Expansion's template, and one template used by several Expansions. Validation refuses both.
+- **Why deferred:** The owner left nesting out of this version. Nesting needs an occurrence identity that includes its parent occurrence, and a work ceiling that multiplies populations; a shared template needs an answer to which population its `expansion.item` belongs to.
+- **Status:** Pending
+
 ## Expansion/Gather runtime parts of the consumer-admission plan (2026-11-28)
 - **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` items 1.1 (fixture 16), 1.3 (the schema-2 Gather round trip), 2.3 and 5.5; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-28 "Checklist reconciliation (PR 157)" entry).
 - **What remains:**
@@ -54,14 +60,14 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
   - *Runtime population ceiling* (item 5.5): validation bounds an expansion's declared population, but the 1,000-member population must also be enforced when a population is materialized.
   - The `examples/feature-loop` fan-out restoration is tracked separately, under "`feature-loop` fan-out waiting on runtime Expansion/Gather".
 - **Why deferred:** The plan's §13 makes runtime Expansion/Gather a non-goal ("only its contract and authored surface are in scope"); each of these needs the runtime that materializes populations.
-- **Status:** Pending
+- **Status:** Completed (2026-12-28) by `agent-plans/2026-12-28-runtime-expansion-and-gather.md`: schema 2 is the live encoding, fixture 16 is `crates/giwri-cli/tests/mapped_expansion_execution.rs`, and a collection of more than 1,000 elements fails its site with `population_limit_exceeded`. Schema 1 was retired outright rather than kept readable (owner decision 2026-12-28): no encoder ever wrote it.
 
 ## `feature-loop` fan-out waiting on runtime Expansion/Gather (2026-11-27)
 - **Deferred from:** `agent-plans/2026-11-07-consumer-declared-admission.md` item 8.2; context in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-27 phase 8 entry).
 - **What remains:**
   - `examples/feature-loop` reviews with a static group (`review_api`, `review_core`, group `code_reviews`) where §2.3 has `split`, the `code_reviews` Expansion and the `code_review_results` Gather. Restore them when runtime Expansion/Gather lands.
 - **Why deferred:** Runtime Expansion/Gather is outside phase 8; the example keeps the specimen's control flow without it. (The value-selector half of this entry was closed by `agent-plans/2026-11-29-value-selector-outcomes-runtime.md`: both examples select their gate labels from JSON verdicts again.)
-- **Status:** Pending
+- **Status:** Completed (2026-12-28) by `agent-plans/2026-12-28-runtime-expansion-and-gather.md`: the example runs `split`, the `code_reviews` Expansion, and the `code_review_results` Gather.
 
 ## A GraphInstance handle for 0.6 runs (2026-11-27)
 - **Deferred from:** phase 8 of `agent-plans/2026-11-07-consumer-declared-admission.md` (found while migrating the examples); decision log 2026-11-27 phase 8 entry; narrowed by the push-model removal (plan item 6.6, 2026-11-27) and by the `--events` removal (decision log, 2026-12-01 entry, ratified recommendation 1).
@@ -74,7 +80,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Deferred from:** PR 157 slice 9 (static overlap refusal); owner decision 2026-11-28 in `agent-plans/2026-11-08-consumer-admission-decision-log.md` (2026-11-27 slice 9 entry, "Owner answers").
 - **What remains:** When the schema-1 population encoder is first implemented, remove `input_conflicted` (its detail row, the `null`-slot rule and conformance obligation 4) and `skipped` (`upstream_not_activated`) from `docs/gather-population-record-encoding.md`, replace the worked example's `skipped` member, and recompute its canonical bytes and digest.
 - **Why deferred:** No encoder exists yet; editing the frozen byte example without an encoder to check it against would risk an unverified pin.
-- **Status:** Pending
+- **Status:** Completed (2026-12-28) by `agent-plans/2026-12-28-runtime-expansion-and-gather.md`: superseded, because schema 2 replaced schema 1 and has neither class.
 
 ## Cross-schema Ritual lineage and explicit schema migration (2026-11-27)
 - **Deferred from:** the push-model removal (plan item 6.6 of `agent-plans/2026-11-07-consumer-declared-admission.md`), owner decision 2026-11-27.
@@ -286,7 +292,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Architecture decision:** `docs/crash-and-power-loss-durability-contract.md` §10 requires process-crash testing *and* a separate conformance strategy capable of validating the durable-write boundary under machine/VM reset or filesystem crash simulation. The two are distinct claims, and the second is not implied by the first.
 - **What remains:** Execute tier 3 against both landed adapters on ext4 and btrfs — the `dm-log-writes` replay-and-check procedure, the `dm-flakey` barrier-dropping procedure, and the VM hard-reset sanity check — reusing `CrashProject::recover`, `recovery::verify`, and `RecoveryState::of` unchanged as the per-replay checker. The exact procedure and pass criterion are written out in the report's runbook. Also close the two weak points the fsync analysis names: the unbarriered shard directory created by `create_dir_all`, and the unexamined second `fsync` error return.
 - **Why deferred:** Every mechanism capable of dropping or reordering un-flushed writes requires root and a spare block or loop device. The host available for S5 had neither, and no unprivileged substitute produces evidence about power loss rather than the appearance of it.
-- **Rescheduled (2026-09-05):** Removed from the M2/V1 validation gate and placed in Milestone 8 (`docs/roadmap.md`). The barrier is structural and process-crash conformance is green; the outstanding question is the host storage stack's flush behavior, which is not a correctness risk for V1 workloads and does not justify holding the release on privileged hardware access. The "Until then" caveat below stays in force for the whole interval.
+- **Rescheduled (2026-09-05):** Removed from the M2/V1 validation gate and placed in Milestone 9 (`docs/roadmap.md`). The barrier is structural and process-crash conformance is green; the outstanding question is the host storage stack's flush behavior, which is not a correctness risk for V1 workloads and does not justify holding the release on privileged hardware access. The "Until then" caveat below stays in force for the whole interval.
 - **Required environment:** A Linux host with root, `dmsetup`, a spare block device or loop-device backing files, `log-writes`/`replay-log` tooling, and both ext4 and btrfs available; or a VM whose virtual disk can be hard-reset with host-side write caching and no flush passthrough.
 - **Until then:** The in-process failpoint matrix and the process-death tests establish crash semantics only. They must never be cited as power-loss evidence: killing a process leaves the page cache intact, so a backend that never issued a barrier would pass every case currently green.
 - **Status:** Pending
@@ -679,11 +685,11 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 
 ## Architecture fixtures blocked on unimplemented graph constructs (2026-09-05)
 - **Deferred from:** The architecture-test contract plan's A3 bullets on exact substitution, mapped membership, and Gather populations; full context in `agent-plans/2026-09-03-architecture-test-contract-plan.md` and §6.1 of `docs/architecture-test-contract-assessment.md`.
-- **What was decided:** Ten of the freeze synthesis's seventeen Reference Ritual fixtures — 1, 3, 5, 6, 7, 8, 9, 10, 11 and 15 — were originally left unwritten because their composed behavior depended on mapped expansion, exact reuse substitution, or recurrence. In the current working branch, bounded recurrence and typed routing are implemented, and exact reuse performs a tested substitution without a physical attempt. Mapped expansion still has no executor path.
-- **What remains:** Reconcile those ten fixtures against current behavior rather than treating their original blocker list as current. Map-dependent cases still need authoritative finite membership, child eligibility, restart, zero/partial population, and expansion-interruption evidence. Exact reuse and recurrence have direct runtime evidence; their composed collection/map fixtures remain open where they require mapped expansion.
-- **Why deferred:** A map conformance test for an absent construct is either a compile error or an assertion about refusal, and those refusals are already asserted. The remaining fixtures should be split by the behavior they now can exercise and the specific map behavior still absent.
-- **Prerequisite:** Mapped expansion execution for the map-dependent fixtures. Exact reuse substitution and bounded recurrence are no longer prerequisites by themselves.
-- **Until then:** The scheduler's refusals remain anti-vacuity evidence that no half-implemented expansion path is silently reachable; the architecture assessment must track the revised per-fixture dependencies.
+- **What was decided:** Ten of the freeze synthesis's seventeen Reference Ritual fixtures — 1, 3, 5, 6, 7, 8, 9, 10, 11 and 15 — were originally left unwritten because their composed behavior depended on mapped expansion, exact reuse substitution, or recurrence. In the current working branch, bounded recurrence and typed routing are implemented, and exact reuse performs a tested substitution without a physical attempt. Mapped expansion runs since 2026-12-28 (`agent-plans/2026-12-28-runtime-expansion-and-gather.md`).
+- **What remains:** §6.1 of the assessment is reconciled per fixture. Open are the composed parts it names: fixture 3 (a hybrid decomposition), fixture 9 (a rerun stochastic producer as one composed fixture), and fixture 15 (no migration path exists).
+- **Why deferred:** The map-dependent fixtures had no executor to test. The three left compose behavior whose parts are each tested.
+- **Prerequisite:** None for fixtures 3 and 9; a migration operation for fixture 15.
+- **Until then:** The assessment tracks each fixture; no document claims these three.
 - **Status:** Pending
 
 ## Whole-model causal convergence algebra fixture (2026-09-05)

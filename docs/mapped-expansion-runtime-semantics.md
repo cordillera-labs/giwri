@@ -189,6 +189,18 @@ its stop is anchored on the `ExpansionInstance`, and running members are
 cancelled. The Gather over that expansion still settles, with `cancelled`
 members.
 
+## Inspection
+
+- `giwri report` prints a site and its members as one entry, folding members
+  that ended alike, and its JSON names each member visit's key in `member`.
+- The run overlay (schema 2) lists each branch's `expansions`, names a member
+  Activation's key and occurrence in `member`, and lists Gathers among its
+  cohorts.
+- `giwri why activation --trace` walks from a Gather to its members, from a
+  member's item to its expansion, and from there to the collection. `why fact`
+  accepts an `ExpansionInstance` and a `GatherResolution`, `why group-result` a
+  `GatherResolution`, and `why summon` a site.
+
 ## Resume and reuse
 
 - A resumed run recovers the membership, and each occurrence is unadmitted,
@@ -200,6 +212,13 @@ members.
   are concurrent observations and both survive; each lineage reads its own.
 - Members reuse prior results individually. A member's reuse identity contains
   its item and other inputs, not its ordinal, key, or population.
+
+## Cost
+
+A population of 1,000 trivial shell members, with no sandbox and a release
+build on 4 cores, ran in 12 s eight at a time and in 16 to 26 s one at a time
+(2026-12-28). `report`, `graph`, and `why --trace` over it each answered within
+one second. This is a measurement, not a gate.
 
 ## Not in this version
 

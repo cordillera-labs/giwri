@@ -8,7 +8,7 @@ This document refines the Gather commitments in `control-execution-semantics.md`
 
 A Gather is a **projection declaration** over one authoritative terminal `ExpansionInstance` population. It is not a winner selector or a reconciliation operator. Under the consumer-declared surface a Gather may additionally declare **count outcomes**, which make it a cohort gate (see [Gather completion and outcomes](#gather-completion-and-outcomes)); that is the only acceptance judgment it can make.
 
-**Runtime status (2026-11-27).** Expansion and Gather are validated on the `giwri_schema = "0.6.0"` surface, and `giwri invoke` refuses them: runtime Expansion/Gather is a later plan, which must meet §4.9 of the [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md).
+**Runtime status (2026-12-28).** Expansion and Gather run on the `giwri_schema = "0.6.0"` surface. [mapped expansion runtime semantics](mapped-expansion-runtime-semantics.md) fixes the runtime contract, including the directory a Gather's consumer reads, and supersedes this document where the two describe the default projection.
 
 The engine has one canonical total population model. Gather authoring narrows that model into named semantic outputs. Downstream Summons consume those outputs through the ordinary `input` mechanism. A shell command therefore never needs to know how to dereference CAS identities.
 

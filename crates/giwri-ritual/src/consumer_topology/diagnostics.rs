@@ -110,9 +110,10 @@ fn unhandled(
     let model = validation.model;
     for node in 0..model.nodes.len() {
         let id = validation.id(node);
-        let Some(producer) = producers.iter().find(|producer| producer.producer == id) else {
-            continue;
-        };
+        let producer = producers
+            .iter()
+            .find(|producer| producer.producer == id)
+            .expect("every node is a producer");
         let location = model.location(node);
         let described = model.describe(node);
         for case in &producer.cases {

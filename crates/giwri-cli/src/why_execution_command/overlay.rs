@@ -263,14 +263,13 @@ impl Recorded {
 
     fn overlay_expansion(&self, record: &ExpansionInstanceRecord) -> OverlayExpansion {
         let parts = record.parts();
-        let [producer] = parts.key.anchors() else {
-            unreachable!("an expansion is recorded on its collection's one producer")
-        };
+        // The record refuses any key but its collection's one producer.
+        let producer = parts.key.anchors()[0];
         OverlayExpansion {
             expansion: record.id().to_string(),
             site: parts.key.consumer().to_string(),
             scope: self.visit_text(parts.key.scope_path()),
-            producer: self.fact_of(*producer),
+            producer: self.fact_of(producer),
             disposition: record
                 .failure()
                 .map_or(Disposition::Resolved, DispositionDetail::disposition)

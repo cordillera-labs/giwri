@@ -1,4 +1,5 @@
 use super::*;
+use crate::expansion_records::tests::refuses_any_damage;
 
 /// The two worked examples of `docs/gather-population-record-encoding.md`,
 /// whose digests were computed by another BLAKE3 implementation.
@@ -84,6 +85,8 @@ fn the_worked_examples_reproduce_byte_for_byte() {
     let decoded = GatherPopulation::decode(EMPTY.as_bytes()).unwrap();
     assert_eq!(decoded.members(), []);
     assert_eq!(decoded.outcomes(), [name("none")]);
+    refuses_any_damage(WORKED.as_bytes(), GatherPopulation::decode);
+    refuses_any_damage(EMPTY.as_bytes(), GatherPopulation::decode);
 }
 
 #[test]

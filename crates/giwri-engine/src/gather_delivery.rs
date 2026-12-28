@@ -49,12 +49,11 @@ pub fn preserve_gather_delivery<P: PhysicalObjectStore>(
         let held = value
             .map(|value| delivered_value(content, value))
             .transpose()?;
-        let directory = preserve_directory(
-            content,
-            held.into_iter()
-                .map(|(kind, proof)| (VALUE.to_owned(), kind, proof))
-                .collect(),
-        )?;
+        let entries = held
+            .into_iter()
+            .map(|(kind, proof)| (VALUE.to_owned(), kind, proof))
+            .collect();
+        let directory = preserve_directory(content, entries)?;
         nodes.push((folder, TreeEntryKind::Directory, directory));
     }
     let index = body_with_schema(

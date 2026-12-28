@@ -340,13 +340,51 @@ pub(crate) fn require_canonical(encoded: &[u8], read: &[u8]) -> Result<(), Recor
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use giwri_domain::ClockQuality;
     use giwri_grammar::Name;
 
     fn id(kind: RecordKind) -> RecordId {
         RecordId::generate(kind)
+    }
+
+    /// `value` once per value it holds, with that one replaced by
+    /// `[true]`, which no member of these records may be. An `item` may be any JSON.
+    fn damaged(value: &CanonicalJson) -> Vec<CanonicalJson> {
+        let mut all = vec![CanonicalJson::parse(b"[true]").unwrap()];
+        for (at, (name, member)) in value.members().into_iter().flatten().enumerate() {
+            for changed in damaged(member).into_iter().filter(|_| name != "item") {
+                let mut members = value.members().unwrap().to_vec();
+                members[at].1 = changed;
+                all.push(CanonicalJson::object(members).unwrap());
+            }
+        }
+        for (at, item) in value.items().into_iter().flatten().enumerate() {
+            for changed in damaged(item) {
+                let mut items = value.items().unwrap().to_vec();
+                items[at] = changed;
+                all.push(CanonicalJson::array(items));
+            }
+        }
+        all
+    }
+
+    /// Asserts that `decode` accepts `bytes` and refuses them with any one
+    /// value damaged.
+    pub(crate) fn refuses_any_damage<T>(
+        bytes: &[u8],
+        decode: fn(&[u8]) -> Result<T, RecordDecodeError>,
+    ) {
+        assert!(decode(bytes).is_ok());
+        for changed in damaged(&CanonicalJson::parse(bytes).unwrap()) {
+            let changed = changed.to_canonical_bytes();
+            assert!(
+                decode(&changed).is_err(),
+                "{}",
+                String::from_utf8_lossy(&changed)
+            );
+        }
     }
 
     fn parts(result: ExpansionResult) -> ExpansionInstanceParts {
@@ -388,6 +426,10 @@ mod tests {
             assert_eq!(decoded.id(), record.id());
             assert_eq!(decoded.parts().result, result);
             assert_eq!(decoded.occurrences().is_some(), decoded.failure().is_none());
+            refuses_any_damage(
+                &record.to_canonical_bytes(),
+                ExpansionInstanceRecord::decode,
+            );
         }
     }
 
@@ -454,6 +496,7 @@ mod tests {
             (record.id(), owner, expansion)
         );
         assert_eq!((decoded.ordinal(), decoded.key()), (3, "api/\u{e9}"));
+        refuses_any_damage(&record.to_canonical_bytes(), MappedOccurrenceRecord::decode);
         let key = String::new;
         let fresh = || id(RecordKind::MappedOccurrence);
         assert!(MappedOccurrenceRecord::new(fresh(), expansion, expansion, 0, key()).is_err());

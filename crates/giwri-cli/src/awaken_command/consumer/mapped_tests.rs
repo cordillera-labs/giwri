@@ -8,9 +8,10 @@ use super::super::{AwakenPayload, default_workspace_root, unlinked_association_a
 use super::explain_tests::graph_instance;
 use super::overlay_tests::overlay;
 use super::resume_tests::{bodies, interrupted_with};
+use super::reuse_tests::{Hooked, loaded, substitute};
 use super::tests::{awaken, awaken_in_flight, compared_projections, leaves, resume};
 use crate::history_association::AssociationRequest;
-use giwri_domain::{CanonicalJson, DetailCode, Disposition, RecordKind};
+use giwri_domain::{CanonicalJson, DetailCode, Disposition, RecordId, RecordKind};
 use giwri_engine::{
     ExpansionInstanceRecord, GatherPopulation, GatherResolutionRecord, MappedOccurrenceRecord,
     MemberFate,
@@ -281,6 +282,24 @@ fn a_failed_site_nothing_handles_is_a_failure_that_says_why() {
         summary.contains(
             "parts (contract_failed: element 0 of its collection has no JSON string 'id')"
         ),
+        "{summary}"
+    );
+}
+
+/// A failed member nothing reads is named by its key.
+#[test]
+fn a_failed_member_nothing_handles_is_named_by_its_key() {
+    let project = project();
+    let root = project.path();
+    let text = mapped(root, MIXED);
+    let (before, rest) = text.split_once("[ritual.gather.collected]").unwrap();
+    let (_, repair) = rest.split_once("[ritual.summon.repair]").unwrap();
+    let text = format!("{before}[ritual.summon.repair]{repair}");
+    let (payload, sound) = awaken(root, &text).expect("the run ends");
+    assert!(!sound);
+    let summary = super::super::report::summary_line_for_visits(&payload);
+    assert!(
+        summary.contains(r#"part["c"] (execution_failed"#),
         "{summary}"
     );
 }
@@ -687,10 +706,10 @@ fn assert_member_uses(root: &Path, branch: &giwri_protocol::OverlayBranch) {
             "bad (fewer_than 100% of pass): held".to_owned(),
         ],
     );
-    let absent = giwri_domain::RecordId::generate(RecordKind::ExpansionInstance).to_string();
+    let absent = RecordId::generate(RecordKind::ExpansionInstance).to_string();
     let refused = asked(root, &["why", "fact", &absent]).unwrap_err();
     assert!(refused.contains("ExpansionInstance"), "{refused}");
-    let absent = giwri_domain::RecordId::generate(RecordKind::GatherResolution).to_string();
+    let absent = RecordId::generate(RecordKind::GatherResolution).to_string();
     let refused = asked(root, &["why", "fact", &absent]).unwrap_err();
     assert!(refused.contains("GatherResolution"), "{refused}");
 }
@@ -784,7 +803,34 @@ fn a_contradictory_population_is_refused() {
         .unwrap()
         .parts()
         .clone();
-    let rival = giwri_domain::RecordId::generate(RecordKind::ExpansionInstance);
+    let short = giwri_engine::ExpansionInstanceParts {
+        result: giwri_engine::ExpansionResult::Resolved(
+            ExpansionInstanceRecord::decode(site)
+                .unwrap()
+                .occurrences()
+                .unwrap()[..2]
+                .to_vec(),
+        ),
+        ..parts.clone()
+    };
+    let same = ExpansionInstanceRecord::decode(site).unwrap().id();
+    let short = ExpansionInstanceRecord::new(same, short).unwrap();
+    let load = |kind: RecordKind| {
+        Ok(if kind == RecordKind::ExpansionInstance {
+            vec![short.to_canonical_bytes()]
+        } else {
+            bodies(root, kind)
+        })
+    };
+    let (mut populations, _) =
+        super::mapped::recover(&load, validated.execution_plan(), &|_| Ok(Vec::new())).unwrap();
+    let refused = populations.load_items(&store(root)).unwrap_err();
+    assert!(
+        refused.contains("records 2 members, which is not its collection's size"),
+        "{refused}"
+    );
+
+    let rival = RecordId::generate(RecordKind::ExpansionInstance);
     let failed = giwri_engine::ExpansionInstanceParts {
         result: giwri_engine::ExpansionResult::Failed(
             giwri_engine::DispositionDetail::mapped_key_invalid(0),
@@ -804,7 +850,7 @@ fn a_contradictory_population_is_refused() {
         .unwrap()
         .parts()
         .clone();
-    let rival = giwri_domain::RecordId::generate(RecordKind::GatherResolution);
+    let rival = RecordId::generate(RecordKind::GatherResolution);
     let rival = GatherResolutionRecord::new(rival, parts).unwrap();
     let both = vec![gather.clone(), rival.to_canonical_bytes()];
     let refused = refusal(RecordKind::GatherResolution, both);
@@ -817,4 +863,124 @@ fn a_contradictory_population_is_refused() {
     members.pop();
     let refused = refusal(RecordKind::MappedOccurrence, members);
     assert!(refused.contains("has no recorded member"), "{refused}");
+}
+
+/// The mapped key of the member an Activation runs.
+fn mapped_key(load: &dyn Fn(RecordKind) -> Vec<Vec<u8>>, activation: RecordId) -> Option<String> {
+    let occurrence = load(RecordKind::AdmissionDecision)
+        .iter()
+        .map(|bytes| giwri_engine::AdmissionRecord::decode(bytes).unwrap())
+        .find(|decision| decision.activation() == activation)?
+        .key()
+        .anchors()
+        .first()
+        .copied()?;
+    load(RecordKind::MappedOccurrence)
+        .iter()
+        .map(|bytes| MappedOccurrenceRecord::decode(bytes).unwrap())
+        .find(|member| member.id() == occurrence)
+        .map(|member| member.key().to_owned())
+}
+
+/// The collection's producer and each member are reused or run on their own
+/// (freeze fixtures 8 and 10): a second run reuses `split`, records a
+/// membership of its own from the reused collection, reuses `a`, runs `b`,
+/// and its Gather states the one population either way. The test Runtime
+/// never hits by itself, so a hit is answered through the executor's own
+/// record of one (see `reuse_tests`).
+#[test]
+fn a_producer_and_one_member_are_reused_beside_a_member_that_runs() {
+    let project = project();
+    let root = project.path();
+    let text = mapped(
+        root,
+        r#"[{"id":"a","mode":"pass"},{"id":"b","mode":"fail"}]"#,
+    )
+    .replace("summon.split]\n", "summon.split]\nreuse = \"exact\"\n")
+    .replace("summon.part]\n", "summon.part]\nreuse = \"exact\"\n");
+    awaken(root, &text).expect("the first run executes");
+    let earlier: Vec<_> = bodies(root, RecordKind::Activation)
+        .iter()
+        .map(|bytes| giwri_engine::ActivationRecord::decode(bytes).unwrap())
+        .map(|record| (record.summon().as_str().to_owned(), record.id()))
+        .collect();
+    let (payload, sound) = {
+        let _hooked = Hooked::with(Box::new(move |plan, content, registry| {
+            let load = |kind| loaded(content, registry, kind);
+            let own = RecordId::new(RecordKind::Activation, plan.activation().as_uuid()).unwrap();
+            let summon = plan.summon().as_str();
+            let key = mapped_key(&load, own);
+            if summon != "split" && key.as_deref() != Some("a") {
+                return None;
+            }
+            let (_, source) = earlier
+                .iter()
+                .find(|(name, id)| name == summon && mapped_key(&load, *id) == key)
+                .expect("the first run had the same Activation");
+            let evidence = (summon != "split")
+                .then_some(giwri_engine::OutcomeSelectionEvidence::Exit { exit_code: 0 });
+            Some(substitute(plan, content, registry, *source, evidence))
+        }));
+        awaken(root, &text).expect("the second run executes")
+    };
+    assert!(sound, "{payload:?}");
+    let mut attempted: Vec<_> = payload
+        .visits
+        .iter()
+        .filter(|visit| visit.summon == "split" || visit.summon == "part")
+        .map(|visit| (visit.member.as_deref(), visit.attempted))
+        .collect();
+    attempted.sort_unstable();
+    assert_eq!(
+        attempted,
+        [(None, false), (Some("a"), false), (Some("b"), true)]
+    );
+    let mut populations: Vec<_> = bodies(root, RecordKind::GatherResolution)
+        .iter()
+        .map(|bytes| GatherResolutionRecord::decode(bytes).unwrap())
+        .map(|record| (record.parts().population, record.parts().delivery))
+        .collect();
+    assert_eq!(populations.len(), 2, "each run observed its own");
+    populations.dedup();
+    assert_eq!(populations.len(), 1, "of one population");
+    assert_eq!(bodies(root, RecordKind::ExpansionInstance).len(), 2);
+}
+
+/// Two replicas of one unfinished run resume apart: each keeps the
+/// membership it inherited, and their Gathers state one population.
+#[test]
+fn replicas_gather_the_membership_they_inherited() {
+    // Cut at the first transaction after a member settled.
+    let mut cut = 0;
+    let project = loop {
+        let project = project();
+        let text = mapped(project.path(), r#"[{"id":"a"},{"id":"b"}]"#);
+        assert!(run_to(project.path(), &text, cut), "the run is cut short");
+        if bodies(project.path(), RecordKind::ActivationResolution).len() >= 2 {
+            break project;
+        }
+        cut += 1;
+    };
+    let elsewhere = tempfile::tempdir().unwrap();
+    let copy = elsewhere.path().join("replica");
+    let copied = std::process::Command::new("cp")
+        .arg("-a")
+        .args([project.path(), &copy])
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    let [here, there] = [project.path(), &copy].map(|root| {
+        let (_, sound) = resume(root).expect("the frontier resumes");
+        assert!(sound);
+        assert_eq!(bodies(root, RecordKind::ExpansionInstance).len(), 1);
+        assert_eq!(bodies(root, RecordKind::MappedOccurrence).len(), 2);
+        bodies(root, RecordKind::GatherResolution)
+            .iter()
+            .map(|bytes| GatherResolutionRecord::decode(bytes).unwrap())
+            .map(|record| (record.id(), record.parts().population))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!((here.len(), there.len()), (1, 1));
+    assert_ne!(here[0].0, there[0].0, "two observations");
+    assert_eq!(here[0].1, there[0].1, "of one population");
 }

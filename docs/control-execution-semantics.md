@@ -702,7 +702,9 @@ Reusing the immutable collection-producing result does not reuse the current exp
 
 ### Nested fan-out composes recursively
 
-V1 permits nested declared expansion when it falls out of the same machinery. A mapped Activation may causally reach another expansion site already declared in the pinned definition; that site creates an ordinary child `ExpansionInstance`, whose occurrences create ordinary mapped Activations.
+**Not in this version (owner decision, 2026-12-28).** Validation refuses an expansion site whose collection comes from another site's template. What follows is the model a later version keeps.
+
+Nested declared expansion falls out of the same machinery. A mapped Activation may causally reach another expansion site already declared in the pinned definition; that site creates an ordinary child `ExpansionInstance`, whose occurrences create ordinary mapped Activations.
 
 Nested mapping does not introduce a nested-specific scheduler, cache, retry model, gather model, or durable compound identity. Causal ancestry is authoritative; a human-readable nested path may be derived for display or `--why` without becoming the identity model.
 
@@ -748,7 +750,7 @@ The complete provenance manifest and the ordinary semantic population exposed by
 
 Gather itself does **not** choose winners, reconcile divergent outputs, or classify failures. Its one judgment is optional: a Gather may declare **count outcomes** in the shared cohort vocabulary (`at-least`, `fewer-than`, `all`, `any`, `"vacuous"`), and is then a cohort gate whose resolved outcome set consumers name in `when` (plan §4.7, §4.9). Anything richer is ordinary computation over Gather outputs.
 
-Expansion and Gather validate on the 0.6 surface, but the runtime refuses them today; the runtime Expansion/Gather plan must honour plan §4.9.
+Expansion and Gather run (2026-12-28). [Mapped expansion runtime semantics](mapped-expansion-runtime-semantics.md) fixes the order of facts, how a site fails, the records, and resume.
 
 ### Population interpretation and branching are ordinary Summon computation
 

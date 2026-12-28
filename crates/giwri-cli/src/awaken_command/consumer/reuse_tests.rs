@@ -23,7 +23,7 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
 
-type Substitute = Box<
+pub(super) type Substitute = Box<
     dyn Fn(
         &ActivationPlan,
         &ContentStore<LocalObjectStore>,
@@ -50,10 +50,10 @@ pub(super) fn substituted(
 }
 
 /// Clears the hook however the test ends.
-struct Hooked;
+pub(super) struct Hooked;
 
 impl Hooked {
-    fn with(hook: Substitute) -> Self {
+    pub(super) fn with(hook: Substitute) -> Self {
         SUBSTITUTE.with(|slot| *slot.borrow_mut() = Some(hook));
         Self
     }
@@ -132,20 +132,44 @@ fn substitute_second_from_first(
     if plan.summon().as_str() != "second" {
         return None;
     }
-    let load = |kind| {
-        registry
-            .enumerate(Some(kind))
-            .unwrap()
-            .into_iter()
-            .map(|entry| content.load(&entry.digest()).unwrap())
-            .collect::<Vec<_>>()
-    };
-    let first = load(RecordKind::Activation)
+    let first = loaded(content, registry, RecordKind::Activation)
         .iter()
         .map(|bytes| ActivationRecord::decode(bytes).unwrap())
         .find(|activation| activation.summon().as_str() == "first")
         .expect("first ran before second");
-    let (facts, values) = load(RecordKind::ActivationResolution)
+    Some(substitute(
+        plan,
+        content,
+        registry,
+        first.id(),
+        Some(evidence),
+    ))
+}
+
+/// Every recorded body of one family.
+pub(super) fn loaded(
+    content: &ContentStore<LocalObjectStore>,
+    registry: &DurableRecordRegistry,
+    kind: RecordKind,
+) -> Vec<Vec<u8>> {
+    registry
+        .enumerate(Some(kind))
+        .unwrap()
+        .into_iter()
+        .map(|entry| content.load(&entry.digest()).unwrap())
+        .collect()
+}
+
+/// Answer `plan`'s launch with the classified resolution of the Activation
+/// `source`, recorded as the executor records a hit.
+pub(super) fn substitute(
+    plan: &ActivationPlan,
+    content: &ContentStore<LocalObjectStore>,
+    registry: &DurableRecordRegistry,
+    source: RecordId,
+    evidence: Option<OutcomeSelectionEvidence>,
+) -> ActivationOutcome {
+    let (facts, values) = loaded(content, registry, RecordKind::ActivationResolution)
         .iter()
         .map(|bytes| {
             (
@@ -153,38 +177,52 @@ fn substitute_second_from_first(
                 giwri_engine::recorded_slot_values(bytes).unwrap(),
             )
         })
-        .find(|(facts, _)| facts.activation().as_uuid() == first.id().as_uuid())
-        .expect("first resolved");
-    assert_eq!(facts.outcome_selection(), Some(evidence));
+        .find(|(facts, _)| facts.activation().as_uuid() == source.as_uuid())
+        .expect("the source resolved");
+    assert_eq!(facts.outcome_selection(), evidence);
     let key = ReuseKey::of_recorded(
         &ContentDigest::compute(DigestDomain::ReuseKey, b"the shared contract").to_string(),
     )
     .unwrap();
-    let decision = ReuseDecision::hit_with_outcome_witnesses(
-        RecordId::generate(RecordKind::ReuseDecision),
-        plan.activation(),
-        Some(key),
-        facts.id(),
-        1,
-    )
+    let id = RecordId::generate(RecordKind::ReuseDecision);
+    let decision = match evidence {
+        Some(_) => ReuseDecision::hit_with_outcome_witnesses(
+            id,
+            plan.activation(),
+            Some(key),
+            facts.id(),
+            1,
+        ),
+        None => ReuseDecision::new(
+            id,
+            plan.activation(),
+            Some(key),
+            ReuseAnswer::Hit {
+                source: facts.id(),
+                witnesses: 1,
+            },
+        ),
+    }
     .in_continuation(plan.continuation());
     let slots = values
         .iter()
         .map(|(slot, value)| SlotCandidate::new(slot.clone(), plan.slots()[slot].kind, *value))
         .collect();
-    let resolution = ActivationResolution::of_substitution(
+    let mut resolution = ActivationResolution::of_substitution(
         RecordId::generate(RecordKind::ActivationResolution),
         plan.activation(),
         facts.id(),
         slots,
     )
-    .in_continuation(plan.continuation())
-    .with_outcome_set(facts.outcomes().unwrap().clone(), evidence);
+    .in_continuation(plan.continuation());
+    if let Some(evidence) = evidence {
+        resolution = resolution.with_outcome_set(facts.outcomes().unwrap().clone(), evidence);
+    }
     giwri_engine::record_substitution(content, registry, &decision, &resolution).unwrap();
-    Some(ActivationOutcome::Substituted {
+    ActivationOutcome::Substituted {
         decision: Box::new(decision),
         resolution,
-    })
+    }
 }
 
 #[test]

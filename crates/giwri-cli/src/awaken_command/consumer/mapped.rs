@@ -549,8 +549,42 @@ mod tests {
                 DispositionDetail::mapped_key_invalid(0),
                 "element 0 of its collection has no JSON string 'id'",
             ),
+            (DispositionDetail::timeout(), "timeout"),
         ] {
             assert!(failure_text(&detail, &key).contains(expected), "{expected}");
         }
+    }
+
+    /// A member's admission is refused when no expansion recorded the
+    /// occurrence it is anchored on.
+    #[test]
+    fn a_member_of_no_recorded_expansion_is_refused() {
+        let occurrence = RecordId::generate(RecordKind::MappedOccurrence);
+        let continuation = RecordId::generate(RecordKind::ExecutionContinuation);
+        let decision = giwri_engine::AdmissionRecord::new(
+            RecordId::generate(RecordKind::AdmissionDecision),
+            giwri_engine::AdmissionParts {
+                owner: continuation,
+                key: AdmissionRecordKey::new(
+                    continuation,
+                    Name::new("part").unwrap(),
+                    Vec::new(),
+                    vec![occurrence],
+                )
+                .unwrap(),
+                kind: giwri_engine::AdmissionKind::Member,
+                alternative: Vec::new(),
+                evidence: Vec::new(),
+                activation: RecordId::generate(RecordKind::Activation),
+                resolved_inputs: RecordId::generate(RecordKind::ResolvedInputSet),
+                visit: None,
+            },
+        )
+        .unwrap();
+        let refused = member_anchor(&Populations::default(), &decision).unwrap_err();
+        assert!(
+            refused.contains("which no recorded expansion has"),
+            "{refused}"
+        );
     }
 }
