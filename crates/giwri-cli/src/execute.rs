@@ -388,12 +388,10 @@ fn execute_with_policy(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) 
         }
         Command::Report {
             graph_instance,
+            latest,
             verbose,
         } => {
-            return match graph_instance {
-                Some(graph_instance) => dispatch_report(&cli, graph_instance, *verbose, out, err),
-                None => dispatch_list(&cli, crate::cli::ListTarget::Runs, out, err),
-            };
+            return dispatch_report(&cli, graph_instance.as_deref(), *latest, *verbose, out, err);
         }
         Command::Init { grant_existing } => {
             return dispatch_init(&cli, *grant_existing, out, err);
@@ -1064,21 +1062,47 @@ fn dispatch_resume(
     render_awaken_result(cli.json, result, warnings, out, err)
 }
 
+/// `report`: the run a typed ID names, the project's latest run, or, with
+/// neither, the list of recent runs. Clap has already refused `--latest`
+/// with an ID and `--verbose` without a run.
 fn dispatch_report(
     cli: &Cli,
-    id: &str,
+    graph_instance: Option<&str>,
+    latest: bool,
     verbose: bool,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> ExitCode {
-    let answer = |anchored: &giwri_engine::ProjectAnchor| {
+    if graph_instance.is_none() && !latest {
+        return dispatch_list(cli, crate::cli::ListTarget::Runs, out, err);
+    }
+    let answer = |anchored: &giwri_engine::ProjectAnchor| -> Result<String, GiwriError> {
+        let id = match graph_instance {
+            Some(id) => id.to_owned(),
+            None => latest_run_id(anchored.path())?,
+        };
         if cli.json {
-            crate::why_execution_command::run_report_anchored(true, anchored, id)
+            crate::why_execution_command::run_report_anchored(true, anchored, &id)
         } else {
-            crate::why_execution_command::run_report_tree_anchored(anchored, id, verbose)
+            crate::why_execution_command::run_report_tree_anchored(anchored, &id, verbose)
         }
     };
     dispatch_recorded_instance(cli, &answer, out, err)
+}
+
+/// The run `list runs` lists first, from the same read it uses, or the
+/// refusal for a project that has recorded none.
+fn latest_run_id(root: &Path) -> Result<String, GiwriError> {
+    crate::project_overview::runs(root)?
+        .into_iter()
+        .next()
+        .map(|run| run.id)
+        .ok_or_else(|| {
+            GiwriError::from(CliError::new(
+                root.display().to_string(),
+                CliErrorKind::NoRecordedRun,
+            ))
+        })
 }
 
 fn dispatch_overlay(cli: &Cli, id: &str, out: &mut dyn Write, err: &mut dyn Write) -> ExitCode {
@@ -5148,6 +5172,94 @@ mod tests {
         assert_eq!(stderr, "");
         let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         assert_eq!(value["error"]["code"], "unreadable_file", "{stdout}");
+    }
+
+    /// `report --latest` answers exactly as `report <id>` does for the run
+    /// that `list runs` lists first, human and `--json`, with and without
+    /// `--verbose`. A project with no recorded run is refused with a failing
+    /// exit and creates nothing, and `--verbose` without a selection is a
+    /// usage error.
+    #[test]
+    fn report_latest_answers_as_the_newest_run_id_would() {
+        let (project, ritual) = awaken_project();
+        let root = project.path().to_str().unwrap();
+        let answer = |args: &[&str], json: bool| {
+            let mut all = vec!["giwri"];
+            if json {
+                all.push("--json");
+            }
+            all.extend_from_slice(&["--project", root]);
+            all.extend_from_slice(args);
+            run_args_with_status(&all)
+        };
+
+        // No run yet: refused under both forms, and nothing is created.
+        let (stdout, stderr, status) = answer(&["report", "--latest"], true);
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE), "{stdout}");
+        assert_eq!(stderr, "");
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(envelope["error"]["code"], "no_recorded_run", "{stdout}");
+        let (stdout, stderr, status) = answer(&["report", "--latest"], false);
+        assert_eq!(status, ExitCode::from(EXIT_FAILURE));
+        assert_eq!(stdout, "");
+        assert!(stderr.contains("no recorded run"), "{stderr}");
+        assert!(
+            !project.path().join(".giwri").exists(),
+            "refusing creates no state"
+        );
+
+        let invoke = || {
+            let (stdout, stderr, status) = run_raw_args_with_status(&[
+                "giwri",
+                "--project",
+                root,
+                "invoke",
+                &ritual,
+                "--unsandboxed",
+                "--unlinked",
+            ]);
+            assert_eq!(status, ExitCode::from(EXIT_SUCCESS), "{stderr}");
+            stdout
+                .lines()
+                .find_map(|line| line.strip_prefix("GraphInstance: "))
+                .and_then(|pointer| pointer.split(' ').next())
+                .expect("the invocation names its run")
+                .to_owned()
+        };
+        let older = invoke();
+        let newest = invoke();
+        assert_ne!(older, newest);
+
+        let (listed, _, status) = answer(&["list", "runs"], true);
+        assert_eq!(status, ExitCode::from(EXIT_SUCCESS));
+        let listing: serde_json::Value = serde_json::from_str(&listed).unwrap();
+        assert_eq!(listing["payload"]["runs"][0]["id"], newest.as_str());
+
+        for json in [false, true] {
+            for verbose in [&[][..], &["--verbose"][..]] {
+                let by_id = {
+                    let mut args = vec!["report", newest.as_str()];
+                    args.extend_from_slice(verbose);
+                    answer(&args, json)
+                };
+                let latest = {
+                    let mut args = vec!["report", "--latest"];
+                    args.extend_from_slice(verbose);
+                    answer(&args, json)
+                };
+                assert_eq!(latest.2, ExitCode::from(EXIT_SUCCESS), "json={json}");
+                assert_eq!(latest, by_id, "json={json} verbose={verbose:?}");
+                assert!(latest.0.contains(&newest), "json={json}: {}", latest.0);
+                assert!(!latest.0.contains(&older), "json={json}: {}", latest.0);
+            }
+        }
+
+        for json in [false, true] {
+            let (stdout, stderr, status) = answer(&["report", "--verbose"], json);
+            assert_eq!(status, ExitCode::from(EXIT_USAGE), "json={json}");
+            assert_eq!(stdout, "", "json={json}");
+            assert!(stderr.contains("error:"), "json={json}: {stderr}");
+        }
     }
 
     #[test]

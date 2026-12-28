@@ -103,7 +103,7 @@ fn standing(branch: &OverlayBranch, policy: PresentationPolicy) -> String {
     );
     let ((unicode, ascii, color), words) = match outcome.frontier {
         _ if !outcome.quiescent => (LIVE, "in progress".to_owned()),
-        OutcomeFrontier::Open => (UNDECIDED, "held".to_owned()),
+        OutcomeFrontier::Open => (LIVE, "running or interrupted".to_owned()),
         OutcomeFrontier::Unfinished => (UNDECIDED, "unfinished".to_owned()),
         OutcomeFrontier::Closed if outcome.failures == 0 => (FINISHED, "succeeded".to_owned()),
         OutcomeFrontier::Closed if outcome.successes == 0 => (BROKEN, "failed".to_owned()),
@@ -297,7 +297,7 @@ impl<'a> Tree<'a> {
         let (outcomes, disposition) = ending(activation);
         let (mark, state) = match (activation.state.as_str(), disposition) {
             ("active", _) => (LIVE, "in progress"),
-            ("held", _) => (UNDECIDED, "held"),
+            ("held", _) => (LIVE, "running or interrupted"),
             (_, "") => (FINISHED, ""),
             (_, "cancelled") => (CANCELLED, disposition),
             (_, "publish_ambiguous") => (UNDECIDED, disposition),

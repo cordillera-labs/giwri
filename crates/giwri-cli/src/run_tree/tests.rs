@@ -431,7 +431,7 @@ demo  ● in progress
 ✗ d  contract_failed
 ✗ e  abandoned
 ? f  publish_ambiguous
-? g  held"
+● g  running or interrupted"
     );
     let text = drawn(&topology, &[branch], COLOR);
     assert!(text.contains("\u{1b}[31m✗\u{1b}[0m c"), "{text:?}");
@@ -464,7 +464,7 @@ fn the_headline_and_the_unsuccessful_ends_say_how_the_run_ended() {
     let mut held = run();
     held["quiescent"] = json!(true);
     held["claimants"] = json!([claimant("held")]);
-    assert_eq!(headline(held), "demo  ? held");
+    assert_eq!(headline(held), "demo  ● running or interrupted");
 
     let mut finished = ended(
         run(),
@@ -534,6 +534,9 @@ fn a_settled_group_names_its_outcomes_and_an_early_stop() {
 fn a_listed_run_states_its_standing_as_the_headline_does() {
     let topology = topology(&[("a", "summon"), ("b", "summon")], &[("a", "b")], &[]);
     let run = || branch(&[], &[settled("a", "", "resolved", &[])], &[]);
+    let mut held = run();
+    held["quiescent"] = json!(true);
+    held["claimants"] = json!([claimant("held")]);
     let cases = [
         (
             ended(run(), &[("a", "", "success")]),
@@ -546,6 +549,7 @@ fn a_listed_run_states_its_standing_as_the_headline_does() {
             "x failed",
         ),
         (run(), "● in progress", "* in progress"),
+        (held, "● running or interrupted", "* running or interrupted"),
     ];
     for (branch, unicode, ascii) in cases {
         let headline = drawn(&topology, std::slice::from_ref(&branch), UNICODE);
