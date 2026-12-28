@@ -8,8 +8,9 @@
 //! or decision, a visit without its entry) is representable.
 
 use crate::{
-    ActivationRecord, AdmissionRecord, ExhaustionRecord, GroupResultRecord, GroupStopRecord,
-    LoopVisitRecord, MemberClaimRecord, ResolvedInputSet, TerminalDisposition,
+    ActivationRecord, AdmissionRecord, ExhaustionRecord, ExpansionInstanceRecord,
+    GatherResolutionRecord, GroupResultRecord, GroupStopRecord, LoopVisitRecord,
+    MappedOccurrenceRecord, MemberClaimRecord, ResolvedInputSet, TerminalDisposition,
 };
 use giwri_domain::{DigestDomain, RecordId};
 use giwri_store::{
@@ -65,6 +66,16 @@ pub enum ConsumerFactWrite<'a> {
     /// A stopped launched member's `cancelled` fate: the stable identity its
     /// stop claim named, written by its runner or by fenced recovery.
     Closure(&'a TerminalDisposition),
+    /// One expansion visit and every member it recorded, authoritative
+    /// together: no crash can leave a membership with a member missing.
+    Expansion {
+        /// The visit.
+        instance: &'a ExpansionInstanceRecord,
+        /// Its occurrences, none when it failed.
+        occurrences: &'a [MappedOccurrenceRecord],
+    },
+    /// A Gather's resolution over one settled expansion.
+    Gather(&'a GatherResolutionRecord),
 }
 
 fn admit_all<P, R>(
@@ -198,6 +209,27 @@ where
             )
         }))
         .collect(),
+        ConsumerFactWrite::Expansion {
+            instance,
+            occurrences,
+        } => std::iter::once((
+            instance.id(),
+            ExpansionInstanceRecord::DOMAIN,
+            instance.to_canonical_bytes(),
+        ))
+        .chain(occurrences.iter().map(|occurrence| {
+            (
+                occurrence.id(),
+                MappedOccurrenceRecord::DOMAIN,
+                occurrence.to_canonical_bytes(),
+            )
+        }))
+        .collect(),
+        ConsumerFactWrite::Gather(record) => vec![(
+            record.id(),
+            GatherResolutionRecord::DOMAIN,
+            record.to_canonical_bytes(),
+        )],
         ConsumerFactWrite::Closure(terminal) => vec![(
             terminal.id(),
             TerminalDisposition::DOMAIN,

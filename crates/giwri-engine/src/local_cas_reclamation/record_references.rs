@@ -65,11 +65,7 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::ResolvedInputSet => ResolvedInputSet::DOMAIN,
         RecordKind::RuntimeResolution => RuntimeResolution::DOMAIN,
         RecordKind::RuntimeResolutionResult => RuntimeResolutionResult::DOMAIN,
-        RecordKind::ExpansionInstance
-        | RecordKind::MappedOccurrence
-        | RecordKind::Promotion
-        | RecordKind::Interment
-        | RecordKind::Resurrection => {
+        RecordKind::Promotion | RecordKind::Interment | RecordKind::Resurrection => {
             return Err(LocalCasReclamationError::UnsupportedRecordFamily(kind));
         }
         RecordKind::Waking => Waking::DOMAIN,
@@ -86,6 +82,9 @@ fn body_domain(kind: RecordKind) -> Result<DigestDomain, LocalCasReclamationErro
         RecordKind::GroupStop => crate::GroupStopRecord::DOMAIN,
         RecordKind::GroupResult => crate::GroupResultRecord::DOMAIN,
         RecordKind::MemberClaim => crate::MemberClaimRecord::DOMAIN,
+        RecordKind::ExpansionInstance => crate::ExpansionInstanceRecord::DOMAIN,
+        RecordKind::MappedOccurrence => crate::MappedOccurrenceRecord::DOMAIN,
+        RecordKind::GatherResolution => crate::GatherResolutionRecord::DOMAIN,
     })
 }
 
@@ -124,9 +123,10 @@ fn decode_typed_body(
         }
         RecordKind::ExpansionInstance
         | RecordKind::MappedOccurrence
-        | RecordKind::Promotion
-        | RecordKind::Interment
-        | RecordKind::Resurrection => Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
+        | RecordKind::GatherResolution => decode_mapped(kind, bytes),
+        RecordKind::Promotion | RecordKind::Interment | RecordKind::Resurrection => {
+            Err(LocalCasReclamationError::UnsupportedRecordFamily(kind))
+        }
     }
 }
 
@@ -148,6 +148,29 @@ fn decode_consumer_control(
     }
     .map_err(|error| decode_error(kind, &error))?;
     Ok((id, Vec::new()))
+}
+
+/// One expansion visit, one of its members, or a Gather's resolution. An
+/// instance keeps the collection its members' items are read from. A
+/// resolution keeps its population and the directory delivered from it; the
+/// slot values a population names are kept by its members' own records.
+fn decode_mapped(
+    kind: RecordKind,
+    bytes: &[u8],
+) -> Result<(RecordId, Vec<ContentDigest>), LocalCasReclamationError> {
+    match kind {
+        RecordKind::ExpansionInstance => crate::ExpansionInstanceRecord::decode(bytes)
+            .map(|body| (body.id(), vec![body.parts().collection])),
+        RecordKind::MappedOccurrence => {
+            crate::MappedOccurrenceRecord::decode(bytes).map(|body| (body.id(), Vec::new()))
+        }
+        RecordKind::GatherResolution => crate::GatherResolutionRecord::decode(bytes).map(|body| {
+            let parts = body.parts();
+            (body.id(), vec![parts.population, parts.delivery])
+        }),
+        _ => return Err(LocalCasReclamationError::UnsupportedRecordFamily(kind)),
+    }
+    .map_err(|error| decode_error(kind, &error))
 }
 
 /// A fail-fast group's result and member claims (plan §4.8). A result

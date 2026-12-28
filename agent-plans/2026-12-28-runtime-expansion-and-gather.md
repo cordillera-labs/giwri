@@ -27,9 +27,9 @@ The owner settled five decisions on 2026-12-28 and authorized implementation the
 
 ## Phase 1: Tests first
 
-- [ ] 1.1 Population codec: both worked examples byte-for-byte, order independence, and each refusal in the encoding's conformance obligation 4 and 5.
-- [ ] 1.2 Membership decision: limit, invalid key, duplicate key, which failure wins, the empty collection, duplicate content, reorder.
-- [ ] 1.3 Validator and reference model: a site's failure is reachable, its handler is admissible, its population's consumers are not admitted beside it, and an unhandled failure is reported.
+- [x] 1.1 Population codec: both worked examples byte-for-byte, order independence, and each refusal in the encoding's conformance obligation 4 and 5.
+- [x] 1.2 Membership decision: limit, invalid key, duplicate key, which failure wins, the empty collection, duplicate content, reorder.
+- [x] 1.3 Validator and reference model: a site's failure is reachable, its handler is admissible, its population's consumers are not admitted beside it, and an unhandled failure is reported.
 - [ ] 1.4 Scheduler: membership before members, one admission per occurrence, zero members, a Gather only after every member, per-visit expansion.
 - [ ] 1.5 Real-binary fixture 16: `split` → expansion → Gather → consumer, including failed members and the delivered directory.
 - [ ] 1.6 Resume: interruption before and after membership, partly settled members, no producer rerun.
@@ -38,20 +38,20 @@ Each group is written, and seen to fail, immediately before the phase that satis
 
 ## Phase 2: Records
 
-- [ ] 2.1 `giwri:v2:gather-population` and the population codec.
-- [ ] 2.2 The three site detail codes and their evidence shapes, readable by `detail` tests.
-- [ ] 2.3 `ExpansionInstance`, `MappedOccurrence`, and `GatherResolution` records with their identity keys.
-- [ ] 2.4 Typed reclamation references for all three; nothing a population names can be reclaimed while it is reachable.
+- [x] 2.1 `giwri:v2:gather-population` and the population codec.
+- [x] 2.2 The three site detail codes and their evidence shapes, readable by `detail` tests.
+- [x] 2.3 `ExpansionInstance`, `MappedOccurrence`, and `GatherResolution` records with their identity keys.
+- [x] 2.4 Typed reclamation references for all three; nothing a population names can be reclaimed while it is reachable.
 
 ## Phase 3: Validation
 
-- [ ] 3.1 The reference model gives a site its two results; expectations are regenerated from it.
-- [ ] 3.2 The production validator matches it, with the site's failure claimable and reported when unhandled.
-- [ ] 3.3 `<site>.disposition` has fixed fields; a Gather's `population` is refused as a loop `state` source; a site over another site's template is refused.
+- [x] 3.1 The reference model gives a site its two results; expectations are regenerated from it.
+- [x] 3.2 The production validator matches it, with the site's failure claimable and reported when unhandled.
+- [x] 3.3 `<site>.disposition` has fixed fields; a Gather's `population` is refused as a loop `state` source; a site over another site's template is refused.
 
 ## Phase 4: Execution
 
-- [ ] 4.1 The pure membership decision.
+- [x] 4.1 The pure membership decision.
 - [ ] 4.2 The scheduler expands sites and admits members.
 - [ ] 4.3 The driver records membership, delivers `expansion.item`, and settles sites, failed ones included.
 - [ ] 4.4 The Gather records its population and resolution, and delivers the directory.

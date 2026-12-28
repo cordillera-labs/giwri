@@ -1,8 +1,8 @@
 //! The durable stop fact for one fail-fast group occurrence.
 //!
 //! The staged local occurrence key follows the reference model's pair of
-//! visit scope path and common anchor-fact identities. Expansion-instance
-//! anchors are not implemented. Recovery places a stop in its writer's lineage
+//! visit scope path and common anchor-fact identities. A group over an
+//! expansion is anchored on its `ExpansionInstance`. Recovery places a stop in its writer's lineage
 //! and checks the facts it names; resume refuses a branch that carries one, and
 //! reclamation continues to fail closed for this family.
 
@@ -26,13 +26,10 @@ pub struct GroupStopKey {
 impl GroupStopKey {
     /// Builds a key, preserving visit path order and canonicalizing anchors.
     ///
-    /// Expansion-specific identities are not accepted until their typed
-    /// records and occurrence relation are implemented.
-    ///
     /// # Errors
     ///
-    /// Refuses wrong record families, repeated visit or anchor IDs, and
-    /// expansion identity anchors that this slice cannot validate.
+    /// Refuses wrong record families, repeated visit or anchor IDs, and one
+    /// member of an expansion, which no whole group is anchored on.
     pub fn new(
         scope_continuation: RecordId,
         group: Name,
@@ -300,15 +297,13 @@ fn decode_id_array_any(
 }
 
 fn validate_anchors(anchors: &[RecordId]) -> Result<(), RecordDecodeError> {
-    if anchors.iter().any(|anchor| {
-        matches!(
-            anchor.kind(),
-            RecordKind::ExpansionInstance | RecordKind::MappedOccurrence
-        )
-    }) {
+    if anchors
+        .iter()
+        .any(|anchor| anchor.kind() == RecordKind::MappedOccurrence)
+    {
         return Err(BodyReader::wrong_shape(
             "anchors",
-            "currently supported static common anchor fact identities",
+            "anchor facts every member shares",
         ));
     }
     Ok(())
@@ -388,16 +383,19 @@ mod tests {
     }
 
     #[test]
-    fn expansion_identity_anchors_are_not_yet_supported() {
-        assert!(
-            GroupStopKey::new(
+    fn a_group_is_anchored_on_an_expansion_and_never_on_one_member() {
+        for (anchor, accepted) in [
+            (RecordKind::ExpansionInstance, true),
+            (RecordKind::MappedOccurrence, false),
+        ] {
+            let key = GroupStopKey::new(
                 id(RecordKind::ExecutionContinuation),
                 Name::new("test_shards").unwrap(),
                 vec![],
-                vec![id(RecordKind::ExpansionInstance)],
-            )
-            .is_err()
-        );
+                vec![id(anchor)],
+            );
+            assert_eq!(key.is_ok(), accepted, "{anchor}");
+        }
     }
 
     #[test]

@@ -3118,7 +3118,7 @@ mod malformed_projection_tests {
     #[test]
     fn stop_key_propagates_malformed_anchor_families() {
         let continuation = RecordId::generate(RecordKind::ExecutionContinuation);
-        let invalid_anchor = RecordId::generate(RecordKind::ExpansionInstance);
+        let invalid_anchor = RecordId::generate(RecordKind::MappedOccurrence);
 
         let result = stop_key_for_occurrence(
             Some((0, Vec::new(), vec![invalid_anchor])),

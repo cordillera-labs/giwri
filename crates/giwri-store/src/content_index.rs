@@ -70,7 +70,10 @@ impl ContentKind {
             | DigestDomain::Exhaustion
             | DigestDomain::GroupStop
             | DigestDomain::GroupResult
-            | DigestDomain::MemberClaim => Self::Record,
+            | DigestDomain::MemberClaim
+            | DigestDomain::ExpansionInstance
+            | DigestDomain::MappedOccurrence
+            | DigestDomain::GatherResolution => Self::Record,
             DigestDomain::DefinitionText
             | DigestDomain::NormalizedDefinition
             | DigestDomain::NormalizedFaultOverlay
