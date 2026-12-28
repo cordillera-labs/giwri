@@ -205,13 +205,13 @@ impl Driver<'_, '_> {
             }
             Err(detail) => (ExpansionResult::Failed(detail), Vec::new()),
         };
+        let anchors = admission.anchors.clone();
+        let key = self.population_key(&location, admission.node, &admission.scope, anchors)?;
         let instance = ExpansionInstanceRecord::new(
             id,
             ExpansionInstanceParts {
                 owner,
-                key: self.population_key(&location, admission.node, &admission.scope, {
-                    admission.anchors.clone()
-                })?,
+                key,
                 collection: digest,
                 provenance,
                 result,

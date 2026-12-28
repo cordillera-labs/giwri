@@ -378,12 +378,8 @@ pub(crate) mod tests {
     ) {
         assert!(decode(bytes).is_ok());
         for changed in damaged(&CanonicalJson::parse(bytes).unwrap()) {
-            let changed = changed.to_canonical_bytes();
-            assert!(
-                decode(&changed).is_err(),
-                "{}",
-                String::from_utf8_lossy(&changed)
-            );
+            let text = String::from_utf8(changed.to_canonical_bytes()).unwrap();
+            assert!(decode(text.as_bytes()).is_err(), "{text}");
         }
     }
 

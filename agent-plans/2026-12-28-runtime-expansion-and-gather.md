@@ -1,7 +1,7 @@
 # Plan: Runtime mapped Expansion and Gather
 
 **Date:** 2026-12-28
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Make `giwri invoke`, `resume`, and the inspection commands execute and explain an authored Expansion and its Gather, which completes Milestone 4. Membership is recorded before any member runs, members are ordinary Activations, and a Gather records one canonical population that its consumers read as a directory.
 **Consumes:** `docs/mapped-expansion-runtime-semantics.md`, `docs/gather-population-record-encoding.md` (schema 2), `agent-plans/2026-11-07-consumer-declared-admission.md` §4.8 and §4.9.
 **Unblocks:** The V1 release boundary in `docs/roadmap.md`; the `examples/feature-loop` fan-out.
@@ -70,5 +70,11 @@ Each group is written, and seen to fail, immediately before the phase that satis
 
 ## Phase 7: Documentation and validation
 
-- [ ] 7.1 Every document that says the runtime refuses Expansion and Gather is corrected; roadmap, `DEFERRED.md`, and the architecture assessment are updated.
-- [ ] 7.2 Architecture checks, formatting, pedantic Clippy with warnings denied, the workspace tests, and `scripts/coverage.sh` pass.
+- [x] 7.1 Every document that says the runtime refuses Expansion and Gather is corrected; roadmap, `DEFERRED.md`, and the architecture assessment are updated.
+- [x] 7.2 Architecture checks, formatting, pedantic Clippy with warnings denied, the workspace tests, and `scripts/coverage.sh` pass.
+
+Validation, 2026-12-28: every gate passed except as follows. Coverage used CI's
+pinned rustc 1.99.1: 99.10% regions, 100% functions, zero uncovered lines. Four
+`giwri-sandbox` `kernel_isolation` tests fail in the container this ran in, and
+fail there on the starting commit too. `scripts/desktop-check.sh` was not run;
+nothing under `apps/` changed.

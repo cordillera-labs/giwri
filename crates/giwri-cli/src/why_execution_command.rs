@@ -7357,6 +7357,45 @@ mod tests {
     }
 
     #[test]
+    fn an_undecodable_population_is_a_located_error() {
+        for (kind, domain) in [
+            (
+                RecordKind::ExpansionInstance,
+                giwri_engine::ExpansionInstanceRecord::DOMAIN,
+            ),
+            (
+                RecordKind::MappedOccurrence,
+                giwri_engine::MappedOccurrenceRecord::DOMAIN,
+            ),
+            (
+                RecordKind::GatherResolution,
+                giwri_engine::GatherResolutionRecord::DOMAIN,
+            ),
+        ] {
+            let (root, ritual) = project(LINEAR);
+            assert!(awaken(root.path(), &ritual, &[]), "a linear Ritual runs");
+            let objects = LocalObjectStore::create(root.path()).unwrap();
+            let content = Arc::new(ContentStore::new(objects));
+            let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+            let preserved = content.preserve(domain, b"not a canonical body").unwrap();
+            let mut transaction = registry.begin().unwrap();
+            transaction
+                .admit(RecordId::generate(kind), preserved)
+                .unwrap();
+            transaction.finalize().unwrap();
+            drop(registry);
+            drop(content);
+
+            let error = Recorded::read("why.fact", &held(root.path())).unwrap_err();
+            assert_eq!(
+                crate::error_code::code(&error),
+                "unreadable_recorded_history",
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
     fn an_undecodable_definition_history_record_is_a_located_error() {
         let (root, ritual) = project(LINEAR);
         assert!(

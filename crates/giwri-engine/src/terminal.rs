@@ -1661,13 +1661,9 @@ mod tests {
         ] {
             let text = format!(r#"{{"code":"{code}","terminal_evidence":{evidence}}}"#);
             let detail = CanonicalJson::parse(text.as_bytes()).unwrap();
-            assert!(
-                matches!(
-                    DispositionDetail::decode("disposition_detail", &detail),
-                    Err(RecordDecodeError::Malformed(_))
-                ),
-                "{text}"
-            );
+            let decoded = DispositionDetail::decode("disposition_detail", &detail);
+            let malformed = matches!(decoded, Err(RecordDecodeError::Malformed(_)));
+            assert!(malformed, "{text}");
         }
     }
 
