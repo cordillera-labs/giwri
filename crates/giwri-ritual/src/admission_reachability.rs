@@ -1117,17 +1117,7 @@ impl Reachability<'_> {
                 self.note_claim(scope, state, node, by, anchor, findings);
             }
         }
-        let required = described
-            .inputs
-            .iter()
-            .filter(|input| !input.optional && input.guard.is_none())
-            .map(|input| &input.source);
-        let initial = described
-            .states
-            .iter()
-            .filter(|_| entering)
-            .map(|declared| &declared.initial);
-        for source in required.chain(initial).chain(&described.collection) {
+        for source in described.required_sources(entering) {
             self.note_consumed(scope, state, node, by, source, findings);
         }
         for input in &described.inputs {

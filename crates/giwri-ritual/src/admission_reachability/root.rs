@@ -297,17 +297,7 @@ impl<'a, 'm> Root<'a, 'm> {
                 need(atom.producer, Test::Atom(atom));
             }
         }
-        let required = described
-            .inputs
-            .iter()
-            .filter(|input| !input.optional && input.guard.is_none())
-            .map(|input| &input.source);
-        let initial = described
-            .states
-            .iter()
-            .filter(|_| entering)
-            .map(|declared| &declared.initial);
-        for source in required.chain(initial).chain(&described.collection) {
+        for source in described.required_sources(entering) {
             // A loop's budget is no fact of a visit, so nothing waits for it.
             if let Some(producer) = source.producer()
                 && !matches!(source, ModelSource::VisitLimit(_))
@@ -1228,17 +1218,7 @@ impl Root<'_, '_> {
                     self.note_claim(answer, (node, by), producer, |_| true, holds, findings);
                 }
             }
-            let required = described
-                .inputs
-                .iter()
-                .filter(|input| !input.optional && input.guard.is_none())
-                .map(|input| &input.source);
-            let initial = described
-                .states
-                .iter()
-                .filter(|_| entering)
-                .map(|declared| &declared.initial);
-            for source in required.chain(initial).chain(&described.collection) {
+            for source in described.required_sources(entering) {
                 self.note_consumed(answer, (node, by), source, holds, findings);
             }
         }
