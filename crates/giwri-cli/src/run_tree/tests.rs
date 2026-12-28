@@ -2,7 +2,7 @@
 //! means nothing, so a symbol or color chosen from an authored name shows up
 //! as a wrong tree.
 
-use super::render;
+use super::{listed, render, unreadable};
 use crate::execute::PresentationPolicy;
 use giwri_protocol::{RuntimeOverlay, StaticTopology};
 use serde_json::{Value, json};
@@ -126,9 +126,8 @@ fn ended(mut branch: Value, leaves: &[(&str, &str, &str)]) -> Value {
     branch
 }
 
-fn drawn(topology: &Value, branches: &[Value], policy: PresentationPolicy) -> String {
-    let topology: StaticTopology = serde_json::from_value(topology.clone()).unwrap();
-    let overlay: RuntimeOverlay = serde_json::from_value(json!({
+fn overlay(branches: &[Value]) -> RuntimeOverlay {
+    serde_json::from_value(json!({
         "overlay_schema": 1,
         "graph_instance": "graph_instance:1",
         "snapshot": "s",
@@ -136,8 +135,18 @@ fn drawn(topology: &Value, branches: &[Value], policy: PresentationPolicy) -> St
         "normalized_definition": "n",
         "branches": branches,
     }))
-    .unwrap();
-    render(&topology, &overlay, policy)
+    .unwrap()
+}
+
+fn drawn(topology: &Value, branches: &[Value], policy: PresentationPolicy) -> String {
+    let topology: StaticTopology = serde_json::from_value(topology.clone()).unwrap();
+    render(&topology, &overlay(branches), policy)
+}
+
+/// The one-line form `status` and `list runs` show for the same run.
+fn listed_line(topology: &Value, branches: &[Value], policy: PresentationPolicy) -> String {
+    let topology: StaticTopology = serde_json::from_value(topology.clone()).unwrap();
+    listed(&topology, &overlay(branches), policy)
 }
 
 /// The loop of the README's Ritual, with its outcomes renamed to nonsense.
@@ -517,4 +526,112 @@ fn a_settled_group_names_its_outcomes_and_an_early_stop() {
     assert!(run(&["kiwi"], None).ends_with("\n\ng: kiwi\n└ ✓ a: plum"));
     assert!(run(&["kiwi"], Some("s")).ends_with("\n\ng: kiwi  stopped early\n└ ✓ a: plum"));
     assert!(run(&[], None).ends_with("\n\ng\n└ ✓ a: plum"));
+}
+
+/// A listed run's standing is the headline's own: the same words, symbol and
+/// color, followed by the Ritual's name and the run's identity.
+#[test]
+fn a_listed_run_states_its_standing_as_the_headline_does() {
+    let topology = topology(&[("a", "summon"), ("b", "summon")], &[("a", "b")], &[]);
+    let run = || branch(&[], &[settled("a", "", "resolved", &[])], &[]);
+    let cases = [
+        (
+            ended(run(), &[("a", "", "success")]),
+            "✓ succeeded",
+            "+ succeeded",
+        ),
+        (
+            ended(run(), &[("a", "", "failure")]),
+            "✗ failed",
+            "x failed",
+        ),
+        (run(), "● in progress", "* in progress"),
+    ];
+    for (branch, unicode, ascii) in cases {
+        let headline = drawn(&topology, std::slice::from_ref(&branch), UNICODE);
+        assert_eq!(headline.lines().next().unwrap(), format!("demo  {unicode}"));
+        assert_eq!(
+            listed_line(&topology, std::slice::from_ref(&branch), UNICODE),
+            format!("{unicode}  demo  graph_instance:1")
+        );
+        assert_eq!(
+            listed_line(&topology, std::slice::from_ref(&branch), PLAIN),
+            format!("{ascii}  demo  graph_instance:1")
+        );
+    }
+}
+
+/// Without Unicode or color the listed run is ASCII, and color is the same
+/// color the headline paints its standing with.
+#[test]
+fn a_listed_run_follows_the_terminal_as_the_headline_does() {
+    let topology = topology(&[("a", "summon")], &[], &[]);
+    let done = ended(
+        branch(&[], &[settled("a", "", "resolved", &[])], &[]),
+        &[("a", "", "success")],
+    );
+    let line = listed_line(&topology, std::slice::from_ref(&done), PLAIN);
+    assert!(line.is_ascii(), "{line}");
+    assert!(!line.contains('\u{1b}'), "{line}");
+
+    let painted = listed_line(&topology, std::slice::from_ref(&done), COLOR);
+    let headline = drawn(&topology, std::slice::from_ref(&done), COLOR);
+    let standing = "\u{1b}[32m✓ succeeded\u{1b}[0m";
+    assert!(
+        headline.lines().next().unwrap().contains(standing),
+        "{headline}"
+    );
+    assert_eq!(
+        painted,
+        format!("{standing}  \u{1b}[1mdemo\u{1b}[0m  graph_instance:1")
+    );
+}
+
+/// An authored outcome name decides nothing about a listed run's standing:
+/// the same recorded ends list the same way whatever the outcomes are called.
+#[test]
+fn a_listed_run_is_not_read_from_outcome_names() {
+    let topology = topology(&[("a", "summon")], &[], &[]);
+    let named = |outcome: &str| {
+        ended(
+            branch(&[], &[settled("a", "", "resolved", &[outcome])], &[]),
+            &[("a", "", "success")],
+        )
+    };
+    for outcome in ["failure", "kiwi", "failed"] {
+        assert_eq!(
+            listed_line(&topology, &[named(outcome)], UNICODE),
+            "✓ succeeded  demo  graph_instance:1"
+        );
+    }
+}
+
+/// A run with other than one branch has no standing of its own, so its line
+/// says how many branches it has, as the report's headline does.
+#[test]
+fn a_listed_run_with_several_branches_says_how_many() {
+    let topology = topology(&[("a", "summon")], &[], &[]);
+    let run = branch(&[], &[settled("a", "", "resolved", &[])], &[]);
+    let done = ended(run.clone(), &[("a", "", "success")]);
+    assert_eq!(
+        listed_line(&topology, &[done, run], UNICODE),
+        "2 branches  demo  graph_instance:1"
+    );
+    assert_eq!(
+        listed_line(&topology, &[], UNICODE),
+        "0 branches  demo  graph_instance:1"
+    );
+}
+
+/// A run whose history cannot be read keeps its identity and says so, in
+/// place of a standing, in each form.
+#[test]
+fn an_unreadable_run_is_listed_by_its_identity_with_a_note() {
+    assert_eq!(
+        unreadable("graph_instance:1", UNICODE),
+        "graph_instance:1  (recorded history could not be read)"
+    );
+    let plain = unreadable("graph_instance:1", PLAIN);
+    assert!(plain.is_ascii() && !plain.contains('\u{1b}'), "{plain}");
+    assert!(unreadable("graph_instance:1", COLOR).contains("\u{1b}[2m"));
 }
