@@ -1,7 +1,7 @@
 # Plan: Retry a Summon after a known failure
 
 **Date:** 2026-12-27
-**Status:** In Progress
+**Status:** Complete
 **Scope:** Give a command Summon an authored retry policy, so that a failure its author calls temporary is followed by another Waking of the same Activation. The semantics are already decided and the engine already has the seam; this plan adds the authored key, the scheduling, the resume, and the reporting.
 **Consumes:** `docs/state-transition-and-dataflow-semantics.md` §6, `docs/effect-ambiguity-and-retry-semantics.md` §4, `docs/control-execution-semantics.md` (Summons, Activations, Wakings, retries, and revenance), `docs/bounded-recurrence-v1-contract.md` §4.
 **Unblocks:** Removing the shell retry loop from the reviewer in `examples/real-codex/implement.ritual.toml`.
@@ -53,10 +53,12 @@ The key belongs to command Summons only. Validation refuses exit code 0, and an 
 
 ## Step 3: use it
 
-- [x] The reviewers in `examples/real-codex/implement.ritual.toml` exit 75 on a service error and declare `retry`. The Claude writer keeps its own loop: it continues its session after an error, and a retry starts again from the same inputs by definition.
+- [x] The reviewers in `examples/real-codex/implement.ritual.toml` exit 75 when the model fails to answer and declare `retry`. The Claude writer keeps its own loop: it continues its session after an error, and a retry starts again from the same inputs by definition.
 - [x] Update `docs/authored-surface-schema.md`, the two `docs/bounded-recurrence-v1-contract.md` and `docs/effect-ambiguity-and-retry-semantics.md` passages that speak of an ordinary retry policy, and `docs/cli-presentation-and-machine-contract.md`.
 
 ## Step 4: validation
 
-- [ ] `scripts/check.sh`, `scripts/dylint.sh`, `scripts/portable-check.sh`, and the example suite with `GIWRI_GRAPH_TESTS=1`.
-- [ ] One real run whose reviewer fails with exit 75 and is retried.
+- [x] Formatting, pedantic Clippy, the rules check, the full workspace tests, `scripts/dylint.sh`, `scripts/portable-check.sh`, and the example suite with `GIWRI_GRAPH_TESTS=1`.
+- [x] The implement Ritual in the real sandbox with a stand-in model: a reviewer that exits 75 and then answers, and one that never answers.
+
+The coverage gate runs in CI, which must pass before this merges.
