@@ -12,7 +12,7 @@ successors. The walkthroughs that share project state are ordered;
 | [`real-codex/`](real-codex/) | Implementation loop driven by Codex or Claude Code, with formatting, Clippy and tests in a fail-fast group, a review that can send the change back, and an accepted change merged into the project; and a separate Codex review loop |
 | [`bounded-review/`](bounded-review/) | An invocation-bounded review loop: loop state selected by the engine, parallel branches joined by their consumer, a gate's outcome labels admitting the next visit or the exit, a continuation-only Summon, and a handled exhaustion |
 | [`composed-feature-loop/`](composed-feature-loop/) | One Ritual from three files: a parent with `build` and `test` Alcoves, filled through `giwri.toml` by two imported Rituals that also run on their own, with runs pinned to the fill texts |
-| [`feature-loop/`](feature-loop/) | Three nested loops with fresh budgets per outer round, a fail-fast test group, a review group with count outcomes, previous-visit inputs, and handled and unhandled exhaustion |
+| [`feature-loop/`](feature-loop/) | Three nested loops with fresh budgets per outer round, a fail-fast test group, code reviews fanned out over a collection and gathered with count outcomes, previous-visit inputs, and handled and unhandled exhaustion |
 | [`hermetic-hello/`](hermetic-hello/) | An OCI-realized Runtime executing under the real sandbox, with retained provenance |
 | [`secret-delivery/`](secret-delivery/) | A declared payload secret resolved through engine-private authority, and the truthful refusal when none is configured |
 | [`least-authority/`](least-authority/) | Three Runtimes with three authority envelopes: each Summon receives only what its own Runtime declares |
@@ -111,35 +111,42 @@ every claimant the frontier closed with its first failed check:
 ```text
   leaf execution_continuation:…: branch succeeded: 1 successes out of 1 leaf
     success leaf 'deliver' at root: activation:…
-    closed claimant 'review_core' (when) at prep#1/implement#1
+    closed claimant 'split' (when) at prep#1/implement#1
       alternative 0: the condition on 'test_shards' is false: it settled 'resolved' with outcomes [fail]
 ```
 
 **2. Why did a Summon run, or not, in each visit?**
-`giwri why summon review_core --instance 'graph_instance:…'` lists every
+`giwri why summon split --instance 'graph_instance:…'` lists every
 scope it was admitted in, with the recorded admission, and every scope it was
 not, with its claimant class and the check that failed:
 
 ```text
-summon 'review_core' of graph instance graph_instance:…
+summon 'split' of graph instance graph_instance:…
 branch execution_continuation:…: quiescent
-  review_core at prep#1/implement#1: not admitted (when), closed
+  split at prep#1/implement#1: not admitted (when), closed
     condition_false: the condition on 'test_shards' is false: it settled 'resolved' with outcomes [fail]
-  review_core at prep#1/implement#2: admitted (when), settled resolved [changes] as activation:…
+  split at prep#1/implement#2: admitted (when), settled resolved as activation:…
     admitted (when) in prep#1/implement#2 by AdmissionDecision admission_decision:…
       alternative: 'test_shards' outcome in [pass]
       anchored on group_result:… (test_shards)
       ...
 ```
 
+`code_reviews`, the expansion, and `code_review`, its template, answer the
+same question; the template lists one admission per member.
+
 **3. Where did its inputs come from?** `giwri why activation 'activation:…'
---trace` follows each pin back through its producer, and through a group
-result to the members it counted, down to invocation values, the admission
+--trace` follows each pin back through its producer, and through a group's
+or Gather's result to the members it counted, and from a member's item to the
+expansion and the collection it was mapped from, down to invocation values, the admission
 Capture, state seeds and visit counters. Each fact appears once:
 
 ```text
-  review_core at prep#1/implement#3: activation:… (continuation execution_continuation:…)
-    input 0 implement.work: same_visit activation:… (implement at prep#1/implement#3)
+  code_review["core"] at prep#1/implement#3: activation:… (continuation execution_continuation:…)
+    input 0 expansion.item: given expansion_instance:… (code_reviews at prep#1/implement#3), from expansion_item
+    input 1 implement.work: same_visit activation:… (implement at prep#1/implement#3)
+  code_reviews at prep#1/implement#3: expansion_instance:… (continuation execution_continuation:…)
+    input 0 split.groups: collection activation:… (split at prep#1/implement#3)
   implement at prep#1/implement#3: activation:… (continuation execution_continuation:…)
     input 0 implement.state.work (state, previous): previous_visit activation:… (implement at prep#1/implement#2)
     input 2 test_shards.disposition: previous_visit group_result:… (test_shards at prep#1/implement#2)
@@ -152,7 +159,7 @@ Capture, state seeds and visit counters. Each fact appears once:
     input 0 prep.state.feedback (state, initial): given, from state_seed invocation.brief
 ```
 
-**4. What used a result?** `giwri why fact 'activation:…'` (or
+**4. What used a result?** `giwri why fact 'gather_resolution:…'` (or
 `'activation:….notes'` for one slot) lists what consumers recorded about it.
 No fact names its consumers; the answer is read off their admissions, so on a
 branch that is still running it is the use *so far*
@@ -160,10 +167,11 @@ branch that is still running it is the use *so far*
 it:
 
 ```text
-fact activation:… (review_core at prep#1/implement#3) in graph instance graph_instance:…
+fact gather_resolution:… (code_review_results at prep#1/implement#2) in graph instance graph_instance:…
 branch execution_continuation:…: quiescent
-  used by activation:… (review at prep#1, input 1 review_core.notes)
-  used by group_result:… (code_reviews at prep#1/implement#3, member)
+  used by activation:… (implement at prep#1/implement#3, anchor)
+  used by activation:… (implement at prep#1/implement#3, evidence 0)
+  used by activation:… (implement at prep#1/implement#3, input 6 code_review_results.population)
 ```
 
 `why exhaustion`, `why group-result` and `why group-stop` take the typed
@@ -187,7 +195,7 @@ and `why group-stop` on attempt 1's fail-fast stop:
   led to GroupResult group_result:… [fail]
 ```
 
-`giwri graph ritual.toml --summon review_core` is the static counterpart:
+`giwri graph ritual.toml --summon split` is the static counterpart:
 what the Summon needs, what needs it, each case's potential claimants, and
 its loops and groups. Every question takes `--json` for its versioned
 protocol document, and refuses an identity of another family with

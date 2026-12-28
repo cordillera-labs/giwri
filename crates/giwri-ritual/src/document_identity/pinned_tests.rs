@@ -34,7 +34,8 @@ const SHIPPED: &[(&str, &str)] = &[
 ];
 
 /// The normalized definitions of [`SHIPPED`] before composition existed,
-/// pinned at 993146bf.
+/// pinned at 993146bf. `feature-loop` was pinned again when its text changed
+/// to fan its code reviews out.
 const PINNED: &[(&str, &str)] = &[
     (
         "boundary-summons",
@@ -46,7 +47,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         "feature-loop",
-        "normalized-definition:b3:3dbebf5e04b4a546985f41d19e8ccaa05b491b982be30b7f4856249b296be4e3",
+        "normalized-definition:b3:98f845530190ed0ac49fbceff11912b317cc11812ef09bd53dc7cf19a9edd930",
     ),
     (
         "hermetic-hello",

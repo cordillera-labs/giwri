@@ -754,3 +754,67 @@ fn a_stopped_population_is_explained() {
         ],
     );
 }
+
+/// Recovery refuses a history whose membership or Gather contradicts
+/// itself, whichever record is wrong.
+#[test]
+fn a_contradictory_population_is_refused() {
+    let project = project();
+    let root = project.path();
+    let text = mapped(root, MIXED);
+    awaken(root, &text).expect("the population runs");
+    let document = giwri_grammar::ConsumerRitualDocument::parse(&text).unwrap();
+    let validated =
+        giwri_ritual::ValidatedConsumerRitual::validate(document.into_plain().unwrap()).unwrap();
+    let refusal = |changed: RecordKind, bytes: Vec<Vec<u8>>| {
+        let load = |kind: RecordKind| {
+            Ok(if kind == changed {
+                bytes.clone()
+            } else {
+                bodies(root, kind)
+            })
+        };
+        super::mapped::recover(&load, validated.execution_plan(), &|_| Ok(Vec::new()))
+            .map(|_| ())
+            .unwrap_err()
+    };
+
+    let site = &bodies(root, RecordKind::ExpansionInstance)[0];
+    let parts = ExpansionInstanceRecord::decode(site)
+        .unwrap()
+        .parts()
+        .clone();
+    let rival = giwri_domain::RecordId::generate(RecordKind::ExpansionInstance);
+    let failed = giwri_engine::ExpansionInstanceParts {
+        result: giwri_engine::ExpansionResult::Failed(
+            giwri_engine::DispositionDetail::mapped_key_invalid(0),
+        ),
+        ..parts
+    };
+    let failed = ExpansionInstanceRecord::new(rival, failed).unwrap();
+    let both = vec![site.clone(), failed.to_canonical_bytes()];
+    let refused = refusal(RecordKind::ExpansionInstance, both);
+    assert!(
+        refused.contains("both claim one occurrence of 'parts'"),
+        "{refused}"
+    );
+
+    let gather = &bodies(root, RecordKind::GatherResolution)[0];
+    let parts = GatherResolutionRecord::decode(gather)
+        .unwrap()
+        .parts()
+        .clone();
+    let rival = giwri_domain::RecordId::generate(RecordKind::GatherResolution);
+    let rival = GatherResolutionRecord::new(rival, parts).unwrap();
+    let both = vec![gather.clone(), rival.to_canonical_bytes()];
+    let refused = refusal(RecordKind::GatherResolution, both);
+    assert!(
+        refused.contains("both claim one occurrence of 'collected'"),
+        "{refused}"
+    );
+
+    let mut members = bodies(root, RecordKind::MappedOccurrence);
+    members.pop();
+    let refused = refusal(RecordKind::MappedOccurrence, members);
+    assert!(refused.contains("has no recorded member"), "{refused}");
+}

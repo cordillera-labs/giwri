@@ -85,40 +85,31 @@
           "activation": "activation:<review@prep#1>",
           "admission": {
             "alternative": [
-              "'code_reviews' outcome in [approved]"
+              "'code_review_results' outcome in [approved]"
             ],
             "anchors": [
               {
-                "fact": "group_result:<code_reviews@prep#1/implement#3>",
-                "of": "code_reviews"
+                "fact": "gather_resolution:<code_review_results@prep#1/implement#3>",
+                "of": "code_review_results"
               }
             ],
             "decision": "admission_decision:<review@prep#1>",
             "evidence": [
               {
                 "fact": {
-                  "fact": "group_result:<code_reviews@prep#1/implement#3>",
-                  "of": "code_reviews"
+                  "fact": "gather_resolution:<code_review_results@prep#1/implement#3>",
+                  "of": "code_review_results"
                 }
               }
             ],
             "inputs": [
               {
                 "fact": {
-                  "fact": "activation:<review_api@prep#1/implement#3>",
-                  "of": "review_api"
+                  "fact": "gather_resolution:<code_review_results@prep#1/implement#3>",
+                  "of": "code_review_results"
                 },
                 "kind": "value",
                 "position": 0,
-                "resolution": "exited_loop"
-              },
-              {
-                "fact": {
-                  "fact": "activation:<review_core@prep#1/implement#3>",
-                  "of": "review_core"
-                },
-                "kind": "value",
-                "position": 1,
                 "resolution": "exited_loop"
               },
               {
@@ -127,7 +118,7 @@
                   "of": "implement"
                 },
                 "kind": "value",
-                "position": 2,
+                "position": 1,
                 "resolution": "exited_loop"
               },
               {
@@ -136,18 +127,18 @@
                   "of": "plan"
                 },
                 "kind": "value",
-                "position": 3,
+                "position": 2,
                 "resolution": "exited_loop"
               },
               {
                 "kind": "visit_number",
                 "number": 1,
-                "position": 4,
+                "position": 3,
                 "visit": "loop_visit:<prep#1>"
               },
               {
                 "kind": "given",
-                "position": 5
+                "position": 4
               }
             ],
             "kind": "when",
@@ -404,6 +395,102 @@
           "state": "settled"
         },
         {
+          "activation": "activation:<code_review[api]@prep#1/implement#2>",
+          "admission": {
+            "anchors": [
+              {
+                "fact": "mapped_occurrence:<code_review[api]@prep#1/implement#2>",
+                "of": "code_reviews[\"api\"]"
+              }
+            ],
+            "decision": "admission_decision:<code_review[api]@prep#1/implement#2>",
+            "inputs": [
+              {
+                "kind": "given",
+                "position": 0
+              },
+              {
+                "fact": {
+                  "fact": "activation:<implement@prep#1/implement#2>",
+                  "of": "implement"
+                },
+                "kind": "value",
+                "position": 1,
+                "resolution": "same_visit"
+              }
+            ],
+            "kind": "member",
+            "scope": "prep#1/implement#2",
+            "visits": [
+              "loop_visit:<prep#1/implement#2>",
+              "loop_visit:<prep#1>"
+            ]
+          },
+          "member": {
+            "expansion": "expansion_instance:<code_reviews@prep#1/implement#2>",
+            "key": "api",
+            "occurrence": "mapped_occurrence:<code_review[api]@prep#1/implement#2>"
+          },
+          "node": "code_review",
+          "result": {
+            "disposition": "resolved",
+            "fate": "activation_resolution:<code_review[api]@prep#1/implement#2>",
+            "outcomes": [
+              "approve"
+            ]
+          },
+          "scope": "prep#1/implement#2",
+          "state": "settled"
+        },
+        {
+          "activation": "activation:<code_review[core]@prep#1/implement#2>",
+          "admission": {
+            "anchors": [
+              {
+                "fact": "mapped_occurrence:<code_review[core]@prep#1/implement#2>",
+                "of": "code_reviews[\"core\"]"
+              }
+            ],
+            "decision": "admission_decision:<code_review[core]@prep#1/implement#2>",
+            "inputs": [
+              {
+                "kind": "given",
+                "position": 0
+              },
+              {
+                "fact": {
+                  "fact": "activation:<implement@prep#1/implement#2>",
+                  "of": "implement"
+                },
+                "kind": "value",
+                "position": 1,
+                "resolution": "same_visit"
+              }
+            ],
+            "kind": "member",
+            "scope": "prep#1/implement#2",
+            "visits": [
+              "loop_visit:<prep#1/implement#2>",
+              "loop_visit:<prep#1>"
+            ]
+          },
+          "member": {
+            "expansion": "expansion_instance:<code_reviews@prep#1/implement#2>",
+            "key": "core",
+            "occurrence": "mapped_occurrence:<code_review[core]@prep#1/implement#2>"
+          },
+          "node": "code_review",
+          "result": {
+            "disposition": "resolved",
+            "fate": "activation_resolution:<code_review[core]@prep#1/implement#2>",
+            "outcomes": [
+              "changes"
+            ]
+          },
+          "scope": "prep#1/implement#2",
+          "state": "settled"
+        },
+        {
           "activation": "activation:<e2e_tests@prep#1/implement#2>",
           "admission": {
             "anchors": [
@@ -615,7 +702,7 @@
           "state": "settled"
         },
         {
-          "activation": "activation:<review_api@prep#1/implement#2>",
+          "activation": "activation:<split@prep#1/implement#2>",
           "admission": {
             "alternative": [
               "'test_shards' outcome in [pass]"
@@ -626,7 +713,7 @@
                 "of": "test_shards"
               }
             ],
-            "decision": "admission_decision:<review_api@prep#1/implement#2>",
+            "decision": "admission_decision:<split@prep#1/implement#2>",
             "evidence": [
               {
                 "fact": {
@@ -635,13 +722,6 @@
                 }
               }
             ],
-            "group": {
-              "group": "code_reviews",
-              "outcomes": [
-                "changes"
-              ],
-              "result": "group_result:<code_reviews@prep#1/implement#2>"
-            },
             "inputs": [
               {
                 "fact": {
@@ -651,63 +731,15 @@
                 "kind": "value",
                 "position": 0,
                 "resolution": "same_visit"
-              }
-            ],
-            "kind": "when",
-            "scope": "prep#1/implement#2",
-            "visits": [
-              "loop_visit:<prep#1/implement#2>",
-              "loop_visit:<prep#1>"
-            ]
-          },
-          "node": "review_api",
-          "result": {
-            "disposition": "resolved",
-            "fate": "activation_resolution:<review_api@prep#1/implement#2>",
-            "outcomes": [
-              "approve"
-            ]
-          },
-          "scope": "prep#1/implement#2",
-          "state": "settled"
-        },
-        {
-          "activation": "activation:<review_core@prep#1/implement#2>",
-          "admission": {
-            "alternative": [
-              "'test_shards' outcome in [pass]"
-            ],
-            "anchors": [
-              {
-                "fact": "group_result:<test_shards@prep#1/implement#2>",
-                "of": "test_shards"
-              }
-            ],
-            "decision": "admission_decision:<review_core@prep#1/implement#2>",
-            "evidence": [
+              },
               {
                 "fact": {
-                  "fact": "group_result:<test_shards@prep#1/implement#2>",
-                  "of": "test_shards"
-                }
-              }
-            ],
-            "group": {
-              "group": "code_reviews",
-              "outcomes": [
-                "changes"
-              ],
-              "result": "group_result:<code_reviews@prep#1/implement#2>"
-            },
-            "inputs": [
-              {
-                "fact": {
-                  "fact": "activation:<implement@prep#1/implement#2>",
-                  "of": "implement"
+                  "fact": "activation:<plan@prep#1/plan#2>",
+                  "of": "plan"
                 },
                 "kind": "value",
-                "position": 0,
-                "resolution": "same_visit"
+                "position": 1,
+                "resolution": "exited_loop"
               }
             ],
             "kind": "when",
@@ -717,13 +749,10 @@
               "loop_visit:<prep#1>"
             ]
           },
-          "node": "review_core",
+          "node": "split",
           "result": {
             "disposition": "resolved",
-            "fate": "activation_resolution:<review_core@prep#1/implement#2>",
-            "outcomes": [
-              "changes"
-            ]
+            "fate": "activation_resolution:<split@prep#1/implement#2>"
           },
           "scope": "prep#1/implement#2",
           "state": "settled"
@@ -776,6 +805,102 @@
             ]
           },
           "scope": "prep#1/implement#2",
+          "state": "settled"
+        },
+        {
+          "activation": "activation:<code_review[api]@prep#1/implement#3>",
+          "admission": {
+            "anchors": [
+              {
+                "fact": "mapped_occurrence:<code_review[api]@prep#1/implement#3>",
+                "of": "code_reviews[\"api\"]"
+              }
+            ],
+            "decision": "admission_decision:<code_review[api]@prep#1/implement#3>",
+            "inputs": [
+              {
+                "kind": "given",
+                "position": 0
+              },
+              {
+                "fact": {
+                  "fact": "activation:<implement@prep#1/implement#3>",
+                  "of": "implement"
+                },
+                "kind": "value",
+                "position": 1,
+                "resolution": "same_visit"
+              }
+            ],
+            "kind": "member",
+            "scope": "prep#1/implement#3",
+            "visits": [
+              "loop_visit:<prep#1/implement#3>",
+              "loop_visit:<prep#1>"
+            ]
+          },
+          "member": {
+            "expansion": "expansion_instance:<code_reviews@prep#1/implement#3>",
+            "key": "api",
+            "occurrence": "mapped_occurrence:<code_review[api]@prep#1/implement#3>"
+          },
+          "node": "code_review",
+          "result": {
+            "disposition": "resolved",
+            "fate": "activation_resolution:<code_review[api]@prep#1/implement#3>",
+            "outcomes": [
+              "approve"
+            ]
+          },
+          "scope": "prep#1/implement#3",
+          "state": "settled"
+        },
+        {
+          "activation": "activation:<code_review[core]@prep#1/implement#3>",
+          "admission": {
+            "anchors": [
+              {
+                "fact": "mapped_occurrence:<code_review[core]@prep#1/implement#3>",
+                "of": "code_reviews[\"core\"]"
+              }
+            ],
+            "decision": "admission_decision:<code_review[core]@prep#1/implement#3>",
+            "inputs": [
+              {
+                "kind": "given",
+                "position": 0
+              },
+              {
+                "fact": {
+                  "fact": "activation:<implement@prep#1/implement#3>",
+                  "of": "implement"
+                },
+                "kind": "value",
+                "position": 1,
+                "resolution": "same_visit"
+              }
+            ],
+            "kind": "member",
+            "scope": "prep#1/implement#3",
+            "visits": [
+              "loop_visit:<prep#1/implement#3>",
+              "loop_visit:<prep#1>"
+            ]
+          },
+          "member": {
+            "expansion": "expansion_instance:<code_reviews@prep#1/implement#3>",
+            "key": "core",
+            "occurrence": "mapped_occurrence:<code_review[core]@prep#1/implement#3>"
+          },
+          "node": "code_review",
+          "result": {
+            "disposition": "resolved",
+            "fate": "activation_resolution:<code_review[core]@prep#1/implement#3>",
+            "outcomes": [
+              "approve"
+            ]
+          },
+          "scope": "prep#1/implement#3",
           "state": "settled"
         },
         {
@@ -832,20 +957,20 @@
           "activation": "activation:<implement@prep#1/implement#3>",
           "admission": {
             "alternative": [
-              "'code_reviews' outcome in [changes]"
+              "'code_review_results' outcome in [changes]"
             ],
             "anchors": [
               {
-                "fact": "group_result:<code_reviews@prep#1/implement#2>",
-                "of": "code_reviews"
+                "fact": "gather_resolution:<code_review_results@prep#1/implement#2>",
+                "of": "code_review_results"
               }
             ],
             "decision": "admission_decision:<implement@prep#1/implement#3>",
             "evidence": [
               {
                 "fact": {
-                  "fact": "group_result:<code_reviews@prep#1/implement#2>",
-                  "of": "code_reviews"
+                  "fact": "gather_resolution:<code_review_results@prep#1/implement#2>",
+                  "of": "code_review_results"
                 }
               }
             ],
@@ -906,8 +1031,8 @@
               },
               {
                 "fact": {
-                  "fact": "group_result:<code_reviews@prep#1/implement#2>",
-                  "of": "code_reviews"
+                  "fact": "gather_resolution:<code_review_results@prep#1/implement#2>",
+                  "of": "code_review_results"
                 },
                 "kind": "value",
                 "position": 6,
@@ -1000,7 +1125,7 @@
           "state": "settled"
         },
         {
-          "activation": "activation:<review_api@prep#1/implement#3>",
+          "activation": "activation:<split@prep#1/implement#3>",
           "admission": {
             "alternative": [
               "'test_shards' outcome in [pass]"
@@ -1011,7 +1136,7 @@
                 "of": "test_shards"
               }
             ],
-            "decision": "admission_decision:<review_api@prep#1/implement#3>",
+            "decision": "admission_decision:<split@prep#1/implement#3>",
             "evidence": [
               {
                 "fact": {
@@ -1020,13 +1145,6 @@
                 }
               }
             ],
-            "group": {
-              "group": "code_reviews",
-              "outcomes": [
-                "approved"
-              ],
-              "result": "group_result:<code_reviews@prep#1/implement#3>"
-            },
             "inputs": [
               {
                 "fact": {
@@ -1036,63 +1154,15 @@
                 "kind": "value",
                 "position": 0,
                 "resolution": "same_visit"
-              }
-            ],
-            "kind": "when",
-            "scope": "prep#1/implement#3",
-            "visits": [
-              "loop_visit:<prep#1/implement#3>",
-              "loop_visit:<prep#1>"
-            ]
-          },
-          "node": "review_api",
-          "result": {
-            "disposition": "resolved",
-            "fate": "activation_resolution:<review_api@prep#1/implement#3>",
-            "outcomes": [
-              "approve"
-            ]
-          },
-          "scope": "prep#1/implement#3",
-          "state": "settled"
-        },
-        {
-          "activation": "activation:<review_core@prep#1/implement#3>",
-          "admission": {
-            "alternative": [
-              "'test_shards' outcome in [pass]"
-            ],
-            "anchors": [
-              {
-                "fact": "group_result:<test_shards@prep#1/implement#3>",
-                "of": "test_shards"
-              }
-            ],
-            "decision": "admission_decision:<review_core@prep#1/implement#3>",
-            "evidence": [
+              },
               {
                 "fact": {
-                  "fact": "group_result:<test_shards@prep#1/implement#3>",
-                  "of": "test_shards"
-                }
-              }
-            ],
-            "group": {
-              "group": "code_reviews",
-              "outcomes": [
-                "approved"
-              ],
-              "result": "group_result:<code_reviews@prep#1/implement#3>"
-            },
-            "inputs": [
-              {
-                "fact": {
-                  "fact": "activation:<implement@prep#1/implement#3>",
-                  "of": "implement"
+                  "fact": "activation:<plan@prep#1/plan#2>",
+                  "of": "plan"
                 },
                 "kind": "value",
-                "position": 0,
-                "resolution": "same_visit"
+                "position": 1,
+                "resolution": "exited_loop"
               }
             ],
             "kind": "when",
@@ -1102,13 +1172,10 @@
               "loop_visit:<prep#1>"
             ]
           },
-          "node": "review_core",
+          "node": "split",
           "result": {
             "disposition": "resolved",
-            "fate": "activation_resolution:<review_core@prep#1/implement#3>",
-            "outcomes": [
-              "approve"
-            ]
+            "fate": "activation_resolution:<split@prep#1/implement#3>"
           },
           "scope": "prep#1/implement#3",
           "state": "settled"
@@ -1389,13 +1456,12 @@
           "misses": [
             {
               "alternative": 0,
-              "fact": "group_result:<test_shards@prep#1/implement#1>",
-              "kind": "condition_false",
-              "statement": "the condition on 'test_shards' is false: it settled 'resolved' with outcomes [fail]"
+              "kind": "no_occurrence",
+              "statement": "no settled 'split' this claimant can anchor on or reach"
             }
           ],
           "scope": "prep#1/implement#1",
-          "summon": "review_api"
+          "summon": "code_reviews"
         },
         {
           "class": "closed",
@@ -1409,7 +1475,7 @@
             }
           ],
           "scope": "prep#1/implement#1",
-          "summon": "review_core"
+          "summon": "split"
         },
         {
           "class": "closed",
@@ -1423,9 +1489,9 @@
             },
             {
               "alternative": 1,
-              "fact": "group_result:<code_reviews@prep#1/implement#3>",
+              "fact": "gather_resolution:<code_review_results@prep#1/implement#3>",
               "kind": "condition_false",
-              "statement": "the condition on 'code_reviews' is false: it settled 'resolved' with outcomes [approved]"
+              "statement": "the condition on 'code_review_results' is false: it settled 'resolved' with outcomes [approved]"
             }
           ],
           "scope": "prep#1/implement#4",
@@ -1476,15 +1542,15 @@
           "stop": "group_stop:<test_shards@prep#1/implement#1>"
         },
         {
-          "group": "code_reviews",
+          "group": "code_review_results",
           "members": [
-            "activation:<review_api@prep#1/implement#2>",
-            "activation:<review_core@prep#1/implement#2>"
+            "activation:<code_review[api]@prep#1/implement#2>",
+            "activation:<code_review[core]@prep#1/implement#2>"
           ],
           "outcomes": [
             "changes"
           ],
-          "result": "group_result:<code_reviews@prep#1/implement#2>",
+          "result": "gather_resolution:<code_review_results@prep#1/implement#2>",
           "scope": "prep#1/implement#2"
         },
         {
@@ -1501,15 +1567,15 @@
           "scope": "prep#1/implement#2"
         },
         {
-          "group": "code_reviews",
+          "group": "code_review_results",
           "members": [
-            "activation:<review_api@prep#1/implement#3>",
-            "activation:<review_core@prep#1/implement#3>"
+            "activation:<code_review[api]@prep#1/implement#3>",
+            "activation:<code_review[core]@prep#1/implement#3>"
           ],
           "outcomes": [
             "approved"
           ],
-          "result": "group_result:<code_reviews@prep#1/implement#3>",
+          "result": "gather_resolution:<code_review_results@prep#1/implement#3>",
           "scope": "prep#1/implement#3"
         },
         {
@@ -1524,6 +1590,36 @@
           ],
           "result": "group_result:<test_shards@prep#1/implement#3>",
           "scope": "prep#1/implement#3"
+        }
+      ],
+      "expansions": [
+        {
+          "disposition": "resolved",
+          "expansion": "expansion_instance:<code_reviews@prep#1/implement#2>",
+          "members": [
+            "api",
+            "core"
+          ],
+          "producer": {
+            "fact": "activation:<split@prep#1/implement#2>",
+            "of": "split"
+          },
+          "scope": "prep#1/implement#2",
+          "site": "code_reviews"
+        },
+        {
+          "disposition": "resolved",
+          "expansion": "expansion_instance:<code_reviews@prep#1/implement#3>",
+          "members": [
+            "api",
+            "core"
+          ],
+          "producer": {
+            "fact": "activation:<split@prep#1/implement#3>",
+            "of": "split"
+          },
+          "scope": "prep#1/implement#3",
+          "site": "code_reviews"
         }
       ],
       "leaf_continuation": "execution_continuation:<leaf>",
@@ -1625,9 +1721,9 @@
       ]
     }
   ],
-  "definition_text": "definition-text:b3:13f36ddaf4d81f9db0b5eceec4716a61ac4ee6a9e69eaa845208427cd0f616b8",
+  "definition_text": "definition-text:b3:632ed521d6305e0a79ded29fb473e954b64b1d74e36debdcffeed8aa87f20a9b",
   "graph_instance": "graph_instance:<instance>",
-  "normalized_definition": "normalized-definition:b3:0d87193d325ade2cb0c97978d4212a8ef1b3796fa352b022d066de0db98fafd7",
+  "normalized_definition": "normalized-definition:b3:c356dfea5debbfe9d188fd42b216edf4cd13716c5130d2f846e6986b2d86e5ae",
   "overlay_schema": 2,
   "snapshot": "json-value:<snapshot>"
 }

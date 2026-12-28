@@ -432,6 +432,7 @@ pub(super) fn recover(
 ) -> Result<(Populations, Vec<(RecordId, ConsumerFact)>), String> {
     let mut populations = Populations::default();
     let mut facts = Vec::new();
+    let mut claimed = HashMap::new();
     let mut occurrences: HashMap<RecordId, MappedOccurrenceRecord> = HashMap::new();
     for bytes in load(RecordKind::MappedOccurrence)? {
         let record = MappedOccurrenceRecord::decode(&bytes).text()?;
@@ -440,6 +441,7 @@ pub(super) fn recover(
     for bytes in load(RecordKind::ExpansionInstance)? {
         let instance = ExpansionInstanceRecord::decode(&bytes).text()?;
         let (id, parts) = (instance.id(), instance.parts());
+        claim(&mut claimed, &parts.key, id)?;
         let node = pinned_node(plan, parts.key.consumer(), id)?;
         let named = instance.occurrences().unwrap_or_default();
         let members = (0..)
@@ -472,6 +474,7 @@ pub(super) fn recover(
     for bytes in load(RecordKind::GatherResolution)? {
         let record = GatherResolutionRecord::decode(&bytes).text()?;
         let parts = record.parts();
+        claim(&mut claimed, &parts.key, record.id())?;
         let node = pinned_node(plan, parts.key.consumer(), record.id())?;
         populations.deliveries.insert(record.id(), parts.delivery);
         facts.push((
@@ -487,6 +490,21 @@ pub(super) fn recover(
         ));
     }
     Ok((populations, facts))
+}
+
+/// One lineage records one result of one occurrence: a second one is a
+/// divergent claim, never a choice between them.
+fn claim(
+    claimed: &mut HashMap<AdmissionRecordKey, RecordId>,
+    key: &AdmissionRecordKey,
+    record: RecordId,
+) -> Result<(), String> {
+    claimed.insert(key.clone(), record).map_or(Ok(()), |rival| {
+        Err(format!(
+            "{rival} and {record} both claim one occurrence of '{}'",
+            key.consumer()
+        ))
+    })
 }
 
 /// The expansion a member's recorded admission is anchored on: its key names

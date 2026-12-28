@@ -1,11 +1,10 @@
 //! Golden runtime overlays (plan item 1.5, §7.4) for the shipped
-//! feature-loop example's scripted round (§2.3, with a static review group
-//! in place of the fan-out), through the actual CLI binary.
+//! feature-loop example's scripted round (§2.3), through the actual CLI binary.
 //!
 //! An overlay carries `UUIDv7` record identities, so before comparison every
 //! identity is replaced by the place it holds in the run — an Activation by
 //! its node and visit path, a fate or decision by its Activation's, a visit
-//! by its path, a cohort result or stop by its group and scope — and every
+//! by its path, an expansion by its site and scope, a cohort result or stop by its group and scope — and every
 //! list of strings is sorted, because a list ordered by identity is order
 //! free. After that the overlay is the golden, and it is the same whatever
 //! order the Wakings completed in, apart from the set of cancelled members
@@ -110,14 +109,27 @@ fn placeholders(overlay: &Value) -> BTreeMap<String, String> {
             name(&visit["exhaustion"], path.to_owned());
         }
         for activation in branch["activations"].as_array().unwrap() {
+            let member = &activation["member"]["key"];
             let at = format!(
-                "{}@{}",
+                "{}{}@{}",
                 activation["node"].as_str().unwrap(),
+                member
+                    .as_str()
+                    .map_or(String::new(), |key| format!("[{key}]")),
                 activation["scope"].as_str().unwrap()
             );
+            name(&activation["member"]["occurrence"], at.clone());
             name(&activation["activation"], at.clone());
             name(&activation["admission"]["decision"], at.clone());
             name(&activation["result"]["fate"], at);
+        }
+        for expansion in branch["expansions"].as_array().unwrap() {
+            let at = format!(
+                "{}@{}",
+                expansion["site"].as_str().unwrap(),
+                expansion["scope"].as_str().unwrap()
+            );
+            name(&expansion["expansion"], at);
         }
         for cohort in branch["cohorts"]
             .as_array()

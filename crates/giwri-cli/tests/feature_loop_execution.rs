@@ -1,5 +1,4 @@
-//! Execute the shipped feature-loop example (plan §2.3, with a static review
-//! group in place of the fan-out) through the actual CLI binary.
+//! Execute the shipped feature-loop example (plan §2.3) through the actual CLI binary.
 
 #![cfg(unix)]
 
@@ -225,8 +224,8 @@ fn one_scripted_feature_round_plans_retries_and_delivers() {
         ("plan", 2),
         ("plan_check", 2),
         ("implement", 3),
-        ("review_api", 2),
-        ("review_core", 2),
+        ("split", 2),
+        ("code_review", 4),
         ("review", 1),
         ("deliver", 1),
         ("escalate", 0),
@@ -250,10 +249,9 @@ fn one_scripted_feature_round_plans_retries_and_delivers() {
     // Every agent gate selects its labels from its JSON verdict.
     for (summon, expected) in [
         ("plan_check", valued(&[(&["ready"], 1), (&["revise"], 1)])),
-        ("review_api", valued(&[(&["approve"], 2)])),
         (
-            "review_core",
-            valued(&[(&["approve"], 1), (&["changes"], 1)]),
+            "code_review",
+            valued(&[(&["approve"], 3), (&["changes"], 1)]),
         ),
         ("review", valued(&[(&["accept"], 1)])),
     ] {
@@ -294,6 +292,18 @@ fn one_scripted_feature_round_plans_retries_and_delivers() {
     );
     assert_eq!(retry[2]["fact"]["of"], "test_shards", "{retry}");
     assert_eq!(retry[2]["resolution"], "previous_visit", "{retry}");
+    // Attempt 3 receives attempt 2's whole review population.
+    let reviewed = admitted_inputs(
+        root,
+        &decisions,
+        "implement",
+        &[prep.id(), implements[2].id()],
+    );
+    assert_eq!(
+        reviewed[6]["fact"]["of"], "code_review_results",
+        "{reviewed}"
+    );
+    assert_eq!(reviewed[6]["resolution"], "previous_visit", "{reviewed}");
     let start = admitted_inputs(
         root,
         &decisions,

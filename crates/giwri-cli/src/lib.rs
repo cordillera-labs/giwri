@@ -38,8 +38,9 @@
 //! - `giwri resume <execution_continuation:UUID>` — continue one explicitly
 //!   selected leaf of a pinned `GraphInstance`, restoring definition/configuration
 //!   from CAS and re-selecting any required secrets with repeatable `--secret`.
-//!   A settled branch reports no-work without admitting a child; mapped
-//!   Expansion/Gather and unresolved Publish reconciliation are not supported.
+//!   A settled branch reports no-work without admitting a child; a recorded
+//!   mapped membership is read back, never decided again. Unresolved Publish
+//!   reconciliation is not supported.
 //! - `giwri why waking <waking-id>` / `giwri why activation <activation-id>` —
 //!   a causal explanation over the project's *recorded execution facts*: one
 //!   attempt, or one Activation's place on the reconstructed frontier. These

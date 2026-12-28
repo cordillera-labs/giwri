@@ -59,14 +59,14 @@ Each group is written, and seen to fail, immediately before the phase that satis
 
 ## Phase 5: Resume and groups
 
-- [ ] 5.1 Recovery rebuilds expansions, members, and Gathers from records alone.
+- [x] 5.1 Recovery rebuilds expansions, members, and Gathers from records alone.
 - [x] 5.2 Groups over an expansion, fail-fast included, live and resumed.
 
 ## Phase 6: Inspection and examples
 
-- [ ] 6.1 `why`, `graph`, `report`, `status`, and the run overlay show sites, members, and Gathers.
-- [ ] 6.2 `examples/feature-loop` fans its reviews out again.
-- [ ] 6.3 A 1,000-member population runs within a stated time.
+- [x] 6.1 `why`, `graph`, `report`, `status`, and the run overlay show sites, members, and Gathers.
+- [x] 6.2 `examples/feature-loop` fans its reviews out again.
+- [x] 6.3 A 1,000-member population runs within a stated time: 30 s for a release build on 4 cores. Measured with trivial shell members and no sandbox: 16–26 s one at a time, 12 s eight at a time; `report`, `graph`, and `why --trace` over it answer in under 1 s.
 
 ## Phase 7: Documentation and validation
 
