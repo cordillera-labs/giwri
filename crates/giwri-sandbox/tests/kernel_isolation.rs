@@ -2474,6 +2474,8 @@ fn a_cache_is_an_overlay_whose_writes_land_in_upper_and_never_in_the_generation(
     let cache = CacheDirectories::under(&fixture, "w");
     std::fs::write(cache.lower.join("old"), b"lower\n").unwrap();
     std::fs::write(cache.lower.join("gone"), b"doomed\n").unwrap();
+    std::fs::create_dir(cache.lower.join("before")).unwrap();
+    std::fs::write(cache.lower.join("before/kept"), b"kept\n").unwrap();
     let spec = fixture
         .running(
             "grep -q '^lower$' /cache/c/old || exit 11; \
@@ -2483,7 +2485,9 @@ fn a_cache_is_an_overlay_whose_writes_land_in_upper_and_never_in_the_generation(
              chmod 600 /cache/c/old || exit 15; \
              line=$(grep ' /cache/c ' /proc/self/mountinfo) || exit 16; \
              case \"$line\" in *' - overlay '*) ;; *) exit 17 ;; esac; \
-             case \"$line\" in *redirect_dir=nofollow*) ;; *) exit 18 ;; esac; \
+             case \"$line\" in *userxattr*) ;; *) exit 18 ;; esac; \
+             case \"$line\" in *redirect_dir=nofollow*) ;; *redirect_dir=*) exit 18 ;; esac; \
+             mv /cache/c/before /cache/c/after || exit 21; \
              case \"$line\" in *metacopy=on*|*index=on*) exit 19 ;; esac; \
              touch /cache/escape 2>/dev/null && exit 20; \
              exit 0",
@@ -2494,7 +2498,7 @@ fn a_cache_is_an_overlay_whose_writes_land_in_upper_and_never_in_the_generation(
         outcome,
         TerminalOutcome::Exited { code: 0 },
         "(11 lower unreadable, 12–15 cache unwritable, 16–19 not the fixed overlay, \
-         20 the cache's parent writable) {}",
+         20 the cache's parent writable, 21 a lower directory unrenamable) {}",
         fixture.complained()
     );
     assert!(fallbacks.is_empty(), "{fallbacks:?}");
@@ -2506,6 +2510,13 @@ fn a_cache_is_an_overlay_whose_writes_land_in_upper_and_never_in_the_generation(
     assert_eq!(
         std::fs::read(cache.upper.join("old")).unwrap(),
         b"changed\n"
+    );
+    // No redirect is ever made, whether or not mountinfo names the mode: a
+    // renamed lower directory is copied whole, where a redirect would leave
+    // an empty one pointing at its old name.
+    assert_eq!(
+        std::fs::read(cache.upper.join("after/kept")).unwrap(),
+        b"kept\n"
     );
     let erasure = std::fs::symlink_metadata(cache.upper.join("gone")).unwrap();
     assert_eq!(

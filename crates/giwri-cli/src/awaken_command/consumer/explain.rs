@@ -262,12 +262,14 @@ pub(crate) struct BranchOverlay {
 
 /// The runtime overlay's derivation of one recorded branch, under the same
 /// pinned plan, projection and frontier as [`branch_outcome`]. `admission`
-/// renders an admitted Activation's recorded `AdmissionDecision`.
+/// renders an admitted Activation's recorded `AdmissionDecision`, and
+/// `caches` the caches its attempts did not publish.
 pub(crate) fn branch_overlay(
     content: &ContentStore<LocalObjectStore>,
     branch: &giwri_engine::BranchRecovery,
     project_root: &Path,
     admission: &dyn Fn(RecordId) -> OverlayAdmission,
+    caches: &dyn Fn(RecordId) -> Vec<String>,
 ) -> Result<BranchOverlay, GiwriError> {
     derived(content, branch, project_root, |derivation| {
         let Derivation {
@@ -329,6 +331,7 @@ pub(crate) fn branch_overlay(
                                 .as_ref()
                                 .map(giwri_grammar::RetryPolicy::attempts),
                         }),
+                    caches: caches(id),
                     admission: admission(id),
                     timing_dependent: timing
                         .iter()

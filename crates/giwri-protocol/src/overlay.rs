@@ -134,6 +134,10 @@ pub struct OverlayActivation {
     /// Its attempts, present when it had more than one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempts: Option<OverlayAttempts>,
+    /// One line per cache binding an attempt did not publish, as `invoke`
+    /// words it; an attempt a later one followed is numbered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caches: Vec<String>,
     /// Its recorded admission, as `why activation` renders it.
     pub admission: OverlayAdmission,
     /// The input positions validation lists as timing-dependent (plan

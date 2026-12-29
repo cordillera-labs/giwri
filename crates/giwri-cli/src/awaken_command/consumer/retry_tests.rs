@@ -263,6 +263,31 @@ when = { producer = "flaky", disposition = "resolved" }
     assert_eq!(caches.len(), 2, "{caches:?}");
     assert!(caches[0].starts_with("try 1: cache 'target'"), "{caches:?}");
     assert!(caches[1].starts_with("cache 'target'"), "{caches:?}");
+
+    // `report` says the same of them from the records alone.
+    let (document, _) = overlay(root);
+    let told: Vec<_> = document["branches"][0]["activations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|activation| {
+            activation
+                .get("caches")
+                .map(|told| (&activation["node"], told))
+        })
+        .collect();
+    let node = serde_json::json!("flaky");
+    let stated = serde_json::json!(caches);
+    assert_eq!(told, [(&node, &stated)]);
+    let tree = report_text(root, &[]);
+    for cache in caches {
+        assert!(tree.contains(cache.as_str()), "{tree}");
+    }
+    let answer: serde_json::Value = serde_json::from_str(&report_text(root, &["--json"])).unwrap();
+    let listed = &answer["payload"]["branches"][0]["unpublished_caches"];
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed[0]["summon"], node);
+    assert_eq!(listed[0]["caches"], stated);
     let told = visit("unlaunched").diagnostic.as_deref().unwrap();
     assert!(
         told.starts_with("try 1: the required secret 'missing'"),

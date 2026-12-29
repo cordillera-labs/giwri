@@ -378,7 +378,14 @@ impl<'a> Tree<'a> {
         }
         Item {
             text,
-            children: Vec::new(),
+            children: activation
+                .caches
+                .iter()
+                .map(|cache| Item {
+                    text: self.policy.paint(YELLOW, cache),
+                    children: Vec::new(),
+                })
+                .collect(),
         }
     }
 
@@ -426,7 +433,8 @@ impl<'a> Tree<'a> {
         }
     }
 
-    /// Members of one expansion, one line for all that ended alike.
+    /// Members of one expansion, one line for all that ended alike, over what
+    /// was said of each one's caches.
     fn population(&self, members: &[&OverlayActivation]) -> Vec<Item> {
         let mut alike: Vec<(String, Vec<&OverlayActivation>)> = Vec::new();
         for member in members {
@@ -444,7 +452,20 @@ impl<'a> Tree<'a> {
                     self.policy
                         .paint(DIM, &format!("({}: {})", same.len(), keys(&same)))
                 ),
-                children: Vec::new(),
+                children: same
+                    .iter()
+                    .flat_map(|member| {
+                        let key = keys(&[member]);
+                        member
+                            .caches
+                            .iter()
+                            .map(move |cache| format!("{key}: {cache}"))
+                    })
+                    .map(|told| Item {
+                        text: self.policy.paint(YELLOW, &told),
+                        children: Vec::new(),
+                    })
+                    .collect(),
             })
             .collect()
     }

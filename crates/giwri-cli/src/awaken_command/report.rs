@@ -33,8 +33,8 @@ pub struct AwakenVisit {
     pub created: Option<usize>,
     /// One diagnostic line per cache binding that did not publish — a
     /// discard, a miss, or the empty fallback the Waking ran against instead.
-    /// An annotation like `diagnostic`, not a recorded fact: cache contents
-    /// are tool-owned and never enter history. A retried attempt's line
+    /// Each is what the attempt's `WakingResult` records of it; the cache's
+    /// contents are tool-owned and never enter history. A retried attempt's line
     /// follows `try <n>: `. Absent for a visit whose
     /// caches all published, or that bound none.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
@@ -267,6 +267,22 @@ pub struct GraphInstanceOutcomeReport {
 pub struct LeafOutcomeReport {
     pub leaf_continuation: String,
     pub outcome: OutcomeReport,
+    /// Each attempted Activation that left a cache unpublished.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unpublished_caches: Vec<UnpublishedCacheReport>,
+}
+
+/// The caches one Activation's attempts bound and did not publish.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnpublishedCacheReport {
+    /// The `Activation` record.
+    pub activation: String,
+    pub summon: String,
+    /// The mapped key of the member of an expansion this Activation ran.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub member: Option<String>,
+    /// One line per cache and attempt, spelled as `invoke` spells it.
+    pub caches: Vec<String>,
 }
 
 /// The highest recorded visit of each loop, from its `LoopVisit` records.
@@ -450,6 +466,14 @@ pub(super) fn is_sound(payload: &AwakenPayload) -> bool {
 
 pub(super) fn summary_line(payload: &AwakenPayload) -> String {
     let mut summary = run_summary_line(payload);
+    // A cache that ran empty or threw its writes away is worth a line of its
+    // own whatever the Ritual came to: a run that succeeded says nothing else
+    // of it, and the next one starts colder than the operator may expect.
+    for visit in &payload.visits {
+        for cache in &visit.caches {
+            let _ = write!(summary, "\nwarning: {}: {cache}", visit.name());
+        }
+    }
     let instance = &payload.graph_instance;
     let _ = write!(
         summary,
@@ -539,14 +563,6 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
         if !details.is_empty() {
             summary.push_str("; not resolved: ");
             summary.push_str(&details.join(", "));
-        }
-    }
-    // A cache that ran empty or threw its writes away is worth a line
-    // whatever the Ritual came to: the next run starts colder than the
-    // operator may expect.
-    for visit in &payload.visits {
-        for cache in &visit.caches {
-            let _ = write!(summary, "; {}: {cache}", visit.name());
         }
     }
     if !outcome.cycles.is_empty() {
@@ -848,6 +864,41 @@ mod tests {
         );
     }
 
+    /// A successful run says nothing else of a cache that ran empty, so each
+    /// gets a line of its own rather than the tail of the summary.
+    #[test]
+    fn each_unpublished_cache_is_a_warning_line_of_its_own() {
+        let payload = AwakenPayload {
+            graph_instance: INSTANCE.to_owned(),
+            entries: Vec::new(),
+            sandbox: "linux".to_owned(),
+            visits: vec![AwakenVisit {
+                summon: "build".to_owned(),
+                member: Some("a".to_owned()),
+                disposition: "resolved".to_owned(),
+                attempted: true,
+                diagnostic: None,
+                created: None,
+                caches: vec![
+                    "try 1: cache 'c': discarded: timed out".to_owned(),
+                    "cache 'c': ran empty and unpublished: no overlay".to_owned(),
+                ],
+            }],
+            retained_scratch: Vec::new(),
+            outcome: outcome(OutcomeFrontier::Closed, 1, 0, 0, 0, Some("1/1"), None),
+            resume: None,
+        };
+        assert_eq!(
+            summary_line(&payload),
+            format!(
+                "ritual succeeded: 1 successes out of 1 leaf (0 failures; 0 exhausted, 0 blocked)\n\
+                 warning: build[\"a\"]: try 1: cache 'c': discarded: timed out\n\
+                 warning: build[\"a\"]: cache 'c': ran empty and unpublished: no overlay\n\
+                 {POINTER}"
+            )
+        );
+    }
+
     #[test]
     fn a_resumed_summary_names_its_parent_and_child() {
         let payload = |resume| AwakenPayload {
@@ -978,6 +1029,7 @@ mod tests {
             branches: vec![LeafOutcomeReport {
                 leaf_continuation: "leaf".to_owned(),
                 outcome: outcome(OutcomeFrontier::Closed, 1, 0, 0, 0, Some("1/1"), None),
+                unpublished_caches: Vec::new(),
             }],
         };
 

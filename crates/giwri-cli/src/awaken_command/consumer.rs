@@ -2042,16 +2042,14 @@ impl Told {
         let labelled = |line: String| format!("{label}{line}");
         self.ends.extend(outcome.engine_diagnostic().map(labelled));
         if let ActivationOutcome::Attempted(attempt) = outcome {
-            // A published cache is the ordinary case and says nothing; one
-            // that ran empty or threw its writes away is a diagnostic.
-            let unpublished = attempt.cache_reports().iter().filter(|report| {
-                !matches!(
-                    report.outcome(),
-                    giwri_engine::CacheOutcome::Published { .. }
-                )
-            });
+            // As the attempt's `WakingResult` records them, so `report` says
+            // the same of them later.
+            let unpublished = attempt
+                .cache_reports()
+                .iter()
+                .filter_map(giwri_engine::CacheReport::unpublished);
             self.caches
-                .extend(unpublished.map(ToString::to_string).map(labelled));
+                .extend(unpublished.map(|cache| labelled(cache.to_string())));
         }
     }
 

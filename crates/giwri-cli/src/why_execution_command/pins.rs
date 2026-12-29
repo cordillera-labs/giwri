@@ -213,6 +213,7 @@ mod tests {
             state: "settled".to_owned(),
             result: None,
             attempts: None,
+            caches: Vec::new(),
             admission,
             timing_dependent: Vec::new(),
         }

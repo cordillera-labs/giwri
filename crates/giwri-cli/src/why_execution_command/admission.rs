@@ -80,6 +80,18 @@ impl Recorded {
             .find(|record| record.id() == occurrence)
     }
 
+    /// The member of an expansion `activation` runs: a template's Activation
+    /// is anchored on its member's occurrence.
+    pub(super) fn member_run_by(&self, activation: RecordId) -> Option<&MappedOccurrenceRecord> {
+        self.admission_decisions
+            .iter()
+            .find(|decision| decision.activation() == activation)?
+            .key()
+            .anchors()
+            .iter()
+            .find_map(|anchor| self.member(*anchor))
+    }
+
     /// The expansion the recorded member `occurrence` belongs to.
     fn expansion_of(&self, occurrence: RecordId) -> Option<&ExpansionInstanceRecord> {
         let expansion = self.member(occurrence)?.expansion();

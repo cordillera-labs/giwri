@@ -137,8 +137,14 @@ pub(super) fn instance_view(
                 .admission_in(activation, &visible)
                 .expect("every admitted consumer-declared Activation has its AdmissionDecision")
         };
-        let derived =
-            consumer_branch_overlay(recorded.content(), branch, project_root, &admission)?;
+        let caches = |activation: RecordId| recorded.unpublished_caches_in(activation, &visible);
+        let derived = consumer_branch_overlay(
+            recorded.content(),
+            branch,
+            project_root,
+            &admission,
+            &caches,
+        )?;
         let (expansions, cohorts) = recorded.overlay_populations(&visible);
         let stops = recorded.overlay_stops(branch);
         let quiescent = derived.outcome.quiescent;

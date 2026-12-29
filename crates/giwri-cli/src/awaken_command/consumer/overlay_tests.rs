@@ -910,6 +910,43 @@ fn the_overlay_refuses_what_is_not_a_recorded_instance() {
     assert_eq!(unknown_code, crate::error_code::code(&report));
 }
 
+/// The overlay is computed under the text the run pinned, so a store that has
+/// lost it is refused as `report` refuses it, never drawn without it.
+#[test]
+fn the_overlay_refuses_an_instance_whose_pinned_text_is_gone() {
+    fn remove_holding(directory: &Path, text: &[u8]) -> usize {
+        std::fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| {
+                if path.is_dir() {
+                    return remove_holding(&path, text);
+                }
+                let holds = std::fs::read(&path).unwrap() == text;
+                if holds {
+                    std::fs::remove_file(&path).unwrap();
+                }
+                usize::from(holds)
+            })
+            .sum()
+    }
+    let project = project();
+    let root = project.path();
+    awaken(root, RETRY).expect("the loop exhausts");
+    let instance = graph_instance(root);
+    // Every identity the text is stored under goes.
+    assert_ne!(
+        remove_holding(&root.join(".giwri/store/objects"), RETRY.as_bytes()),
+        0
+    );
+    let (code, bytes) = overlay_bytes(root, &instance);
+    assert_eq!(code, ExitCode::from(1));
+    let envelope: Value = serde_json::from_slice(&bytes).unwrap();
+    let report = crate::why_execution_command::run_report_anchored(true, &held(root), &instance)
+        .expect_err("report refuses it too");
+    assert_eq!(envelope["error"]["code"], crate::error_code::code(&report));
+}
+
 const TWO_STOPS: &str = concat!(
     "\n",
     giwri_grammar::schema_line!(),

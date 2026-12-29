@@ -694,6 +694,9 @@ fn a_population_folds_by_how_its_members_ended() {
             member["member"] = json!({
                 "expansion": "expansion_instance:1", "occurrence": key, "key": key,
             });
+            if key == "k6" {
+                member["caches"] = json!(["cache 'c': discarded: timed out"]);
+            }
             member
         })
         .collect();
@@ -722,6 +725,7 @@ demo  * in progress
 other  1 member
 sites  8 members
 |- + each: plum  (7: k0, k1, k2, k3, k4, 2 more)
+| `- k6: cache 'c': discarded: timed out
 `- * each  in progress  (1: a\\u{1b}b)"
     );
 }

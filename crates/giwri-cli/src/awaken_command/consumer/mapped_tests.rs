@@ -598,6 +598,39 @@ fn assert_lines(text: &str, lines: &[String]) {
     }
 }
 
+/// A cache a member did not publish is told of that member wherever a run is
+/// told: by `invoke`, by the tree that folds its members, and by `--json`.
+#[test]
+fn a_members_unpublished_cache_names_the_member() {
+    let project = project();
+    let root = project.path();
+    let text = mapped(root, r#"[{"id":"a"},{"id":"b"}]"#).replacen(
+        "access = \"read\" },\n]\nbinding = [{ kind = \"create\", path = \"/out/\" }]",
+        "access = \"read\" },\n]\nbinding = [{ kind = \"create\", path = \"/out/\" }, { kind = \"cache\", name = \"c\", path = \"/cache/\" }]",
+        1,
+    );
+    let (payload, _) = awaken(root, &text).expect("the population runs");
+    let summary = crate::awaken_command::render_summary(&payload);
+    let tree = asked(root, &["report", "--latest"]).unwrap();
+    for key in ["a", "b"] {
+        assert!(
+            summary.contains(&format!("\nwarning: part[\"{key}\"]: cache 'c'")),
+            "{summary}"
+        );
+        assert!(tree.contains(&format!("- {key}: cache 'c'")), "{tree}");
+    }
+    let answer: serde_json::Value =
+        serde_json::from_str(&asked(root, &["report", "--latest", "--json"]).unwrap()).unwrap();
+    let mut told: Vec<_> = answer["payload"]["branches"][0]["unpublished_caches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|report| (report["summon"].as_str(), report["member"].as_str()))
+        .collect();
+    told.sort_unstable();
+    assert_eq!(told, [(Some("part"), Some("a")), (Some("part"), Some("b"))]);
+}
+
 /// Every question about a mapped run names its site, its members by key and
 /// its Gather, and leads from the consumer back to the collection.
 #[test]
