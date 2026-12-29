@@ -1,7 +1,7 @@
 # Plan: Accept a default nofollow cache overlay, and report every unpublished cache
 
 **Date:** 2026-12-29
-**Status:** In Progress
+**Status:** Complete
 **Scope:** The sandbox helper's cache-overlay read-back rule, one optional `WakingResult` member stating which caches an attempt did not publish, and how `invoke` and `report` show it.
 **Consumes:** `agent-plans/2026-12-08-reusable-cache-mount-binding.md`, whose read-back rule and "local diagnostic" provenance rule this amends.
 **Does not implement:** a seccomp filter; recording which generation a Waking mounted; changing when a cache falls back or publishes; `why` output.
@@ -48,4 +48,4 @@ So a mount that lists `userxattr` can only be `nofollow`.
 ## Step 4: Validation
 
 - [x] Kernel-isolation cache tests pass on a host that omits `redirect_dir`, and a real sandboxed cache Ritual is cold and then warm.
-- [ ] Architecture checks, formatting, pedantic Clippy, workspace tests and the coverage gate.
+- [x] Architecture checks, formatting, pedantic Clippy, workspace tests and the coverage gate. One kernel-isolation test, `criterion_4_a_read_only_scope_on_a_nosuid_nodev_mount_is_staged`, cannot run in the validating container, whose `/dev/shm` lacks `nosuid,nodev`; it failed there before this change too.
