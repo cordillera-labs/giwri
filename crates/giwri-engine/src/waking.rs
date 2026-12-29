@@ -104,9 +104,9 @@ use crate::cache_mount::{CacheClaim, CacheOutcome, CacheReport, CacheStore};
 use crate::exec_records::{
     ActivationFate, ActivationResolution, CaptureRetention, CleanupOutcome, EnvelopeSummary,
     EvidenceRetention, ExecutionRecordError, HarvestEvidenceError, HarvestedValue,
-    ObtainedRuntimeReference, StdioFacts, StreamFact, Waking, WakingAdmissions, WakingResult,
-    harvest_evidence, publish_staged_result, publish_staged_terminal, record_terminal,
-    record_waking, stage_terminal,
+    ObtainedRuntimeReference, StdioFacts, StreamFact, UnpublishedCache, Waking, WakingAdmissions,
+    WakingResult, harvest_evidence, publish_staged_result, publish_staged_terminal,
+    record_terminal, record_waking, stage_terminal,
 };
 use crate::execution_view::{ExecutionView, ResolvedScope};
 use crate::hermetic_provider::select_provider;
@@ -1675,6 +1675,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
                 secrets,
                 capture_cleanup: capture_cleanup.merged(scratch_cleanup),
                 scratch,
+                unpublished_caches: caches.iter().filter_map(CacheReport::unpublished).collect(),
             },
             &drained,
             elapsed,
@@ -1722,6 +1723,7 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             secrets,
             capture_cleanup,
             scratch,
+            unpublished_caches,
         } = attempted;
         let path_slots = observe_slots(target, view, plan.slots())?;
         let candidates = merged_candidates(plan, &path_slots, drained);
@@ -1788,7 +1790,8 @@ impl<'engine, P: PhysicalObjectStore, R: RecordRegistry, S: Sandbox> Executor<'e
             secrets,
             observed_at,
             elapsed,
-        );
+        )
+        .with_unpublished_caches(unpublished_caches);
 
         let fate = Self::fate(plan, waking, &classification, &result).map(|fate| {
             match (fate, outcome_set) {
@@ -1984,6 +1987,7 @@ struct Attempted {
     /// the scratch surface's.
     capture_cleanup: CleanupOutcome,
     scratch: ScratchVerdict,
+    unpublished_caches: Vec<UnpublishedCache>,
 }
 
 /// One stream's reader answer, beside the slot observation it produced.

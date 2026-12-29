@@ -33,6 +33,7 @@
 //! changed once published, that `current` always names a complete one, and
 //! that a Waking which did not end normally publishes nothing.
 
+use crate::exec_records::{UnpublishedCache, UnpublishedReason};
 use giwri_domain::{CacheGenerationId, WakingId};
 use giwri_grammar::CacheName;
 use giwri_threshold::anchored_walk::{Directory, Exchanged, Usage};
@@ -146,9 +147,9 @@ impl fmt::Display for CacheOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Published { generation } => write!(f, "published generation {generation}"),
-            Self::Discarded(reason) => write!(f, "discarded: {reason}"),
-            Self::Miss(reason) => write!(f, "not published: {reason}"),
-            Self::Fallback(reason) => write!(f, "ran empty and unpublished: {reason}"),
+            Self::Discarded(detail) => write!(f, "{}: {detail}", UnpublishedReason::Discarded),
+            Self::Miss(detail) => write!(f, "{}: {detail}", UnpublishedReason::Miss),
+            Self::Fallback(detail) => write!(f, "{}: {detail}", UnpublishedReason::Fallback),
         }
     }
 }
@@ -190,6 +191,23 @@ impl CacheReport {
     #[must_use]
     pub const fn outcome(&self) -> &CacheOutcome {
         &self.outcome
+    }
+
+    /// What the attempt's `WakingResult` states of this cache: nothing when
+    /// it published, which is the ordinary case.
+    #[must_use]
+    pub fn unpublished(&self) -> Option<UnpublishedCache> {
+        let (reason, detail) = match &self.outcome {
+            CacheOutcome::Published { .. } => return None,
+            CacheOutcome::Discarded(detail) => (UnpublishedReason::Discarded, detail),
+            CacheOutcome::Miss(detail) => (UnpublishedReason::Miss, detail),
+            CacheOutcome::Fallback(detail) => (UnpublishedReason::Fallback, detail),
+        };
+        Some(UnpublishedCache::new(
+            self.name.clone(),
+            reason,
+            detail.clone(),
+        ))
     }
 }
 

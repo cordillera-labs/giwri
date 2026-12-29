@@ -58,9 +58,9 @@ mod linux {
         CacheFallback, CacheMount, ETC_FACILITY, HOME_FACILITY, HelperControl, HelperReport,
         InputRouting, NetworkAuthority, OutputRouting, PIVOT_PARKING, ProjectedEntry,
         ResourceCeiling, SCRATCH_STAGING, STOP_REQUEST_GRACE, SandboxSpec, ScopeGrant,
-        SecretDelivery, SetupStage, SetupStep, Writability, decode_any_request,
-        encode_control_frame, encode_payload_started, encode_report_noting, encode_request,
-        encode_stop_control_request, projected_entries, read_control_frame,
+        SecretDelivery, SetupStage, SetupStep, Writability, cache_overlay_refusal,
+        decode_any_request, encode_control_frame, encode_payload_started, encode_report_noting,
+        encode_request, encode_stop_control_request, projected_entries, read_control_frame,
     };
     use giwri_threshold::process::GroupMember;
     use std::fs::{self, File, OpenOptions};
@@ -610,11 +610,7 @@ mod linux {
     }
 
     /// Why the overlay at `target` is not the one asked for, or `None` when
-    /// its super options say what [`CACHE_OVERLAY_OPTIONS`] asked.
-    ///
-    /// A kernel that silently ignored an option — or one whose defaults
-    /// differ — would otherwise hand the engine an upper layer holding
-    /// redirects or metacopy stubs it cannot replay.
+    /// its super options satisfy [`cache_overlay_refusal`].
     fn read_back(target: &Path) -> Option<String> {
         let mountinfo = match fs::read_to_string("/proc/self/mountinfo") {
             Ok(text) => text,
@@ -633,16 +629,7 @@ mod linux {
         else {
             return Some("the overlay does not appear among this namespace's mounts".to_owned());
         };
-        let options: Vec<&str> = options.split(',').collect();
-        if !options.contains(&"redirect_dir=nofollow") {
-            return Some("the overlay did not read back redirect_dir=nofollow".to_owned());
-        }
-        for refused in ["metacopy=on", "index=on"] {
-            if options.contains(&refused) {
-                return Some(format!("the overlay read back {refused}"));
-            }
-        }
-        None
+        cache_overlay_refusal(&options)
     }
 
     /// A mountinfo field with its `\ooo` octal escapes decoded.

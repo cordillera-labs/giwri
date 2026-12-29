@@ -61,6 +61,7 @@ mod cleanup;
 mod envelope;
 mod harvest_evidence;
 mod stdio;
+mod unpublished_cache;
 mod waking;
 mod waking_result;
 
@@ -82,6 +83,7 @@ pub use harvest_evidence::{
     EvidenceRetention, HarvestEvidenceError, HarvestedChange, HarvestedValue, harvest_evidence,
 };
 pub use stdio::{CaptureRetention, StdioFacts, StreamFact};
+pub use unpublished_cache::{UnpublishedCache, UnpublishedReason};
 pub use waking::{ObtainedRuntimeReference, WAKING_RECORD_SCHEMA, Waking};
 pub use waking_result::{
     RecordedSlot, WakingResult, WakingResultConditionFacts, WakingResultEvidence, WakingResultFacts,
