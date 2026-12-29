@@ -83,7 +83,7 @@ pub(crate) struct LiveProject<'a> {
 /// read, the document does not parse, one of its domains has no canonical
 /// identity, it does not compose, or the Ritual does not validate.
 pub fn load(path: &Path) -> Result<Loaded, GiwriError> {
-    load_text(read(path)?)
+    load_live_text(read(path)?, path, None)
 }
 
 /// The live loader: reads `path` and composes it with the fills `project`
@@ -112,7 +112,7 @@ pub(crate) fn load_live_text(
     project: Option<LiveProject<'_>>,
 ) -> Result<Loaded, GiwriError> {
     let Some((alias, fills)) = project.and_then(|project| bound_fills(project, path)) else {
-        return composed(text, BTreeMap::new(), |_| None);
+        return composed(text, BTreeMap::new(), Origin::Authored, |_| None);
     };
     let mut texts = BTreeMap::new();
     let mut bound_paths = BTreeMap::new();
@@ -120,9 +120,11 @@ pub(crate) fn load_live_text(
         texts.insert(alcove.clone(), read(&location)?);
         bound_paths.insert(alcove, file);
     }
-    composed(text, texts, |refusal| match refusal.component() {
-        Component::Fill(alcove) => bound_paths.get(alcove).cloned(),
-        _ => None,
+    composed(text, texts, Origin::Authored, |refusal| {
+        match refusal.component() {
+            Component::Fill(alcove) => bound_paths.get(alcove).cloned(),
+            _ => None,
+        }
     })
     .map_err(|error| bound_refusal(error, &alias))
 }
@@ -172,21 +174,39 @@ fn bound_refusal(error: GiwriError, alias: &str) -> GiwriError {
     }
 }
 
+/// Where a Ritual's texts were read from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// The project's files, which their author can still correct.
+    Authored,
+    /// The store, as a run pinned them.
+    Pinned,
+}
+
 /// Composes `text` with `fills`, naming the file of a refusal located in a
-/// fill by `file_of`.
+/// fill by `file_of`. An authored text is also held to
+/// [`Composition::check_authoring`].
 fn composed(
     text: String,
     fills: BTreeMap<Name, String>,
+    origin: Origin,
     file_of: impl Fn(&CompositionRefusal) -> Option<String>,
 ) -> Result<Loaded, GiwriError> {
     let borrowed: BTreeMap<Name, &str> = fills
         .iter()
         .map(|(alcove, fill)| (alcove.clone(), fill.as_str()))
         .collect();
-    let composition = Composition::compose(&text, &borrowed).map_err(|refusal| {
-        let file = file_of(&refusal);
-        GiwriError::composed(refusal, file)
-    })?;
+    let composition = Composition::compose(&text, &borrowed)
+        .and_then(|composition| {
+            if origin == Origin::Authored {
+                composition.check_authoring()?;
+            }
+            Ok(composition)
+        })
+        .map_err(|refusal| {
+            let file = file_of(&refusal);
+            GiwriError::composed(refusal, file)
+        })?;
     let composed = (composition.mode() == CompositionMode::Composed).then(|| {
         let pinned = fills
             .iter()
@@ -215,7 +235,8 @@ fn composed(
 /// Parses and validates a Ritual document from already-pinned source text,
 /// with no fill: a plain Ritual, or a fill run on its own.
 ///
-/// This is the disk-independent half of [`load`], used when an execution
+/// This is [`load`] without the disk, and without the rule only an author is
+/// held to ([`Composition::check_authoring`]), used when an execution
 /// resumes from the exact `DefinitionText` preserved in its `GraphInstance`.
 /// It deliberately does not resolve a source path or consult mutable files.
 ///
@@ -224,7 +245,7 @@ fn composed(
 /// Returns [`GiwriError`] locating the first parse, normalization, or
 /// validation failure in the pinned document.
 pub(crate) fn load_text(text: String) -> Result<Loaded, GiwriError> {
-    composed(text, BTreeMap::new(), |_| None)
+    composed(text, BTreeMap::new(), Origin::Pinned, |_| None)
 }
 
 /// The pinned loader: the root text and the fill texts a run pinned, read
@@ -251,7 +272,7 @@ pub(crate) fn load_pinned(
     };
     let root_text = text(&root)?;
     let Some(composition) = composition else {
-        return composed(root_text, BTreeMap::new(), |_| None).map_err(PinnedLoadError::Refused);
+        return load_text(root_text).map_err(PinnedLoadError::Refused);
     };
     let mut fills = BTreeMap::new();
     let mut labels = BTreeMap::new();
@@ -262,9 +283,11 @@ pub(crate) fn load_pinned(
             format!("fill {} (pinned {})", fill.alcove(), fill.definition_text()),
         );
     }
-    let loaded = composed(root_text, fills, |refusal| match refusal.component() {
-        Component::Fill(alcove) => labels.get(alcove).cloned(),
-        _ => None,
+    let loaded = composed(root_text, fills, Origin::Pinned, |refusal| {
+        match refusal.component() {
+            Component::Fill(alcove) => labels.get(alcove).cloned(),
+            _ => None,
+        }
     })
     .map_err(PinnedLoadError::Refused)?;
     if loaded.pinned_composition().as_ref() != Some(composition) {
@@ -407,6 +430,24 @@ mod tests {
         let loaded = load_text(MINIMAL.to_owned()).unwrap();
         assert_eq!(loaded.ritual.ritual().summons.len(), 1);
         assert_eq!(loaded.source_text, MINIMAL);
+    }
+
+    /// A slot no payload can satisfy is refused where its author can correct
+    /// it. A run that pinned one before the rule still loads.
+    #[test]
+    fn a_file_slot_at_a_fresh_directory_is_refused_authored_and_loads_pinned() {
+        let text = format!(
+            "{MINIMAL}binding = [{{ kind = \"create\", path = \"/r.json\" }}]\nslots.r = {{ path = \"/r.json\", kind = \"json\" }}\n"
+        );
+        let error = load(write_fixture(&text).path()).unwrap_err();
+        assert_eq!(
+            (crate::error_code::code(&error), error.location()),
+            ("slot_at_fresh_directory", "ritual.summon.only.slots.r")
+        );
+        assert_eq!(load_text(text.clone()).unwrap().source_text, text);
+        let (_directory, content) = pinned_store();
+        let root = preserved(&content, &text);
+        assert_eq!(load_pinned(&content, root, None).unwrap().source_text, text);
     }
 
     /// Names which layer produced `error`, for a plain string comparison.

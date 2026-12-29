@@ -1721,9 +1721,9 @@
       ]
     }
   ],
-  "definition_text": "definition-text:b3:632ed521d6305e0a79ded29fb473e954b64b1d74e36debdcffeed8aa87f20a9b",
+  "definition_text": "definition-text:b3:24a88f00032b2e128d6ecd4c1c190a1579ae02e28a1b90daf4111cf0ce5e90ea",
   "graph_instance": "graph_instance:<instance>",
-  "normalized_definition": "normalized-definition:b3:c356dfea5debbfe9d188fd42b216edf4cd13716c5130d2f846e6986b2d86e5ae",
+  "normalized_definition": "normalized-definition:b3:10538bed9a5184e5018103f5991a287203665b106816b3751e0ebbdaa462bbe4",
   "overlay_schema": 2,
   "snapshot": "json-value:<snapshot>"
 }

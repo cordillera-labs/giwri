@@ -52,12 +52,20 @@ fn giwri_json(root: &Path, args: &[&str]) -> (bool, serde_json::Value) {
 
 /// The example as it ships, run with `arguments`.
 fn run(arguments: &[&str]) -> (TempDir, bool, serde_json::Value) {
+    run_edited(arguments, str::to_owned)
+}
+
+/// The example with its Ritual's text changed by `edit`.
+fn run_edited(
+    arguments: &[&str],
+    edit: impl FnOnce(&str) -> String,
+) -> (TempDir, bool, serde_json::Value) {
     let project = TempDir::new().expect("a temporary project");
     let root = project.path();
     fs::create_dir(root.join("src")).expect("the source directory");
-    let shipped_ritual = shipped_example::on_the_local_runtime(include_str!(
+    let shipped_ritual = edit(&shipped_example::on_the_local_runtime(include_str!(
         "../../../examples/feature-loop/ritual.toml"
-    ));
+    )));
     for (name, text) in [
         (
             "giwri.toml",
@@ -207,6 +215,28 @@ fn valued(labels: &[(&[&str], usize)]) -> Vec<(Vec<String>, String)> {
         .collect();
     expected.sort();
     expected
+}
+
+/// Nothing to review is nothing to object to: the first attempt whose tests
+/// pass is delivered, rather than retried until the budget is spent.
+#[test]
+fn no_groups_to_review_delivers_without_another_attempt() {
+    let (_project, success, envelope) = run_edited(&[], |ritual| {
+        let start = ritual
+            .find("printf '[{")
+            .expect("`split` prints its groups");
+        let end = start + ritual[start..].find(" > out").expect("into a file");
+        format!("{}printf '[]'{}", &ritual[..start], &ritual[end..])
+    });
+    assert!(success, "{envelope}");
+    assert_eq!(
+        leaves(&envelope),
+        [("deliver".to_owned(), String::new(), "success".to_owned())],
+        "{envelope}"
+    );
+    for (summon, expected) in [("implement", 2), ("split", 1), ("code_review", 0)] {
+        assert_eq!(attempted(&envelope, summon), expected, "{summon}");
+    }
 }
 
 #[test]

@@ -27,6 +27,10 @@ The outer `review`, and the next `implement` visit, read the whole population
 as one directory: an `index.json` with every review's key and outcome, and a
 numbered folder per review with its notes.
 
+The Gather counts the reviews that object. If `split` finds no groups, nothing
+objects, so `code_review_results` is `approved` and the round goes on to
+`review` instead of asking `implement` for changes nobody requested.
+
 ## Running it
 
 From this directory, with the installed `giwri` and the normal sandbox:

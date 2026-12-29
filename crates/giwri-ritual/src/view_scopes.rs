@@ -2,9 +2,10 @@
 //! selection, and how its declared path scopes compose.
 
 use crate::graph_error::{GraphError, GraphErrorKind};
+use crate::{ConsumerRefusal, ConsumerRefusalCode};
 use giwri_grammar::{
-    Binding, BindingKind, Containment, InputDelivery, Name, ReusePolicy, RuntimeDefinition,
-    ViewPath, containment, equal_scope_join, refines,
+    Binding, BindingKind, ConsumerRitual, Containment, InputDelivery, Name, ReusePolicy,
+    RuntimeDefinition, SlotKind, ViewPath, containment, equal_scope_join, refines,
 };
 use std::collections::BTreeMap;
 
@@ -150,6 +151,40 @@ pub(crate) fn check_slots_outside_caches<'a>(
                     cache: cache.path.clone(),
                 },
             ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a slot whose value is a file at, or above, a scope the engine
+/// makes as a fresh directory: the payload cannot write that file.
+pub(crate) fn check_slots_at_fresh_directories(
+    ritual: &ConsumerRitual,
+) -> Result<(), ConsumerRefusal> {
+    for (name, summon) in &ritual.summons {
+        for (slot, declared) in &summon.slots {
+            let Some(path) = declared.path().filter(|_| declared.kind != SlotKind::Tree) else {
+                continue;
+            };
+            let fresh = summon.bindings.iter().find(|binding| {
+                matches!(binding.kind, BindingKind::Create | BindingKind::Scratch)
+                    && matches!(
+                        containment(path, &binding.path),
+                        Some(Containment::Equal | Containment::Contains)
+                    )
+            });
+            if let Some(binding) = fresh {
+                let node = path.as_node();
+                let file = node.rsplit('/').next().unwrap_or(node);
+                return Err(ConsumerRefusal::new(
+                    ConsumerRefusalCode::SlotAtFreshDirectory,
+                    format!("ritual.summon.{name}.slots.{slot}"),
+                    format!(
+                        "slot '{slot}' is a {} at '{path}', and the {} binding at '{}' makes a directory there; bind the directory that will hold it instead, for example '/out/' with the slot at '/out/{file}'",
+                        declared.kind, binding.kind, binding.path
+                    ),
+                ));
+            }
         }
     }
     Ok(())

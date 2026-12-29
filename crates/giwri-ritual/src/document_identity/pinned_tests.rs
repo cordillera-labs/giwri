@@ -35,7 +35,8 @@ const SHIPPED: &[(&str, &str)] = &[
 
 /// The normalized definitions of [`SHIPPED`] before composition existed,
 /// pinned at 993146bf. `feature-loop` was pinned again when its text changed
-/// to fan its code reviews out.
+/// to fan its code reviews out and to approve when there are none, and
+/// `worked-example` when its file slots moved inside the directories it binds.
 const PINNED: &[(&str, &str)] = &[
     (
         "boundary-summons",
@@ -47,7 +48,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         "feature-loop",
-        "normalized-definition:b3:98f845530190ed0ac49fbceff11912b317cc11812ef09bd53dc7cf19a9edd930",
+        "normalized-definition:b3:6b4daf9f23dcbd5634b77a88046256a646153ddcb13e34597ec03a19f9ac6745",
     ),
     (
         "hermetic-hello",
@@ -63,7 +64,7 @@ const PINNED: &[(&str, &str)] = &[
     ),
     (
         "worked-example",
-        "normalized-definition:b3:cef77090af3639811f1b84c53706320e5fb29bdb8b281afc2d6fc535ba2ad2fd",
+        "normalized-definition:b3:80b5640fef32d260d827c4b8624d6e3bcc27c402f737d916a70fd5a974feb45d",
     ),
 ];
 

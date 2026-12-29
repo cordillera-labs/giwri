@@ -196,8 +196,10 @@ outcomes.changes = { value = "notes.approve", eq = false }
 expansion = "code_reviews"
 member-slot = "notes"
 slots.population = { kind = "collection" }
-outcomes.approved = { all = "approve" }                      # false when `split` finds no groups
-outcomes.changes = { fewer-than = "100%", of = "approve" }   # a crashed review, or none, counts as not approving
+# Both count the reviews that object, so when `split` finds no groups there is
+# no objection and the code is approved. A crashed review objects.
+outcomes.approved = { fewer-than = 1, of = ["changes", { disposition = ["execution_failed", "contract_failed"] }] }
+outcomes.changes = { at-least = 1, of = ["changes", { disposition = ["execution_failed", "contract_failed"] }] }
 
 # ── Outer gate ───────────────────────────────────────────────────────
 [ritual.summon.review]                 # gate: "is the feature acceptable?"

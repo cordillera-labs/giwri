@@ -272,7 +272,7 @@ slots.summary   = { stream = "stdout", limit = "8MiB", kind = "collection" }
 - **`when`, `after`, `outcomes`**, and the loop keys **`max_visits`, `again`, `state`** — the Summon's admission and classification, described under [Declared outcomes](#declared-outcomes), [Admission](#admission-when-and-after), and [Loops](#loops). None of them names another Summon's consumers.
 - **`input`** — consumer-side value bindings ([Inputs](#inputs)). A `read` binding for an input target is implied by the input entry itself and is not declared twice. `target` names one node under the same rule as `binding`, and the trailing slash is equally insignificant there: whether the bound value is a file, a tree, or a collection is settled by the **declared kind of the slot it binds**, never by the punctuation of the target. An `edit` binding may name that exact same scope: the input supplies the immutable base and the edit grants private mutable authority over the whole materialized value. This is especially useful for agents that may need to modify or create files anywhere in a workspace and whose eventual edit set cannot be predicted statically. Narrow edit scopes are an authoring convention for least authority and tighter envelopes, not a correctness requirement. Each input entry is stated once: two entries in one `input` list that bind the same value at the same node under the same access are a validation error, because the repetition would declare one delivery twice — and, the slash being insignificant, `/in` and `/in/` are the same node for that comparison.
 
-`create` names the origin/lifecycle of a filesystem scope, not whether that scope is a semantic result. It asserts fresh private writable state that is persistence-eligible. Semantic outputs are declared by `slots`; an `edit` scope may therefore be exposed as a downstream output by a slot without any `create` binding.
+`create` names the origin/lifecycle of a filesystem scope, not whether that scope is a semantic result. It asserts fresh private writable state that is persistence-eligible. **A `create` or `scratch` scope is a new directory**, even when its path looks like a file name: to write `/out/result.json`, bind `/out/` and put the slot at `/out/result.json`. A `file`, `json`, or `collection` slot at such a scope's own path, or above it, can never be satisfied, so a Ritual read from the project's files is refused with `slot_at_fresh_directory`, located at the slot. A Ritual a run already pinned is not held to this, so its history still reads. Semantic outputs are declared by `slots`; an `edit` scope may therefore be exposed as a downstream output by a slot without any `create` binding.
 
 At the scope-algebra level, an equal-scope `read` plus `edit` pair reduces to one effective editable scope; a future linter or algebraic Ritual simplifier may report that reducibility as an authoring hint. Such a diagnostic must not imply that broad edit authority is itself redundant or undesirable: authors may deliberately grant a coding agent the entire workspace because the files it must touch do not exist or cannot be known in advance.
 
@@ -606,6 +606,7 @@ outcomes.none = "vacuous"
 - **Set-valued result.** A cohort resolves with the **set** of every declared outcome that holds; outcomes may overlap. After a fail-fast stop the set is `{stopped}`, or empty when `"stopped"` is not declared, and count forms are not evaluated. When no outcome holds the cohort still resolves, with an empty set, and consumers of its labels are proven excluded. The result body `{ outcomes, n }` depends on no completion order.
 - **Refused:** a bare disposition spelling in a criterion (with a hint to write `{ disposition = … }`), an unknown name inside `{ disposition = … }`, `{ disposition = "cancelled" }` in a count criterion or `stop-on`, a bare label no member can produce, the trivial thresholds `at-least` or `fewer-than` `0` or `"0%"` (a plain dependency says the same), and the retired spelling `"empty"` (with a hint naming `"vacuous"`; no alias).
 - **Reported, not refused:** coverage gaps (member-result distributions under which no outcome holds) and, when a gap exists, member results named by no outcome or `stop-on`.
+- **No members.** At n = 0 `all` and `any` are false and `fewer-than` is true, so a loop whose `again` reads `{ fewer-than = "100%", of = "approve" }` keeps asking for changes nobody requested. Over an Expansion, whose collection may be empty, decide what no members means: count what objects (`approved = { fewer-than = 1, of = … }` and `changes = { at-least = 1, of = … }` with one criterion, so no members approve), or name the case with `"vacuous"`.
 - `at-least` and `fewer-than` with the same threshold and criterion are exact complements at every n. Anything richer than a monotone count, such as weighted votes or a single member's veto, belongs in a gate Summon over a Gather.
 
 ## Evidence inputs
@@ -668,8 +669,8 @@ command = ["scripts/run-scenario.sh", "/scenario.json"]
 input = [
   { from = "expansion.item", target = "/scenario.json", access = "read" },
 ]
-binding = [{ kind = "create", path = "/result.json" }]
-slots.result = { path = "/result.json", kind = "file" }
+binding = [{ kind = "create", path = "/out/" }]      # the directory that will hold the result
+slots.result = { path = "/out/result.json", kind = "file" }
 
 [ritual.gather.scenario-results]
 expansion   = "scenario-runs"
@@ -714,9 +715,9 @@ input = [
   { from = "implement.source", target = "/src/", access = "read" },
 ]
 binding = [
-  { kind = "create", path = "/report.json" },
+  { kind = "create", path = "/out/" },
 ]
-slots.report = { path = "/report.json", kind = "file" }
+slots.report = { path = "/out/report.json", kind = "file" }
 
 [ritual.summon.review]                    # takes the thread from the LAST WRITER
 input = [
@@ -864,7 +865,7 @@ input = [
   { from = "build.artifacts", target = "/dist/", access = "read" },
 ]
 binding = [
-  { kind = "create", path = "/results/report.json" },
+  { kind = "create", path = "/results/" },
   { kind = "create", path = "/test-workspace/" },
 ]
 slots.test-report = { path = "/results/report.json", kind = "file" }
@@ -876,7 +877,7 @@ input = [
   { from = "build.artifacts", target = "/dist/", access = "read" },
 ]
 binding = [
-  { kind = "create", path = "/results/lint.json" },
+  { kind = "create", path = "/results/" },
 ]
 slots.lint-report = { path = "/results/lint.json", kind = "file" }
 
@@ -887,9 +888,9 @@ input = [
   { evidence-from = "unit-tests.workspace", target = "/evidence/workspace/", access = "read" },
 ]
 binding = [
-  { kind = "create", path = "/diagnosis.json" },
+  { kind = "create", path = "/out/" },
 ]
-slots.diagnosis = { path = "/diagnosis.json", kind = "file" }
+slots.diagnosis = { path = "/out/diagnosis.json", kind = "file" }
 
 [ritual.summon.audit-log]
 command = ["scripts/send-audit.sh"]
@@ -912,9 +913,9 @@ input = [
   { from = "expansion.item", target = "/scenario.json", access = "read" },
 ]
 binding = [
-  { kind = "create", path = "/result.json" },
+  { kind = "create", path = "/out/" },
 ]
-slots.result = { path = "/result.json", kind = "file" }
+slots.result = { path = "/out/result.json", kind = "file" }
 
 [ritual.expansion.scenario-runs]
 template   = "run-scenario"
@@ -934,9 +935,9 @@ input = [
   { from = "scenario-results.population", target = "/inputs/scenarios/", access = "read" },
 ]
 binding = [
-  { kind = "create", path = "/report.html" },
+  { kind = "create", path = "/out/" },
 ]
-slots.report = { path = "/report.html", kind = "file" }
+slots.report = { path = "/out/report.html", kind = "file" }
 
 [ritual.summon.observe-external]
 capture = { source = "external-results/", exclude = ["external-results/scratch"] }

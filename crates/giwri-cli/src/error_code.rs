@@ -168,6 +168,7 @@ fn admission_code(code: ConsumerRefusalCode) -> &'static str {
         ConsumerRefusalCode::DeclaredScopeConflict => "declared_scope_conflict",
         ConsumerRefusalCode::OverlappingInputTargets => "overlapping_input_targets",
         ConsumerRefusalCode::OverlappingCacheScope => "overlapping_cache_scope",
+        ConsumerRefusalCode::SlotAtFreshDirectory => "slot_at_fresh_directory",
         ConsumerRefusalCode::InvalidBoundary => "invalid_boundary",
         ConsumerRefusalCode::InvalidRetry => "invalid_retry",
         ConsumerRefusalCode::InvalidEntry => "invalid_entry",
@@ -831,6 +832,10 @@ mod tests {
             (
                 ConsumerRefusalCode::OverlappingCacheScope,
                 "overlapping_cache_scope",
+            ),
+            (
+                ConsumerRefusalCode::SlotAtFreshDirectory,
+                "slot_at_fresh_directory",
             ),
             (ConsumerRefusalCode::InvalidBoundary, "invalid_boundary"),
             (ConsumerRefusalCode::InvalidRetry, "invalid_retry"),
