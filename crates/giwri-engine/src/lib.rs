@@ -420,9 +420,10 @@ pub use exec_records::{
     CleanupOutcome, EnvelopeCache, EnvelopeScope, EnvelopeSummary, EvidenceRetention,
     ExecutionRecordError, HarvestEvidenceError, HarvestedChange, HarvestedValue,
     ObtainedRuntimeReference, OutcomeSelectionEvidence, RecordedSlot, StdioFacts, StreamEnvelope,
-    StreamFact, TerminalGroupError, WAKING_RECORD_SCHEMA, Waking, WakingAdmissions, WakingResult,
-    WakingResultConditionFacts, WakingResultEvidence, WakingResultFacts, harvest_evidence,
-    publish_staged_terminal, record_terminal, record_waking, recorded_slot_values, stage_terminal,
+    StreamFact, TerminalGroupError, UnpublishedCache, UnpublishedReason, WAKING_RECORD_SCHEMA,
+    Waking, WakingAdmissions, WakingResult, WakingResultConditionFacts, WakingResultEvidence,
+    WakingResultFacts, harvest_evidence, publish_staged_terminal, record_terminal, record_waking,
+    recorded_slot_values, stage_terminal,
 };
 pub use execution_view::{
     Alias, AliasReason, ExecutionView, HarvestRoot, ObservedEntry, ResolvedCache, ResolvedScope,

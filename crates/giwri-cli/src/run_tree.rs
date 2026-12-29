@@ -332,7 +332,14 @@ impl<'a> Tree<'a> {
         }
         Item {
             text,
-            children: Vec::new(),
+            children: activation
+                .caches
+                .iter()
+                .map(|cache| Item {
+                    text: self.policy.paint(YELLOW, cache),
+                    children: Vec::new(),
+                })
+                .collect(),
         }
     }
 

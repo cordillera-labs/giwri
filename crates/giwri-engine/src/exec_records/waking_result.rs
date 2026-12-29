@@ -16,6 +16,7 @@ use giwri_grammar::{Disposition, Name};
 use super::cleanup::CleanupOutcome;
 use super::harvest_evidence::{EvidenceRetention, HarvestedValue};
 use super::stdio::StdioFacts;
+use super::unpublished_cache::UnpublishedCache;
 
 /// A millisecond count as a canonical number.
 ///
@@ -48,6 +49,7 @@ pub struct WakingResult {
     secrets: SecretDeliveryProvenance,
     observed_at: ObservationTimestamp,
     elapsed: ObservationDuration,
+    unpublished_caches: Vec<UnpublishedCache>,
 }
 
 // clone-accepted: The full durable result and the condition-safe projection expose matching identity accessors; mirroring them lets callers inspect each without converting a projection back into the full record.
@@ -93,7 +95,16 @@ impl WakingResult {
             secrets,
             observed_at,
             elapsed,
+            unpublished_caches: Vec::new(),
         }
+    }
+
+    /// The same fact, stating the caches the attempt bound and did not
+    /// publish.
+    #[must_use]
+    pub fn with_unpublished_caches(mut self, caches: Vec<UnpublishedCache>) -> Self {
+        self.unpublished_caches = caches;
+        self
     }
 
     #[must_use]
@@ -255,6 +266,7 @@ impl WakingResult {
             )?;
             reader.object("observed_at", decode_timestamp)?;
             reader.count("elapsed_ms")?;
+            UnpublishedCache::decode_member(reader)?;
             Ok(())
         })
     }
@@ -299,7 +311,7 @@ impl WakingResult {
     /// The canonical RFC 8785 bytes of this record body.
     #[must_use]
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        body(vec![
+        let mut members = vec![
             member(
                 "activation",
                 CanonicalJson::string(self.activation.to_string()),
@@ -338,7 +350,9 @@ impl WakingResult {
             member("secret_delivery", self.secrets.to_canonical_value()),
             member("stdio", self.stdio.to_canonical_value()),
             member("waking", CanonicalJson::string(self.waking.to_string())),
-        ])
+        ];
+        members.extend(UnpublishedCache::member_of(&self.unpublished_caches));
+        body(members)
     }
 }
 
@@ -578,6 +592,7 @@ pub struct WakingResultEvidence {
     stdio: StdioFacts,
     cleanup: CleanupOutcome,
     secrets: crate::secret_resolution::RecordedSecretDelivery,
+    unpublished_caches: Vec<UnpublishedCache>,
 }
 
 impl WakingResultEvidence {
@@ -626,6 +641,7 @@ impl WakingResultEvidence {
                     "secret_delivery",
                     crate::secret_resolution::RecordedSecretDelivery::decode,
                 )?,
+                unpublished_caches: UnpublishedCache::decode_member(reader)?,
             })
         })
     }
@@ -691,5 +707,11 @@ impl WakingResultEvidence {
     #[must_use]
     pub const fn secrets(&self) -> &crate::secret_resolution::RecordedSecretDelivery {
         &self.secrets
+    }
+
+    /// The caches the attempt bound and did not publish, in declaration order.
+    #[must_use]
+    pub fn unpublished_caches(&self) -> &[UnpublishedCache] {
+        &self.unpublished_caches
     }
 }

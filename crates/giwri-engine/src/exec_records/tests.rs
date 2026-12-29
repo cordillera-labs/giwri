@@ -3779,3 +3779,83 @@ fn a_staged_terminal_publishes_only_through_its_binding_and_converges() {
         "{missing}"
     );
 }
+
+/// An attempt's unpublished caches are read back as they were written, one
+/// with none keeps the body it has always had, and a member this build would
+/// not write is refused.
+#[test]
+fn unpublished_caches_are_an_optional_closed_member() {
+    let plan = planned();
+    let result = || {
+        result_of(
+            &plan,
+            WakingId::generate(),
+            TerminalClassification::resolved(),
+            Vec::new(),
+        )
+    };
+    let bare = result();
+    let written = String::from_utf8(bare.to_canonical_bytes()).unwrap();
+    assert!(!written.contains("unpublished_caches"), "{written}");
+    assert_eq!(
+        written.as_bytes(),
+        bare.with_unpublished_caches(Vec::new())
+            .to_canonical_bytes()
+    );
+    assert_eq!(
+        WakingResultEvidence::decode(written.as_bytes())
+            .unwrap()
+            .unpublished_caches(),
+        []
+    );
+
+    let caches: Vec<_> = [
+        UnpublishedReason::Fallback,
+        UnpublishedReason::Discarded,
+        UnpublishedReason::Miss,
+    ]
+    .into_iter()
+    .map(|reason| {
+        UnpublishedCache::new(
+            giwri_grammar::CacheName::new("c").unwrap(),
+            reason,
+            "why".to_owned(),
+        )
+    })
+    .collect();
+    let stating = result()
+        .with_unpublished_caches(caches.clone())
+        .to_canonical_bytes();
+    WakingResult::validate_body(&stating).expect("what was written validates");
+    assert_eq!(
+        WakingResultEvidence::decode(&stating)
+            .unwrap()
+            .unpublished_caches(),
+        caches
+    );
+
+    let stating = String::from_utf8(stating).unwrap();
+    for (from, to) in [
+        (r#""reason":"miss""#, r#""reason":"lost""#),
+        (r#""cache":"c""#, r#""cache":"../c""#),
+        (r#""detail":"why","#, ""),
+        (r#""detail":"why","#, r#""detail":"why","more":1,"#),
+        (r#""unpublished_caches":["#, r#""unpublished_caches":[1,"#),
+    ] {
+        let malformed = stating.replace(from, to);
+        assert_ne!(malformed, stating, "{from}");
+        assert!(
+            WakingResult::validate_body(malformed.as_bytes()).is_err(),
+            "{to}"
+        );
+        assert!(
+            WakingResultEvidence::decode(malformed.as_bytes()).is_err(),
+            "{to}"
+        );
+    }
+    let start = stating.find(r#""unpublished_caches":["#).unwrap();
+    let end = start + stating[start..].find(']').unwrap() + 1;
+    let mut scalar = stating.clone();
+    scalar.replace_range(start..end, r#""unpublished_caches":1"#);
+    assert!(WakingResult::validate_body(scalar.as_bytes()).is_err());
+}

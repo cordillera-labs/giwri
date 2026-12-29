@@ -973,6 +973,12 @@ fn every_outcome_and_report_says_what_became_of_the_writes() {
         assert_eq!(outcome.to_string(), said);
         let report = CacheReport::new(name("c"), None, outcome);
         assert_eq!(report.to_string(), format!("cache 'c': {said}"));
+        // What the attempt records says the same, and a published cache is
+        // the ordinary case with nothing to record.
+        assert_eq!(
+            report.unpublished().map(|cache| cache.to_string()),
+            (!said.starts_with("published")).then(|| report.to_string())
+        );
     }
 }
 

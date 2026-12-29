@@ -61,7 +61,9 @@ pub use report::AwakenVisit;
 use report::disposition_keyword;
 pub(crate) use report::render_graph_instance_outcome;
 use report::summary_line;
-pub use report::{AwakenPayload, GraphInstanceOutcomeReport, LeafOutcomeReport};
+pub use report::{
+    AwakenPayload, GraphInstanceOutcomeReport, LeafOutcomeReport, UnpublishedCacheReport,
+};
 #[allow(unused_imports)]
 pub use report::{
     ClaimantMiss, ClaimantReport, CycleProgress, LeafReport, OutcomeFrontier, OutcomeReport,

@@ -85,7 +85,7 @@ The sandbox helper creates an overlay mount at the binding path inside the Wakin
 
 Mount options:
 - mount with exactly `userxattr,redirect_dir=nofollow,metacopy=off,index=off`. `redirect_dir=off` is refused under `userxattr` (see the prerequisite measurement), and `nofollow` neither creates nor follows redirects;
-- read the mount's options back from `/proc/self/mountinfo` and refuse it, falling back as below, unless they contain `redirect_dir=nofollow` and contain neither `metacopy=on` nor `index=on`.
+- read the mount's options back from `/proc/self/mountinfo` and refuse it, falling back as below, unless they contain `redirect_dir=nofollow` and contain neither `metacopy=on` nor `index=on`. **[Amended 2026-12-29]** overlayfs omits `redirect_dir` where it equals the module's default, so the rule now reads `userxattr` instead: see `2026-12-29-cache-overlay-check-and-fallback-reporting.md`.
 
 The cache path gets Landlock read-write access like any writable binding, and no other host path becomes reachable through it.
 
@@ -144,7 +144,7 @@ None of these touch the CAS or history, and `giwri reclaim` is unchanged.
 
 ### Provenance
 
-- The Waking records the cache name and the generation it mounted as a local diagnostic, not as an authoritative fact.
+- The Waking records the cache name and the generation it mounted as a local diagnostic, not as an authoritative fact. **[Amended 2026-12-29]** the `WakingResult` records each cache it did *not* publish, and why; the mounted generation stays unrecorded.
 - An exactly reused Summon does not run, so it does not publish.
 
 ## Prerequisite: measure and confirm (before Step 1)

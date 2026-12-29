@@ -37,7 +37,7 @@
 //! failure, a timeout, or an attempt that did not run.
 
 use crate::awaken_command::{
-    GraphInstanceOutcomeReport, LeafOutcomeReport, consumer_branch_outcome,
+    GraphInstanceOutcomeReport, LeafOutcomeReport, UnpublishedCacheReport, consumer_branch_outcome,
 };
 use crate::cli_error::GiwriError;
 use crate::exec_error::{ExecError, ExecErrorKind};
@@ -1162,6 +1162,55 @@ impl Recorded {
         attempts
     }
 
+    /// Every cache one Activation's attempts did not publish, spelled as
+    /// `invoke` spells it: an attempt a later one followed is numbered.
+    /// `visible` says which records the selected lineage holds.
+    fn unpublished_caches_in(
+        &self,
+        activation: RecordId,
+        visible: &dyn Fn(RecordId) -> bool,
+    ) -> Vec<String> {
+        let mut attempts = self.attempts_at(
+            ActivationId::from_uuid(activation.as_uuid()).expect("a record identity is a UUIDv7"),
+        );
+        attempts.retain(|waking| visible(waking.id()));
+        let made = attempts.len();
+        let mut lines = Vec::new();
+        for (attempt, waking) in attempts.into_iter().enumerate() {
+            let label = if attempt + 1 == made {
+                String::new()
+            } else {
+                format!("try {}: ", attempt + 1)
+            };
+            let caches = self
+                .evidence_of(waking.waking())
+                .map_or(&[][..], WakingResultEvidence::unpublished_caches);
+            lines.extend(caches.iter().map(|cache| format!("{label}{cache}")));
+        }
+        lines
+    }
+
+    /// [`Self::unpublished_caches_in`] for every Activation of `branch` that
+    /// has any, in Activation order.
+    fn unpublished_caches_of(
+        &self,
+        branch: &giwri_engine::BranchRecovery,
+    ) -> Vec<UnpublishedCacheReport> {
+        self.activations
+            .iter()
+            .filter(|record| branch.contains(record.id()))
+            .filter_map(|record| {
+                let caches =
+                    self.unpublished_caches_in(record.id(), &|record| branch.contains(record));
+                (!caches.is_empty()).then(|| UnpublishedCacheReport {
+                    activation: record.id().to_string(),
+                    summon: record.summon().to_string(),
+                    caches,
+                })
+            })
+            .collect()
+    }
+
     /// The terminal evidence of one attempt, when it reported.
     fn evidence_of(&self, waking: WakingId) -> Option<&WakingResultEvidence> {
         self.evidence
@@ -2150,6 +2199,7 @@ pub fn explain_graph_instance_outcome(
         leaf_outcomes.push(LeafOutcomeReport {
             leaf_continuation: continuation_record_id(branch.continuation()).to_string(),
             outcome,
+            unpublished_caches: recorded.unpublished_caches_of(branch),
         });
     }
     let outcomes: Vec<_> = leaf_outcomes

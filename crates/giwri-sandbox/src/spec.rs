@@ -120,6 +120,30 @@ impl ScopeGrant {
     }
 }
 
+/// Why a mounted cache overlay whose super options read back as `options` is
+/// not the one asked for, or `None` when it is.
+///
+/// A kernel that ignored an option, or one whose defaults differ, would
+/// otherwise hand the engine an upper layer holding redirects or metacopy
+/// stubs it cannot replay. overlayfs lists `redirect_dir` only when it differs
+/// from the module's own default, so a mount that omits it says nothing of
+/// the mode by itself. `userxattr` does: the kernel admits no mode but
+/// `nofollow` beside it, and always lists it.
+#[must_use]
+pub fn cache_overlay_refusal(options: &str) -> Option<String> {
+    let options: Vec<&str> = options.split(',').collect();
+    if !options.contains(&"userxattr") {
+        return Some("the overlay did not read back userxattr".to_owned());
+    }
+    options
+        .into_iter()
+        .find(|option| {
+            matches!(*option, "metacopy=on" | "index=on")
+                || (option.starts_with("redirect_dir=") && *option != "redirect_dir=nofollow")
+        })
+        .map(|refused| format!("the overlay read back {refused}"))
+}
+
 /// One reusable cache, mounted over the view as an overlay of its own.
 ///
 /// Four host directories compose it. `lower` is the immutable generation the
@@ -128,7 +152,7 @@ impl ScopeGrant {
 /// `fallback` is the empty directory the helper binds instead when the
 /// kernel refuses the overlay — an empty cache the engine never publishes.
 /// The helper mounts it with `userxattr,redirect_dir=nofollow,metacopy=off,
-/// index=off` and refuses an overlay that reads back otherwise.
+/// index=off` and refuses an overlay [`cache_overlay_refusal`] refuses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CacheMount {
     cache: CacheName,
@@ -2589,5 +2613,32 @@ mod tests {
                 .facility_environment()
                 .is_empty()
         );
+    }
+
+    /// The read-backs were measured under every default the overlay module
+    /// can be given; the omitted mode is the one a host whose default is
+    /// already `nofollow` lists.
+    #[test]
+    fn a_cache_overlay_is_accepted_only_when_its_redirect_mode_can_only_be_nofollow() {
+        for accepted in [
+            "rw,lowerdir=l,upperdir=u,workdir=w,uuid=on,userxattr",
+            "rw,lowerdir=l,upperdir=u,workdir=w,redirect_dir=nofollow,uuid=on,userxattr",
+        ] {
+            assert_eq!(cache_overlay_refusal(accepted), None, "{accepted}");
+        }
+        for (refused, why) in [
+            ("rw,redirect_dir=nofollow", "did not read back userxattr"),
+            ("rw,lowerdir=l", "did not read back userxattr"),
+            ("rw,redirect_dir=on,userxattr", "read back redirect_dir=on"),
+            (
+                "rw,redirect_dir=follow,userxattr",
+                "read back redirect_dir=follow",
+            ),
+            ("rw,metacopy=on,userxattr", "read back metacopy=on"),
+            ("rw,index=on,userxattr", "read back index=on"),
+        ] {
+            let said = cache_overlay_refusal(refused).expect(refused);
+            assert_eq!(said, format!("the overlay {why}"));
+        }
     }
 }
