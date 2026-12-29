@@ -800,6 +800,15 @@ pub enum RecordedAttempt {
 }
 
 impl RecordedAttempt {
+    /// The process's exit code, when it exited.
+    #[must_use]
+    pub const fn exit_code(self) -> Option<i32> {
+        match self {
+            Self::Exited(code) => Some(code),
+            Self::Signalled(_) | Self::TimedOut(_) | Self::NeverLaunched(_) => None,
+        }
+    }
+
     /// Read a validated attempt member, preserving unknown historical
     /// pre-launch subtypes as `None` rather than guessing from prose.
     ///

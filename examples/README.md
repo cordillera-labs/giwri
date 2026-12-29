@@ -76,6 +76,8 @@ history answers questions:
 giwri --json invoke ritual.toml --unlinked        # the outcome names every leaf and the fact it is a leaf of
 giwri why activation 'activation:<uuid>'         # how it was admitted, what it read, which Waking resolved it
 giwri report --latest                             # the recorded outcome of the run just invoked
+giwri show --latest                               # every step of it, and what each kept
+giwri show --latest <step>                        # one step's slots, standard output and error
 giwri graph 'graph_instance:<uuid>'               # the run overlaid on the definition it pinned
 giwri graph 'definition-text:b3:<hex>'            # that definition's static topology, from the store
 giwri why graph-instance 'graph_instance:<uuid>'  # every Activation and Waking of the run
@@ -109,7 +111,7 @@ of its loops and their visits. With `--verbose` it also names the leaves, and
 every claimant the frontier closed with its first failed check:
 
 ```text
-  leaf execution_continuation:…: branch succeeded: 1 successes out of 1 leaf
+  leaf execution_continuation:…: branch succeeded
     success leaf 'deliver' at root: activation:…
     closed claimant 'split' (when) at prep#1/implement#1
       alternative 0: the condition on 'test_shards' is false: it settled 'resolved' with outcomes [fail]

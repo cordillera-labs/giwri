@@ -133,6 +133,7 @@ mod sandbox_warning_report;
 mod status_command;
 mod store_stats_command;
 mod validate_command;
+mod verdict;
 mod why_execution_command;
 mod why_history_command;
 

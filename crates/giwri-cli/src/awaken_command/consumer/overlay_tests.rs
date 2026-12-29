@@ -573,7 +573,7 @@ fn a_report_draws_nested_loops_as_a_tree() {
     let report = report_text(project.path(), &[]);
     let expected = format!(
         "\
-nested  x failed
+nested  x failed: 0 of 1 end succeeded; outer ran out of rounds (2 of 2); inner ran out of rounds (2 of 2)
 
 outer  2 of 2
 |- 1  <- close: again  (inner ran 2 times)
@@ -586,6 +586,8 @@ outer  2 of 2
   `- + close: again
 
 x exhausted: outer at outer#2
+
+See what it produced with `giwri show {instance} outer#2`
 
 {instance}
 "
@@ -750,6 +752,14 @@ fn an_unfinished_run_overlays_its_active_held_and_waiting_claimants() {
             .unwrap();
         assert_eq!(first["state"], state);
         assert!(first.get("result").is_none());
+        let (code, shown, _) =
+            super::verdict_tests::giwri(project.path(), &["show", "--latest", "first"]);
+        assert_eq!(code, std::process::ExitCode::SUCCESS);
+        let shown = String::from_utf8(shown).unwrap();
+        assert!(
+            shown.starts_with("first  running or interrupted: no result is recorded"),
+            "{shown}"
+        );
         let join = branch["claimants"]
             .as_array()
             .unwrap()

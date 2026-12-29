@@ -15,8 +15,9 @@
 //! what class of leaf ended a branch. An outcome's name belongs to the
 //! Ritual's author, so it is printed as written and decides nothing here.
 
-use crate::awaken_command::{OutcomeFrontier, OutcomeReport};
+use crate::awaken_command::OutcomeReport;
 use crate::execute::PresentationPolicy;
+use crate::verdict::{Standing, Verdict, show_command, verdict};
 use giwri_protocol::{
     OverlayActivation, OverlayBranch, OverlayCohort, OverlayExpansion, OverlayLeaf, OverlayVisit,
     RuntimeOverlay, StaticTopology,
@@ -66,6 +67,14 @@ pub(crate) fn render(
     text
 }
 
+/// The command that shows the first thing that went wrong in `overlay`.
+pub(crate) fn where_to_look(overlay: &RuntimeOverlay) -> Option<String> {
+    overlay
+        .branches
+        .iter()
+        .find_map(|branch| show_command(&overlay.graph_instance, &branch.went_wrong))
+}
+
 /// One recorded run on one line, for `status` and `list runs`: the standing
 /// its headline gives it, then its Ritual's name, then its identity. A run
 /// with other than one branch has no standing of its own, so, as its headline
@@ -103,21 +112,16 @@ fn standing(branch: &OverlayBranch, policy: PresentationPolicy) -> String {
         branch.leaves.clone(),
         branch.unclaimed.clone(),
         branch.claimants.clone(),
+        branch.went_wrong.clone(),
     );
-    let ((unicode, ascii, color), words) = match outcome.frontier {
+    let Verdict { standing, words } = verdict(&outcome);
+    // The tree below says what an open run is waiting for.
+    let ((unicode, ascii, color), words) = match standing {
         _ if !outcome.quiescent => (LIVE, "in progress".to_owned()),
-        OutcomeFrontier::Open => (LIVE, "running or interrupted".to_owned()),
-        OutcomeFrontier::Unfinished => (UNDECIDED, "unfinished".to_owned()),
-        OutcomeFrontier::Closed if outcome.failures == 0 => (FINISHED, "succeeded".to_owned()),
-        OutcomeFrontier::Closed if outcome.successes == 0 => (BROKEN, "failed".to_owned()),
-        OutcomeFrontier::Closed => (
-            BROKEN,
-            format!(
-                "partly succeeded, {} of {} ends",
-                outcome.successes,
-                outcome.leaves.len()
-            ),
-        ),
+        Standing::Open => (LIVE, "running or interrupted".to_owned()),
+        Standing::Unfinished => (UNDECIDED, "unfinished".to_owned()),
+        Standing::Succeeded => (FINISHED, words),
+        Standing::Failed | Standing::Partly | Standing::Finished => (BROKEN, words),
     };
     let symbol = policy.symbol(unicode, ascii);
     policy.paint(color, &format!("{symbol} {words}"))
@@ -125,7 +129,7 @@ fn standing(branch: &OverlayBranch, policy: PresentationPolicy) -> String {
 
 /// Each node's depth along the forward edges: the order in which a visit's
 /// nodes read, which no clock or completion order can change.
-fn dataflow_ranks(topology: &StaticTopology) -> BTreeMap<&str, usize> {
+pub(crate) fn dataflow_ranks(topology: &StaticTopology) -> BTreeMap<&str, usize> {
     let mut ranks: BTreeMap<&str, usize> = topology
         .nodes
         .iter()

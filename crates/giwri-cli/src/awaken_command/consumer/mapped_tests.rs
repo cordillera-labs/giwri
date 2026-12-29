@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// `split` writes `items`; every member appends its key to `ran`, copies its
 /// item to `report`, and ends as its item's `mode` says; `fold` keeps the
 /// delivered directory's listing and index; `repair` handles a failed site.
-fn mapped(root: &Path, items: &str) -> String {
+pub(super) fn mapped(root: &Path, items: &str) -> String {
     concat!(
         "\n",
         giwri_grammar::schema_line!(),
@@ -83,7 +83,7 @@ slots.site = { path = "/out/site", kind = "file" }
     .replace("__ITEMS__", &items.replace('"', "\\\""))
 }
 
-const MIXED: &str =
+pub(super) const MIXED: &str =
     r#"[{"id":"b","mode":"fail"},{"id":"a","mode":"pass"},{"id":"c","mode":"crash"}]"#;
 
 fn store(root: &Path) -> ContentStore<LocalObjectStore> {
@@ -297,11 +297,12 @@ fn a_failed_member_nothing_handles_is_named_by_its_key() {
     let text = format!("{before}[ritual.summon.repair]{repair}");
     let (payload, sound) = awaken(root, &text).expect("the run ends");
     assert!(!sound);
-    let summary = super::super::report::summary_line_for_visits(&payload);
+    let summary = super::super::render_summary(&payload);
     assert!(
-        summary.contains(r#"part["c"] (execution_failed"#),
+        summary.starts_with("ritual partly succeeded: 2 of 3 ends; 1 of 3 part failed\n"),
         "{summary}"
     );
+    assert!(summary.contains(" 'part[c]'`"), "{summary}");
 }
 
 /// A handler of one detail is admitted on that detail alone, live and

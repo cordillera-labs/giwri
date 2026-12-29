@@ -166,6 +166,12 @@ pub enum Command {
         /// association cannot decide.
         #[arg(long, conflicts_with = "history_revision")]
         unlinked: bool,
+        /// Exit 3 when every end succeeded and yet something went wrong on
+        /// the way: a step failed, or a loop ran out of rounds, and the
+        /// Ritual handled it. Without this, such a run exits 0. A run with an
+        /// unsuccessful end exits 1 either way.
+        #[arg(long)]
+        strict: bool,
     },
     /// Continue the selected leaf of a recorded execution branch.
     ///
@@ -187,6 +193,12 @@ pub enum Command {
         /// Keep a Waking's scratch directory when its watchdog stops it.
         #[arg(long)]
         retain_scratch_on_limit: bool,
+        /// Exit 3 when every end succeeded and yet something went wrong on
+        /// the way: a step failed, or a loop ran out of rounds, and the
+        /// Ritual handled it. Without this, such a run exits 0. A run with an
+        /// unsuccessful end exits 1 either way.
+        #[arg(long)]
+        strict: bool,
     },
     /// Inspect a recorded invocation, or list recent `GraphInstance`s without an ID.
     ///
@@ -206,6 +218,15 @@ pub enum Command {
         #[arg(long, requires = "run_selection")]
         verbose: bool,
     },
+    /// Show what a step of a recorded run produced: its slots, and the
+    /// standard output and error that were kept.
+    ///
+    /// `giwri show <GRAPH_INSTANCE>` lists every step that ran.
+    /// `giwri show <GRAPH_INSTANCE> <STEP>` prints how one ended and what it
+    /// kept. With `--slot`, `--stdout` or `--stderr` it writes exactly that
+    /// value's bytes and nothing else. With `--latest`, leave the run out:
+    /// `giwri show --latest <STEP>`. Omit both to list recent runs.
+    Show(ShowArgs),
     /// Release engine-held provider realization content the recorded history
     /// says nothing is standing on any more. Durable records are never
     /// touched, and nothing here happens on a timer.
@@ -493,6 +514,36 @@ pub enum RitualCommand {
     Verify,
 }
 
+/// What `giwri show` reads, and which part of it to write.
+#[derive(Debug, Clone, PartialEq, Eq, clap::Args)]
+#[command(group(ArgGroup::new("output").args(["slot", "stdout", "stderr"])))]
+pub struct ShowArgs {
+    /// The typed `GraphInstance` record id; omit it with `--latest`.
+    #[arg(value_name = "GRAPH_INSTANCE")]
+    pub first: Option<String>,
+    /// The step, as `giwri report` names it: `build` (its latest visit),
+    /// `fix#3` (one visit), `fix#3/test`, or `review[div.py]` (one member
+    /// by its key).
+    #[arg(value_name = "STEP")]
+    pub second: Option<String>,
+    /// Show a step of the project's most recent run.
+    #[arg(long)]
+    pub latest: bool,
+    /// Write this slot's exact bytes. For a directory, add a path inside
+    /// it: `--slot population/0001/value`.
+    #[arg(long, value_name = "NAME[/PATH]")]
+    pub slot: Option<String>,
+    /// Write the kept standard output's exact bytes.
+    #[arg(long)]
+    pub stdout: bool,
+    /// Write the kept standard error's exact bytes.
+    #[arg(long)]
+    pub stderr: bool,
+    /// Show this try of a retried step, counted from 1, not the last.
+    #[arg(long = "try", value_name = "N")]
+    pub attempt: Option<u32>,
+}
+
 /// One question the `why` family answers.
 ///
 /// No question names a document: a recorded fact is explained from its
@@ -673,6 +724,7 @@ mod tests {
             Command::Awaken { .. } => "invoke".to_owned(),
             Command::Resume { .. } => "resume".to_owned(),
             Command::Report { .. } => "report".to_owned(),
+            Command::Show(_) => "show".to_owned(),
             Command::Capture { action } => match action {
                 Some(CaptureCommand::Status) => "capture.status".to_owned(),
                 None => "capture".to_owned(),
@@ -786,6 +838,8 @@ mod tests {
     fn reclaim_names_its_target_and_its_form() {
         let planned = Cli::try_parse_from(["giwri", "reclaim", "runtime-cache", "plan"]).unwrap();
         assert_eq!(shape(&planned.command), "reclaim.runtime-cache.plan");
+        let shown = Cli::try_parse_from(["giwri", "show", "--latest", "build"]).unwrap();
+        assert_eq!(shape(&shown.command), "show");
 
         let applied = Cli::try_parse_from([
             "giwri",
@@ -1193,6 +1247,7 @@ mod tests {
                 secret: Vec::new(),
                 history_revision: None,
                 unlinked: false,
+                strict: false,
             }
         );
     }
@@ -1291,6 +1346,7 @@ mod tests {
                 secret: Vec::new(),
                 history_revision: Some(revision.to_owned()),
                 unlinked: false,
+                strict: false,
             }
         );
 
@@ -1300,6 +1356,7 @@ mod tests {
             Command::Awaken {
                 history_revision: None,
                 unlinked: true,
+                strict: false,
                 ..
             }
         ));
@@ -1346,6 +1403,7 @@ mod tests {
                 ],
                 history_revision: None,
                 unlinked: false,
+                strict: false,
             }
         );
     }
@@ -1409,6 +1467,7 @@ mod tests {
                 max_in_flight: 2,
                 secret: vec!["agent-api=OPENAI_API_KEY".to_owned()],
                 retain_scratch_on_limit: false,
+                strict: false,
             }
         );
         assert_eq!(shape(&cli.command), "resume");

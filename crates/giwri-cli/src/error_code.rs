@@ -274,6 +274,7 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::NoEnclosingProject => "no_enclosing_project",
         CliErrorKind::MalformedLocalConfig(_) => "malformed_local_config",
         CliErrorKind::NoRecordedRun => "no_recorded_run",
+        CliErrorKind::ShowArguments(_) => "show_arguments_refused",
     }
 }
 
@@ -326,6 +327,13 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::UnknownActivation(_) => "unknown_activation",
         ExecErrorKind::UnknownRuntimeResolution(_) => "unknown_runtime_resolution",
         ExecErrorKind::UnknownGraphInstance(_) => "unknown_graph_instance",
+        ExecErrorKind::UnknownStep { .. } => "unknown_step",
+        ExecErrorKind::AmbiguousStep { .. } => "ambiguous_step",
+        ExecErrorKind::UnknownTry { .. } => "unknown_try",
+        ExecErrorKind::UnknownOutput { .. } => "unknown_output",
+        ExecErrorKind::UnknownOutputPath { .. } => "unknown_output_path",
+        ExecErrorKind::OutputIsDirectory { .. } => "output_is_directory",
+        ExecErrorKind::OutputNotKept { .. } => "output_not_kept",
         ExecErrorKind::MalformedSecretSelection(_) => "malformed_secret_selection",
         ExecErrorKind::InvocationArgument(_) => "invocation_argument_refused",
         ExecErrorKind::RecordKindMismatch { .. } => "record_kind_mismatch",
@@ -1184,6 +1192,10 @@ mod tests {
             (CliErrorKind::NoEnclosingProject, "no_enclosing_project"),
             (CliErrorKind::NoRecordedRun, "no_recorded_run"),
             (
+                CliErrorKind::ShowArguments(String::new()),
+                "show_arguments_refused",
+            ),
+            (
                 CliErrorKind::MalformedLocalConfig(String::new()),
                 "malformed_local_config",
             ),
@@ -1511,6 +1523,72 @@ mod tests {
             (
                 ExecErrorKind::UnreadableRecordedHistory(String::new()),
                 "unreadable_recorded_history",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Exec(ExecError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
+    #[test]
+    fn every_show_exec_error_kind_has_a_stable_code() {
+        use crate::exec_error::ExecError;
+
+        let cases: &[(ExecErrorKind, &str)] = &[
+            (
+                ExecErrorKind::UnknownStep {
+                    step: String::new(),
+                    steps: Vec::new(),
+                },
+                "unknown_step",
+            ),
+            (
+                ExecErrorKind::AmbiguousStep {
+                    step: String::new(),
+                    steps: Vec::new(),
+                },
+                "ambiguous_step",
+            ),
+            (
+                ExecErrorKind::UnknownTry {
+                    step: String::new(),
+                    number: 2,
+                    made: 1,
+                },
+                "unknown_try",
+            ),
+            (
+                ExecErrorKind::UnknownOutput {
+                    step: String::new(),
+                    output: String::new(),
+                    outputs: Vec::new(),
+                },
+                "unknown_output",
+            ),
+            (
+                ExecErrorKind::UnknownOutputPath {
+                    step: String::new(),
+                    output: String::new(),
+                    path: String::new(),
+                },
+                "unknown_output_path",
+            ),
+            (
+                ExecErrorKind::OutputIsDirectory {
+                    step: String::new(),
+                    output: String::new(),
+                    files: Vec::new(),
+                },
+                "output_is_directory",
+            ),
+            (
+                ExecErrorKind::OutputNotKept {
+                    step: String::new(),
+                    output: String::new(),
+                    reason: String::new(),
+                },
+                "output_not_kept",
             ),
         ];
         for (kind, expected) in cases {

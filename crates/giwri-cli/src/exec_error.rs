@@ -166,6 +166,65 @@ pub enum ExecErrorKind {
     UnknownRuntimeResolution(String),
     /// `why graph-instance`: no admitted `GraphInstance` has this identity.
     UnknownGraphInstance(String),
+    /// `show`: no step of the run has this name.
+    UnknownStep {
+        /// What was given.
+        step: String,
+        /// The names the run has.
+        steps: Vec<String>,
+    },
+    /// `show`: a selector or a try needs one step, and the name has several.
+    AmbiguousStep {
+        /// What was given.
+        step: String,
+        /// The steps it names.
+        steps: Vec<String>,
+    },
+    /// `show`: the step made fewer tries.
+    UnknownTry {
+        /// The step's own name.
+        step: String,
+        /// The try asked for.
+        number: u32,
+        /// How many it made.
+        made: usize,
+    },
+    /// `show`: the step has no slot or stream of this name.
+    UnknownOutput {
+        /// The step's own name.
+        step: String,
+        /// The output asked for.
+        output: String,
+        /// The outputs it has.
+        outputs: Vec<String>,
+    },
+    /// `show`: the slot holds nothing at this path.
+    UnknownOutputPath {
+        /// The step's own name.
+        step: String,
+        /// The slot.
+        output: String,
+        /// The path asked for.
+        path: String,
+    },
+    /// `show`: the output is a directory, which has no bytes of its own.
+    OutputIsDirectory {
+        /// The step's own name.
+        step: String,
+        /// The slot, with the path asked for.
+        output: String,
+        /// The files beneath it.
+        files: Vec<String>,
+    },
+    /// `show`: the output exists, and its bytes do not.
+    OutputNotKept {
+        /// The step's own name.
+        step: String,
+        /// The output.
+        output: String,
+        /// Why.
+        reason: String,
+    },
     /// `invoke --secret`: the given value is not `<reference>=<VARIABLE>`, or
     /// names a reference that is not a valid authored name.
     MalformedSecretSelection(String),
@@ -261,6 +320,18 @@ pub enum ExecErrorKind {
     /// `reclaim objects`: a complete local-CAS inventory or history walk was
     /// refused, so no unproven subset was removed.
     ReclaimObjectsRefused(String),
+}
+
+/// The first names of a list that may be long, and how many follow.
+fn some_of(names: &[String]) -> String {
+    const NAMED: usize = 20;
+    match names.len() {
+        0 => "none".to_owned(),
+        all if all > NAMED => {
+            format!("{} and {} more", names[..NAMED].join(", "), all - NAMED)
+        }
+        _ => names.join(", "),
+    }
 }
 
 impl fmt::Display for ExecErrorKind {
@@ -396,6 +467,47 @@ impl fmt::Display for ExecErrorKind {
                 f,
                 "no recorded RuntimeResolution or RuntimeResolutionResult is identified by '{id}'"
             ),
+            Self::UnknownStep { step, steps } => write!(
+                f,
+                "no step of this run is named '{step}'; it has {}",
+                some_of(steps)
+            ),
+            Self::AmbiguousStep { step, steps } => write!(
+                f,
+                "'{step}' names several steps, and this needs one of {}",
+                some_of(steps)
+            ),
+            Self::UnknownTry { step, number, made } => write!(
+                f,
+                "'{step}' has no try {number}: it made {made} {}",
+                if *made == 1 { "try" } else { "tries" }
+            ),
+            Self::UnknownOutput {
+                step,
+                output,
+                outputs,
+            } => write!(
+                f,
+                "'{step}' has no output named '{output}'; it has {}",
+                some_of(outputs)
+            ),
+            Self::UnknownOutputPath { step, output, path } => {
+                write!(f, "slot '{output}' of '{step}' holds no '{path}'")
+            }
+            Self::OutputIsDirectory {
+                step,
+                output,
+                files,
+            } => write!(
+                f,
+                "'{output}' of '{step}' is a directory; add the path of one of its files: {}",
+                some_of(files)
+            ),
+            Self::OutputNotKept {
+                step,
+                output,
+                reason,
+            } => write!(f, "{output} of '{step}' was not kept: {reason}"),
             Self::UnknownGraphInstance(id) => {
                 write!(f, "no recorded GraphInstance is identified by '{id}'")
             }
@@ -495,6 +607,16 @@ impl std::error::Error for ExecError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run may have any number of steps, and a refusal names only some.
+    #[test]
+    fn a_long_list_of_names_is_cut_and_counted() {
+        let names: Vec<String> = (0..22).map(|number| format!("s{number}")).collect();
+        assert_eq!(some_of(&names[..2]), "s0, s1");
+        assert!(some_of(&names[..20]).ends_with(", s19"));
+        assert!(some_of(&names).ends_with(", s19 and 2 more"));
+        assert_eq!(some_of(&[]), "none");
+    }
 
     #[test]
     fn exec_errors_render_their_location_and_kind() {
@@ -867,6 +989,10 @@ mod tests {
             ExecErrorKind::UnknownActivation("018f".to_owned()),
             ExecErrorKind::UnknownRuntimeResolution("018f".to_owned()),
             ExecErrorKind::UnknownGraphInstance("018f".to_owned()),
+            ExecErrorKind::UnknownStep {
+                step: "b".to_owned(),
+                steps: Vec::new(),
+            },
             ExecErrorKind::MalformedSecretSelection("agent-api".to_owned()),
             ExecErrorKind::RecordKindMismatch {
                 value: "018f".to_owned(),

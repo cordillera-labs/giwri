@@ -489,12 +489,17 @@ fn the_headline_and_the_unsuccessful_ends_say_how_the_run_ended() {
     );
     assert_eq!(
         headline(ended(run(), &[("a", "", "failure")])),
-        "demo  ✗ failed"
+        "demo  ✗ failed: 0 of 1 end succeeded"
     );
     assert_eq!(
         headline(ended(run(), &[("a", "", "success"), ("b", "", "failure")])),
-        "demo  ✗ partly succeeded, 1 of 2 ends"
+        "demo  ✗ partly succeeded: 1 of 2 ends"
     );
+    let mut handled = ended(run(), &[("b", "", "success")]);
+    handled["went_wrong"] = json!({
+        "steps": [{ "node": "a", "scope": "", "disposition": "execution_failed", "exit_code": 2 }],
+    });
+    assert_eq!(headline(handled), "demo  ✗ finished: a failed (exit 2)");
     assert_eq!(headline(ended(run(), &[])), "demo  ? unfinished");
     let mut held = run();
     held["quiescent"] = json!(true);
@@ -515,7 +520,7 @@ fn the_headline_and_the_unsuccessful_ends_say_how_the_run_ended() {
     assert_eq!(
         drawn(&topology, &[finished], UNICODE),
         "\
-demo  ✗ partly succeeded, 1 of 4 ends
+demo  ✗ partly succeeded: 1 of 4 ends; 1 blocked
 
 ✓ a
 
@@ -580,8 +585,8 @@ fn a_listed_run_states_its_standing_as_the_headline_does() {
         ),
         (
             ended(run(), &[("a", "", "failure")]),
-            "✗ failed",
-            "x failed",
+            "✗ failed: 0 of 1 end succeeded",
+            "x failed: 0 of 1 end succeeded",
         ),
         (run(), "● in progress", "* in progress"),
         (held, "● running or interrupted", "* running or interrupted"),

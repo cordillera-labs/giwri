@@ -171,6 +171,7 @@ pub(super) fn instance_view(
             stops,
             leaves,
             unclaimed,
+            went_wrong: derived.outcome.went_wrong,
         });
     }
     let topology = topology.expect("a GraphInstance has at least its root branch");

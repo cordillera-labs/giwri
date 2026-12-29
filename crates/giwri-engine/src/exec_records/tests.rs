@@ -61,6 +61,8 @@ fn evidence_body(candidate: CanonicalJson, cleanup: CanonicalJson) -> Vec<u8> {
         ),
         member("disposition_detail", CanonicalJson::null()),
         member("elapsed_ms", CanonicalJson::integer(7)),
+        member("outcome", exited_value(0)),
+        member("retention", CanonicalJson::string("always")),
         member(
             "observed_at",
             timestamp_value(ObservationTimestamp::new(
@@ -104,6 +106,8 @@ fn evidence_reads_a_recorded_detail_code_back() {
         ),
         member("disposition_detail", detail),
         member("elapsed_ms", CanonicalJson::integer(7)),
+        member("outcome", exited_value(0)),
+        member("retention", CanonicalJson::string("always")),
         member(
             "observed_at",
             timestamp_value(ObservationTimestamp::new(
@@ -149,6 +153,8 @@ fn an_unregistered_detail_code_is_refused_by_name() {
         ),
         member("disposition_detail", detail),
         member("elapsed_ms", CanonicalJson::integer(7)),
+        member("outcome", exited_value(0)),
+        member("retention", CanonicalJson::string("always")),
         member(
             "id",
             CanonicalJson::string(RecordId::generate(RecordKind::WakingResult).to_string()),
@@ -169,6 +175,14 @@ fn an_unregistered_detail_code_is_refused_by_name() {
         matches!(&refused, RecordDecodeError::UnreadableValue { member, .. } if member == "code"),
         "{refused:?}"
     );
+}
+
+/// The `outcome` member of an attempt that exited with `code`.
+fn exited_value(code: i32) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(vec![
+        member("detail", CanonicalJson::integer(code)),
+        member("kind", CanonicalJson::string("exited")),
+    ])
 }
 
 /// A cleanup member stating an outcome and no detail beside it.
@@ -195,6 +209,8 @@ fn recorded_cleanup_reads_back_every_outcome_and_refuses_an_unrecorded_one() {
             WakingResultEvidence::decode(&evidence_body(empty.clone(), written)).unwrap();
         assert_eq!(evidence.cleanup(), &expected);
         assert_eq!(evidence.elapsed_ms(), 7);
+        assert_eq!(evidence.exit_code(), Some(0));
+        assert!(!evidence.retains_diagnostics(), "it resolved");
         assert_eq!(evidence.disposition(), Disposition::Resolved);
         assert_eq!(evidence.detail(), None);
         assert_eq!(evidence.candidates(), []);
@@ -257,6 +273,8 @@ fn a_malformed_secret_delivery_member_is_refused() {
         ),
         member("disposition_detail", CanonicalJson::null()),
         member("elapsed_ms", CanonicalJson::integer(7)),
+        member("outcome", exited_value(0)),
+        member("retention", CanonicalJson::string("always")),
         member(
             "observed_at",
             timestamp_value(ObservationTimestamp::new(

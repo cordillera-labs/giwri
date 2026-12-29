@@ -525,6 +525,7 @@ fn summon_branch(
                         fate: expansion.expansion.clone(),
                         disposition: expansion.disposition.clone(),
                         outcomes: None,
+                        exit_code: None,
                     }),
                     misses: Vec::new(),
                 }),

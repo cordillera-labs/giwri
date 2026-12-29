@@ -152,6 +152,13 @@ fn restyle(text: &str) -> String {
         } else if trimmed.starts_with("error:")
             || trimmed.starts_with("refused:")
             || trimmed.contains("execution_failed")
+            || [
+                "ritual failed: ",
+                "ritual partly succeeded: ",
+                "ritual finished: ",
+            ]
+            .iter()
+            .any(|verdict| trimmed.contains(verdict))
         {
             Some(("× ", "[x] ", "\x1b[31m"))
         } else if trimmed.starts_with("warning:")
@@ -212,8 +219,11 @@ pub(crate) fn present_run(
     if let Some(project) = project_context() {
         let _ = write!(source, "\n{} ({})", project.root, project.resolution);
     }
+    let look = crate::run_tree::where_to_look(overlay)
+        .map(|command| format!("\n\nSee what it produced with `{command}`"))
+        .unwrap_or_default();
     format!(
-        "{}\n\n{}",
+        "{}{look}\n\n{}",
         crate::run_tree::render(topology, overlay, policy),
         policy.paint("\x1b[2m", &source)
     )
@@ -273,6 +283,9 @@ const EXIT_FAILURE: u8 = 1;
 const EXIT_USAGE: u8 = 2;
 /// `check --strict` over an accepted Ritual with an unacknowledged report.
 const EXIT_UNACKNOWLEDGED: u8 = 3;
+/// `invoke --strict` or `resume --strict` of a run whose every end succeeded
+/// and in which something went wrong.
+const EXIT_ONLY_FINISHED: u8 = 3;
 
 /// Parses the real process arguments and runs the resulting command against
 /// the real process stdout and stderr.
@@ -375,6 +388,7 @@ fn execute_with_policy(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) 
             max_in_flight,
             secret,
             retain_scratch_on_limit,
+            strict: _,
         } => {
             return dispatch_resume(
                 &cli,
@@ -393,6 +407,7 @@ fn execute_with_policy(args: &[&str], out: &mut dyn Write, err: &mut dyn Write) 
         } => {
             return dispatch_report(&cli, graph_instance.as_deref(), *latest, *verbose, out, err);
         }
+        Command::Show(asked) => return dispatch_show(&cli, asked, out, err),
         Command::Init { grant_existing } => {
             return dispatch_init(&cli, *grant_existing, out, err);
         }
@@ -465,6 +480,7 @@ fn dispatch_invoke_command(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) 
         secret,
         history_revision,
         unlinked,
+        strict,
     } = &cli.command
     else {
         unreachable!("invoke dispatch is selected only for the invoke command")
@@ -478,6 +494,7 @@ fn dispatch_invoke_command(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) 
             || !secret.is_empty()
             || history_revision.is_some()
             || *unlinked
+            || *strict
         {
             let _ = writeln!(
                 err,
@@ -584,6 +601,14 @@ enum DocumentCommand {
     },
 }
 
+/// Whether an execution command was given `--strict`.
+const fn strict(cli: &Cli) -> bool {
+    matches!(
+        cli.command,
+        Command::Awaken { strict: true, .. } | Command::Resume { strict: true, .. }
+    )
+}
+
 /// Executes a Ritual and reports it.
 #[expect(
     clippy::too_many_arguments,
@@ -593,7 +618,7 @@ enum DocumentCommand {
               another name."
 )]
 fn report_awaken(
-    json: bool,
+    cli: &Cli,
     anchored: &giwri_engine::ProjectAnchor,
     path: &Path,
     entry: &[String],
@@ -637,7 +662,7 @@ fn report_awaken(
         &mut choose,
         &mut warnings,
     );
-    render_awaken_result(json, result, warnings, out, err)
+    render_awaken_result(cli.json, strict(cli), result, warnings, out, err)
 }
 
 /// Runs one `ritual` operation against the definition-revision store and
@@ -992,7 +1017,7 @@ fn dispatch_awaken(
         crate::history_association::AssociationRequest::Automatic
     };
     report_awaken(
-        cli.json,
+        cli,
         &anchored,
         path,
         entry,
@@ -1059,7 +1084,7 @@ fn dispatch_resume(
         retain_scratch_on_limit,
         &mut warnings,
     );
-    render_awaken_result(cli.json, result, warnings, out, err)
+    render_awaken_result(cli.json, strict(cli), result, warnings, out, err)
 }
 
 /// `report`: the run a typed ID names, the project's latest run, or, with
@@ -1088,6 +1113,87 @@ fn dispatch_report(
         }
     };
     dispatch_recorded_instance(cli, &answer, out, err)
+}
+
+/// `giwri show`. Its one or two names are a run and a step, or with `latest`
+/// a step alone.
+fn dispatch_show(
+    cli: &Cli,
+    asked: &crate::cli::ShowArgs,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
+    let output = match &asked.slot {
+        Some(slot) => Some(crate::why_execution_command::Output::Slot(slot.clone())),
+        None if asked.stdout => Some(crate::why_execution_command::Output::Stdout),
+        None if asked.stderr => Some(crate::why_execution_command::Output::Stderr),
+        None => None,
+    };
+    let attempt = asked.attempt;
+    let names = [asked.first.as_deref(), asked.second.as_deref()];
+    let (run, step) = match (asked.latest, names) {
+        (true, [step, None]) => (None, Ok(step)),
+        (true, [Some(_), Some(step)]) => (
+            None,
+            Err(format!(
+                "`--latest` already names the run; write `giwri show --latest {step}`, or name \
+                 the run without `--latest`"
+            )),
+        ),
+        (false, [Some(run), step]) if run.contains(':') => (Some(run), Ok(step)),
+        (false, [Some(step), _]) => (
+            None,
+            Err(format!(
+                "'{step}' is not a run; for a step of the most recent run write `giwri show \
+                 --latest {step}`"
+            )),
+        ),
+        (_, [None, _]) => return dispatch_list(cli, crate::cli::ListTarget::Runs, out, err),
+    };
+    let step = step.and_then(|step| {
+        let refused = if step.is_none() && (output.is_some() || attempt.is_some()) {
+            "name the step whose output or try this is; `giwri show` with only a run lists its steps"
+        } else if cli.json && output.is_some() {
+            "a selected output is its exact bytes, which are not JSON; select it without `--json`"
+        } else {
+            return Ok(step);
+        };
+        Err(refused.to_owned())
+    });
+    let anchored = match resolved_project(cli, out, err) {
+        Ok(anchored) => anchored,
+        Err(reported) => return reported,
+    };
+    let answer = step
+        .map_err(|message| {
+            GiwriError::from(CliError::new("show", CliErrorKind::ShowArguments(message)))
+        })
+        .and_then(|step| {
+            let id = match run {
+                Some(run) => run.to_owned(),
+                None => latest_run_id(anchored.path())?,
+            };
+            let asked = crate::why_execution_command::Asked {
+                graph_instance: &id,
+                step,
+                output,
+                attempt,
+            };
+            crate::why_execution_command::run_show_anchored(cli.json, &anchored, &asked)
+        });
+    match answer {
+        Ok(crate::why_execution_command::Shown::Text(text)) => {
+            let _ = writeln!(out, "{text}");
+        }
+        Ok(crate::why_execution_command::Shown::Bytes { bytes, note }) => {
+            let _ = out.write_all(&bytes);
+            if let Some(note) = note {
+                let _ = writeln!(err, "note: {note}");
+            }
+        }
+        Err(error) => return report_error(&error, cli.json, Vec::new(), out, err),
+    }
+    ExitCode::from(EXIT_SUCCESS)
 }
 
 /// The run `list runs` lists first, from the same read it uses, or the
@@ -1318,6 +1424,7 @@ fn dispatch_store_stats(cli: &Cli, out: &mut dyn Write, err: &mut dyn Write) -> 
 /// installed on the machine running the suite to exercise it.
 fn render_awaken_result(
     render_json: bool,
+    strict: bool,
     result: Result<(crate::awaken_command::AwakenPayload, bool), GiwriError>,
     warnings: Vec<MachineWarning>,
     out: &mut dyn Write,
@@ -1330,11 +1437,16 @@ fn render_awaken_result(
     }
     match result {
         Ok((payload, sound)) => {
+            let only_finished = !payload.outcome.went_wrong.is_empty();
             let rendered = render_success(render_json, warnings, payload, |payload| {
                 crate::awaken_command::render_summary(payload)
             });
             let _ = writeln!(out, "{rendered}");
-            ExitCode::from(if sound { EXIT_SUCCESS } else { EXIT_FAILURE })
+            ExitCode::from(match sound {
+                true if strict && only_finished => EXIT_ONLY_FINISHED,
+                true => EXIT_SUCCESS,
+                false => EXIT_FAILURE,
+            })
         }
         Err(error) => report_error(&error, render_json, warnings, out, err),
     }
@@ -2897,10 +3009,7 @@ mod tests {
             "--unsandboxed",
             "--unlinked",
         ]);
-        assert!(
-            stdout.starts_with("ritual succeeded: 1 successes out of 1"),
-            "{stdout}"
-        );
+        assert!(stdout.starts_with("ritual succeeded\n"), "{stdout}");
         assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
@@ -2958,10 +3067,7 @@ mod tests {
             "--unsandboxed",
             "--unlinked",
         ]);
-        assert!(
-            stdout.starts_with("ritual succeeded: 1 successes out of 1"),
-            "{stdout}"
-        );
+        assert!(stdout.starts_with("ritual succeeded\n"), "{stdout}");
         assert_eq!(stderr, "");
         assert_eq!(
             format!("{status:?}"),
@@ -3215,6 +3321,7 @@ mod tests {
         let mut human_err = Vec::new();
         let human_status = render_awaken_result(
             false,
+            false,
             Ok((payload.clone(), true)),
             vec![warning.clone()],
             &mut human_out,
@@ -3234,6 +3341,7 @@ mod tests {
         let mut json_err = Vec::new();
         let json_status = render_awaken_result(
             true,
+            false,
             Ok((payload.clone(), true)),
             vec![warning.clone()],
             &mut json_out,
@@ -3261,6 +3369,7 @@ mod tests {
         let mut bare_err = Vec::new();
         let bare_status = render_awaken_result(
             true,
+            false,
             Ok((payload, true)),
             Vec::new(),
             &mut bare_out,
@@ -5554,10 +5663,7 @@ mod tests {
             stderr.starts_with("warning: capture.exclude[0]:"),
             "human mode prints the warning ahead of the report: {stderr:?}"
         );
-        assert!(
-            stdout.starts_with("ritual succeeded: 1 successes out of 1"),
-            "{stdout}"
-        );
+        assert!(stdout.starts_with("ritual succeeded\n"), "{stdout}");
         assert_eq!(
             format!("{status:?}"),
             format!("{:?}", ExitCode::from(EXIT_SUCCESS)),
@@ -5616,10 +5722,7 @@ mod tests {
             "--unsandboxed",
             "--unlinked",
         ]);
-        assert!(
-            stdout.starts_with("ritual succeeded: 1 successes out of 1"),
-            "{stdout}"
-        );
+        assert!(stdout.starts_with("ritual succeeded\n"), "{stdout}");
         assert!(stderr.is_empty(), "no narrowing, nothing to warn about");
         assert_eq!(
             format!("{status:?}"),

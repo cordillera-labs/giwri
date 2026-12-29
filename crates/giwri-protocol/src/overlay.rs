@@ -80,6 +80,65 @@ pub struct OverlayBranch {
     /// Before quiescence, every other settled fact nothing has claimed yet,
     /// by visit path and node; empty once quiescent.
     pub unclaimed: Vec<OverlayUnclaimed>,
+    /// What went wrong in the branch's final state, whether or not the
+    /// Ritual handled it; absent when nothing did.
+    #[serde(default, skip_serializing_if = "OverlayWentWrong::is_empty")]
+    pub went_wrong: OverlayWentWrong,
+}
+
+/// What went wrong in a branch's final state: every step that ended other
+/// than `resolved` and every loop that ended exhausted, in the last visit of
+/// each loop around it, and every unsuccessful leaf wherever it is. A failure
+/// that a later visit followed was repaired or superseded, and a member that a
+/// fail-fast stop cancelled is told by its group's result; neither is here.
+/// An outcome's authored name never puts a step here.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayWentWrong {
+    /// By visit path, then node, disposition and exit code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<OverlayFailedStep>,
+    /// By visit path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loops: Vec<OverlaySpentLoop>,
+}
+
+impl OverlayWentWrong {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.steps.is_empty() && self.loops.is_empty()
+    }
+}
+
+/// A Summon, or an expansion site, that did not resolve; the members of one
+/// expansion that ended alike share one entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayFailedStep {
+    /// The Summon or site, a node id of the static document.
+    pub node: String,
+    /// Its visit path, empty at the root.
+    pub scope: String,
+    pub disposition: String,
+    /// The exit code of the attempt that settled it, when that one exited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// The mapped keys of the members that ended so, sorted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    /// How many members of the expansion were admitted, when its Summon is a
+    /// template.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub population: Option<usize>,
+}
+
+/// A loop that wanted another visit after its last permitted one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlaySpentLoop {
+    /// The loop's entry, a node id of the static document.
+    pub entry: String,
+    /// The path of its final visit.
+    pub scope: String,
+    /// Its visit budget, all of which it used.
+    pub budget: u32,
 }
 
 /// One loop visit.
@@ -221,6 +280,10 @@ pub struct OverlayResult {
     /// Its outcome set; absent when it has no outcome contract or failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcomes: Option<Vec<String>>,
+    /// The exit code of the attempt that settled it, when that one exited;
+    /// absent for a result no attempt of its own produced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
 }
 
 /// One cohort's result: a group occurrence's, or a Gather's.

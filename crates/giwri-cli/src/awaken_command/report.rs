@@ -1,5 +1,6 @@
 //! Stable human and machine-readable awaken result reports.
 
+use crate::verdict::{Standing, Verdict, show_command, verdict};
 use giwri_grammar::Disposition;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -120,13 +121,17 @@ pub struct OutcomeReport {
     /// not admit it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub claimants: Vec<ClaimantReport>,
+    /// What went wrong in the final state, whether or not the Ritual handled
+    /// it; absent when nothing did.
+    #[serde(default, skip_serializing_if = "OverlayWentWrong::is_empty")]
+    pub went_wrong: OverlayWentWrong,
 }
 
 /// A branch's leaf, claimant and miss: the runtime overlay's shapes (plan
 /// §7.4), defined once in `giwri-protocol`.
 pub use giwri_protocol::{
     OverlayClaimant as ClaimantReport, OverlayLeaf as LeafReport, OverlayMiss as ClaimantMiss,
-    OverlayUnclaimed as UnclaimedReport,
+    OverlayUnclaimed as UnclaimedReport, OverlayWentWrong,
 };
 
 /// The highest admitted visit and frozen budget for one recurrence scope.
@@ -158,6 +163,7 @@ impl OutcomeReport {
         leaves: Vec<LeafReport>,
         unclaimed: Vec<UnclaimedReport>,
         claimants: Vec<ClaimantReport>,
+        went_wrong: OverlayWentWrong,
     ) -> Self {
         let class = |name: &str| leaves.iter().filter(|leaf| leaf.class == name).count();
         let successes = class("success");
@@ -195,6 +201,7 @@ impl OutcomeReport {
             leaves,
             unclaimed,
             claimants,
+            went_wrong,
         }
     }
 
@@ -207,6 +214,7 @@ impl OutcomeReport {
         let mut leaves = Vec::new();
         let mut unclaimed = Vec::new();
         let mut claimants = Vec::new();
+        let mut went_wrong = OverlayWentWrong::default();
         for branch in branches {
             for cycle in &branch.cycles {
                 merge_cycle_progress(&mut cycles, cycle.clone());
@@ -227,6 +235,16 @@ impl OutcomeReport {
                     claimants.push(claimant.clone());
                 }
             }
+            for step in &branch.went_wrong.steps {
+                if !went_wrong.steps.contains(step) {
+                    went_wrong.steps.push(step.clone());
+                }
+            }
+            for spent in &branch.went_wrong.loops {
+                if !went_wrong.loops.contains(spent) {
+                    went_wrong.loops.push(spent.clone());
+                }
+            }
         }
         Self::of_consumer(
             cycles.into_values().collect(),
@@ -234,6 +252,7 @@ impl OutcomeReport {
             leaves,
             unclaimed,
             claimants,
+            went_wrong,
         )
     }
 }
@@ -317,7 +336,7 @@ pub(crate) fn render_graph_instance_outcome(answer: &GraphInstanceOutcomeReport)
     let mut lines = vec![format!(
         "graph instance {}: {}",
         answer.graph_instance,
-        outcome_summary("ritual", &answer.outcome)
+        format!("ritual {}", verdict(&answer.outcome).words)
     )];
     for cycle in &answer.outcome.cycles {
         lines.push(format!(
@@ -327,9 +346,9 @@ pub(crate) fn render_graph_instance_outcome(answer: &GraphInstanceOutcomeReport)
     }
     for branch in &answer.branches {
         lines.push(format!(
-            "  leaf {}: {}",
+            "  leaf {}: branch {}",
             branch.leaf_continuation,
-            outcome_summary("branch", &branch.outcome)
+            verdict(&branch.outcome).words
         ));
         render_consumer_frontier(&branch.outcome, &mut lines);
     }
@@ -395,59 +414,6 @@ fn render_consumer_frontier(outcome: &OutcomeReport, lines: &mut Vec<String>) {
     }
 }
 
-/// How many leaves `count` is.
-fn leaves(count: usize) -> String {
-    if count == 1 {
-        "1 leaf".to_owned()
-    } else {
-        format!("{count} leaves")
-    }
-}
-
-fn outcome_summary(subject: &str, outcome: &OutcomeReport) -> String {
-    match outcome.frontier {
-        OutcomeFrontier::Open => {
-            let observed = outcome.successes + outcome.failures + outcome.ambiguous;
-            if let Some(fraction) = &outcome.provisional_success_fraction {
-                format!(
-                    "open frontier; {} live claimant(s); {} successes, {} failures, {} ambiguous among {} observed outcomes (provisional {fraction})",
-                    outcome.pending,
-                    outcome.successes,
-                    outcome.failures,
-                    outcome.ambiguous,
-                    observed
-                )
-            } else {
-                format!(
-                    "open frontier; {} live claimant(s); no observed outcomes",
-                    outcome.pending
-                )
-            }
-        }
-        OutcomeFrontier::Unfinished => "unfinished; no leaves".to_owned(),
-        OutcomeFrontier::Closed if outcome.successes == 0 => format!(
-            "{subject} failed: 0 successes out of {} ({} failures, {} exhausted, {} blocked)",
-            leaves(outcome.failures),
-            outcome.failures,
-            outcome.exhausted,
-            outcome.blocked
-        ),
-        OutcomeFrontier::Closed if outcome.failures > 0 => format!(
-            "{subject} partially succeeded: {} successes out of {} ({} failures, {} exhausted, {} blocked)",
-            outcome.successes,
-            leaves(outcome.successes + outcome.failures + outcome.ambiguous),
-            outcome.failures,
-            outcome.exhausted,
-            outcome.blocked
-        ),
-        OutcomeFrontier::Closed => format!(
-            "{subject} succeeded: {} successes out of {}",
-            outcome.successes,
-            leaves(outcome.successes + outcome.failures + outcome.ambiguous)
-        ),
-    }
-}
-
 /// The selected branch and child created by `resume`. `child` is absent only
 /// when the branch had no resumable work, in which case no continuation is
 /// admitted.
@@ -475,6 +441,9 @@ pub(super) fn summary_line(payload: &AwakenPayload) -> String {
         }
     }
     let instance = &payload.graph_instance;
+    if let Some(command) = show_command(instance, &payload.outcome.went_wrong) {
+        let _ = write!(summary, "\nSee what it produced with `{command}`");
+    }
     let _ = write!(
         summary,
         "\nGraphInstance: {instance} (inspect with `giwri report {instance}`)"
@@ -507,39 +476,8 @@ fn run_summary_line(payload: &AwakenPayload) -> String {
 
 pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
     let outcome = &payload.outcome;
-    let mut summary = if outcome.frontier == OutcomeFrontier::Open {
-        let observed = outcome.successes + outcome.failures + outcome.ambiguous;
-        if let Some(fraction) = &outcome.provisional_success_fraction {
-            format!(
-                "ritual still open: {} successes, {} failures, and {} ambiguous among {} observed outcomes; {} live claimant(s) (provisional success fraction {fraction}, no final fraction)",
-                outcome.successes, outcome.failures, outcome.ambiguous, observed, outcome.pending
-            )
-        } else {
-            format!(
-                "ritual still open: no observed outcomes; {} live claimant(s) (no final fraction)",
-                outcome.pending
-            )
-        }
-    } else if outcome.frontier == OutcomeFrontier::Unfinished {
-        "ritual unfinished: no leaf and no live claimant recorded".to_owned()
-    } else if outcome.successes == 0 {
-        let total = leaves(outcome.successes + outcome.failures + outcome.ambiguous);
-        format!(
-            "ritual failed: 0/{total} succeeded ({} failures; {} exhausted, {} blocked)",
-            outcome.failures, outcome.exhausted, outcome.blocked
-        )
-    } else {
-        let total = leaves(outcome.successes + outcome.failures + outcome.ambiguous);
-        let state = if outcome.failures == 0 {
-            "ritual succeeded"
-        } else {
-            "ritual partially succeeded"
-        };
-        format!(
-            "{state}: {} successes out of {total} ({} failures; {} exhausted, {} blocked)",
-            outcome.successes, outcome.failures, outcome.exhausted, outcome.blocked
-        )
-    };
+    let Verdict { standing, words } = verdict(outcome);
+    let mut summary = format!("ritual {words}");
     if !outcome.unclaimed.is_empty() {
         let _ = write!(
             summary,
@@ -547,16 +485,18 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
             outcome.unclaimed.len()
         );
     }
-    if outcome.frontier == OutcomeFrontier::Open || outcome.failures + outcome.ambiguous > 0 {
-        // Everything that did not resolve, except a member cancelled before
-        // it began: a Waking attempted, a boundary crossing, or an expansion
-        // site whose collection has no membership.
+    if standing != Standing::Succeeded {
+        // What the engine said of each step that did not resolve, except a
+        // member cancelled before it began: the sentence above names the
+        // step, not why.
         let details: Vec<String> = payload
             .visits
             .iter()
             .filter(|visit| {
                 visit.disposition != "resolved"
                     && (visit.attempted || visit.disposition != "cancelled")
+                    && (visit.diagnostic.is_some()
+                        || visit.disposition == Disposition::PublishAmbiguous.key())
             })
             .map(render_unresolved_visit)
             .collect();
@@ -565,9 +505,17 @@ pub(super) fn summary_line_for_visits(payload: &AwakenPayload) -> String {
             summary.push_str(&details.join(", "));
         }
     }
-    if !outcome.cycles.is_empty() {
-        let visits = outcome
-            .cycles
+    let running: Vec<&CycleProgress> = outcome
+        .cycles
+        .iter()
+        // A spent loop's rounds are in the sentence already.
+        .filter(|cycle| {
+            let mut spent = outcome.went_wrong.loops.iter();
+            !spent.any(|spent| spent.entry == cycle.entry)
+        })
+        .collect();
+    if !running.is_empty() {
+        let visits = running
             .iter()
             .map(|cycle| {
                 format!(
@@ -610,8 +558,9 @@ fn render_unresolved_visit(visit: &AwakenVisit) -> String {
 mod tests {
     use super::{
         AwakenPayload, AwakenVisit, CycleProgress, GraphInstanceOutcomeReport, LeafOutcomeReport,
-        OutcomeFrontier, OutcomeReport, ResumeReport, is_sound, merge_cycle_progress,
-        outcome_summary, render_graph_instance_outcome, summary_line, summary_line_for_visits,
+        OutcomeFrontier, OutcomeReport, OverlayWentWrong, ResumeReport, is_sound,
+        merge_cycle_progress, render_graph_instance_outcome, summary_line, summary_line_for_visits,
+        verdict,
     };
     use std::collections::BTreeMap;
 
@@ -642,40 +591,26 @@ mod tests {
             leaves: Vec::new(),
             unclaimed: Vec::new(),
             claimants: Vec::new(),
+            went_wrong: OverlayWentWrong::default(),
         }
     }
 
     #[test]
-    fn outcome_summaries_distinguish_every_frontier_and_terminal_result() {
+    fn verdicts_distinguish_every_frontier_and_terminal_result() {
         let open = outcome(OutcomeFrontier::Open, 1, 0, 1, 2, None, Some("1/2"));
-        assert!(outcome_summary("ritual", &open).contains("1 successes, 0 failures, 1 ambiguous"));
-        assert!(outcome_summary("ritual", &open).contains("provisional 1/2"));
-
-        let open_without_observations = outcome(OutcomeFrontier::Open, 0, 0, 0, 1, None, None);
-        assert!(
-            outcome_summary("ritual", &open_without_observations).contains("no observed outcomes")
-        );
-
-        let unfinished = outcome(OutcomeFrontier::Unfinished, 0, 0, 0, 0, None, None);
+        let words = |outcome: &OutcomeReport| verdict(outcome).words;
         assert_eq!(
-            outcome_summary("ritual", &unfinished),
-            "unfinished; no leaves"
+            words(&open),
+            "still open: 1 of 1 end succeeded so far; 1 running or interrupted; 2 live claimant(s)"
         );
-
-        let failed = outcome(OutcomeFrontier::Closed, 0, 2, 0, 0, Some("0/2"), None);
-        assert!(outcome_summary("ritual", &failed).contains("ritual failed: 0 successes out of 2"));
-
+        let mut closed = outcome(OutcomeFrontier::Closed, 0, 2, 0, 0, Some("0/2"), None);
+        assert_eq!(words(&closed), "failed: 0 of 2 ends succeeded");
+        closed.blocked = 1;
+        assert_eq!(words(&closed), "failed: 0 of 2 ends succeeded; 1 blocked");
         let partial = outcome(OutcomeFrontier::Closed, 1, 1, 0, 0, Some("1/2"), None);
-        assert!(
-            outcome_summary("branch", &partial)
-                .contains("branch partially succeeded: 1 successes out of 2")
-        );
-
+        assert_eq!(words(&partial), "partly succeeded: 1 of 2 ends");
         let succeeded = outcome(OutcomeFrontier::Closed, 2, 0, 0, 0, Some("2/2"), None);
-        assert!(
-            outcome_summary("ritual", &succeeded)
-                .contains("ritual succeeded: 2 successes out of 2")
-        );
+        assert_eq!(words(&succeeded), "succeeded");
     }
 
     /// A partial run names its unresolved visits and each loop's progress.
@@ -697,7 +632,7 @@ mod tests {
                 member: None,
                 disposition: "execution_failed".to_owned(),
                 attempted: true,
-                diagnostic: None,
+                diagnostic: Some("the image cannot start".to_owned()),
                 created: None,
                 caches: Vec::new(),
             }],
@@ -707,8 +642,8 @@ mod tests {
         });
         assert_eq!(
             summary,
-            "ritual partially succeeded: 1 successes out of 2 leaves (1 failures; 0 exhausted, 0 blocked); \
-             not resolved: review (execution_failed); review visit 2/3"
+            "ritual partly succeeded: 1 of 2 ends; \
+             not resolved: review (execution_failed: the image cannot start); review visit 2/3"
         );
     }
 
@@ -728,53 +663,6 @@ mod tests {
         assert!(rendered.contains("cleanup: rm -rf -- '/project with space/.giwri/scratch/id'"));
         let json = serde_json::to_string(&payload).unwrap();
         assert!(json.contains("/project with space/.giwri/scratch/id"));
-    }
-
-    /// An outcome counts §6's leaves, and says so.
-    #[test]
-    fn summaries_count_leaves() {
-        let consumer = |frontier, successes, failures| {
-            outcome(frontier, successes, failures, 0, 0, None, None)
-        };
-        let summarize = |report: OutcomeReport| {
-            summary_line_for_visits(&AwakenPayload {
-                graph_instance: INSTANCE.to_owned(),
-                entries: Vec::new(),
-                sandbox: "linux".to_owned(),
-                visits: Vec::new(),
-                retained_scratch: Vec::new(),
-                outcome: report,
-                resume: None,
-            })
-        };
-        assert_eq!(
-            outcome_summary("ritual", &consumer(OutcomeFrontier::Unfinished, 0, 0)),
-            "unfinished; no leaves"
-        );
-        assert_eq!(
-            outcome_summary("ritual", &consumer(OutcomeFrontier::Closed, 0, 1)),
-            "ritual failed: 0 successes out of 1 leaf (1 failures, 0 exhausted, 0 blocked)"
-        );
-        assert_eq!(
-            outcome_summary("branch", &consumer(OutcomeFrontier::Closed, 1, 1)),
-            "branch partially succeeded: 1 successes out of 2 leaves (1 failures, 0 exhausted, 0 blocked)"
-        );
-        assert_eq!(
-            outcome_summary("ritual", &consumer(OutcomeFrontier::Closed, 3, 0)),
-            "ritual succeeded: 3 successes out of 3 leaves"
-        );
-        assert_eq!(
-            summarize(consumer(OutcomeFrontier::Unfinished, 0, 0)),
-            "ritual unfinished: no leaf and no live claimant recorded"
-        );
-        assert_eq!(
-            summarize(consumer(OutcomeFrontier::Closed, 0, 2)),
-            "ritual failed: 0/2 leaves succeeded (2 failures; 0 exhausted, 0 blocked)"
-        );
-        assert_eq!(
-            summarize(consumer(OutcomeFrontier::Closed, 1, 0)),
-            "ritual succeeded: 1 successes out of 1 leaf (0 failures; 0 exhausted, 0 blocked)"
-        );
     }
 
     #[test]
@@ -799,9 +687,7 @@ mod tests {
         assert!(is_sound(&resolved));
         assert_eq!(
             summary_line(&resolved),
-            format!(
-                "ritual succeeded: 1 successes out of 1 leaf (0 failures; 0 exhausted, 0 blocked)\n{POINTER}"
-            )
+            format!("ritual succeeded\n{POINTER}")
         );
 
         // An outcome nothing claims is a leaf: the note says what may claim
@@ -891,7 +777,7 @@ mod tests {
         assert_eq!(
             summary_line(&payload),
             format!(
-                "ritual succeeded: 1 successes out of 1 leaf (0 failures; 0 exhausted, 0 blocked)\n\
+                "ritual succeeded\n\
                  warning: build[\"a\"]: try 1: cache 'c': discarded: timed out\n\
                  warning: build[\"a\"]: cache 'c': ran empty and unpublished: no overlay\n\
                  {POINTER}"
@@ -987,7 +873,7 @@ mod tests {
         };
         assert_eq!(
             summary_line_for_visits(&payload),
-            "ritual still open: no observed outcomes; 2 live claimant(s) (no final fraction)"
+            "ritual still open: it has not ended anywhere yet; 2 live claimant(s)"
         );
     }
 
@@ -1010,7 +896,7 @@ mod tests {
         };
         assert_eq!(
             summary_line_for_visits(&payload),
-            "ritual unfinished: no leaf and no live claimant recorded"
+            "ritual unfinished: it recorded no end, and nothing is left to run"
         );
     }
 
@@ -1034,9 +920,9 @@ mod tests {
         };
 
         let rendered = render_graph_instance_outcome(&answer);
-        assert!(rendered.contains("graph instance graph: ritual succeeded: 1 successes out of 1"));
+        assert!(rendered.contains("graph instance graph: ritual succeeded\n"));
         assert!(rendered.contains("review visit 2/3 (scope scope)"));
-        assert!(rendered.contains("leaf leaf: branch succeeded: 1 successes out of 1"));
+        assert!(rendered.ends_with("leaf leaf: branch succeeded"));
     }
 
     #[test]
@@ -1075,6 +961,30 @@ mod tests {
         assert_eq!(cycles.values().next().unwrap().budget, 5);
     }
 
+    fn failed(node: &str) -> giwri_protocol::OverlayFailedStep {
+        giwri_protocol::OverlayFailedStep {
+            node: node.to_owned(),
+            scope: String::new(),
+            disposition: "execution_failed".to_owned(),
+            exit_code: Some(2),
+            members: Vec::new(),
+            population: None,
+        }
+    }
+
+    /// What went wrong in a lineage that shares a failed step and a spent
+    /// loop with its sibling, and has a failed step of its `own`.
+    fn wrong(own: &str) -> OverlayWentWrong {
+        OverlayWentWrong {
+            steps: vec![failed("shared"), failed(own)],
+            loops: vec![giwri_protocol::OverlaySpentLoop {
+                entry: "loop".to_owned(),
+                scope: "loop#3".to_owned(),
+                budget: 3,
+            }],
+        }
+    }
+
     /// Sibling lineages share the facts recorded before they forked: the
     /// instance-level report counts a shared leaf, and lists a shared
     /// claimant, once, while each lineage keeps its own.
@@ -1102,23 +1012,37 @@ mod tests {
             current_visit: visit,
             budget: 3,
         };
-        let one = OutcomeReport::of_consumer(
-            vec![cycle(1)],
-            true,
+        let branch = |visit, leaves, own| {
+            let closed = vec![closed.clone()];
+            OutcomeReport::of_consumer(
+                vec![cycle(visit)],
+                true,
+                leaves,
+                Vec::new(),
+                closed,
+                wrong(own),
+            )
+        };
+        let one = branch(
+            1,
             vec![leaf("shared", "success"), leaf("one", "blocked")],
-            Vec::new(),
-            vec![closed.clone()],
+            "one",
         );
-        let two = OutcomeReport::of_consumer(
-            vec![cycle(2)],
-            true,
+        let two = branch(
+            2,
             vec![leaf("shared", "success"), leaf("two", "exhausted")],
-            Vec::new(),
-            vec![closed.clone()],
+            "two",
         );
         assert_eq!((one.successes, one.failures, one.blocked), (1, 1, 1));
         let united = OutcomeReport::of_consumer_branches(&[one.clone(), two.clone()]);
         assert_eq!(united.leaves.len(), 3);
+        assert_eq!(
+            united.went_wrong,
+            OverlayWentWrong {
+                steps: ["shared", "one", "two"].map(failed).to_vec(),
+                ..wrong("one")
+            }
+        );
         assert_eq!(united.claimants.len(), 1);
         assert_eq!(
             (
@@ -1152,6 +1076,7 @@ mod tests {
                     class: "waiting".to_owned(),
                     ..closed.clone()
                 }],
+                OverlayWentWrong::default(),
             )
         };
         let united = OutcomeReport::of_consumer_branches(&[one, working(), working(), two]);

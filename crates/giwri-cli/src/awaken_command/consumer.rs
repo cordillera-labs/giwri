@@ -693,7 +693,11 @@ impl<'r> Driver<'r, '_> {
             self.plan,
             &self.facts,
             &HashSet::new(),
-            self.visits.values(),
+            &self.visits,
+            explain::Ends {
+                attempts: &self.attempts,
+                populations: &self.populations,
+            },
         )
         .expect("the run ended on a step that decided this projection without a fault")
     }
@@ -2821,6 +2825,16 @@ pub(crate) struct PinnedRun {
 }
 
 impl PinnedRun {
+    /// The slots the pinned definition declares for `summon`.
+    pub(crate) fn slots_of(&self, summon: &str) -> impl Iterator<Item = &str> {
+        self.validated
+            .ritual()
+            .summons
+            .iter()
+            .filter(move |(name, _)| name.as_str() == summon)
+            .flat_map(|(_, summon)| summon.slots.keys().map(Name::as_str))
+    }
+
     /// The pinned run of a recovered branch. `project_root` locates a
     /// refusal.
     pub(crate) fn load(
@@ -2980,7 +2994,11 @@ pub(super) fn resume(
             plan,
             &recovered.facts,
             &HashSet::new(),
-            recovered.visits.values(),
+            &recovered.visits,
+            explain::Ends {
+                attempts: &recovered.attempts,
+                populations: &recovered.populations,
+            },
         );
         let payload = AwakenPayload {
             graph_instance: instance.id().to_string(),
@@ -3176,7 +3194,11 @@ mod reuse_tests;
 #[cfg(test)]
 mod revision_tests;
 #[cfg(test)]
+mod show_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod verdict_tests;
 
 #[cfg(test)]
 mod malformed_projection_tests {

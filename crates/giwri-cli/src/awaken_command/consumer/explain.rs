@@ -8,18 +8,19 @@ use super::{GiwriError, Located, PinnedRun, is_publish, recovered_projection};
 use crate::awaken_command::report::{
     ClaimantMiss, ClaimantReport, LeafReport, OutcomeReport, UnclaimedReport,
 };
-use giwri_domain::{RecordId, RecordKind};
+use giwri_domain::{Disposition, RecordId, RecordKind};
 use giwri_engine::LoopVisitRecord;
 use giwri_engine::consumer_admission::{
-    AdmissionFault, AdmissionMiss, AdmissionProjection, ConsumerScheduler, FactFamily,
-    LeafAnnotation,
+    AdmissionFault, AdmissionMiss, AdmissionProjection, ConsumerFact, ConsumerScheduler,
+    FactFamily, LeafAnnotation, LeafClass, VisitPath,
 };
 use giwri_protocol::{
-    OverlayActivation, OverlayAdmission, OverlayAttempts, OverlayResult, OverlayVisit,
+    OverlayActivation, OverlayAdmission, OverlayAttempts, OverlayFailedStep, OverlayResult,
+    OverlaySpentLoop, OverlayVisit, OverlayWentWrong,
 };
 use giwri_ritual::ConsumerExecutionPlan;
 use giwri_store::{ContentStore, LocalObjectStore};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// A visit path as `giwri graph`, `why` and `report` name it: each
@@ -42,13 +43,15 @@ pub(in crate::awaken_command) fn scope_text(
 }
 
 /// The report of one projection: its derived leaves, unclaimed facts and
-/// claimants, with `held` naming the Activations an ambiguity holds open.
-pub(super) fn outcome<'v>(
+/// claimants, with `held` naming the Activations an ambiguity holds open,
+/// and `ends` what each settled Activation's records say beside its fact.
+pub(super) fn outcome(
     scheduler: &ConsumerScheduler<'_>,
     plan: &ConsumerExecutionPlan,
     facts: &AdmissionProjection,
     held: &HashSet<RecordId>,
-    visits: impl IntoIterator<Item = &'v LoopVisitRecord>,
+    visits: &HashMap<VisitPath, LoopVisitRecord>,
+    ends: Ends<'_>,
 ) -> Result<OutcomeReport, AdmissionFault> {
     let frontier = scheduler.frontier(facts, held)?;
     let name = |node: usize| plan.nodes()[node].name.to_string();
@@ -113,13 +116,133 @@ pub(super) fn outcome<'v>(
                 .collect(),
         })
         .collect();
+    let terminal: HashSet<RecordId> = frontier
+        .leaves
+        .iter()
+        .filter(|leaf| leaf.class != LeafClass::Success)
+        .map(|leaf| leaf.fact)
+        .collect();
     Ok(OutcomeReport::of_consumer(
-        super::super::report::cycle_progress(visits),
+        super::super::report::cycle_progress(visits.values()),
         frontier.quiescent(),
         leaves,
         unclaimed,
         claimants,
+        went_wrong(plan, facts, &terminal, visits, ends),
     ))
+}
+
+/// What the records say of each settled Activation beside its fact.
+#[derive(Clone, Copy)]
+pub(super) struct Ends<'a> {
+    /// The governing `WakingResult` of each attempted Activation.
+    pub(super) attempts: &'a HashMap<RecordId, super::Governing>,
+    pub(super) populations: &'a super::mapped::Populations,
+}
+
+/// What went wrong in the final state of `facts`: a fact in the last recorded
+/// visit of every loop around it, or one of the unsuccessful `leaves`, which
+/// nothing followed wherever it is. Sorted, so that it does not depend on the
+/// order in which the run's steps completed.
+fn went_wrong(
+    plan: &ConsumerExecutionPlan,
+    facts: &AdmissionProjection,
+    leaves: &HashSet<RecordId>,
+    visits: &HashMap<VisitPath, LoopVisitRecord>,
+    ends: Ends<'_>,
+) -> OverlayWentWrong {
+    // The highest visit of each loop, in each enclosing visit.
+    type Loop<'a> = (&'a [(usize, u32)], usize);
+    let mut last: HashMap<Loop<'_>, u32> = HashMap::new();
+    for path in visits.keys() {
+        let ((loop_index, ordinal), parent) =
+            path.split_last().expect("a visit path names its visit");
+        let highest = last.entry((parent, *loop_index)).or_default();
+        *highest = (*highest).max(*ordinal);
+    }
+    let stands = |scope: &VisitPath| {
+        scope
+            .iter()
+            .enumerate()
+            .all(|(depth, (index, ordinal))| last[&(&scope[..depth], *index)] == *ordinal)
+    };
+    let place = |fact: &ConsumerFact| {
+        (
+            plan.nodes()[fact.node].name.to_string(),
+            scope_text(plan, &fact.scope),
+        )
+    };
+    let mut admitted: HashMap<(String, String), usize> = HashMap::new();
+    let mut steps: Vec<OverlayFailedStep> = Vec::new();
+    let mut loops = Vec::new();
+    for id in facts.ids() {
+        let fact = facts.fact(*id).expect("a projection lists only its facts");
+        let terminal = leaves.contains(id);
+        let member = (fact.family == FactFamily::Activation)
+            .then(|| fact.occurrences.first())
+            .flatten();
+        if member.is_some() {
+            *admitted.entry(place(fact)).or_default() += 1;
+        }
+        if !terminal && !stands(&fact.scope) {
+            continue;
+        }
+        let disposition = fact.result.as_ref().map(|result| result.disposition);
+        match (fact.family, disposition) {
+            (FactFamily::Exhaustion, _) => loops.push(OverlaySpentLoop {
+                entry: plan.nodes()
+                    [plan.loops()[fact.scope.last().expect("a final visit").0].entry]
+                    .name
+                    .to_string(),
+                scope: scope_text(plan, &fact.scope),
+                budget: visits[&fact.scope].budget(),
+            }),
+            (FactFamily::Activation | FactFamily::Expansion, Some(disposition))
+                if disposition != Disposition::Resolved
+                    && (terminal || disposition != Disposition::Cancelled) =>
+            {
+                let (node, scope) = place(fact);
+                let disposition = disposition.key().to_owned();
+                let exit_code = ends
+                    .attempts
+                    .get(id)
+                    .and_then(|attempt| attempt.conditions.exit_code());
+                let key = member.map(|member| ends.populations.key(*member).to_owned());
+                let alike = steps.iter_mut().find(|step| {
+                    (&step.node, &step.scope, &step.disposition, step.exit_code)
+                        == (&node, &scope, &disposition, exit_code)
+                });
+                if let Some(alike) = alike {
+                    alike.members.extend(key);
+                } else {
+                    steps.push(OverlayFailedStep {
+                        node,
+                        scope,
+                        disposition,
+                        exit_code,
+                        members: key.into_iter().collect(),
+                        population: None,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    for step in &mut steps {
+        step.members.sort();
+        step.population = admitted
+            .get(&(step.node.clone(), step.scope.clone()))
+            .copied();
+    }
+    steps.sort_by(|left, right| {
+        path_key(&left.scope)
+            .cmp(&path_key(&right.scope))
+            .then_with(|| left.node.cmp(&right.node))
+            .then_with(|| left.disposition.cmp(&right.disposition))
+            .then_with(|| left.exit_code.cmp(&right.exit_code))
+    });
+    loops.sort_by(|left, right| path_key(&left.scope).cmp(&path_key(&right.scope)));
+    OverlayWentWrong { steps, loops }
 }
 
 /// One miss, as the report states it.
@@ -318,6 +441,10 @@ pub(crate) fn branch_overlay(
                             .labels
                             .as_ref()
                             .map(|labels| labels.iter().map(ToString::to_string).collect()),
+                        exit_code: recovered
+                            .attempts
+                            .get(&id)
+                            .and_then(|attempt| attempt.conditions.exit_code()),
                     }),
                     attempts: recovered
                         .wakings
@@ -528,7 +655,11 @@ fn derived<T>(
             plan,
             &recovered.facts,
             &held,
-            branch.loop_visits(),
+            &recovered.visits,
+            Ends {
+                attempts: &recovered.attempts,
+                populations: &recovered.populations,
+            },
         )
         .admitted_at(project_root)?
     };

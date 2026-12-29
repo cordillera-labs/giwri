@@ -30,7 +30,7 @@ ambient search:
 EXAMPLE_TOKEN=open-sesame giwri invoke ritual.toml --unlinked --secret api=EXAMPLE_TOKEN
 ```
 
-Expected: `ritual succeeded: 1 successes out of 1 leaf`, and the harvested `witness.txt` reads
+Expected: `ritual succeeded`, and the harvested `witness.txt` reads
 `delivered` — the payload saw `$API_KEY`, and the value itself appears in no
 record, no environment provenance, and no artifact.
 

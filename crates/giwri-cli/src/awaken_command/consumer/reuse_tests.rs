@@ -249,6 +249,23 @@ fn an_exact_hit_admits_its_consumers_as_a_fresh_result_would_and_resumes_settled
         .find(|visit| visit.summon == "second")
         .unwrap();
     assert!(!second.attempted, "a substitution runs no process");
+    let show = |step| {
+        let shown = super::verdict_tests::giwri(project.path(), &["show", "--latest", step]).1;
+        String::from_utf8(shown).unwrap()
+    };
+    // It made no try, and shows the values it was given.
+    let slots = |shown: &str| shown[shown.find("\n\nslot ").unwrap()..].to_owned();
+    assert!(
+        show("first").starts_with("first  resolved (exit 1)  "),
+        "{}",
+        show("first")
+    );
+    assert!(
+        show("second").starts_with("second  resolved  "),
+        "{}",
+        show("second")
+    );
+    assert!(slots(&show("first")).starts_with(&slots(&show("second"))));
 
     let decisions = recorded(project.path(), RecordKind::ReuseDecision, |bytes| {
         ReuseDecision::decode(bytes).unwrap()

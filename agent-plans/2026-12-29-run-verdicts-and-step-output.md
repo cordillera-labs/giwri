@@ -1,7 +1,7 @@
 # Plan: Honest Run Verdicts and Readable Step Output
 
 **Date:** 2026-12-29
-**Status:** Not Started
+**Status:** Complete
 **Scope:** How the CLI says a run ended, and how a person or an agent reads what one step produced. Both are read-only presentation of history that is already recorded: no record, digest, admission rule, or leaf classification changes.
 
 **Consumes:** `agent-plans/2026-12-28-runtime-expansion-and-gather.md`, `docs/cli-presentation-and-machine-contract.md`
@@ -43,9 +43,9 @@ A review that answers `reject` is a valid answer. The headline does not mention 
 
 One function decides the verdict, and `invoke`, `resume`, `report`, `status`, and `list runs` all use it. Today `report.rs` and `run_tree.rs` each word it. The tree marks `finished` with `✗`/`x`, so a list of runs shows which to open. "1 successes" goes away.
 
-`--json` keeps every member it has and gains `outcome.handled`: the failed steps, each with its scope, disposition, exit code, and the count of members, and the exhausted loops with their budgets. It is present only when it is not empty, so protocol version 2 stands.
+`--json` keeps every member it has and gains `outcome.went_wrong`: the failed steps, each with its scope, disposition, exit code, and the count of members, and the exhausted loops with their budgets. It is present only when it is not empty, so protocol version 2 stands. (The proposal called it `handled`. It also names what failed in a run that did not succeed, so `went_wrong` is the true name. The overlay's branches carry it too.)
 
-### 2.3 Exit status (**owner decision O1**)
+### 2.3 Exit status (owner decision O1: **A**, 2026-12-29)
 
 | Option | `finished` exits | Trade |
 |---|---|---|
@@ -66,7 +66,7 @@ giwri show --latest [<step>] …
 
 **Naming a step.** The spelling the tree already prints: `implement` is its latest visit, `implement#3` and `prep#1/implement#3` a particular one, and `review-file[div.py]` one member by its key. A name that matches several members lists them. A name that matches nothing is refused with the names that exist.
 
-**What it may show.** Only what the history kept. A stream no slot claimed and nothing kept says so, with the reason `why` already gives. A step whose Runtime declares secrets keeps no streams by default, and `show` does not change that. Outputs whose bytes were released say `released`.
+**What it may show.** Only what the history kept. A stream no slot claimed and nothing kept says so, with the reason `why` already gives. A step whose Runtime declares secrets keeps no streams by default, and `show` does not change that. An output whose bytes are gone says they are no longer in the project's store: no record distinguishes a release from a loss.
 
 **Printing safely.** The headed view caps each value at 64 KiB, says what it left out, and escapes control characters, so a step cannot drive the reader's terminal. The selector form writes the exact bytes. A value that is not UTF-8 gives its size and digest in the headed view.
 
@@ -74,46 +74,48 @@ giwri show --latest [<step>] …
 
 **Where people find it.** A run that did not simply succeed ends with the command for the first thing that went wrong: `giwri show graph_instance:… review-file[div.py]`. `why` prints the exit code, and points to `show`.
 
-**Owner decision O2:** the name. `show` is recommended. `giwri report <run> <step>` would add no command, but `report` is about the shape of a run and never prints payload bytes.
+**Owner decision O2 (2026-12-29):** a new command, `show`. `giwri report <run> <step>` would add no command, but `report` is about the shape of a run and never prints payload bytes.
 
 ## 4. Implementation checklist
 
 ### 1. Tests first
 
-- [ ] Verdict: all members failed and claimed by a Gather; some failed; an exhausted loop that was claimed; both; each says `finished` and names them
-- [ ] Verdict: a failure in an earlier visit of a loop, or of an outer loop, that a later visit repaired says `succeeded`; a cancelled fail-fast member is not named
-- [ ] Verdict: renaming every authored outcome changes no verdict
-- [ ] Verdict: `invoke`, `resume`, `report`, `status`, and `list runs` agree on one history; several branches keep one verdict each
-- [ ] Exit status per O1, and `outcome.handled` present and absent
-- [ ] `show`: each naming form, an ambiguous name, an unknown name, an unknown slot, `--try` out of range
-- [ ] `show`: file, json, collection, tree, population, claimed and unclaimed streams; discarded, released, and missing values each say which
-- [ ] `show`: control characters are escaped in the headed view and exact with a selector; the cap says what it left out; non-UTF-8 content
-- [ ] `show`: answers while a run holds the registry, and changes no file
-- [ ] `why`: the exit code beside `nonzero_exit`
+- [x] Verdict: all members failed and claimed by a Gather; some failed; an exhausted loop that was claimed; both; each says `finished` and names them
+- [x] Verdict: a failure in an earlier visit of a loop, or of an outer loop, that a later visit repaired says `succeeded`; a cancelled fail-fast member is not named
+- [x] Verdict: renaming every authored outcome changes no verdict
+- [x] Verdict: `invoke`, `resume`, `report`, `status`, and `list runs` agree on one history; several branches keep one verdict each
+- [x] Exit status per O1, and `outcome.went_wrong` present and absent
+- [x] `show`: each naming form, an ambiguous name, an unknown name, an unknown slot, `--try` out of range
+- [x] `show`: file, json, collection, tree, population, claimed and unclaimed streams; discarded, released, and missing values each say which
+- [x] `show`: control characters are escaped in the headed view and exact with a selector; the cap says what it left out; non-UTF-8 content
+- [x] `show`: answers while a run holds the registry, and changes no file
+- [x] `why`: the exit code beside `nonzero_exit`
 
 ### 2. The verdict
 
-- [ ] One verdict function over the runtime overlay, with the last-visit rule
-- [ ] Both renderers and the lists use it; the old sentences go
-- [ ] `outcome.handled`, and exit status per O1
+- [x] One verdict function over the runtime overlay, with the last-visit rule
+- [x] Both renderers and the lists use it; the old sentences go
+- [x] `outcome.went_wrong`, and exit status per O1
 
 ### 3. `giwri show`
 
-- [ ] Step naming over a recorded run, shared with the tree's spelling
-- [ ] The three views, and the reader over the content store
-- [ ] The pointer after a run that did not simply succeed, and the exit code in `why`
+- [x] Step naming over a recorded run, shared with the tree's spelling
+- [x] The three views, and the reader over the content store
+- [x] The pointer after a run that did not simply succeed, and the exit code in `why`
 
 ### 4. Documents
 
-- [ ] `docs/cli-presentation-and-machine-contract.md`: the verdict, `handled`, exit status, `show`
-- [ ] The expected output in the examples' READMEs
+- [x] `docs/cli-presentation-and-machine-contract.md`: the verdict, `went_wrong`, exit status, `show`
+- [x] The expected output in the examples' READMEs
 
 ### 5. Validation
 
-- [ ] Repeat the two failed trial runs: the headline names the failures, and one `show` prints the 53 bytes
-- [ ] Architecture checks, formatting, pedantic Clippy, workspace tests, coverage, `cargo clean`
+- [x] Repeat the two failed trial runs: the headline names the failures, and one `show` prints the 53 bytes
+- [x] Architecture checks, formatting, pedantic Clippy, workspace tests, coverage, `cargo clean`
 
-## 5. Decisions needed before starting
+## 5. Owner decisions
 
-- **O1:** the exit status of a `finished` run. Recommended: 0, with `--strict` giving 3.
-- **O2:** a new `giwri show` command. Recommended: yes.
+Both recommendations were accepted on 2026-12-29, and execution authorized.
+
+- **O1:** a `finished` run exits 0, and `--strict` gives 3.
+- **O2:** `giwri show` is a new command.
