@@ -86,6 +86,10 @@ pub enum CliErrorKind {
     /// `report --latest`: the project has no recorded run, so there is none to
     /// report. Nothing is created to answer it.
     NoRecordedRun,
+    /// `show`: its arguments do not name what it needs, and the command that
+    /// would. Clap cannot say this: whether the first name is a run or a step
+    /// depends on `--latest`.
+    ShowArguments(String),
 }
 
 impl fmt::Display for CliErrorKind {
@@ -165,6 +169,7 @@ impl fmt::Display for CliErrorKind {
             Self::NoRecordedRun => f.write_str(
                 "the project has no recorded run to report; start one with `giwri invoke <ritual>`",
             ),
+            Self::ShowArguments(message) => f.write_str(message),
             Self::MalformedLocalConfig(message) => write!(
                 f,
                 "this machine-local configuration cannot be read: {message}"

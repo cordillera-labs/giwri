@@ -352,6 +352,33 @@ fn reach(adj: &[Vec<usize>], from: usize) -> Vec<bool> {
 }
 
 impl Model {
+    /// The ways expansion site `x` can settle without a membership: a
+    /// `contract_failed` without detail, and one per detail some atom names.
+    #[must_use]
+    pub fn site_failures(&self, x: usize) -> Vec<ResultSpec> {
+        let mut details: BTreeSet<Option<String>> = BTreeSet::from([None]);
+        for alt in self.alts.iter().chain(&self.again_alts).flatten() {
+            for a in &alt.atoms {
+                if let AtomC::Disp(p, Disp::ContractFailed, Some(d)) = a {
+                    if *p == x {
+                        details.insert(Some(d.clone()));
+                    }
+                }
+            }
+        }
+        details
+            .into_iter()
+            .map(|detail| ResultSpec {
+                disp: Disp::ContractFailed,
+                outcome: None,
+                outcomes: vec![],
+                detail,
+                slots: vec![],
+                evidence: vec![],
+            })
+            .collect()
+    }
+
     /// Compile a Ritual under `cfg`. Under revision 8.2's
     /// `RequiredSkeletonBypass`, the 8.1 model is compiled first, the §7.1
     /// analysis finds the bypassed inputs (§4.4 step 3's second clause), the

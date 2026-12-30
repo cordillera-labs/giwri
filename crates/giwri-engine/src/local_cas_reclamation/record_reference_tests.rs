@@ -809,8 +809,6 @@ fn boundary_and_reuse_record_decoders_have_no_cas_payload_edges() {
 fn unsupported_families_and_decoder_fallback_guards_fail_closed() {
     let (_root, content) = local_store();
     let unsupported = [
-        RecordKind::ExpansionInstance,
-        RecordKind::MappedOccurrence,
         RecordKind::Promotion,
         RecordKind::Interment,
         RecordKind::Resurrection,
@@ -1058,6 +1056,9 @@ fn every_record_family_refuses_malformed_bodies_at_its_typed_decoder() {
         RecordKind::AdmissionDecision,
         RecordKind::Exhaustion,
         RecordKind::GroupStop,
+        RecordKind::ExpansionInstance,
+        RecordKind::MappedOccurrence,
+        RecordKind::GatherResolution,
     ];
 
     for kind in supported {
@@ -1069,8 +1070,6 @@ fn every_record_family_refuses_malformed_bodies_at_its_typed_decoder() {
     }
 
     for kind in [
-        RecordKind::ExpansionInstance,
-        RecordKind::MappedOccurrence,
         RecordKind::Promotion,
         RecordKind::Interment,
         RecordKind::Resurrection,
@@ -1081,4 +1080,77 @@ fn every_record_family_refuses_malformed_bodies_at_its_typed_decoder() {
             Err(LocalCasReclamationError::UnsupportedRecordFamily(actual)) if actual == kind
         ));
     }
+}
+
+/// An expansion keeps its collection, a Gather keeps the population and the
+/// directory it delivers, and an occurrence names no payload.
+#[test]
+fn mapped_families_keep_the_payloads_they_name() {
+    let id = RecordId::generate;
+    let owner = id(RecordKind::ExecutionContinuation);
+    let key = |consumer: &str, anchor| {
+        crate::AdmissionRecordKey::new(
+            owner,
+            giwri_grammar::Name::new(consumer).unwrap(),
+            Vec::new(),
+            vec![anchor],
+        )
+        .unwrap()
+    };
+    let observed_at = crate::record_encoding::current_timestamp();
+    let collection = digest(DigestDomain::CollectionValue, b"[]");
+    let instance = crate::ExpansionInstanceRecord::new(
+        id(RecordKind::ExpansionInstance),
+        crate::ExpansionInstanceParts {
+            owner,
+            key: key("site", id(RecordKind::Activation)),
+            collection,
+            provenance: id(RecordKind::ActivationResolution),
+            result: crate::ExpansionResult::Resolved(Vec::new()),
+            observed_at,
+        },
+    )
+    .unwrap();
+    let occurrence = crate::MappedOccurrenceRecord::new(
+        id(RecordKind::MappedOccurrence),
+        owner,
+        instance.id(),
+        0,
+        "a".to_owned(),
+    )
+    .unwrap();
+    let population = digest(DigestDomain::GatherPopulation, b"population");
+    let delivery = digest(DigestDomain::Tree, b"tree");
+    let gather = crate::GatherResolutionRecord::new(
+        id(RecordKind::GatherResolution),
+        crate::GatherResolutionParts {
+            owner,
+            key: key("gather", instance.id()),
+            population,
+            delivery,
+            outcomes: Vec::new(),
+            members: Vec::new(),
+            observed_at,
+        },
+    )
+    .unwrap();
+    for (id, bytes, kept) in [
+        (
+            instance.id(),
+            instance.to_canonical_bytes(),
+            vec![collection],
+        ),
+        (occurrence.id(), occurrence.to_canonical_bytes(), Vec::new()),
+        (
+            gather.id(),
+            gather.to_canonical_bytes(),
+            vec![population, delivery],
+        ),
+    ] {
+        assert_eq!(
+            decode_typed_body(id, id.kind(), &bytes).unwrap(),
+            (id, kept)
+        );
+    }
+    assert!(decode_mapped(RecordKind::Waking, b"{}").is_err());
 }

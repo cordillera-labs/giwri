@@ -212,7 +212,12 @@ fn results_over(m: &Model, x: usize, all: bool) -> Vec<ResultSpec> {
     };
     match n.kind {
         Kind::Summon => n.alphabet.clone(),
-        Kind::Site | Kind::Exhaustion => vec![plain(&[])],
+        // A site resolves, or its collection has no membership (runtime
+        // semantics, "A site can fail").
+        Kind::Site => std::iter::once(plain(&[]))
+            .chain(m.site_failures(x))
+            .collect(),
+        Kind::Exhaustion => vec![plain(&[])],
         Kind::Group | Kind::Gather => {
             let c = n.cohort.as_ref().unwrap();
             let slots: &[&str] = if n.kind == Kind::Gather {
@@ -1330,6 +1335,12 @@ impl<'m> Analyzer<'m> {
         matches!(self.status(sc, s, y, None), AS::Settled(_))
     }
 
+    /// Whether a site settled with a membership. A failed one has no members
+    /// and no cohort.
+    fn expanded(&self, sc: &ScopeAn, s: &AState, site: usize) -> bool {
+        matches!(self.status(sc, s, site, None), AS::Settled(0))
+    }
+
     /// Whether an alternative of `x` holds in `s` (frontier settled, atoms
     /// true, non-optional requirements present).
     fn holds(&self, sc: &ScopeAn, s: &AState, x: usize, alt: &AltC, visit1: bool) -> bool {
@@ -1792,15 +1803,23 @@ impl<'m> Analyzer<'m> {
                     match node.kind {
                         Kind::Summon | Kind::Site => {
                             if m.alts[x].iter().any(|a| self.holds(sc, s, x, a, false)) {
-                                let mut t = s.clone();
-                                t.v[k] = if node.kind == Kind::Site { 2 } else { 1 };
-                                out.push(t);
+                                // A site runs nothing: it settles at once.
+                                let next = if node.kind == Kind::Site {
+                                    2..u16::try_from(self.res[x].len()).unwrap() + 2
+                                } else {
+                                    1..2
+                                };
+                                for v in next {
+                                    let mut t = s.clone();
+                                    t.v[k] = v;
+                                    out.push(t);
+                                }
                             }
                         }
                         Kind::Gather | Kind::Group => {
                             let c = node.cohort.as_ref().unwrap();
                             if let Some(site) = c.site {
-                                if self.settled(sc, s, site) {
+                                if self.expanded(sc, s, site) {
                                     let mut rs: Vec<u16> =
                                         (0..u16::try_from(self.res[x].len()).unwrap()).collect();
                                     if node.kind == Kind::Group && c.fail_fast.is_some() {
@@ -1957,7 +1976,7 @@ impl<'m> Analyzer<'m> {
             }
         }
         // §4.9 item 2 / §5.2 "Templates", revision 8 (round 3, Mo6): in a
-        // state where the site has settled, each template input other than
+        // state where the site has a membership, each template input other than
         // `expansion.item` comes from a strict skeleton ancestor of the
         // site, or from a producer that can never be admitted in this visit.
         if m.cfg.template_inputs == TemplateInputs::Ancestors {
@@ -1965,9 +1984,7 @@ impl<'m> Analyzer<'m> {
                 let Some(site) = m.nodes[t].template_of else {
                     continue;
                 };
-                if !sc.locals.contains(&site)
-                    || !matches!(self.status(sc, s, site, None), AS::Settled(_))
-                {
+                if !sc.locals.contains(&site) || !self.expanded(sc, s, site) {
                     continue;
                 }
                 for (i, inp) in m.nodes[t].inputs.iter().enumerate() {

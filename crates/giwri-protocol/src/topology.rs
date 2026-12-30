@@ -37,6 +37,17 @@ pub struct StaticTopology {
     pub ceilings: TopologyCeilings,
 }
 
+impl StaticTopology {
+    /// Whether the cohort `id` is a Gather, which folds one expansion's whole
+    /// population, rather than a group.
+    #[must_use]
+    pub fn is_gather(&self, id: &str) -> bool {
+        self.cohorts
+            .iter()
+            .any(|cohort| cohort.id == id && cohort.kind == "gather")
+    }
+}
+
 /// One Summon, group, Gather, expansion site, or loop exhaustion.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TopologyNode {

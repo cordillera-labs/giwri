@@ -29,9 +29,8 @@ use crate::secret_requirement::{
     secret_path_variable,
 };
 use crate::vocabulary::ritual_document::{
-    binding, capture_summon, consumer_control as consumer_keys, expansion, gather, gather_slot,
-    nix_package_set, publish_summon, ritual, runtime, runtime_source as source_tag, secret, summon,
-    summon_slot,
+    binding, capture_summon, consumer_control as consumer_keys, expansion, gather, nix_package_set,
+    publish_summon, ritual, runtime, runtime_source as source_tag, secret, summon, summon_slot,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -1026,25 +1025,6 @@ impl SummonSlot {
     }
 }
 
-/// A named semantic output of a gather. The value is engine-produced from the
-/// authoritative population facts, so it has no filesystem adapter.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GatherSlot {
-    pub kind: SlotKind,
-}
-
-impl GatherSlot {
-    fn parse(value: &ValueReader<'_>) -> Result<Self> {
-        let mut reader = value.table()?;
-        if reader.optional(gather_slot::PATH).is_some() {
-            return Err(value.error(DefinitionErrorKind::UnexpectedSlotPath));
-        }
-        let kind = reader.required(gather_slot::KIND)?.keyword()?;
-        reader.finish()?;
-        Ok(Self { kind })
-    }
-}
-
 pub use giwri_domain::Disposition;
 
 /// One explicit mutable-filesystem observation performed by the engine.
@@ -1504,9 +1484,6 @@ impl ConsumerSummon {
     }
 }
 
-/// The one Gather output slot name the V0.0.1 authored surface defines.
-const POPULATION_SLOT: &str = "population";
-
 /// An Expansion site whose item delivery is declared by its template.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsumerExpansion {
@@ -1531,33 +1508,36 @@ impl ConsumerExpansion {
 }
 
 /// A Gather with optional consumer-declared cohort outcomes.
+///
+/// Its one output is its population, which the engine produces and names, so
+/// a Gather declares no slots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsumerGather {
     pub expansion: Name,
     pub member_slot: Name,
-    pub slots: BTreeMap<Name, GatherSlot>,
+    /// Whether the text spells the output out, as every Gather had to before
+    /// 2026-12-30. It says nothing about the Gather; a loader of authored
+    /// text refuses it.
+    pub declares_slots: bool,
     pub outcomes: Option<BTreeMap<Name, crate::CohortOutcome>>,
 }
 
 impl ConsumerGather {
+    /// The slot under which a consumer reads any Gather's population.
+    #[must_use]
+    pub fn output() -> Name {
+        Name::population()
+    }
+
     fn parse(value: &ValueReader<'_>) -> Result<Self> {
         let mut reader = value.table()?;
         let expansion = reader.required(gather::EXPANSION)?.name()?;
         let member_slot = reader.required(gather::MEMBER_SLOT)?.name()?;
-        let mut slots = BTreeMap::new();
-        for (name, slot) in reader.required(gather::SLOTS)?.table()?.entries() {
-            let name = declared_key(name, &slot)?;
-            if name.as_str() != POPULATION_SLOT {
-                return Err(slot.error(DefinitionErrorKind::UndefinedGatherSlot(name)));
-            }
-            let parsed = GatherSlot::parse(&slot)?;
-            if parsed.kind != SlotKind::Collection {
-                return Err(slot.error(DefinitionErrorKind::UndefinedGatherSlotKind(parsed.kind)));
-            }
-            slots.insert(name, parsed);
-        }
-        if slots.is_empty() {
-            return Err(value.error(DefinitionErrorKind::MissingGatherPopulationSlot));
+        let slots = reader.optional(gather::SLOTS);
+        if let Some(slots) = &slots
+            && slots.raw_table()? != Self::spelled_out()
+        {
+            return Err(slots.error(DefinitionErrorKind::UndefinedGatherSlots));
         }
         let outcomes = reader
             .optional(consumer_keys::OUTCOMES)
@@ -1569,9 +1549,16 @@ impl ConsumerGather {
         Ok(Self {
             expansion,
             member_slot,
-            slots,
+            declares_slots: slots.is_some(),
             outcomes,
         })
+    }
+
+    /// The only `slots` table a Gather could ever declare.
+    fn spelled_out() -> toml::Table {
+        let kind = toml::Value::from(SlotKind::Collection.keyword());
+        let population = toml::Table::from_iter([("kind".to_owned(), kind)]);
+        toml::Table::from_iter([(Self::output().to_string(), population.into())])
     }
 }
 

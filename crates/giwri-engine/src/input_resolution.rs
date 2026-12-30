@@ -73,14 +73,17 @@ use crate::typed_input_delivery::{TypedDeliveryProvenance, TypedDeliveryTarget};
 ///
 /// This is the closed V1 matrix from "Evidence inputs — settled for V1", in the
 /// only form runtime resolution needs: `from` values come from an
-/// `ActivationResolution`, `evidence-from` values from the triggering failed
+/// `ActivationResolution` or `GatherResolution`, `evidence-from` values from the triggering failed
 /// Waking's `WakingResult`, and a Capture Summon's engine-produced value from
 /// the recorded `Capture` fact that produced it.
-const fn provenance_kind(source: ValueSource) -> RecordKind {
+const fn provenance_kinds(source: ValueSource) -> &'static [RecordKind] {
     match source {
-        ValueSource::Resolution => RecordKind::ActivationResolution,
-        ValueSource::Capture => RecordKind::Capture,
-        ValueSource::Evidence => RecordKind::WakingResult,
+        ValueSource::Resolution => &[
+            RecordKind::ActivationResolution,
+            RecordKind::GatherResolution,
+        ],
+        ValueSource::Capture => &[RecordKind::Capture],
+        ValueSource::Evidence => &[RecordKind::WakingResult],
     }
 }
 
@@ -134,7 +137,7 @@ impl fmt::Display for InputResolutionError {
                 f,
                 "a '{}' input resolves against {}, not {found}",
                 declared.keyword(),
-                provenance_kind(*declared)
+                provenance_kinds(*declared)[0]
             ),
             Self::MismatchedSourceClass { declared, offered } => write!(
                 f,
@@ -191,7 +194,7 @@ impl PredecessorValue {
         slot: Name,
         value: ImmutableValue,
     ) -> Result<Self, InputResolutionError> {
-        if provenance.kind() == provenance_kind(source) {
+        if provenance_kinds(source).contains(&provenance.kind()) {
             Ok(Self {
                 source,
                 provenance,
@@ -295,7 +298,7 @@ fn decode_provenance(
 ) -> Result<(ValueSource, RecordId), RecordDecodeError> {
     let source = reader.named("source", ValueSource::of_keyword)?;
     let provenance: RecordId = reader.named("provenance", |id| id.parse().ok())?;
-    if provenance.kind() == provenance_kind(source) {
+    if provenance_kinds(source).contains(&provenance.kind()) {
         Ok((source, provenance))
     } else {
         Err(RecordDecodeError::UnexpectedShape {

@@ -8,7 +8,7 @@ This document refines the Gather commitments in `control-execution-semantics.md`
 
 A Gather is a **projection declaration** over one authoritative terminal `ExpansionInstance` population. It is not a winner selector or a reconciliation operator. Under the consumer-declared surface a Gather may additionally declare **count outcomes**, which make it a cohort gate (see [Gather completion and outcomes](#gather-completion-and-outcomes)); that is the only acceptance judgment it can make.
 
-**Runtime status (2026-11-27).** Expansion and Gather are validated on the `giwri_schema = "0.6.0"` surface, and `giwri invoke` refuses them: runtime Expansion/Gather is a later plan, which must meet §4.9 of the [consumer-declared admission plan](../agent-plans/2026-11-07-consumer-declared-admission.md).
+**Runtime status (2026-12-28).** Expansion and Gather run on the `giwri_schema = "0.6.0"` surface. [mapped expansion runtime semantics](mapped-expansion-runtime-semantics.md) fixes the runtime contract, including the directory a Gather's consumer reads, and supersedes this document where the two describe the default projection.
 
 The engine has one canonical total population model. Gather authoring narrows that model into named semantic outputs. Downstream Summons consume those outputs through the ordinary `input` mechanism. A shell command therefore never needs to know how to dereference CAS identities.
 
@@ -124,13 +124,9 @@ A lightweight decision Summon may need only `resolved/total` plus score-like res
 
 Facts not projected remain historical/provenance information rather than hidden semantic context for the consumer.
 
-## Ordering and ordinal remain an M4 encoding decision
+## Ordering is provenance
 
-Mapped occurrence identity and ordinary source/scheduler ordinal are not automatically semantic population identity. M4 must choose a canonical representation for unkeyed populations without accidentally making incidental ordering reuse-affecting.
-
-One strong candidate is to treat an unkeyed population as a canonical multiset of semantic member records, sorting by canonical semantic member bytes while preserving duplicate multiplicity. That is valid only where collection order is not itself part of the mapped semantic item. If a workflow deliberately consumes order, the relevant ordering fact must be projected and thereby become semantic to that consumer.
-
-The non-normative record sketch keeps this choice open; it must be frozen before runtime `GatherPopulation` bytes are persisted.
+Mapped occurrence identity and source ordinal are not semantic population identity. The population is a canonical multiset of member records ordered by their own bytes, as [`gather-population-record-encoding.md`](gather-population-record-encoding.md) settles, so incidental ordering never affects reuse. If a workflow deliberately consumes order, the mapped item carries it and it thereby becomes semantic to that consumer.
 
 ## Named Gather outputs and downstream materialization
 
@@ -138,7 +134,7 @@ A Gather projection produces **named semantic output slots**. The Gather does no
 
 A downstream Summon binds a Gather output through the same ordinary consumer-side `input` declaration used for any other semantic producer. That binding gives GIWRI the authority and instructions needed to resolve/materialize the referenced immutable values into that consumer's private execution view.
 
-For a scalar/summary collection this may produce ordinary canonical JSON at the consumer target. For a projected population of file/tree values, the binding/materialization mechanism presents ordinary files/directories under a deterministic member layout appropriate to the declared semantic shape.
+The `population` output materializes as one directory: a canonical `index.json` and one numbered folder per member. [`mapped-expansion-runtime-semantics.md`](mapped-expansion-runtime-semantics.md) fixes that layout.
 
 The command sees its normal process-visible execution view. It does not receive a requirement to dereference CAS addresses itself.
 
@@ -163,16 +159,15 @@ The authored Gather remains intentionally small:
 [ritual.gather.results]
 expansion   = "runs"
 member-slot = "result"
-slots.population = { kind = "collection" }
 ```
 
-`member-slot` is the first projection shorthand: it selects one declared template slot for the population projection. `population` is the one defined Gather output of this schema version and is a collection semantic value.
+`member-slot` is the first projection shorthand: it selects one declared template slot for the population projection. `population` is the one Gather output of this schema version. It is produced by the engine under that name, so a Gather declares no slots, and it is its own value rather than a `collection` slot: a consumer reads it as a directory, and an Expansion cannot map it.
 
-Accordingly, the parser must accept exactly this Gather output shape. Arbitrary Gather slot names or `file`/`tree` Gather-slot kinds would claim projection/materialization semantics the schema has not defined and therefore require a future `giwri_schema` version rather than permissive acceptance today.
+**[Settled 2026-12-30, owner decision]** The `slots.population = { kind = "collection" }` line every Gather once had to carry is gone: it admitted one spelling, and named the wrong kind. An authored document that has it is refused; recorded text that has it still reads as the same definition. A `slots` table returns only with a projection that gives an author something to choose.
 
 The underlying total population model is richer than this first shorthand. Future schema versions may expose richer projection declarations and named materializable outputs without changing what an Expansion population means.
 
-The minimal/default projection may legitimately omit failure facts that its consumer did not request; that does **not** make failed members disappear from the authoritative total population. A consumer that cares about dispositions, failure membership, mapped items, counts, ordering, retained candidate evidence, or typed terminal detail binds a projection that carries those facts, and those projected facts then correctly participate in its reuse identity.
+**[Settled 2026-12-28, owner decision]** The `population` output is not a minimal projection of successful values. Its index carries every member's key, disposition, detail, and outcomes, so a failed or cancelled member stays visible to the reader, and all of those facts participate in that reader's reuse identity. A future projection may expose further facts, such as retained candidate evidence or the mapped item, and its consumers then depend on those.
 
 ## Gather completion and outcomes
 

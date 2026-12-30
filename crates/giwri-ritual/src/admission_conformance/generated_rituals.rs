@@ -211,7 +211,12 @@ fn render_graph(graph: &Graph, name: Named<'_>, entries: &mut Vec<String>, text:
                 site,
                 forms: declared,
             } => {
-                writeln!(text, "[gather.{own}]\nexpansion='{}'\nmember-slot='out'\nslots.population={{kind='collection'}}", name(*site)).unwrap();
+                writeln!(
+                    text,
+                    "[gather.{own}]\nexpansion='{}'\nmember-slot='out'",
+                    name(*site)
+                )
+                .unwrap();
                 text.push_str(&forms(declared));
             }
         }

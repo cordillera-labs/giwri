@@ -15,6 +15,10 @@ use crate::ritual::{Disp, ResultSpec};
 
 pub const UNSET: u8 = 254;
 
+/// A site settled without a membership: failure `r - SITE_FAILED` of
+/// [`Model::site_failures`]. Any smaller result is its population.
+pub const SITE_FAILED: u8 = 128;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FKind {
     /// An Activation (Summon, site, template member). Its key is its
@@ -272,7 +276,6 @@ pub struct Engine<'m> {
     pub it: Interner,
     table: Vec<Vec<ResultSpec>>,
     cancelled: ResultSpec,
-    plain: ResultSpec,
     /// Violations found while evaluating one admission; committed only when
     /// the evaluation got past its atoms (so a non-holding alternative never
     /// reports).
@@ -355,7 +358,8 @@ impl<'m> Engine<'m> {
         let table = m
             .nodes
             .iter()
-            .map(|n| match n.kind {
+            .enumerate()
+            .map(|(x, n)| match n.kind {
                 Kind::Summon => n.alphabet.clone(),
                 Kind::Group | Kind::Gather => {
                     let slots: &[&str] = if n.kind == Kind::Gather {
@@ -384,7 +388,10 @@ impl<'m> Engine<'m> {
                         })
                         .collect()
                 }
-                Kind::Site | Kind::Exhaustion => vec![spec(Disp::Resolved, None, None, &[])],
+                Kind::Site => std::iter::once(spec(Disp::Resolved, None, None, &[]))
+                    .chain(m.site_failures(x))
+                    .collect(),
+                Kind::Exhaustion => vec![spec(Disp::Resolved, None, None, &[])],
             })
             .collect();
         Self {
@@ -395,7 +402,6 @@ impl<'m> Engine<'m> {
             it: Interner::new(),
             table,
             cancelled: spec(Disp::Cancelled, None, Some("group_stop"), &[]),
-            plain: spec(Disp::Resolved, None, None, &[]),
             scratch: vec![],
             att_memo: RefCell::new(HashMap::new()),
             shadow: None,
@@ -414,7 +420,8 @@ impl<'m> Engine<'m> {
             FS::Pending(_) => None,
             FS::Cancelled { .. } => Some(&self.cancelled),
             FS::Settled(r) => Some(if self.m.nodes[node].kind == Kind::Site {
-                &self.plain
+                // Any population is the one resolved result.
+                &self.table[node][r.saturating_sub(SITE_FAILED - 1) as usize]
             } else {
                 &self.table[node][*r as usize]
             }),
@@ -2039,7 +2046,10 @@ impl<'m> Engine<'m> {
             .facts
             .iter()
             .filter_map(|(f, fs)| match fs {
-                FS::Settled(r) if self.m.nodes[self.it.key(*f).node].kind == Kind::Site => {
+                FS::Settled(r)
+                    if *r < SITE_FAILED
+                        && self.m.nodes[self.it.key(*f).node].kind == Kind::Site =>
+                {
                     Some((*f, *r))
                 }
                 _ => None,
@@ -2155,6 +2165,9 @@ impl<'m> Engine<'m> {
                     continue;
                 }
                 let FS::Settled(pop) = fs else { continue };
+                if *pop >= SITE_FAILED {
+                    continue;
+                }
                 let members: Vec<u32> = st
                     .facts
                     .keys()
@@ -2458,6 +2471,11 @@ impl<'m> Engine<'m> {
                 .populations
                 .iter()
                 .map(|&p| FS::Settled(u8::try_from(p).unwrap()))
+                .chain(
+                    (SITE_FAILED..)
+                        .take(self.table[node].len() - 1)
+                        .map(FS::Settled),
+                )
                 .collect(),
             None => (0..self.m.nodes[node].alphabet.len())
                 .map(|r| FS::Pending(u8::try_from(r).unwrap()))

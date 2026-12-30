@@ -139,13 +139,18 @@ fn check_predicate(
                 }
                 AdmissionAtom::Value { path, comparison } => {
                     let contract = crate::consumer_input_validation::input_contract(ritual, path)?;
-                    if let Some(contract) = contract
-                        && (contract.kind != SlotKind::Json
-                            || !contract
-                                .shape
-                                .as_ref()
-                                .is_some_and(|shape| comparison.is_compatible_with(shape)))
-                    {
+                    let comparable = match contract {
+                        Some(contract) => {
+                            contract.kind == SlotKind::Json
+                                && contract
+                                    .shape
+                                    .as_ref()
+                                    .is_some_and(|shape| comparison.is_compatible_with(shape))
+                        }
+                        // A slot with no contract is a Gather's population.
+                        None => !matches!(path.source, AdmissionValueSource::Slot(_)),
+                    };
+                    if !comparable {
                         return Err(
                             "value comparison requires a compatible constrained JSON scalar",
                         );

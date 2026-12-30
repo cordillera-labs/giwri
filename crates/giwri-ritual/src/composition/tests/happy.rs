@@ -380,7 +380,7 @@ fn the_visitor_namespaces_every_construct_kind_and_reference() {
         "state.t = { kind = \"tree\", initial = \"contract.source\", previous = \"s.out\" }\n",
         "input = [{ evidence-from = \"s.out\", target = \"/e\", access = \"read\" }, { from = \"s.iteration.number\", env = \"N\", when = { producer = \"s\", disposition = \"resolved\" } }]\n",
         "[ritual.expansion.e]\ntemplate = \"s\"\ncollection = \"s.items\"\nkey = \"k\"\n",
-        "[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"out\"\nslots.population = { kind = \"collection\" }\n",
+        "[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"out\"\n",
         "[ritual.group.h]\nmembers = [\"s\"]\noutcomes.x = { all = \"x\" }\n",
         "[ritual.summon.p]\npublish = { from = \"s.out\", destination = \"out/\" }\n",
         "[ritual.contract]\noutcomes = []\nresult = \"s\"\n",

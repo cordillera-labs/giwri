@@ -765,7 +765,7 @@ pub fn overlay_text(topology: &StaticTopology, overlay: &RuntimeOverlay) -> Stri
             let _ = write!(
                 view,
                 "\n  activation {} at {}: {}",
-                activation.node,
+                activation.name(),
                 place(&activation.scope),
                 activation.state
             );
@@ -781,28 +781,7 @@ pub fn overlay_text(topology: &StaticTopology, overlay: &RuntimeOverlay) -> Stri
                 activation.admission.kind, activation.activation
             );
         }
-        for cohort in &branch.cohorts {
-            let _ = write!(
-                view,
-                "\n  group {} at {}: [{}] of {} members",
-                cohort.group,
-                place(&cohort.scope),
-                cohort.outcomes.join(", "),
-                cohort.members.len()
-            );
-            if let Some(stop) = &cohort.stop {
-                let _ = write!(view, ", stopped by {stop}");
-            }
-        }
-        for stop in &branch.stops {
-            let _ = write!(
-                view,
-                "\n  stop of {} at {}: {}",
-                stop.group,
-                place(&stop.scope),
-                stop.stop
-            );
-        }
+        branch_populations(&mut view, topology, branch);
         for claimant in &branch.claimants {
             let _ = write!(
                 view,
@@ -819,6 +798,54 @@ pub fn overlay_text(topology: &StaticTopology, overlay: &RuntimeOverlay) -> Stri
         branch_ends(&mut view, branch);
     }
     view
+}
+
+/// A branch's expansions, cohort results and stops.
+fn branch_populations(
+    view: &mut String,
+    topology: &StaticTopology,
+    branch: &giwri_protocol::OverlayBranch,
+) {
+    for expansion in &branch.expansions {
+        let _ = write!(
+            view,
+            "\n  expansion {} at {}: {} members ({})",
+            expansion.site,
+            place(&expansion.scope),
+            expansion.members.len(),
+            expansion.expansion
+        );
+        if let Some(detail) = &expansion.detail {
+            let _ = write!(view, ", {} {detail}", expansion.disposition);
+        }
+    }
+    for cohort in &branch.cohorts {
+        let _ = write!(
+            view,
+            "\n  {} {} at {}: [{}] of {} members",
+            if topology.is_gather(&cohort.group) {
+                "gather"
+            } else {
+                "group"
+            },
+            cohort.group,
+            place(&cohort.scope),
+            cohort.outcomes.join(", "),
+            cohort.members.len()
+        );
+        if let Some(stop) = &cohort.stop {
+            let _ = write!(view, ", stopped by {stop}");
+        }
+    }
+    for stop in &branch.stops {
+        let _ = write!(
+            view,
+            "\n  stop of {} at {}: {}",
+            stop.group,
+            place(&stop.scope),
+            stop.stop
+        );
+    }
 }
 
 /// A branch's leaves, then the settled facts it has not claimed yet.

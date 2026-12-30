@@ -37,7 +37,7 @@ fn created(payload: &super::super::AwakenPayload, summon: &str) -> Option<usize>
 /// A Capture whose tree a command reads, two Publishes (of the command's
 /// file and of the Capture's tree), and consumers of the Capture's
 /// disposition and of each Publish's.
-const CROSSINGS: &str = concat!(
+pub(super) const CROSSINGS: &str = concat!(
     "\n",
     giwri_grammar::schema_line!(),
     r#"[ritual]
@@ -270,6 +270,13 @@ fn a_conflicting_merge_changes_nothing_and_admits_its_consumer() {
     );
     let (payload, _) = awaken(project.path(), &text).expect("the merge runs");
     assert_eq!(attempted(&payload, "deliver"), ["publish_conflict"]);
+    let (_, shown, _) =
+        super::verdict_tests::giwri(project.path(), &["show", "--latest", "deliver"]);
+    let shown = String::from_utf8(shown).unwrap();
+    assert!(
+        shown.starts_with("deliver  publish_conflict\n\n  conflicted: 1 path"),
+        "the refusal is its detail: {shown}"
+    );
     assert_eq!(attempted(&payload, "announce"), Vec::<String>::new());
     assert_eq!(attempted(&payload, "reconcile"), ["resolved"]);
     assert_eq!(

@@ -6,6 +6,9 @@ fn predicate(text: &str) -> Result<AdmissionPredicate, giwri_grammar::Definition
     AdmissionPredicate::from_authored(&value["p"], "when")
 }
 
+/// Any `slots` table but the one a Gather once had to spell out.
+const GATHER_SLOTS: &str = "ritual.gather.g.slots: a Gather has one output, 'population', and declares no slots; delete this table";
+
 fn ritual(body: &str) -> Result<ConsumerRitual, giwri_grammar::DefinitionError> {
     let value: toml::Value = toml::from_str(&format!(
         "name = 't'
@@ -184,7 +187,7 @@ const DECLARATIONS: &[(&str, &str)] = &[
         "ritual.summon.a.outcomes.execution_failed: invalid gate outcome: 'execution_failed' is a disposition name, reserved; choose another outcome name",
     ),
     (
-        "[gather.g]\nexpansion='e'\nmember-slot='m'\nslots.population={kind='collection'}\noutcomes.skipped='vacuous'",
+        "[gather.g]\nexpansion='e'\nmember-slot='m'\noutcomes.skipped='vacuous'",
         "ritual.gather.g.outcomes.skipped: invalid gate outcome: 'skipped' is a disposition name, reserved; choose another outcome name",
     ),
     (
@@ -277,15 +280,15 @@ const DECLARATIONS: &[(&str, &str)] = &[
     ),
     (
         "[gather.g]\nexpansion='e'\nmember-slot='m'\nslots.population={kind='file', path='/x'}",
-        "ritual.gather.g.slots.population: a gather slot is engine-produced and has no filesystem path adapter",
+        GATHER_SLOTS,
     ),
     (
         "[gather.g]\nexpansion='e'\nmember-slot='m'\nslots.other={kind='collection'}",
-        "ritual.gather.g.slots.other: gather slot 'other' is not defined; V0.0.1 defines only the 'population' Gather output, and richer projections require a future giwri_schema version",
+        GATHER_SLOTS,
     ),
     (
         "[gather.g]\nexpansion='e'\nmember-slot='m'\nslots={}",
-        "ritual.gather.g: the V0.0.1 Gather declares exactly the 'population' collection output, and this gather's 'slots' table never declares it",
+        GATHER_SLOTS,
     ),
     (
         "[group.g]\nmembers=['a']\noutcomes={}",
@@ -412,7 +415,7 @@ const DECLARATIONS: &[(&str, &str)] = &[
     ),
     (
         "[gather.g]\nexpansion='e'\nmember-slot='m'\nslots.population={kind='file'}",
-        "ritual.gather.g.slots.population: gather slot 'population' declares kind 'file', but a 'file' or 'tree' Gather slot would claim materialization semantics this schema version has not defined",
+        GATHER_SLOTS,
     ),
     (
         "[summon.project]\ncommand=['true']",

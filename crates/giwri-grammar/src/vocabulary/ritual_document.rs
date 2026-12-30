@@ -271,19 +271,6 @@ pub mod summon_slot {
     pub const KEYS: &[&str] = &[PATH, STREAM, LIMIT, KIND, SHAPE];
 }
 
-/// One named slot of a gather. Its value is engine-produced, so it has no
-/// filesystem adapter — `path` is claimed here only to refuse it.
-pub mod gather_slot {
-    /// Claimed and refused: a gather slot has no filesystem adapter.
-    pub const PATH: &str = super::summon_slot::PATH;
-    /// The slot's value class.
-    pub const KIND: &str = "kind";
-
-    /// Every key one gather slot admits, including the one it claims in order
-    /// to refuse it with something better than "unknown key".
-    pub const KEYS: &[&str] = &[PATH, KIND];
-}
-
 /// A Capture Summon's body.
 pub mod capture_summon {
     /// The mutable scope observed.
@@ -331,8 +318,9 @@ pub mod gather {
     pub const EXPANSION: &str = "expansion";
     /// The template slot each member contributes.
     pub const MEMBER_SLOT: &str = "member-slot";
-    /// The engine-produced population slots. The table is open: its keys are
-    /// authored slot names, not grammar.
+    /// The table that once declared the one output every Gather has. Claimed
+    /// so that recorded text still reads, and refused where an author writes
+    /// it.
     pub const SLOTS: &str = "slots";
 
     /// Every key one gather admits.
@@ -498,6 +486,7 @@ pub mod acknowledge {
     pub const UNHANDLED_EXHAUSTION: &str = "unhandled_exhaustion";
     pub const UNHANDLED_FAILURE: &str = "unhandled_failure";
     pub const UNHANDLED_OUTCOME: &str = "unhandled_outcome";
+    pub const UNSTATED_AMBIGUOUS_RETRY: &str = "unstated_ambiguous_retry";
     pub const KEYS: &[&str] = &[
         COHORT_COVERAGE_GAP,
         COHORT_COVERAGE_UNEXAMINED,
@@ -508,6 +497,7 @@ pub mod acknowledge {
         UNHANDLED_EXHAUSTION,
         UNHANDLED_FAILURE,
         UNHANDLED_OUTCOME,
+        UNSTATED_AMBIGUOUS_RETRY,
     ];
 }
 

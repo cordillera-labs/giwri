@@ -7,14 +7,11 @@ giwri_schema = "0.6.0"
 #
 # - Planning loops until `plan_check` says the plan is ready.
 # - Implementation must pass three test suites, run as one fail-fast group,
-#   and then two code reviews, run as a second group.
+#   and then one code review per group of files, fanned out over whatever
+#   groups `split` finds and gathered whole.
 # - The outer loop restarts at `prep` when the final review asks for another
 #   feature round. Every inner loop then restarts at visit 1 with a fresh
 #   budget, and its previous-visit inputs start absent again.
-#
-# The plan's specimen fans the code reviews out over a collection (`split`,
-# an Expansion and a Gather). Expansion is not implemented yet, so this
-# example reviews with a static group of two reviewers instead.
 
 [ritual]
 name = "feature-loop"
@@ -103,7 +100,7 @@ max_visits = { from = "invocation.impl_rounds" }
 # Visit 1: planning said ready, or planning ran out of rounds (then `plan.draft` is the last draft).
 when = { any = [{ producer = "plan_check", outcome = "ready" }, { exhausted = "plan" }] }
 # Later visits: the tests failed, or the code reviews asked for changes.
-again = { any = [{ producer = "test_shards", outcome = "fail" }, { producer = "code_reviews", outcome = "changes" }] }
+again = { any = [{ producer = "test_shards", outcome = "fail" }, { producer = "code_review_results", outcome = "changes" }] }
 # Each feature round re-implements from the captured project. Carrying work
 # across feature rounds would be a `prep` state.
 state.work = { kind = "tree", initial = "project.capture", previous = "implement.work" }
@@ -118,7 +115,7 @@ input = [
   { from = "unit_tests.report", target = "/in/last-unit.txt", access = "read", optional = true },
   { from = "integration_tests.report", target = "/in/last-integration.txt", access = "read", optional = true },
   { from = "e2e_tests.report", target = "/in/last-e2e.txt", access = "read", optional = true },
-  { from = "code_reviews.disposition", target = "/in/last-reviews.json", access = "read", optional = true },
+  { from = "code_review_results.population", target = "/in/last-reviews", access = "read", optional = true },
   { from = "implement.iteration.number", env = "ATTEMPT" },
 ]
 binding = [{ kind = "create", path = "/out/" }]
@@ -159,40 +156,56 @@ fail-fast = { stop-on = ["fail", { disposition = ["execution_failed", "contract_
 outcomes.pass = { all = "pass" }
 outcomes.fail = "stopped"
 
-# ── Code review: a static group until Expansion lands ────────────────
-# Scripted: the core reviewer asks for changes on attempt 2 and approves on
+# ── Code review: one per group of files ──────────────────────────────
+# Scripted: two groups of files, `api` and `core`.
+[ritual.summon.split]
+command = ["/bin/sh", "-c", "printf '[{\"group_id\":\"api\",\"files\":[\"src/greeting.txt\"]},{\"group_id\":\"core\",\"files\":[\"attempt\"]}]' > out/groups.json"]
+when = { producer = "test_shards", outcome = "pass" }
+input = [
+  { from = "implement.work", target = "/in/work", access = "read" },
+  { from = "plan.draft", target = "/in/plan", access = "read" },
+]
+binding = [{ kind = "create", path = "/out/" }]
+slots.groups = { path = "/out/groups.json", kind = "collection" }
+
+# One `code_review` per element of the collection. The membership is recorded
+# before any review starts, so a resumed run reviews the same groups.
+[ritual.expansion.code_reviews]
+template = "code_review"
+collection = "split.groups"
+key = "group_id"                       # the item field that gives each member a stable identity
+
+# The template: its `expansion.item` input is the element it reviews.
+# Scripted: the review of `core` asks for changes on attempt 2 and approves on
 # attempt 3.
-[ritual.summon.review_api]
-command = ["/bin/sh", "-c", "printf '{\"approve\":true}' > out/notes.json"]
-when = { producer = "test_shards", outcome = "pass" }
-input = [{ from = "implement.work", target = "/in/work", access = "read" }]
+[ritual.summon.code_review]
+command = ["/bin/sh", "-c", "if grep -q '\"group_id\":\"core\"' in/group.json && [ \"$(cat in/work/attempt)\" -lt 3 ]; then printf '{\"approve\":false}' > out/notes.json; else printf '{\"approve\":true}' > out/notes.json; fi"]
+input = [
+  { from = "expansion.item", target = "/in/group.json", access = "read" },
+  { from = "implement.work", target = "/in/work", access = "read" },
+]
 binding = [{ kind = "create", path = "/out/" }]
 slots.notes = { path = "/out/notes.json", kind = "json", shape = { type = "object", fields = { approve = { type = "boolean" } } } }
 outcomes.approve = { value = "notes.approve", eq = true }
 outcomes.changes = { value = "notes.approve", eq = false }
 
-[ritual.summon.review_core]
-command = ["/bin/sh", "-c", "if [ \"$(cat in/work/attempt)\" -lt 3 ]; then printf '{\"approve\":false}' > out/notes.json; else printf '{\"approve\":true}' > out/notes.json; fi"]
-when = { producer = "test_shards", outcome = "pass" }
-input = [{ from = "implement.work", target = "/in/work", access = "read" }]
-binding = [{ kind = "create", path = "/out/" }]
-slots.notes = { path = "/out/notes.json", kind = "json", shape = { type = "object", fields = { approve = { type = "boolean" } } } }
-outcomes.approve = { value = "notes.approve", eq = true }
-outcomes.changes = { value = "notes.approve", eq = false }
-
-# A cohort gate without execution control: both reviews run to completion.
-[ritual.group.code_reviews]
-members = ["review_api", "review_core"]
-outcomes.approved = { all = "approve" }
-outcomes.changes = { fewer-than = "100%", of = "approve" }   # a crashed review counts as not approving
+# A cohort gate with an artifact. Every review runs to completion, and a
+# consumer reads `population` as one directory: `index.json` lists every
+# member, and each member with notes has them at `<folder>/value`.
+[ritual.gather.code_review_results]
+expansion = "code_reviews"
+member-slot = "notes"
+# Both count the reviews that object, so when `split` finds no groups there is
+# no objection and the code is approved. A crashed review objects.
+outcomes.approved = { fewer-than = 1, of = ["changes", { disposition = ["execution_failed", "contract_failed"] }] }
+outcomes.changes = { at-least = 1, of = ["changes", { disposition = ["execution_failed", "contract_failed"] }] }
 
 # ── Outer gate ───────────────────────────────────────────────────────
 [ritual.summon.review]                 # gate: "is the feature acceptable?"
 command = ["/bin/sh", "-c", "if [ \"$FEATURE_ROUND\" -lt \"$ACCEPT_ROUND\" ]; then printf '\"round %s: also greet in a third language\"' \"$FEATURE_ROUND\" > out/feedback.json; printf '{\"accept\":false}' > out/decision.json; else printf '{\"accept\":true}' > out/decision.json; fi"]
-when = { producer = "code_reviews", outcome = "approved" }
+when = { producer = "code_review_results", outcome = "approved" }
 input = [
-  { from = "review_api.notes", target = "/in/reviews/api.json", access = "read" },
-  { from = "review_core.notes", target = "/in/reviews/core.json", access = "read" },
+  { from = "code_review_results.population", target = "/in/reviews", access = "read" },
   { from = "implement.work", target = "/in/work", access = "read" },
   { from = "plan.draft", target = "/in/plan", access = "read" },
   { from = "prep.iteration.number", env = "FEATURE_ROUND" },
@@ -221,20 +234,21 @@ input = [
   { from = "unit_tests.report", target = "/in/unit.txt", access = "read", optional = true },
   { from = "integration_tests.report", target = "/in/integration.txt", access = "read", optional = true },
   { from = "e2e_tests.report", target = "/in/e2e.txt", access = "read", optional = true },
-  { from = "review_api.notes", target = "/in/reviews/api.json", access = "read", optional = true },
-  { from = "review_core.notes", target = "/in/reviews/core.json", access = "read", optional = true },
+  { from = "code_review_results.population", target = "/in/reviews", access = "read", optional = true },
 ]
 # Outer exhaustion (`prep` out of feature rounds) is handled by nothing, so it
 # ends as an `exhausted` leaf.
 
 # What this Ritual leaves unhandled on purpose. `giwri check` marks these
 # reports acknowledged, and `giwri check --strict` fails on any other.
-# - A failed Summon ends its path as a failure leaf; nothing repairs it.
+# - A failed Summon ends its path as a failure leaf; nothing repairs it. So
+#   does an expansion whose collection has a bad or repeated `group_id`.
 # - `prep` running out of feature rounds ends as an exhausted leaf.
 # - `implement` and `escalate` read the test reports optionally, and a
 #   fail-fast stop decides whether a cancelled suite left one: these reads
 #   are timing-dependent by design, each named by the reference it reads.
 [ritual.acknowledge]
+code_reviews = { unhandled_failure = ["contract_failed"] }
 deliver = { unhandled_failure = ["execution_failed"] }
 escalate = { timing_dependent_input = ["e2e_tests.report", "integration_tests.report", "unit_tests.report"], unhandled_failure = ["execution_failed"] }
 implement = { timing_dependent_input = ["e2e_tests.report", "integration_tests.report", "unit_tests.report"], unhandled_failure = ["contract_failed", "execution_failed"] }
@@ -242,3 +256,4 @@ plan = { unhandled_failure = ["contract_failed", "execution_failed"] }
 plan_check = { unhandled_failure = ["contract_failed", "execution_failed"] }
 prep = { unhandled_exhaustion = true, unhandled_failure = ["contract_failed", "execution_failed"] }
 review = { unhandled_failure = ["contract_failed", "execution_failed"] }
+split = { unhandled_failure = ["contract_failed", "execution_failed"] }

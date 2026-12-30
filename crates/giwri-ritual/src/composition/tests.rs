@@ -6,6 +6,7 @@ use giwri_grammar::{ConsumerRitual, ConsumerRitualDocument, DiagnosticCapture};
 use std::collections::BTreeMap;
 
 mod acknowledgements;
+mod authoring;
 mod edges;
 mod happy;
 mod parent_local;

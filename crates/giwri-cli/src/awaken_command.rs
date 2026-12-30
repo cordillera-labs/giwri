@@ -1036,6 +1036,14 @@ fn graph_instance_admission_error(location: &Path, detail: String) -> GiwriError
     ))
 }
 
+/// A refusal over a run that is already recorded, whose steps may have run.
+fn recorded_run_error(location: &Path, detail: String) -> GiwriError {
+    GiwriError::from(ExecError::new(
+        location.display().to_string(),
+        ExecErrorKind::RecordedRunRefused(detail),
+    ))
+}
+
 fn graph_instance_admission_result<T, E: std::fmt::Display>(
     location: &Path,
     result: Result<T, E>,

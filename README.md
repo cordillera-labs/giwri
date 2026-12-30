@@ -95,7 +95,8 @@ residue and is never harvested as workflow evidence.
 Use `giwri list rituals` or bare `giwri invoke` to discover project Rituals;
 pass the chosen document path to `giwri invoke`. The invocation prints a typed
 `GraphInstance` ID; inspect it with `giwri report --latest`, or with
-`giwri report <graph-instance-id>` for an earlier run. To start tracking a
+`giwri report <graph-instance-id>` for an earlier run. `giwri show --latest
+<step>` prints what one of its steps produced. To start tracking a
 document's definition history, run `giwri ritual track <path> --name <alias>`
 and add the reported stanza to `giwri.toml` yourself.
 `giwri ritual status <path>` shows its current history selection and, for a

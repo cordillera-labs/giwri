@@ -24,7 +24,7 @@ const VISITED: &str = concat!(
     "  { from = \"contract.source\", target = \"/c\", access = \"read\", optional = true },\n",
     "]\n",
     "[ritual.expansion.e]\ntemplate = \"s\"\ncollection = \"s.items\"\nkey = \"k\"\n",
-    "[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"out\"\nslots.population = { kind = \"collection\" }\n",
+    "[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"out\"\n",
     "[ritual.group.h]\nmembers = [\"s\"]\noutcomes.x = { all = \"x\" }\n",
     "[ritual.summon.p]\npublish = { from = \"s.out\", destination = \"out/\" }\n",
     "[ritual.contract]\noutcomes = []\nresult = \"s\"\n",
@@ -222,10 +222,22 @@ fn a_fill_local_check_reads_a_gathers_slots_and_labels() {
             name("pop"),
             giwri_grammar::ValueContract::opaque(giwri_grammar::SlotKind::Tree),
         );
-        assert_eq!(
-            checks_code(document.ritual(), &output),
-            Some("invalid_contract")
-        );
+        for (slot, why) in [
+            (
+                "population",
+                "'g.population' is a Gather's population, which only an input of the same Ritual can read",
+            ),
+            ("other", "'g.other' is no slot of a producer of this Ritual"),
+        ] {
+            output.output_from.get_mut(&name("pop")).unwrap().slot = name(slot);
+            let fault = crate::composition::checks::fill_local(document.ritual(), &output)
+                .err()
+                .unwrap();
+            assert_eq!(
+                (fault.code.keyword(), fault.message.as_str()),
+                ("invalid_contract", why)
+            );
+        }
     }
 }
 

@@ -95,6 +95,19 @@ fn check_expansions(ritual: &ConsumerRitual) -> Result<(), ConsumerRefusal> {
                 ),
             );
         }
+        if let Some((outer, _)) = ritual
+            .expansions
+            .iter()
+            .find(|(_, outer)| outer.template == site.collection.producer)
+        {
+            return refuse(
+                "collection",
+                format!(
+                    "'{}' runs once per member of expansion '{outer}'; nested expansion is not supported",
+                    site.collection.producer
+                ),
+            );
+        }
         if let Some(first) = sites.insert(&site.template, name) {
             return Err(ConsumerRefusal::new(
                 Code::UnsupportedTemplate,

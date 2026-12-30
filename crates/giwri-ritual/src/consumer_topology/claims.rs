@@ -55,9 +55,18 @@ pub(super) fn producers(validation: &Validation<'_>, ordered: &[Ordered]) -> Vec
             let every = (0..model.derived.classes[member].len()).collect();
             claims[member].insert((cohort, By::Cohort, None), every);
         }
+        // It also takes up its site's membership, and nothing when that fails.
+        if let Some(site) = found.site {
+            let resolved = model.derived.classes[site]
+                .iter()
+                .enumerate()
+                .filter(|(_, result)| result.disposition == Disposition::Resolved)
+                .map(|(class, _)| class)
+                .collect();
+            claims[site].insert((cohort, By::Cohort, None), resolved);
+        }
     }
     let mut producers: Vec<TopologyProducer> = (0..model.nodes.len())
-        .filter(|&node| model.nodes[node].kind != NodeKind::Site)
         .map(|node| TopologyProducer {
             producer: validation.id(node),
             cases: cases(validation, node)

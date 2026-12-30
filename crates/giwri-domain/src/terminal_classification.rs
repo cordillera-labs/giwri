@@ -57,6 +57,10 @@ pub enum EvidenceShape {
     Signal,
     Slot,
     GroupStop,
+    /// The zero-based index of one element of an expansion's collection.
+    Element,
+    /// How many elements an expansion's collection holds.
+    Members,
 }
 
 /// Registered terminal detail codes, never arbitrary text.
@@ -79,11 +83,17 @@ pub enum DetailCode {
     UnclaimedExit,
     ScratchLimitExceeded,
     ScratchUnmeasurable,
+    /// An element of an expansion's collection has no usable key.
+    MappedKeyInvalid,
+    /// An element of an expansion's collection repeats an earlier key.
+    MappedKeyDuplicate,
+    /// An expansion's collection holds more elements than a population may.
+    PopulationLimitExceeded,
 }
 
 impl DetailCode {
     /// All registered codes in stable vocabulary order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 20] = [
         Self::NonzeroExit,
         Self::Signalled,
         Self::Timeout,
@@ -101,6 +111,9 @@ impl DetailCode {
         Self::UnclaimedExit,
         Self::ScratchLimitExceeded,
         Self::ScratchUnmeasurable,
+        Self::MappedKeyInvalid,
+        Self::MappedKeyDuplicate,
+        Self::PopulationLimitExceeded,
     ];
 
     #[must_use]
@@ -123,6 +136,9 @@ impl DetailCode {
             Self::UnclaimedExit => "unclaimed_exit",
             Self::ScratchLimitExceeded => "scratch_limit_exceeded",
             Self::ScratchUnmeasurable => "scratch_unmeasurable",
+            Self::MappedKeyInvalid => "mapped_key_invalid",
+            Self::MappedKeyDuplicate => "mapped_key_duplicate",
+            Self::PopulationLimitExceeded => "population_limit_exceeded",
         }
     }
 
@@ -147,7 +163,10 @@ impl DetailCode {
             Self::SlotMissing
             | Self::SlotKindMismatch
             | Self::SlotAdapterFailed
-            | Self::OutcomeUnmatched => Disposition::ContractFailed,
+            | Self::OutcomeUnmatched
+            | Self::MappedKeyInvalid
+            | Self::MappedKeyDuplicate
+            | Self::PopulationLimitExceeded => Disposition::ContractFailed,
             Self::GroupStop => Disposition::Cancelled,
             Self::AmbiguousRetryUnsafe | Self::RetryLimitExhausted => Disposition::Abandoned,
         }
@@ -162,6 +181,8 @@ impl DetailCode {
                 EvidenceShape::Slot
             }
             Self::GroupStop => EvidenceShape::GroupStop,
+            Self::MappedKeyInvalid | Self::MappedKeyDuplicate => EvidenceShape::Element,
+            Self::PopulationLimitExceeded => EvidenceShape::Members,
             Self::Timeout
             | Self::SpawnFailed
             | Self::SecretUnresolved
@@ -173,6 +194,16 @@ impl DetailCode {
             | Self::RetryLimitExhausted
             | Self::OutcomeUnmatched => EvidenceShape::Absent,
         }
+    }
+
+    /// Whether only an expansion site ends with this code. Every other code
+    /// belongs to an Activation, and no Activation ends with one of these.
+    #[must_use]
+    pub const fn is_of_expansion_site(self) -> bool {
+        matches!(
+            self.evidence_shape(),
+            EvidenceShape::Element | EvidenceShape::Members
+        )
     }
 }
 
@@ -236,6 +267,18 @@ mod tests {
             assert_eq!(DetailCode::of_keyword(code.keyword()), Some(code));
             assert_ne!(code.disposition(), Disposition::Resolved);
         }
+        let of_a_site: Vec<_> = DetailCode::ALL
+            .into_iter()
+            .filter(|code| code.is_of_expansion_site())
+            .collect();
+        assert_eq!(
+            of_a_site,
+            [
+                DetailCode::MappedKeyInvalid,
+                DetailCode::MappedKeyDuplicate,
+                DetailCode::PopulationLimitExceeded,
+            ]
+        );
         for kind in AttemptKind::ALL {
             assert_eq!(AttemptKind::of_keyword(kind.keyword()), Some(kind));
         }

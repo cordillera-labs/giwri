@@ -159,10 +159,8 @@ reference, and a rename that orphans an entry here is a documentation defect.
 - **Environment:** Linux for the Waking-side entries; portable for resolution and encoding.
 - **Challenge:** the contradiction and witness tests are negatives; the pinned-byte
   tests fail on any silent encoding drift.
-- **Gap:** expansion and Gather dataflow is authored-surface only (see 5.11), so
-  no runtime fixture delivers an immutable value through mapped membership.
-- **Status:** executable-conforming for the command-Summon dataflow V1 executes;
-  open for mapped dataflow.
+- **Gap:** none for command Summons; mapped delivery is covered by 5.11.
+- **Status:** executable-conforming, mapped dataflow included.
 - **Cadence:** every PR.
 
 ### 5.4 Observation is not authority
@@ -251,12 +249,11 @@ reference, and a rename that orphans an entry here is a documentation defect.
   **[2026-11-27]** The producer-routed scheduler tests formerly cited here were
   removed with the 0.5.1 surface; see
   [`../agent-plans/2026-11-07-consumer-declared-admission.md`](../agent-plans/2026-11-07-consumer-declared-admission.md) §8.
-- **Gap:** bounded recurrence is no longer absent. The composed map-inside-cycle
-  case in freeze fixture 11 remains blocked on mapped expansion, not recurrence.
-- **Status:** executable-conforming for retry/recurrence separation; composed
-  mapped recurrence remains open.
-- **Cadence:** every PR for the implemented recurrence and retry contracts; the
-  mapped composition is pending expansion.
+- **Gap:** none known. Freeze fixture 11, a map inside a loop, is covered by
+  `crates/giwri-cli/src/awaken_command/consumer/mapped_tests.rs` —
+  `every_visit_has_its_own_membership`.
+- **Status:** executable-conforming, mapped recurrence included.
+- **Cadence:** every PR.
 
 ### 5.7 Exact reuse is substitution, not retry
 
@@ -270,17 +267,16 @@ reference, and a rename that orphans an entry here is a documentation defect.
   `an_explicit_never_reuse_is_preserved_rather_than_collapsed`,
   `a_capture_summon_has_no_authored_way_to_reuse_an_earlier_observation`.
 - **Class:** behavioral execution fixture (negative) + authored-surface conformance.
-- **Layer:** direct for exact lookup and substitution; composed collection
-  fixtures remain absent while mapped expansion has no executor path.
+- **Layer:** direct for exact lookup and substitution; composed
+  collection reuse is shown with a hit answered through a test hook (5.11).
 - **Environment:** Linux.
 - **Challenge:** preserve the distinction between substitution and physical
   retry: an exact hit records a `ReuseDecision` and resolves without a `Waking`.
 - **Gap:** the standalone exact-hit behavior is implemented and tested. Freeze
-  fixtures 8–10 still need per-fixture reconciliation; their collection/map
-  compositions remain blocked where they require mapped expansion.
-- **Status:** executable for exact substitution; composed map fixtures pending.
-- **Cadence:** every PR for exact lookup/substitution; map composition follows
-  mapped expansion.
+  fixtures 8 and 10 are reconciled in §6.1; fixture 9 lacks a composed rerun of
+  a stochastic producer.
+- **Status:** executable for exact substitution and its mapped composition.
+- **Cadence:** every PR.
 
 ### 5.8 Preserve-before-Record
 
@@ -372,26 +368,29 @@ reference, and a rename that orphans an entry here is a documentation defect.
 - **Owner:** `control-execution-semantics.md`;
   `gather-population-record-encoding.md`;
   `gather-projection-and-materialization-semantics.md`.
-- **Evidence:** the 0.6 validator's Expansion/Gather checks (the
-  `expansion.item` template input, site and Gather structure, and cohort
-  analysis); `crates/giwri-grammar/src/ritual/tests.rs` —
-  `gather_slots_are_constrained_to_the_v0_0_1_population_shape`;
-  `crates/giwri-engine/src/consumer_admission/tests.rs` —
-  `expansions_are_refused_when_the_scheduler_is_built`.
-  **[2026-11-27]** The producer-routed evidence formerly cited here
-  (`graph_structural.rs` and `scheduler.rs` tests) was removed with the 0.5.1
-  surface.
-- **Class:** pure/encoding conformance + behavioral execution fixture (refusal only).
-- **Layer:** proxy. The authored surface and the population encoding are proven;
-  the executor deliberately refuses to admit an Expansion at all.
-- **Environment:** portable for the surface; Linux for the scheduler refusals.
-- **Challenge:** the scheduler refusals are the anti-vacuity evidence that no
-  half-implemented expansion path is silently reachable.
-- **Gap:** every runtime claim — membership authority before child eligibility,
-  restart reconstructing the same finite population, zero and partial
-  populations, interrupted expansion. Freeze fixtures 1 through 7 depend on it.
-- **Status:** representable; open-gap on execution.
-- **Cadence:** not applicable until implemented.
+- **Evidence:** the 0.6 validator's Expansion/Gather checks;
+  `crates/giwri-engine/src/gather_population/tests.rs` (both worked examples
+  byte for byte, and every refusal);
+  `crates/giwri-engine/src/mapped_membership.rs` (limit, invalid and repeated
+  keys); `crates/giwri-engine/src/consumer_admission/tests/expansion.rs`
+  (membership before members, zero members, a Gather after its last member);
+  `crates/giwri-cli/src/awaken_command/consumer/mapped_tests.rs` (delivery,
+  a failed site, an interruption at every transaction, fail-fast, a site inside
+  a loop, replicas resumed apart, per-member reuse, a contradictory record refused);
+  `crates/giwri-cli/tests/mapped_expansion_execution.rs` (the real binary).
+- **Class:** pure/encoding conformance + behavioral execution fixture + crash injection.
+- **Layer:** the claimed layer. The driver, scheduler, and store are the real ones.
+- **Environment:** portable for the encoding; Linux for execution.
+- **Challenge:** the interruption test cuts the run before every store
+  transaction in turn, so a member admitted before its membership, or a
+  membership rebuilt from the collection, would differ from the uncut run. Its cut before the Gather rebuilds the same
+  population from recorded facts alone, which is the reproducibility the
+  population's one-way provenance reference requires.
+- **Gap:** payloads in these fixtures run unsandboxed, and an exact-reuse hit is
+  answered through a test hook because the bootstrap Runtime never hits by
+  itself. Nested expansion is refused.
+- **Status:** executable-conforming.
+- **Cadence:** every PR.
 
 ### 5.12 Ambiguous external effect recovery
 
@@ -641,28 +640,27 @@ alone; nothing here rewrites it.
 
 | # | Fixture | Owner today | Reconciliation |
 | --- | --- | --- | --- |
-| 1 | adaptive finite map from runtime collection | `control-execution-semantics.md`, `gather-projection-and-materialization-semantics.md` | **missing** — expansion has no executor path (5.11) |
-| 2 | stable-key map with reorder and duplicate content | `gather-population-record-encoding.md` | **partly satisfied** — the population slot's frozen shape is proven by `crates/giwri-grammar/src/ritual/tests.rs`'s `gather_slots_are_constrained_to_the_v0_0_1_population_shape` and `a_gather_names_engine_produced_population_slots`; the runtime reorder and duplicate-content cases are missing |
-| 3 | hybrid semantic + deterministic decomposition | `control-execution-semantics.md` | **missing** — depends on 1 |
+| 1 | adaptive finite map from runtime collection | `control-execution-semantics.md`, `gather-projection-and-materialization-semantics.md` | **satisfied under another name** — `crates/giwri-cli/tests/mapped_expansion_execution.rs`'s `a_population_is_fanned_out_gathered_and_triaged` |
+| 2 | stable-key map with reorder and duplicate content | `gather-population-record-encoding.md` | **satisfied under another name** — `crates/giwri-engine/src/gather_population/tests.rs` fixes order independence and keeps equal items under different keys apart, and `crates/giwri-engine/src/mapped_membership.rs`'s `every_element_is_one_member_in_source_order` fixes the membership |
+| 3 | hybrid semantic + deterministic decomposition | `control-execution-semantics.md` | **missing** — the runtime maps any preserved collection, whoever produced it, but no fixture composes a hybrid producer |
 | 4 | scoped visibility miss | `state-transition-and-dataflow-semantics.md`, `waking-host-filesystem-boundary.md` | **satisfied under another name** — `crates/giwri-engine/src/harvest.rs`'s `a_nested_read_subpath_is_not_observed_as_a_product` and `crates/giwri-sandbox/tests/kernel_isolation.rs`'s `criterion_3_the_payload_sees_only_its_execution_view` |
-| 5 | partial mapped contract failure | `control-execution-semantics.md` | **missing** — the single-Summon half is satisfied by `crates/giwri-engine/src/waking.rs`'s `a_failed_producer_leaves_its_consumer_skipped_with_no_waking_of_its_own`; the mapped half depends on 1 |
-| 6 | map + interruption + resume | `control-execution-semantics.md` | **missing** — the unmapped half is satisfied by `crates/giwri-engine/src/instance_recovery.rs`'s `every_execution_failpoint_leaves_a_frontier_that_agrees_with_the_executor` |
-| 7 | expansion crash matrix around collection and membership record | `control-execution-semantics.md`, `gather-population-record-encoding.md` | **missing** — depends on 1 |
-| 8 | deterministic collection producer exact reuse | `control-execution-semantics.md` | **partly satisfied** — exact substitution without a physical attempt is covered by `waking.rs::an_eligible_source_resolves_the_activation_without_any_attempt`; collection composition needs mapped execution |
-| 9 | stochastic collection producer fresh rerun | `control-execution-semantics.md` | **missing** — the fresh mapped population case depends on expansion; exact reuse itself is available |
-| 10 | mixed per-item child reuse | `control-execution-semantics.md` | **missing** — per-item selection and membership depend on mapped expansion; exact reuse itself is available |
-| 11 | map inside bounded recurrence | `control-execution-semantics.md` | **missing** — bounded recurrence is covered; its mapped composition depends on expansion |
+| 5 | partial mapped contract failure | `control-execution-semantics.md` | **satisfied under another name** — `crates/giwri-cli/src/awaken_command/consumer/mapped_tests.rs`'s `a_population_is_expanded_run_gathered_and_delivered`, whose population holds a failed member |
+| 6 | map + interruption + resume | `control-execution-semantics.md` | **satisfied under another name** — `mapped_tests.rs`'s `every_cut_resumes_to_the_same_population` |
+| 7 | expansion crash matrix around collection and membership record | `control-execution-semantics.md`, `gather-population-record-encoding.md` | **satisfied under another name** — `mapped_tests.rs`'s `every_cut_resumes_to_the_same_population`, which cuts before every store transaction, the membership's included |
+| 8 | deterministic collection producer exact reuse | `control-execution-semantics.md` | **satisfied through a test hook** — `mapped_tests.rs`'s `a_producer_and_one_member_are_reused_beside_a_member_that_runs`; the hit itself is covered by `waking.rs::an_eligible_source_resolves_the_activation_without_any_attempt` |
+| 9 | stochastic collection producer fresh rerun | `control-execution-semantics.md` | **partly satisfied** — `mapped_tests.rs`'s `every_visit_has_its_own_membership` gives each run of a producer its own membership; no fixture composes a stochastic rerun |
+| 10 | mixed per-item child reuse | `control-execution-semantics.md` | **satisfied through a test hook** — the same test as 8 |
+| 11 | map inside bounded recurrence | `control-execution-semantics.md` | **satisfied under another name** — `mapped_tests.rs`'s `every_visit_has_its_own_membership` |
 | 12 | ambiguous external effect with automatic retry forbidden | `effect-ambiguity-and-retry-semantics.md` | **satisfied under another name** — `crates/giwri-engine/src/instance_recovery.rs`'s `ar_02_an_effectful_ambiguous_attempt_defaults_to_unsafe_and_blocks_replay` and `ar_04_an_explicit_unsafe_override_blocks_replay_without_any_effects` |
 | 13 | explicit idempotency key permitting effect retry | `effect-ambiguity-and-retry-semantics.md` | **premise superseded in part** — the authored surface has no idempotency key; the same permission is expressed by an explicit `safe` declaration, proven by `ar_03_an_explicit_safe_override_authorizes_replay_and_is_recorded`. The keyed form remains a later authored-surface question rather than an unmet obligation of the current surface |
 | 14 | activation publication crash after CAS durability but before authoritative metadata record | `crash-and-power-loss-durability-contract.md` | **satisfied under another name** — `crates/giwri-store/tests/process_death.rs`'s `a_group_killed_after_its_barrier_survives_and_a_retry_converges` and `crates/giwri-store/src/crash_conformance.rs`'s `every_named_boundary_leaves_a_state_the_contract_permits`; the device tier stays open (5.8) |
-| 15 | definition migration with partially completed expansion | `definition-revision-store.md`, `workflow-definition-lineage.md` | **missing** — the migration half no longer applies: the one-way importer `crates/giwri-lore/src/legacy_import.rs` that satisfied it is deleted (`agent-plans/2026-09-09-project-identity.md`), and no migration path exists any longer; the expansion half depends on 1 |
+| 15 | definition migration with partially completed expansion | `definition-revision-store.md`, `workflow-definition-lineage.md` | **missing** — the migration half no longer applies: the one-way importer `crates/giwri-lore/src/legacy_import.rs` that satisfied it is deleted (`agent-plans/2026-09-09-project-identity.md`), and no migration path exists any longer; the expansion half has nothing to migrate |
 | 16 | divergent continuation from the same unfinished graph frontier | `execution-identity-and-environment.md`, `decentralized-project-state.md` | **satisfied under another name** — `crates/giwri-engine/src/instance_recovery.rs`'s `concurrent_resumes_of_one_frontier_create_sibling_continuations` |
 | 17 | copied observation identity versus independent comparable execution | `execution-identity-and-environment.md` | **partly satisfied** — `crates/giwri-domain/src/observation.rs`'s `copied_observations_retain_identity_exactly` and `crates/giwri-store/src/record_registry.rs`'s `identical_bodies_never_merge_two_independently_created_observations` own the identity half; the comparison half has no executable form (5.13) |
 
-The original blocker count is stale: exact reuse and bounded recurrence now
-have runtime implementations and direct tests. Mapped expansion remains absent,
-so map-dependent fixtures still need work; each must be reclassified against
-the current implementation rather than carried forward as one combined gap.
+The original blocker count is stale: exact reuse, bounded recurrence, and mapped
+expansion all have runtime implementations and direct tests. Fixtures 3, 9, and
+15 stay open for the parts named above.
 
 ### 6.2 Post-freeze obligations
 
@@ -953,9 +951,7 @@ should say so rather than leave the field decorative.
 The audit and gap-closing sequence is tracked in
 [`../agent-plans/2026-09-03-architecture-test-contract-plan.md`](../agent-plans/2026-09-03-architecture-test-contract-plan.md).
 
-What remains after this audit is implementation, not inventory: mapped
-expansion is the remaining graph construct needed by the mapped Reference
-Ritual fixtures; the device-durability and cgroup tiers need
+What remains after this audit is implementation, not inventory: the device-durability and cgroup tiers need
 environments the project does not yet have; backlog items 18, 19, 23, and 24
 have named owners; items 25 through 29 are the external oracles, and all but
 26's probe pinning and 28's stress-ng wait on the sandbox freeze. Section 5 is the maintained index — an entry that stops

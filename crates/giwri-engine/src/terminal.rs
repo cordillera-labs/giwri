@@ -96,6 +96,10 @@ pub enum TerminalEvidence {
     Signal(i32),
     /// The declared slot that was not satisfied.
     Slot(Name),
+    /// The zero-based index of the collection element at fault.
+    Element(u32),
+    /// How many elements the refused collection holds.
+    Members(u32),
 }
 
 impl TerminalEvidence {
@@ -107,6 +111,8 @@ impl TerminalEvidence {
             Self::ExitCode(_) => EvidenceShape::ExitCode,
             Self::Signal(_) => EvidenceShape::Signal,
             Self::Slot(_) => EvidenceShape::Slot,
+            Self::Element(_) => EvidenceShape::Element,
+            Self::Members(_) => EvidenceShape::Members,
         }
     }
 
@@ -125,6 +131,8 @@ impl TerminalEvidence {
                 "slot",
                 CanonicalJson::string(slot.as_str()),
             )]),
+            Self::Element(index) => counted("element", *index),
+            Self::Members(count) => counted("members", *count),
         }
     }
 
@@ -170,8 +178,33 @@ impl TerminalEvidence {
                     evidence.named("slot", |slot| Name::new(slot).ok())?,
                 ))
             }),
+            EvidenceShape::Element => BodyReader::item(member_name, value, |evidence| {
+                Ok(Self::Element(narrow_count(evidence, "element")?))
+            }),
+            EvidenceShape::Members => BodyReader::item(member_name, value, |evidence| {
+                Ok(Self::Members(narrow_count(evidence, "members")?))
+            }),
         }
     }
+}
+
+/// One evidence object holding one count.
+fn counted(name: &str, count: u32) -> CanonicalJson {
+    CanonicalJson::object_of_distinct_members(vec![member(
+        name,
+        CanonicalJson::saturating_integer(i128::from(count)),
+    )])
+}
+
+/// One evidence count, refused when it is outside what the encoder can write.
+fn narrow_count(reader: &BodyReader<'_>, member_name: &str) -> Result<u32, RecordDecodeError> {
+    u32::try_from(reader.integral(member_name)?).map_err(|_| outside_range(member_name))
+}
+
+fn outside_range(member_name: &str) -> RecordDecodeError {
+    RecordDecodeError::Malformed(format!(
+        "{member_name} is outside the range this encoder can write"
+    ))
 }
 
 /// One evidence number, refused when it is outside what the encoder can write.
@@ -180,11 +213,7 @@ impl TerminalEvidence {
 /// not come from this encoder and reading it would mean inventing a number
 /// GIWRI never recorded.
 fn narrow(reader: &BodyReader<'_>, member_name: &str) -> Result<i32, RecordDecodeError> {
-    i32::try_from(reader.integral(member_name)?).map_err(|_| {
-        RecordDecodeError::Malformed(format!(
-            "{member_name} is outside the range this encoder can write"
-        ))
-    })
+    i32::try_from(reader.integral(member_name)?).map_err(|_| outside_range(member_name))
 }
 
 impl DispositionDetail {
@@ -415,6 +444,34 @@ impl DispositionDetail {
         Self {
             code: DetailCode::OutcomeUnmatched,
             evidence: TerminalEvidence::Absent,
+        }
+    }
+
+    /// Element `index` of an expansion's collection has no string at the
+    /// site's key.
+    #[must_use]
+    pub const fn mapped_key_invalid(index: u32) -> Self {
+        Self {
+            code: DetailCode::MappedKeyInvalid,
+            evidence: TerminalEvidence::Element(index),
+        }
+    }
+
+    /// Element `index` of an expansion's collection repeats an earlier key.
+    #[must_use]
+    pub const fn mapped_key_duplicate(index: u32) -> Self {
+        Self {
+            code: DetailCode::MappedKeyDuplicate,
+            evidence: TerminalEvidence::Element(index),
+        }
+    }
+
+    /// An expansion's collection holds `count` elements, past the limit.
+    #[must_use]
+    pub const fn population_limit_exceeded(count: u32) -> Self {
+        Self {
+            code: DetailCode::PopulationLimitExceeded,
+            evidence: TerminalEvidence::Members(count),
         }
     }
 
@@ -743,6 +800,15 @@ pub enum RecordedAttempt {
 }
 
 impl RecordedAttempt {
+    /// The process's exit code, when it exited.
+    #[must_use]
+    pub const fn exit_code(self) -> Option<i32> {
+        match self {
+            Self::Exited(code) => Some(code),
+            Self::Signalled(_) | Self::TimedOut(_) | Self::NeverLaunched(_) => None,
+        }
+    }
+
     /// Read a validated attempt member, preserving unknown historical
     /// pre-launch subtypes as `None` rather than guessing from prose.
     ///
@@ -1412,6 +1478,25 @@ mod tests {
                 Disposition::ExecutionFailed,
                 EvidenceShape::Absent,
             ),
+            // An expansion site's three, appended: no Activation ends with one.
+            (
+                DetailCode::MappedKeyInvalid,
+                "mapped_key_invalid",
+                Disposition::ContractFailed,
+                EvidenceShape::Element,
+            ),
+            (
+                DetailCode::MappedKeyDuplicate,
+                "mapped_key_duplicate",
+                Disposition::ContractFailed,
+                EvidenceShape::Element,
+            ),
+            (
+                DetailCode::PopulationLimitExceeded,
+                "population_limit_exceeded",
+                Disposition::ContractFailed,
+                EvidenceShape::Members,
+            ),
         ];
 
         assert_eq!(expected.len(), DetailCode::ALL.len());
@@ -1452,8 +1537,11 @@ mod tests {
     /// it, not a tidying-up.
     #[test]
     fn a_typed_resource_limit_code_exists_only_where_the_backend_can_establish_the_cause() {
+        // An expansion site's own limit counts elements the engine read, and
+        // stops no process.
         let resource_caused: Vec<DetailCode> = DetailCode::ALL
             .into_iter()
+            .filter(|code| !code.is_of_expansion_site())
             .filter(|code| {
                 code.keyword().contains("capture") || code.keyword().ends_with("limit_exceeded")
             })
@@ -1528,6 +1616,9 @@ mod tests {
             DispositionDetail::unclaimed_exit(0),
             DispositionDetail::scratch_limit_exceeded(),
             DispositionDetail::scratch_unmeasurable(),
+            DispositionDetail::mapped_key_invalid(0),
+            DispositionDetail::mapped_key_duplicate(3),
+            DispositionDetail::population_limit_exceeded(1_001),
         ];
 
         let generic_codes: Vec<_> = DetailCode::ALL
@@ -1566,6 +1657,23 @@ mod tests {
             "GroupStop evidence belongs to its group-specific record schema"
         );
         assert!(EvidenceShape::Absent < EvidenceShape::GroupStop);
+        for detail in &details {
+            assert_eq!(
+                DispositionDetail::decode("disposition_detail", &detail.to_canonical_value()),
+                Ok(detail.clone())
+            );
+        }
+        for (code, evidence) in [
+            ("mapped_key_invalid", r#"{"element":-1}"#),
+            ("population_limit_exceeded", r#"{"members":4294967296}"#),
+            ("nonzero_exit", r#"{"exit_code":2147483648}"#),
+        ] {
+            let text = format!(r#"{{"code":"{code}","terminal_evidence":{evidence}}}"#);
+            let detail = CanonicalJson::parse(text.as_bytes()).unwrap();
+            let decoded = DispositionDetail::decode("disposition_detail", &detail);
+            let malformed = matches!(decoded, Err(RecordDecodeError::Malformed(_)));
+            assert!(malformed, "{text}");
+        }
     }
 
     /// The envelope is exactly two always-present members, and

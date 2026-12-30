@@ -6,7 +6,7 @@ mod common;
 
 use admission_model::checker::check;
 use admission_model::config::Config;
-use admission_model::engine::{Engine, Ev, GuardProof, St, Val, FS};
+use admission_model::engine::{Engine, Ev, GuardProof, St, Val, FS, SITE_FAILED};
 use admission_model::model::Model;
 use admission_model::ritual::Disp;
 use admission_model::specimens as s;
@@ -647,4 +647,32 @@ fn a_guarded_read_of_the_readers_own_slot_is_refused() {
         "{:?}",
         report.refusals
     );
+}
+
+#[test]
+fn a_site_that_fails_admits_its_handlers_and_nothing_behind_its_population() {
+    let m = model(&s::failed_expansion_handled());
+    let report = check(&m);
+    assert!(report.refusals.is_empty(), "{:?}", report.refusals);
+
+    let ran = |site: u8| {
+        let (mut e, mut state) = boot(&m);
+        settle(&mut e, &mut state, "split", "", 0);
+        let parts = one(&e, &state, "parts", "");
+        state.facts.insert(parts, FS::Settled(site));
+        e.step(&mut state);
+        while let Some(member) = facts(&e, &state, "part", "")
+            .into_iter()
+            .find(|f| matches!(state.facts[f], FS::Pending(_)))
+        {
+            state.facts.insert(member, FS::Pending(0));
+            state = e.apply_raw(&state, Ev::Settle(member));
+        }
+        ["part", "collected", "fold", "give_up", "repair", "report"]
+            .map(|node| facts(&e, &state, node, "").len())
+    };
+    assert_eq!(ran(0), [0, 1, 1, 0, 0, 1], "an empty population");
+    assert_eq!(ran(2), [2, 1, 1, 0, 0, 1], "two members");
+    assert_eq!(ran(SITE_FAILED), [0, 0, 0, 1, 0, 1], "another detail");
+    assert_eq!(ran(SITE_FAILED + 1), [0, 0, 0, 1, 1, 1], "the named detail");
 }

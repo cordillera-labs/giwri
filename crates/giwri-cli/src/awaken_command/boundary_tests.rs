@@ -935,7 +935,7 @@ fn the_report_renders_what_a_boundary_activation_did() {
         build.created, None,
         "ordinary work creates nothing outside its own private view"
     );
-    assert!(render_summary(&resolved).starts_with("ritual succeeded: 1 successes out of 1"));
+    assert!(render_summary(&resolved).starts_with("ritual succeeded\n"));
 
     let unstable = super::tests::project();
     let sealed = unstable.path().join("released");

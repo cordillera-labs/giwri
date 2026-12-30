@@ -36,6 +36,8 @@ type Unit = usize;
 /// One condition on one producer's status.
 enum Test<'m> {
     Final,
+    /// A site settled with a membership.
+    Expanded,
     Atom(&'m ModelAtom),
     Supplied(&'m ModelSource),
 }
@@ -64,14 +66,14 @@ struct Admission<'m> {
 }
 
 impl Admission<'_> {
-    /// Admitted as soon as one producer has settled.
-    fn on(producer: usize) -> Self {
+    /// Admitted as soon as one site has a membership.
+    fn on(site: usize) -> Self {
         Self {
             alternatives: 1,
             needs: vec![Need {
                 alternative: None,
-                producer,
-                test: Test::Final,
+                producer: site,
+                test: Test::Expanded,
             }],
             guards: Vec::new(),
             reads: Vec::new(),
@@ -440,6 +442,7 @@ impl<'a, 'm> Root<'a, 'm> {
         let status = self.status(producer, value);
         match test {
             Test::Final => status.is_final(),
+            Test::Expanded => status.is_expanded(&self.reach.results.classes[producer]),
             Test::Atom(atom) => self
                 .reach
                 .result_of(producer, status)
@@ -459,9 +462,6 @@ impl<'a, 'm> Root<'a, 'm> {
                 .collect();
         }
         let node = self.scope.locals[unit];
-        if self.reach.model.nodes[node].kind == NodeKind::Site {
-            return vec![FIRST_RESULT];
-        }
         (0..self.reach.results.classes[node].len())
             .map(|class| encode(FIRST_RESULT, class))
             .chain(self.stops_with[unit].map(|_| CANCELLED))

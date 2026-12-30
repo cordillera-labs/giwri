@@ -94,7 +94,6 @@ pub enum DefinitionErrorKind {
     /// A non-JSON slot attempted to declare a JSON value constraint.
     ShapeOnNonJsonSlot,
     MissingCommandSlotPath(Name),
-    UnexpectedSlotPath,
     MissingSummonKind,
     ConflictingSummonKind,
     CommandFieldOnBoundarySummon,
@@ -146,12 +145,8 @@ pub enum DefinitionErrorKind {
     /// claimed by an authored `env` key or by an env-delivered secret. The
     /// target named is then the variable the payload would have received.
     DuplicateSecretDeliveryTarget(String),
-    /// A gather slot name other than the one V0.0.1 defines.
-    UndefinedGatherSlot(Name),
-    /// The `population` gather slot declares a kind other than `collection`.
-    UndefinedGatherSlotKind(crate::ritual::SlotKind),
-    /// A gather's `slots` table never declares its one defined output.
-    MissingGatherPopulationSlot,
+    /// A Gather's `slots` table says something other than its one output.
+    UndefinedGatherSlots,
     ProbabilityOutOfRange(f64),
     /// A fault rule targets the Wakings of a Summon the Ritual never declares.
     UndeclaredFaultTarget(Name),
@@ -285,9 +280,6 @@ impl fmt::Display for DefinitionErrorKind {
                 f,
                 "command Summon slot '{name}' is observed through the private filesystem and requires a path"
             ),
-            Self::UnexpectedSlotPath => f.write_str(
-                "a gather slot is engine-produced and has no filesystem path adapter",
-            ),
             Self::MissingSummonKind => f.write_str(
                 "a Summon declares exactly one of 'command', 'capture', or 'publish'",
             ),
@@ -349,16 +341,8 @@ impl fmt::Display for DefinitionErrorKind {
                 f,
                 "this Runtime already delivers a secret to '{target}', and which credential landed there would otherwise depend on authored order"
             ),
-            Self::UndefinedGatherSlot(name) => write!(
-                f,
-                "gather slot '{name}' is not defined; V0.0.1 defines only the 'population' Gather output, and richer projections require a future giwri_schema version"
-            ),
-            Self::UndefinedGatherSlotKind(kind) => write!(
-                f,
-                "gather slot 'population' declares kind '{kind}', but a 'file' or 'tree' Gather slot would claim materialization semantics this schema version has not defined"
-            ),
-            Self::MissingGatherPopulationSlot => f.write_str(
-                "the V0.0.1 Gather declares exactly the 'population' collection output, and this gather's 'slots' table never declares it",
+            Self::UndefinedGatherSlots => f.write_str(
+                "a Gather has one output, 'population', and declares no slots; delete this table",
             ),
             Self::ProbabilityOutOfRange(probability) => {
                 write!(f, "probability {probability} must be between 0 and 1")
@@ -834,10 +818,6 @@ mod tests {
     fn every_construct_rule_error_kind_has_a_stable_message() {
         let cases = [
             (
-                DefinitionErrorKind::UnexpectedSlotPath,
-                "a gather slot is engine-produced and has no filesystem path adapter",
-            ),
-            (
                 DefinitionErrorKind::InvalidTimeout(
                     crate::authored_duration::AuthoredDurationError::ZeroCount,
                 ),
@@ -851,26 +831,8 @@ mod tests {
                 ),
             ),
             (
-                DefinitionErrorKind::UndefinedGatherSlot(Name::new("extra").unwrap()),
-                concat!(
-                    "gather slot 'extra' is not defined; V0.0.1 defines only the 'population' ",
-                    "Gather output, and richer projections require a future giwri_schema version"
-                ),
-            ),
-            (
-                DefinitionErrorKind::UndefinedGatherSlotKind(crate::ritual::SlotKind::File),
-                concat!(
-                    "gather slot 'population' declares kind 'file', but a 'file' or 'tree' ",
-                    "Gather slot would claim materialization semantics this schema version has ",
-                    "not defined"
-                ),
-            ),
-            (
-                DefinitionErrorKind::MissingGatherPopulationSlot,
-                concat!(
-                    "the V0.0.1 Gather declares exactly the 'population' collection output, and ",
-                    "this gather's 'slots' table never declares it"
-                ),
+                DefinitionErrorKind::UndefinedGatherSlots,
+                "a Gather has one output, 'population', and declares no slots; delete this table",
             ),
             (
                 DefinitionErrorKind::ProbabilityOutOfRange(1.5),

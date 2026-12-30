@@ -30,6 +30,8 @@ pub enum AdmissionKind {
     FirstVisit,
     /// A loop entry's next visit, by an `again` alternative of the previous.
     Again,
+    /// One mapped member, admitted because its expansion recorded it.
+    Member,
 }
 
 impl AdmissionKind {
@@ -40,6 +42,7 @@ impl AdmissionKind {
             Self::When => "when",
             Self::FirstVisit => "first_visit",
             Self::Again => "again",
+            Self::Member => "member",
         }
     }
 
@@ -48,6 +51,7 @@ impl AdmissionKind {
             "when" => Some(Self::When),
             "first_visit" => Some(Self::FirstVisit),
             "again" => Some(Self::Again),
+            "member" => Some(Self::Member),
             _ => None,
         }
     }
@@ -237,8 +241,8 @@ impl AdmittedEvidence {
         Ok(evidence)
     }
 
-    /// A fact that exists only by having settled: an `Exhaustion` or a
-    /// cohort result.
+    /// A fact that exists only by having settled: an `Exhaustion`, a cohort
+    /// result, an expansion site's own result, or a Gather's resolution.
     ///
     /// # Errors
     ///
@@ -290,10 +294,16 @@ impl AdmittedEvidence {
                     | RecordKind::Capture,
                 ),
             )
-            | (RecordKind::Exhaustion | RecordKind::GroupResult, None) => Ok(()),
+            | (
+                RecordKind::Exhaustion
+                | RecordKind::GroupResult
+                | RecordKind::ExpansionInstance
+                | RecordKind::GatherResolution,
+                None,
+            ) => Ok(()),
             _ => Err(BodyReader::wrong_shape(
                 "evidence",
-                "an Activation with its settling fate, or an Exhaustion or GroupResult",
+                "an Activation with its settling fate, or a fact that settles by existing",
             )),
         }
     }
@@ -413,7 +423,7 @@ impl AdmissionRecordKey {
         &self.anchors
     }
 
-    fn value(&self) -> CanonicalJson {
+    pub(crate) fn value(&self) -> CanonicalJson {
         let ids = |ids: &[RecordId]| {
             CanonicalJson::array(ids.iter().map(|id| CanonicalJson::string(id.to_string())))
         };
@@ -428,7 +438,7 @@ impl AdmissionRecordKey {
         ])
     }
 
-    fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
+    pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         let ids = |member: &str| {
             reader
                 .array(member)?
@@ -542,8 +552,17 @@ impl AdmissionRecord {
                 "one evaluated fact per condition of the alternative",
             ));
         }
+        if self.kind == AdmissionKind::Member
+            && !(self.alternative.is_empty()
+                && matches!(self.key.anchors(), [one] if one.kind() == RecordKind::MappedOccurrence))
+        {
+            return Err(BodyReader::wrong_shape(
+                "key.anchors",
+                "a member's own MappedOccurrence and no condition",
+            ));
+        }
         match (self.kind, self.visit) {
-            (AdmissionKind::When, None) => Ok(()),
+            (AdmissionKind::When | AdmissionKind::Member, None) => Ok(()),
             (AdmissionKind::FirstVisit | AdmissionKind::Again, Some(visit)) => {
                 validate_record_kind(visit, RecordKind::LoopVisit, "visit")
             }
@@ -767,6 +786,46 @@ mod tests {
             activation: id(RecordKind::Activation),
             resolved_inputs: id(RecordKind::ResolvedInputSet),
             visit,
+        }
+    }
+
+    #[test]
+    fn a_member_is_admitted_by_its_own_occurrence_and_no_condition() {
+        let member = |anchors: Vec<RecordId>| {
+            let mut parts = parts(AdmissionKind::Member, None);
+            parts.key = AdmissionRecordKey::new(
+                parts.key.scope_continuation(),
+                name("review"),
+                Vec::new(),
+                anchors,
+            )
+            .unwrap();
+            parts.alternative.clear();
+            parts.evidence.clear();
+            parts
+        };
+        let decision = || id(RecordKind::AdmissionDecision);
+        let occurrence = id(RecordKind::MappedOccurrence);
+        let record = AdmissionRecord::new(decision(), member(vec![occurrence])).unwrap();
+        assert_eq!(
+            AdmissionRecord::decode(&record.to_canonical_bytes()).unwrap(),
+            record
+        );
+        assert_eq!(record.kind(), AdmissionKind::Member);
+        for anchors in [
+            Vec::new(),
+            vec![id(RecordKind::ExpansionInstance)],
+            vec![occurrence, id(RecordKind::MappedOccurrence)],
+        ] {
+            assert!(AdmissionRecord::new(decision(), member(anchors)).is_err());
+        }
+        let conditioned = parts(AdmissionKind::Member, None);
+        assert!(AdmissionRecord::new(decision(), conditioned).is_err());
+        let mut visiting = member(vec![occurrence]);
+        visiting.visit = Some(id(RecordKind::LoopVisit));
+        assert!(AdmissionRecord::new(decision(), visiting).is_err());
+        for fact in [RecordKind::ExpansionInstance, RecordKind::GatherResolution] {
+            assert!(AdmittedEvidence::recorded(id(fact)).is_ok(), "{fact}");
         }
     }
 

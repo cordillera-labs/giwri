@@ -336,9 +336,6 @@ fn document(r: &Ritual) -> Result<String, String> {
             "[ritual.gather.{}]\nexpansion = {:?}\nmember-slot = {member:?}",
             g.name, g.site
         );
-        for s in &f.slots[&g.name] {
-            let _ = writeln!(out, "slots.{s} = {{ kind = \"collection\" }}");
-        }
         cohort(&g.outcomes, &mut out)?;
     }
     for g in &r.groups {

@@ -236,6 +236,11 @@ fn an_unsafe_ambiguous_waking_holds_the_branch() {
         message(&error).contains("no child continuation was admitted"),
         "{error:?}"
     );
+    assert!(
+        error.to_string().contains("so start a new one; if running 'first' twice is safe, declare ambiguous_retry = \"safe\" on it before that"),
+        "{error:?}"
+    );
+    assert!(!error.to_string().contains("no entry ran"), "{error:?}");
     assert_eq!(
         bodies(project.path(), RecordKind::ExecutionContinuation).len(),
         1

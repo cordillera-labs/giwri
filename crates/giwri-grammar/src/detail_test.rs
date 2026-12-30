@@ -54,7 +54,12 @@ impl DetailTest {
                 .optional(detail_test::SLOT)
                 .map(|entry| entry.name().map(DetailEvidence::Slot))
                 .transpose()?,
-            EvidenceShape::Absent | EvidenceShape::GroupStop => None,
+            // An element index or a member count depends on the data, so a test
+            // names the code alone.
+            EvidenceShape::Absent
+            | EvidenceShape::GroupStop
+            | EvidenceShape::Element
+            | EvidenceShape::Members => None,
         };
         reader.finish()?;
         Ok(Self { code, evidence })

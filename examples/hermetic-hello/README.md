@@ -8,7 +8,7 @@ cd examples/hermetic-hello
 giwri invoke ritual.toml --unlinked
 ```
 
-Expected: `ritual succeeded: 1 successes out of 1 leaf`. The first run pulls
+Expected: `ritual succeeded`. The first run pulls
 `busybox:latest`, records an authoritative `RuntimeResolution` before any
 registry traffic, verifies and materializes the rootfs into the local engine
 cache, and only then authorizes the Waking. Later runs reuse the materialized

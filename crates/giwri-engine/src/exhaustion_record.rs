@@ -76,7 +76,8 @@ impl ExhaustionRecord {
     /// # Errors
     ///
     /// Refuses an empty or repeated anchor set, or an anchor that is not an
-    /// `Activation`, `GroupResult`, or `Exhaustion` fact.
+    /// `Activation`, `GroupResult`, `Exhaustion`, `ExpansionInstance`, or
+    /// `GatherResolution` fact.
     pub fn with_decision_point(
         mut self,
         mut anchors: Vec<RecordId>,
@@ -99,7 +100,11 @@ impl ExhaustionRecord {
             || self.anchors.iter().any(|anchor| {
                 !matches!(
                     anchor.kind(),
-                    RecordKind::Activation | RecordKind::GroupResult | RecordKind::Exhaustion
+                    RecordKind::Activation
+                        | RecordKind::GroupResult
+                        | RecordKind::Exhaustion
+                        | RecordKind::ExpansionInstance
+                        | RecordKind::GatherResolution
                 )
             })
         {
@@ -278,6 +283,8 @@ mod anchored_tests {
             id(RecordKind::Activation),
             id(RecordKind::GroupResult),
             id(RecordKind::Exhaustion),
+            id(RecordKind::ExpansionInstance),
+            id(RecordKind::GatherResolution),
         ];
         let record = plain().with_decision_point(anchors.clone()).unwrap();
         let bytes = record.to_canonical_bytes();

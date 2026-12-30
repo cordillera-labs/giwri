@@ -55,7 +55,9 @@ use giwri_engine::{
     ReuseDecision, RuntimeResolution, RuntimeResolutionResult, StdioFragment, TerminalDisposition,
     Waking, WakingResultEvidence,
 };
-use giwri_engine::{AdmissionRecord, ExhaustionRecord, GroupResultRecord, MemberClaimRecord};
+use giwri_engine::{
+    AdmissionRecord, ExhaustionRecord, GroupResultRecord, GroupStopRecord, MemberClaimRecord,
+};
 use giwri_history::{HistoryClosure, HistoryIdentity, RitualRevisionId};
 use giwri_store::{ContentStore, LocalObjectStore, Promised, RegisteredRecord, RegistrySnapshot};
 use serde::{Deserialize, Serialize};
@@ -327,6 +329,9 @@ pub struct WhyResult {
     pub disposition: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail_code: Option<String>,
+    /// The process's exit code, when it exited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
     /// Whether this is [`giwri_engine::AttemptOutcome::NeverLaunched`]: the
     /// Waking was authorized and its outcome is known, but no payload process
     /// was ever spawned. Derived from the registered detail code — `
@@ -453,6 +458,9 @@ pub struct WhyAttempt {
     /// none — which is potential execution, never failure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disposition: Option<String>,
+    /// The process's exit code, when it exited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
 }
 
 /// How the Activation was settled, when its recorded facts settled it.
@@ -892,7 +900,8 @@ pub struct Recorded {
     exhaustions: Vec<ExhaustionRecord>,
     group_results: Vec<GroupResultRecord>,
     member_claims: Vec<MemberClaimRecord>,
-    group_stops: Vec<giwri_engine::GroupStopRecord>,
+    populations: Populations,
+    group_stops: Vec<GroupStopRecord>,
     snapshot: Vec<RegisteredRecord>,
     frontier: ExecutionFrontier,
     definition_history: HistoryClosure,
@@ -998,6 +1007,33 @@ fn map_record_storage<T>(
     })
 }
 
+/// Every recorded expansion, its members, and every Gather over one.
+#[derive(Debug, Default)]
+struct Populations {
+    expansions: Vec<giwri_engine::ExpansionInstanceRecord>,
+    members: Vec<giwri_engine::MappedOccurrenceRecord>,
+    gathers: Vec<giwri_engine::GatherResolutionRecord>,
+}
+
+impl Populations {
+    fn read(reads: &Reads<'_>) -> Result<Self, GiwriError> {
+        Ok(Self {
+            expansions: reads.family(
+                RecordKind::ExpansionInstance,
+                giwri_engine::ExpansionInstanceRecord::decode,
+            )?,
+            members: reads.family(
+                RecordKind::MappedOccurrence,
+                giwri_engine::MappedOccurrenceRecord::decode,
+            )?,
+            gathers: reads.family(
+                RecordKind::GatherResolution,
+                giwri_engine::GatherResolutionRecord::decode,
+            )?,
+        })
+    }
+}
+
 impl Recorded {
     /// Reads every family this surface can answer from, through the ordinary
     /// trusted reads, and classifies the frontier through the one
@@ -1051,10 +1087,9 @@ impl Recorded {
         let input_sets = reads.family(RecordKind::ResolvedInputSet, ResolvedInputSet::decode)?;
         let runtime_resolutions =
             reads.family(RecordKind::RuntimeResolution, RuntimeResolution::decode)?;
-        let runtime_resolution_results = reads.family(
-            RecordKind::RuntimeResolutionResult,
-            RuntimeResolutionResult::decode,
-        )?;
+        let results = RuntimeResolutionResult::decode;
+        let runtime_resolution_results =
+            reads.family(RecordKind::RuntimeResolutionResult, results)?;
         let frontier = match giwri_engine::reconstruct_from_snapshot(
             reads.content,
             reads.snapshot,
@@ -1090,8 +1125,8 @@ impl Recorded {
         let exhaustions = reads.family(RecordKind::Exhaustion, ExhaustionRecord::decode)?;
         let group_results = reads.family(RecordKind::GroupResult, GroupResultRecord::decode)?;
         let member_claims = reads.family(RecordKind::MemberClaim, MemberClaimRecord::decode)?;
-        let group_stops =
-            reads.family(RecordKind::GroupStop, giwri_engine::GroupStopRecord::decode)?;
+        let populations = Populations::read(&reads)?;
+        let group_stops = reads.family(RecordKind::GroupStop, GroupStopRecord::decode)?;
         let definition_history = giwri_history::load_history(reads.content, &registry)
             .map_err(|error| corrupt_provenance(location, &error.to_string()))?;
         Ok(Self {
@@ -1117,6 +1152,7 @@ impl Recorded {
             exhaustions,
             group_results,
             member_claims,
+            populations,
             group_stops,
             snapshot,
             frontier,
@@ -1205,6 +1241,9 @@ impl Recorded {
                 (!caches.is_empty()).then(|| UnpublishedCacheReport {
                     activation: record.id().to_string(),
                     summon: record.summon().to_string(),
+                    member: self
+                        .member_run_by(record.id())
+                        .map(|member| member.key().to_owned()),
                     caches,
                 })
             })
@@ -1638,11 +1677,12 @@ fn result_of(evidence: &WakingResultEvidence) -> WhyResult {
         clock_quality: Some(clock_quality_keyword(evidence.observed_at().clock()).to_owned()),
         disposition: evidence.disposition().key().to_owned(),
         detail_code: evidence.detail().map(|code| code.keyword().to_owned()),
+        exit_code: evidence.exit_code(),
         never_launched: never_launched(evidence.detail()),
         elapsed_ms: evidence.elapsed_ms(),
         candidates: evidence.candidates().iter().map(slot_of).collect(),
-        stdout: stream_of(evidence.stdio().stdout()),
-        stderr: stream_of(evidence.stdio().stderr()),
+        stdout: stream_of_attempt(evidence.stdio().stdout(), evidence),
+        stderr: stream_of_attempt(evidence.stdio().stderr(), evidence),
         cleanup: WhyCleanup {
             outcome: evidence.cleanup().keyword().to_owned(),
             detail: evidence.cleanup().failure().map(str::to_owned),
@@ -1844,6 +1884,37 @@ fn ceilings_of(ceilings: &giwri_engine::EffectiveResourceCeilings) -> WhyCeiling
     }
 }
 
+/// What one stream of a reported attempt says.
+fn stream_of_attempt(
+    fact: &giwri_engine::StreamFact,
+    evidence: &WakingResultEvidence,
+) -> WhyStream {
+    WhyStream {
+        statement: attempt_stream_statement(fact, evidence),
+        ..stream_of(fact)
+    }
+}
+
+/// [`stream_statement`], with the one reason a reported attempt had for
+/// keeping nothing of a stream no slot claimed.
+fn attempt_stream_statement(
+    fact: &giwri_engine::StreamFact,
+    evidence: &WakingResultEvidence,
+) -> String {
+    let unkept = fact.mode() == giwri_engine::CaptureRetention::Diagnostic && fact.head().is_none();
+    if !unkept {
+        stream_statement(fact)
+    } else if evidence.retains_diagnostics() {
+        "the step wrote nothing to it".to_owned()
+    } else if evidence.disposition() == giwri_domain::Disposition::Resolved {
+        "no slot claimed this stream, and an attempt that resolved keeps only what its slots claim"
+            .to_owned()
+    } else {
+        "no slot claimed this stream, and this attempt's evidence retention keeps none of it"
+            .to_owned()
+    }
+}
+
 /// What one recorded stream fact says, including what its absences mean.
 fn stream_of(fact: &giwri_engine::StreamFact) -> WhyStream {
     WhyStream {
@@ -1889,8 +1960,8 @@ fn stream_statement(fact: &giwri_engine::StreamFact) -> String {
             }
         ),
         giwri_engine::CaptureRetention::Diagnostic => {
-            "no slot claimed this stream; it was drained and nothing was kept -- either the \
-             attempt resolved, or its evidence retention keeps none"
+            "no slot claimed this stream; it was drained and nothing was kept: it may \
+             have said nothing"
                 .to_owned()
         }
         giwri_engine::CaptureRetention::Discard => {
@@ -2019,6 +2090,9 @@ pub fn explain_activation(recorded: &Recorded, value: &str) -> Result<WhyActivat
                 disposition: recorded
                     .evidence_of(waking.waking())
                     .map(|evidence| evidence.disposition().key().to_owned()),
+                exit_code: recorded
+                    .evidence_of(waking.waking())
+                    .and_then(WakingResultEvidence::exit_code),
             })
             .collect(),
         resolution: recorded
@@ -2331,6 +2405,7 @@ fn load_graph_instance_invocation_arguments(
 mod admission;
 mod overlay;
 mod pins;
+mod show;
 pub(crate) mod typed_id;
 mod understanding;
 pub(crate) use overlay::{composed_document_refusal, run_graph_overlay_anchored};
@@ -3147,16 +3222,28 @@ pub fn render_waking(answer: &WhyWaking) -> String {
         lines.push(format!("  warning: {warning}"));
     }
     if let Some(result) = &answer.result {
-        lines.push(match &result.detail_code {
-            Some(code) => format!(
-                "  result {}: {} ({code}) after {}ms",
-                result.record, result.disposition, result.elapsed_ms
-            ),
-            None => format!(
-                "  result {}: {} after {}ms",
-                result.record, result.disposition, result.elapsed_ms
-            ),
-        });
+        let detail: Vec<String> = result
+            .detail_code
+            .clone()
+            .into_iter()
+            .chain(
+                result
+                    .exit_code
+                    .filter(|code| *code != 0)
+                    .map(|code| format!("exit {code}")),
+            )
+            .collect();
+        lines.push(format!(
+            "  result {}: {}{} after {}ms",
+            result.record,
+            result.disposition,
+            if detail.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", detail.join(", "))
+            },
+            result.elapsed_ms
+        ));
         append_observation_time(
             &mut lines,
             "    ",
@@ -3283,6 +3370,10 @@ pub fn render_activation(answer: &WhyActivation) -> String {
     }
     if let Some(provenance) = &answer.provenance {
         render_activation_provenance(provenance, &mut lines);
+        lines.push(format!(
+            "  see what it produced with `giwri show {} {}`",
+            provenance.graph_instance, answer.activation
+        ));
     }
     lines.join("\n")
 }
@@ -3296,8 +3387,13 @@ fn render_activation_attempts(lines: &mut Vec<String>, attempts: &[WhyAttempt]) 
     for attempt in attempts {
         lines.push(match &attempt.disposition {
             Some(disposition) => format!(
-                "    {}: waking {} ended '{disposition}'",
-                attempt.ordinal, attempt.waking
+                "    {}: waking {} ended '{disposition}'{}",
+                attempt.ordinal,
+                attempt.waking,
+                attempt
+                    .exit_code
+                    .filter(|code| *code != 0)
+                    .map_or_else(String::new, |code| format!(" (exit {code})"))
             ),
             None => format!(
                 "    {}: waking {} recorded no result yet; it may still be running, or may have \
@@ -3639,6 +3735,8 @@ pub(crate) fn run_report_anchored(
     ))
 }
 
+pub(crate) use show::{Asked, Output, Shown, run_show_anchored};
+
 /// `report`'s text for a person: the run's tree, the run and project it is
 /// of, and under `verbose` every record behind it.
 pub(crate) fn run_report_tree_anchored(
@@ -3743,7 +3841,7 @@ mod tests {
     use std::fs;
     use tempfile::TempDir;
 
-    const LINEAR: &str = concat!(
+    pub(super) const LINEAR: &str = concat!(
         giwri_grammar::schema_line!(),
         "\n",
         "[ritual]\nruntime.local.capabilities = []\ndefault-runtime = \"local\"\nname = \"ci\"\nentries = [\"build\"]\n\n",
@@ -3830,7 +3928,7 @@ mod tests {
 
     /// A project root with a `giwri.toml` and one Ritual document, set up the
     /// way an author's would be.
-    fn project(text: &str) -> (TempDir, std::path::PathBuf) {
+    pub(super) fn project(text: &str) -> (TempDir, std::path::PathBuf) {
         let directory = TempDir::new().unwrap();
         fs::write(
             directory.path().join("giwri.toml"),
@@ -3844,7 +3942,7 @@ mod tests {
 
     /// Runs the real executor, unsandboxed and headless, over `entries`, and
     /// reports whether every attempted Activation resolved.
-    fn awaken(root: &Path, ritual: &Path, entries: &[&str]) -> bool {
+    pub(super) fn awaken(root: &Path, ritual: &Path, entries: &[&str]) -> bool {
         let selected: Vec<String> = entries.iter().map(|entry| (*entry).to_owned()).collect();
         let (payload, sound) =
             crate::awaken_command::run(root, ritual, &selected, true, &[], &mut Vec::new())
@@ -3902,8 +4000,8 @@ mod tests {
     /// path, which names nothing once the anchor is dropped — and names some
     /// other file once its descriptor number is reused. Fields drop in
     /// declaration order, so the history goes before its anchor.
-    struct Reopened {
-        recorded: Recorded,
+    pub(super) struct Reopened {
+        pub(super) recorded: Recorded,
         _anchor: ProjectAnchor,
     }
 
@@ -3921,7 +4019,7 @@ mod tests {
         }
     }
 
-    fn reopen(root: &Path) -> Reopened {
+    pub(super) fn reopen(root: &Path) -> Reopened {
         let anchor = held(root);
         let recorded =
             Recorded::read("test", &anchor).expect("a project this test itself wrote is readable");
@@ -7377,6 +7475,45 @@ mod tests {
     }
 
     #[test]
+    fn an_undecodable_population_is_a_located_error() {
+        for (kind, domain) in [
+            (
+                RecordKind::ExpansionInstance,
+                giwri_engine::ExpansionInstanceRecord::DOMAIN,
+            ),
+            (
+                RecordKind::MappedOccurrence,
+                giwri_engine::MappedOccurrenceRecord::DOMAIN,
+            ),
+            (
+                RecordKind::GatherResolution,
+                giwri_engine::GatherResolutionRecord::DOMAIN,
+            ),
+        ] {
+            let (root, ritual) = project(LINEAR);
+            assert!(awaken(root.path(), &ritual, &[]), "a linear Ritual runs");
+            let objects = LocalObjectStore::create(root.path()).unwrap();
+            let content = Arc::new(ContentStore::new(objects));
+            let registry = DurableRecordRegistry::create(root.path(), content.clone()).unwrap();
+            let preserved = content.preserve(domain, b"not a canonical body").unwrap();
+            let mut transaction = registry.begin().unwrap();
+            transaction
+                .admit(RecordId::generate(kind), preserved)
+                .unwrap();
+            transaction.finalize().unwrap();
+            drop(registry);
+            drop(content);
+
+            let error = Recorded::read("why.fact", &held(root.path())).unwrap_err();
+            assert_eq!(
+                crate::error_code::code(&error),
+                "unreadable_recorded_history",
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
     fn an_undecodable_definition_history_record_is_a_located_error() {
         let (root, ritual) = project(LINEAR);
         assert!(
@@ -7861,11 +7998,17 @@ mod tests {
             "each leaf reports its composed lineage, while the instance total deduplicates the shared leaf"
         );
         let human = run_report_anchored(false, &held(root.path()), &graph_instance).unwrap();
-        assert!(
-            human.contains("ritual succeeded: 1 successes out of 1"),
-            "{human}"
-        );
-        assert_eq!(human.matches("branch succeeded:").count(), 2);
+        assert!(human.contains(": ritual succeeded\n"), "{human}");
+        assert_eq!(human.matches(": branch succeeded").count(), 2);
+        // `show` lists a step both lineages hold once.
+        let mut steps = Vec::new();
+        let project = root.path().to_str().unwrap();
+        let arguments = ["giwri", "--project", project, "show", &graph_instance];
+        let code = crate::execute(&arguments, &mut steps, &mut Vec::new());
+        assert_eq!(code, std::process::ExitCode::SUCCESS);
+        let steps = String::from_utf8(steps).unwrap();
+        let lines: std::collections::BTreeSet<&str> = steps.lines().collect();
+        assert_eq!(lines.len(), steps.lines().count(), "{steps}");
         let rendered = run(
             true,
             root.path(),
@@ -9490,6 +9633,46 @@ mod tests {
             "    stderr: captured under a 4096-byte ceiling",
             "a ceiling is a claimed stream, and it is the ceiling the line states"
         );
+    }
+
+    /// A stream nothing was kept of says which of the three reasons holds: the
+    /// attempt resolved, its retention keeps none, or it wrote nothing.
+    #[test]
+    fn a_reported_attempt_says_why_a_stream_was_not_kept() {
+        use giwri_engine::{CaptureRetention, StreamFact};
+
+        let (root, ritual) = project(LINEAR);
+        assert!(awaken(root.path(), &ritual, &[]));
+        let recorded = reopen(root.path());
+        let entry = recorded
+            .snapshot
+            .iter()
+            .find(|record| record.id().kind() == RecordKind::WakingResult)
+            .unwrap();
+        let body = String::from_utf8(recorded.content().load(&entry.digest()).unwrap()).unwrap();
+        let absent = StreamFact::new(CaptureRetention::Diagnostic, true, false, 0, 9, None, None);
+        for (disposition, retention, reason) in [
+            ("resolved", "always", "an attempt that resolved keeps only"),
+            (
+                "execution_failed",
+                "only_when_resolved",
+                "evidence retention keeps none",
+            ),
+            ("execution_failed", "always", "wrote nothing to it"),
+        ] {
+            let body = body
+                .replace(
+                    r#""disposition":"resolved""#,
+                    &format!(r#""disposition":"{disposition}""#),
+                )
+                .replace(
+                    r#""retention":"always""#,
+                    &format!(r#""retention":"{retention}""#),
+                );
+            let evidence = WakingResultEvidence::decode(body.as_bytes()).unwrap();
+            let said = attempt_stream_statement(&absent, &evidence);
+            assert!(said.contains(reason), "{reason:?} in {said}");
+        }
     }
 
     /// The plain-text answer accounts for the payload's own streams: what the

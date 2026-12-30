@@ -211,8 +211,9 @@ For mixed conditional static and mapped branches:
 - member identity remains keyed by site and mapped occurrence, not
   merely content equality or label count.
 
-These conditions extend (do not replace) the frozen legacy
-`GatherPopulation` schema-1 compatibility/decoding contract.
+`GatherPopulation` schema 1 is retired (2026-12-28); schema 2 is the live
+encoding, and [mapped expansion runtime semantics](mapped-expansion-runtime-semantics.md) the
+runtime contract.
 
 ## 6. Required conformance evidence
 

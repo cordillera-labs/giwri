@@ -142,12 +142,12 @@ fn group_and_gather_outcomes_are_checked_over_every_population() {
     };
     for (body, accepted) in [
         (
-            "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\noutcomes.most={at-least='50%',of={disposition='resolved'}}\noutcomes.few={fewer-than='50%',of={disposition='resolved'}}",
+            "[gather.all]\nexpansion='site'\nmember-slot='result'\noutcomes.most={at-least='50%',of={disposition='resolved'}}\noutcomes.few={fewer-than='50%',of={disposition='resolved'}}",
             true,
         ),
         (
             // Overlapping outcomes are accepted.
-            "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\noutcomes.most={at-least='50%',of={disposition='resolved'}}\noutcomes.few={at-least='50%',of={disposition='execution_failed'}}",
+            "[gather.all]\nexpansion='site'\nmember-slot='result'\noutcomes.most={at-least='50%',of={disposition='resolved'}}\noutcomes.few={at-least='50%',of={disposition='execution_failed'}}",
             true,
         ),
         (
@@ -161,7 +161,7 @@ fn group_and_gather_outcomes_are_checked_over_every_population() {
         ),
         (
             // The template declares no outcome, so no member produces `ok`.
-            "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\noutcomes.most={at-least='50%',of='ok'}",
+            "[gather.all]\nexpansion='site'\nmember-slot='result'\noutcomes.most={at-least='50%',of='ok'}",
             false,
         ),
     ] {
@@ -185,7 +185,7 @@ fn a_cohort_names_a_declared_expansion_and_template() {
     };
     let variant = std::mem::discriminant::<ConsumerGraphError>;
     let site = "[expansion.site]\ntemplate='worker'\ncollection='a.items'\nkey='id'\n";
-    let gather = "[gather.all]\nexpansion='site'\nmember-slot='result'\nslots.population={kind='collection'}\n";
+    let gather = "[gather.all]\nexpansion='site'\nmember-slot='result'\n";
     let start = "[summon.a]\ncommand=['true']\nslots.items={kind='collection',path='/out'}\n";
     let worker = "[summon.worker]\ncommand=['true']\ninput=[{from='expansion.item',target='/item',access='read'}]\nslots.result={kind='file',path='/out'}\n";
     let group = "[group.g]\nmembers=['site']\nfail-fast={stop-on=[{disposition='execution_failed'}]}\noutcomes.ok={all={disposition='resolved'}}\n";
@@ -315,9 +315,7 @@ fn cohort_compilation_refuses_each_unmodelled_membership() {
             ConsumerCohortModelError::TemplateMember(n("worker")),
         ),
         (
-            format!(
-                "{site}[gather.all]\nexpansion='elsewhere'\nmember-slot='out'\nslots.population={{kind='collection'}}"
-            ),
+            format!("{site}[gather.all]\nexpansion='elsewhere'\nmember-slot='out'"),
             ConsumerCohortModelError::UnknownSite(n("elsewhere")),
         ),
     ] {

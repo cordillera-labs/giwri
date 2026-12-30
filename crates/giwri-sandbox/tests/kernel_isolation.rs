@@ -1417,13 +1417,16 @@ fn criterion_7_killing_the_engine_side_process_collapses_the_namespace() {
         TerminalOutcome::Signalled { signal: 9 }
     );
 
-    let at_kill = std::fs::read(&beats).unwrap().len();
-    std::thread::sleep(Duration::from_millis(400));
-    assert_eq!(
-        std::fs::read(&beats).unwrap().len(),
-        at_kill,
-        "heartbeats stop dead at the kill and never resume"
-    );
+    // The wait ends with the engine-side process. The kernel then kills the
+    // namespace's init, and through it the grandchild, so a beat or two may
+    // still land. A survivor would beat some twenty times in every window.
+    let count = || std::fs::read(&beats).unwrap().len();
+    let silent = (0..10).any(|_| {
+        let before = count();
+        std::thread::sleep(Duration::from_millis(400));
+        count() == before
+    });
+    assert!(silent, "heartbeats stop once the namespace collapses");
 }
 
 // ---------------------------------------------------------------------------

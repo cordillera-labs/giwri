@@ -157,7 +157,6 @@ outcomes.changes = { value = "notes.approve", eq = false }
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { all = "approve" }                         # false when `split` emits no groups
 outcomes.changes = { fewer-than = "100%", of = "approve" }      # a crashed review, or none, counts as not approving
 
