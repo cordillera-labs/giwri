@@ -662,6 +662,10 @@ mod tests {
                 "the pinned text is missing",
             ),
             (
+                ExecErrorKind::UnsupportedExecution("this build cannot run it".to_owned()),
+                "this build cannot run it",
+            ),
+            (
                 ExecErrorKind::RitualRevisionAssociation("wrong Grimoire".to_owned()),
                 "RitualRevision association was refused before Capture: wrong Grimoire",
             ),
