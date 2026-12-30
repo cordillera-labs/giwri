@@ -1,0 +1,42 @@
+name: Pinned Cargo tools
+description: Install the repository's pinned toolchain and the named Cargo tools, reusing a cached build of the tools.
+
+inputs:
+  tools:
+    description: Space-separated `crate@version` pins, installed with `--locked`.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned Rust toolchain
+      # rustup ships with the hosted image; the version is rust-toolchain.toml's.
+      shell: bash
+      run: rustup toolchain install
+    - name: Locate the tools
+      id: locate
+      if: ${{ inputs.tools != '' }}
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+      run: |
+        # Tools live apart from ~/.cargo, so the cache holds nothing else.
+        echo "$HOME/.cargo-tools/bin" >> "$GITHUB_PATH"
+        echo "key=${TOOLS//[ @]/-}" >> "$GITHUB_OUTPUT"
+    - name: Reuse built tools
+      id: cache
+      if: ${{ inputs.tools != '' }}
+      uses: actions/cache@v4
+      with:
+        path: ~/.cargo-tools
+        key: cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.locate.outputs.key }}
+    - name: Build missing tools
+      if: ${{ inputs.tools != '' && steps.cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+      run: |
+        for tool in $TOOLS; do
+          cargo install "${tool%@*}" --version "=${tool#*@}" --locked --root "$HOME/.cargo-tools"
+        done

@@ -65,7 +65,7 @@ concurrency:
 jobs:
   classify:
     name: classify
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-24.04
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
@@ -76,10 +76,6 @@ jobs:
           # for full history up front, which would be the wrong shape for the
           # common case.
           fetch-depth: 1
-      - name: Trust a checkout an earlier job handed to the build user
-        # See scripts/ci-trust-checkout.sh: root's git otherwise refuses a
-        # persistent runner's checkout that ci-drop-root.sh chowned.
-        run: bash ./scripts/ci-trust-checkout.sh
       - name: Classify this revision as docs-only or full-gate
         id: classify
         # ci.yml sets no `shell:` anywhere, so this `run:` block executes
@@ -122,35 +118,9 @@ jobs:
     # still runs repository rules; its unset docs_only output selects the full
     # gate, as required by rule 1.
     if: ${{ !cancelled() }}
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Trust a checkout an earlier job handed to the build user
-        run: bash ./scripts/ci-trust-checkout.sh
-      - name: Host tooling the shell scripts need
-        # `runs-on: [self-hosted, linux]` promises only a Linux box, and a
-        # freshly registered runner has whatever its distro shipped: Ubuntu
-        # 22.04's python3 is 3.10, which predates the `tomllib` that
-        # scripts/alias-check.py imports, and node is absent unless someone
-        # installed it. Provisioning these from the workflow rather than by
-        # hand on each runner keeps any registered runner usable and makes the
-        # job's prerequisites visible in one place. Versions are pinned per
-        # TOOL-S3, matching what bootstrap-dev.sh expects locally
-        # (python >= 3.11, node >= 18).
-        #
-        # Python comes through uv rather than actions/setup-python: that
-        # action resolves its downloads by distro ID and refuses anything it
-        # does not recognize (a Linux Mint runner was turned away), while uv's
-        # standalone builds run on any glibc Linux. uv is bootstrapped the way
-        # rustup is below. Python runs unconditionally: the Repository-rules
-        # step needs it even on the docs-only fast path.
-        run: |
-          command -v uv >/dev/null 2>&1 || \
-            curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.local/bin:$PATH"
-          uv python install 3.12
-          dirname "$(uv python find 3.12)" >> "$GITHUB_PATH"
       - name: Node for the duplication scan
         # This job's only node consumer is the duplication scan (jscpd), which
         # the docs-only path skips, so this step is skipped with it. Node 22 is
@@ -162,9 +132,8 @@ jobs:
           node-version: '22'
       - name: pnpm for the duplication scan
         # scripts/lib/duplication-scan.sh installs the pinned jscpd with
-        # `pnpm install --frozen-lockfile --ignore-scripts`, so a freshly
-        # registered runner needs pnpm before the duplication step -- and must
-        # not depend on some runner-global pnpm of unknown version. The action
+        # `pnpm install --frozen-lockfile --ignore-scripts`, so
+        # pnpm comes before the duplication step. The action
         # is given no version input on purpose: it reads the exact
         # `packageManager` pin from the root package.json, which is the same
         # pin scripts/node-supply-chain.sh asserts.
@@ -200,12 +169,6 @@ jobs:
           bash ./scripts/smoke.test.sh
           python3 ./scripts/ci-smoke-graph.test.py
           bash ./scripts/ci-quality-gate.test.sh
-          # The non-root wrapper smoke, test and coverage run their commands
-          # through; stubbed root paths only, no account is created here.
-          # Both harnesses need a non-root uid (they stub `id`, which cannot
-          # change $EUID), so on a root runner they run as the build user.
-          bash ./scripts/ci-drop-root.sh bash ./scripts/ci-drop-root.test.sh
-          bash ./scripts/ci-drop-root.sh bash ./scripts/ci-trust-checkout.test.sh
           bash ./scripts/security-bump-cargo.test.sh
           bash ./scripts/publish-package-release.test.sh
           bash ./scripts/test-tmpdir.test.sh
@@ -223,14 +186,9 @@ jobs:
         run: |
           bash ./scripts/duplication.test.sh
           bash ./scripts/duplication.sh
-      - name: Install Rust toolchain
+      - name: Rust toolchain
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
-        run: |
-          command -v rustup >/dev/null 2>&1 || \
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install
+        uses: ./.github/actions/cargo-tools
       - name: Format
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: cargo fmt --all --check
@@ -242,44 +200,24 @@ jobs:
     # desktop and instrumented-coverage builds. A docs-only change skips this
     # stage; preflight failure never starts expensive work.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
-    # Each label means only what it says (docs/engineering-rules.md, "Runner
-    # labels and non-root"):
-    #   - `cpu-4`, `mem-8g`: this job's capacity minimums for a full workspace
-    #     build and test. Capacity labels are cumulative thresholds, so a
-    #     runner carries every rung it meets and a job names only its
-    #     minimums. truenas-dind (2 CPU / 3G: `cpu-2`, `mem-2g` at most)
-    #     cannot draw this job, which would run out of memory there.
-    #   - `kernel-sandbox`: the host grants the user namespaces, Landlock and
-    #     seccomp the sandbox suites need, which GIWRI_REQUIRE_SANDBOX below
-    #     refuses to skip. Nothing about capacity.
-    # Non-root is not a runner label: the job establishes it itself. The
-    # permission-denied witnesses need a uid that mode bits bind, so on a
-    # runner whose jobs run as root every build and test command goes through
-    # scripts/ci-drop-root.sh, which runs it as a non-root build user or
-    # refuses; on a non-root runner the wrapper changes nothing. The toolchain
-    # is installed through the same wrapper, so on a root runner it lands in
-    # the build user's HOME.
-    runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]
+    runs-on: ubuntu-24.04
     env:
       # Same sandbox expectation as the full workspace test job. A host that
       # cannot test its required isolation must not report success.
       GIWRI_REQUIRE_SANDBOX: "1"
     steps:
       - uses: actions/checkout@v7
-      - name: Trust a checkout an earlier job handed to the build user
-        run: bash ./scripts/ci-trust-checkout.sh
-      - name: Install Rust toolchain
-        run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          bash ./scripts/ci-drop-root.sh bash -euo pipefail -c '
-            command -v rustup >/dev/null 2>&1 || \
-              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-            export PATH="$HOME/.cargo/bin:$PATH"
-            rustup toolchain install'
+      - name: Allow unprivileged user namespaces
+        # Ubuntu 24.04 denies them to programs without an AppArmor profile, and
+        # the suites run the helper from target/. This machine is discarded
+        # after the job (docs/packaging-and-host-integration.md).
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Rust toolchain
+        uses: ./.github/actions/cargo-tools
       - name: Host Git meets the provenance floor
         run: bash ./scripts/require-git-floor.sh
       - name: Real smoke tests
-        run: bash ./scripts/ci-drop-root.sh bash ./scripts/smoke.sh
+        run: bash ./scripts/smoke.sh
 
   quality_checks:
     name: quality-checks
@@ -288,19 +226,13 @@ jobs:
     # after real smoke passed. The required 'quality' job is now a small
     # aggregator that retains branch-protection semantics without testing twice.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Trust a checkout an earlier job handed to the build user
-        run: bash ./scripts/ci-trust-checkout.sh
-      - name: Install Rust toolchain
-        if: ${{ needs.classify.outputs.docs_only != 'true' }}
-        run: |
-          command -v rustup >/dev/null 2>&1 || \
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install
+      - name: Rust toolchain and pinned tools
+        uses: ./.github/actions/cargo-tools
+        with:
+          tools: cargo-dylint@6.3.2 dylint-link@6.3.2 cargo-deny@0.20.2 rust-code-analysis-cli@0.0.25
       - name: Clippy
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
@@ -309,20 +241,9 @@ jobs:
         run: |
           rustup target add aarch64-apple-darwin
           bash ./scripts/portable-check.sh
-      - name: Install dylint
-        # Pinned per TOOL-S3 (reviewed versions, matching what is installed
-        # locally). `cargo install` only accepts one --version for a single
-        # crate, so these are two invocations rather than one.
-        if: ${{ needs.classify.outputs.docs_only != 'true' }}
-        run: |
-          cargo install cargo-dylint --version "=6.3.2" --locked
-          cargo install dylint-link --version "=6.3.2" --locked
       - name: Repository lints (dylint)
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: ./scripts/dylint.sh
-      - name: Install cargo-deny
-        if: ${{ needs.classify.outputs.docs_only != 'true' }}
-        run: cargo install cargo-deny --version "=0.20.2" --locked
       - name: Supply-chain gate (cargo-deny)
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         run: cargo deny check
@@ -343,15 +264,7 @@ jobs:
       - name: Complexity report (report-only)
         if: ${{ needs.classify.outputs.docs_only != 'true' }}
         continue-on-error: true
-        run: |
-          # Version-pinned per TOOL-S3. `command -v` only checks presence,
-          # not version, so a binary already cached at a different version
-          # would not be caught and reinstalled by this check alone; this
-          # tool is report-only (continue-on-error), so that gap is accepted
-          # rather than worth a more elaborate version-aware cache check.
-          command -v rust-code-analysis-cli >/dev/null 2>&1 \
-            || cargo install rust-code-analysis-cli --version "=0.0.25" --locked
-          bash ./scripts/complexity.sh
+        run: bash ./scripts/complexity.sh
 
   test:
     name: test
@@ -359,11 +272,8 @@ jobs:
     # A failed classify takes the full code route; unsuccessful preflight or
     # smoke keeps the complete workspace test suite off the runners.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
-    # Capacity minimums `cpu-4` and `mem-8g` (which keep truenas-dind off) and
-    # `kernel-sandbox` (a real sandbox), as in smoke; non-root is established
-    # by scripts/ci-drop-root.sh rather than by a runner label.
-    runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]
-    # These runners provide a real sandbox, so a skipped sandbox criterion here
+    runs-on: ubuntu-24.04
+    # The job provides a real sandbox, so a skipped sandbox criterion here
     # is a regression rather than a host that cannot measure. Without this the
     # suites skip by early return, which cargo reports as passing: a suite that
     # had silently stopped measuring anything would look exactly like one
@@ -372,16 +282,13 @@ jobs:
       GIWRI_REQUIRE_SANDBOX: "1"
     steps:
       - uses: actions/checkout@v7
-      - name: Trust a checkout an earlier job handed to the build user
-        run: bash ./scripts/ci-trust-checkout.sh
-      - name: Install Rust toolchain
-        run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          bash ./scripts/ci-drop-root.sh bash -euo pipefail -c '
-            command -v rustup >/dev/null 2>&1 || \
-              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-            export PATH="$HOME/.cargo/bin:$PATH"
-            rustup toolchain install'
+      - name: Allow unprivileged user namespaces
+        # Ubuntu 24.04 denies them to programs without an AppArmor profile, and
+        # the suites run the helper from target/. This machine is discarded
+        # after the job (docs/packaging-and-host-integration.md).
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Rust toolchain
+        uses: ./.github/actions/cargo-tools
       - name: Host Git meets the provenance floor
         # The fourteen provenance tests scripts/require-git-floor.sh
         # describes run under this job's cargo test too, so the same refusal
@@ -392,7 +299,7 @@ jobs:
         # Coverage is intentionally --lib and cannot stand in for execution of
         # Cargo integration tests or doctests. Keep ordinary test execution as
         # an independent merge gate.
-        run: bash ./scripts/ci-drop-root.sh cargo test --workspace --all-features
+        run: cargo test --workspace --all-features
 
   desktop:
     # The desktop application: the Svelte frontend under apps/giwri-desktop and
@@ -406,14 +313,9 @@ jobs:
     # Failed preflight or real smoke tests withhold the expensive desktop
     # build and dependency installation; docs-only skips desktop as before.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
-    # The job needs the WebKitGTK development libraries, and a runner without
-    # them fails the gate. `tauri-build` is that capability (setup-scripts,
-    # ci-runner/README.md).
-    runs-on: [self-hosted, linux, tauri-build]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Trust a checkout an earlier job handed to the build user
-        run: bash ./scripts/ci-trust-checkout.sh
       - name: Node for the desktop application
         uses: actions/setup-node@v4
         with:
@@ -423,21 +325,16 @@ jobs:
         # from the root package.json, the same pin the supply-chain gate below
         # asserts is still exact.
         uses: pnpm/action-setup@v4
-      - name: Install Rust toolchain
-        # Bootstrap rustup the same way the other jobs do: this job may land on
-        # a different runner than they did, so their install is no guarantee of
-        # one here. rustfmt and clippy because the Tauri crate's own gates use
-        # them.
+      - name: Host libraries the desktop application links
+        # scripts/desktop-check.sh refuses a host without them.
         run: |
-          command -v rustup >/dev/null 2>&1 || \
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install
-      - name: Install cargo-deny
-        # Pinned per TOOL-S3, the same version and the same
-        # command-v-is-existence-only caveat as the quality job's install.
-        run: cargo install cargo-deny --version "=0.20.2" --locked
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev
+      - name: Rust toolchain and pinned tools
+        uses: ./.github/actions/cargo-tools
+        with:
+          tools: cargo-deny@0.20.2
       - name: Install the pinned node workspace
         # Before the witnesses, not only inside the gate: node-supply-chain.test.sh's
         # positive fixture judges this workspace's real licenses, and
@@ -465,10 +362,7 @@ jobs:
         # `pnpm install --frozen-lockfile --ignore-scripts`, svelte-check, lint,
         # the production web build, scripts/node-supply-chain.sh, then the
         # WebKitGTK pkg-config preflight and the satellite crate's cargo fmt,
-        # clippy, test, and deny. A runner without the WebKitGTK development
-        # packages fails that preflight with the exact `apt install` line;
-        # nothing here installs anything with sudo, because provisioning a
-        # runner is an owner action. CARGO_TARGET_DIR is left at the satellite
+        # clippy, test, and deny. CARGO_TARGET_DIR is left at the satellite
         # crate's own default so its build tree never collides with the root's.
         run: bash ./scripts/desktop-check.sh
 
@@ -485,27 +379,15 @@ jobs:
     # Failed preflight or smoke withholds the instrumented workspace build.
     # The full library coverage threshold is unchanged.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
-    # Capacity minimums only (`cpu-4`, `mem-8g`, cumulative thresholds as in
-    # smoke): the instrumented workspace build would run out of memory on
-    # truenas-dind, which carries neither. Coverage is --lib and needs no real
-    # sandbox, so no `kernel-sandbox`. `fast-sync`: these tests sync to disk
-    # thousands of times, which took forty minutes against seven on a runner
-    # that syncs slowly. Non-root for the permission-denied
-    # witnesses (root reads and writes through any mode bits) is established
-    # by scripts/ci-drop-root.sh, as in smoke.
-    runs-on: [self-hosted, linux, cpu-4, mem-8g, fast-sync]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Trust a checkout an earlier job handed to the build user
-        run: bash ./scripts/ci-trust-checkout.sh
-      - name: Install Rust toolchain
-        run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          bash ./scripts/ci-drop-root.sh bash -euo pipefail -c '
-            command -v rustup >/dev/null 2>&1 || \
-              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-            export PATH="$HOME/.cargo/bin:$PATH"
-            rustup toolchain install 1.99.1 --profile minimal --component llvm-tools-preview'
+      - name: Rust toolchain and pinned tools
+        uses: ./.github/actions/cargo-tools
+        with:
+          tools: cargo-llvm-cov@0.9.0
+      - name: Coverage instrumentation for the held toolchain
+        run: rustup component add llvm-tools-preview
       - name: Host Git meets the provenance floor
         # docs/engineering-rules.md, "Silence is not success": a host whose
         # Git is below the observer's floor is refused here, legibly and in
@@ -513,15 +395,8 @@ jobs:
         # instrumented build. coverage.sh asks the same question itself; this
         # step exists so the answer is the job's own headline.
         run: bash ./scripts/require-git-floor.sh
-      - name: Install cargo-llvm-cov
-        # Pinned per TOOL-S3. See the dylint step in the quality job above
-        # for the same command-v-is-existence-only-not-version-aware caveat.
-        run: |
-          bash ./scripts/ci-drop-root.sh bash -euo pipefail -c '
-            command -v cargo-llvm-cov >/dev/null 2>&1 ||
-              cargo install cargo-llvm-cov --version "=0.9.0" --locked'
       - name: Require library coverage gate
-        run: bash ./scripts/ci-drop-root.sh bash ./scripts/coverage.sh
+        run: bash ./scripts/coverage.sh
 
   quality:
     name: quality
@@ -531,11 +406,9 @@ jobs:
     # Docs-only changes still report green after preflight-only validation.
     needs: [classify, preflight, smoke, quality_checks, test, desktop, coverage]
     if: ${{ !cancelled() }}
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Trust a checkout an earlier job handed to the build user
-        run: bash ./scripts/ci-trust-checkout.sh
       - name: Require all applicable CI gates
         env:
           GIWRI_CI_DOCS_ONLY: ${{ needs.classify.outputs.docs_only }}
@@ -550,16 +423,14 @@ jobs:
   package:
     # This job only *constructs* the .deb (build + cargo-deb + publish); it does
     # not install the package, load kernel policy, or change host-wide security
-    # config. docs/packaging-and-host-integration.md ("Privileged package
-    # validation requires a disposable clean host") reserves the ephemeral
-    # clean-host rule for privileged VALIDATION and states construction may run
-    # self-hosted, so it does. A future install/AppArmor/durability VALIDATION
-    # job is the one that must pin an ephemeral clean host.
+    # config, which docs/packaging-and-host-integration.md ("Privileged package
+    # validation requires a disposable clean host") reserves for a job of its
+    # own. The image is the package's declared build baseline, so it is named
+    # rather than `ubuntu-latest`.
     name: package-deb
     # Construction is a release-channel activity, not a per-change check: a
-    # release build is a second full workspace build on the same disk-limited
-    # self-hosted runner, and a package nobody installs is not worth it for
-    # every pull request. So the job runs for a push to main (the continuous
+    # release build is a second full workspace build, and a package nobody
+    # installs is not worth it for every pull request. So the job runs for a push to main (the continuous
     # channel), to a `release/**` branch (a distribution line) or of a `v*`
     # tag, and for a manual dispatch. scripts/publish-package-release.sh
     # decides which release each ref publishes to. A packaging defect surfaces
@@ -581,7 +452,7 @@ jobs:
        (github.event_name == 'push' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v'))))
     needs: [quality, test, coverage]
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-24.04
     # `contents: read` is the workflow default. Publishing a release and moving
     # its tag is a contents write; retiring the packages an upload supersedes
     # is an Actions write.
@@ -592,26 +463,12 @@ jobs:
       GIWRI_TARGET: x86_64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v7
-      - name: Trust a checkout an earlier job handed to the build user
-        run: bash ./scripts/ci-trust-checkout.sh
-      - name: Install Rust toolchain
-        # Bootstrap rustup the same way the quality, test, and coverage jobs
-        # do: this job may land on a different runner than they did, so their
-        # install is no guarantee of one here.
-        run: |
-          command -v rustup >/dev/null 2>&1 || \
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install
-          rustup target add "$GIWRI_TARGET"
-      - name: Install cargo-deb
-        # Pinned per TOOL-S3. See the dylint step in the quality job above
-        # for the same command-v-is-existence-only-not-version-aware caveat.
-        run: command -v cargo-deb >/dev/null 2>&1 || cargo install cargo-deb --version "=3.7.0" --locked
-      - name: Install cargo-about
-        # Pinned: cargo-about 0.9.x installs no binary under default features.
-        run: command -v cargo-about >/dev/null 2>&1 || cargo install cargo-about --version "=0.6.6" --locked
+      - name: Rust toolchain and pinned tools
+        uses: ./.github/actions/cargo-tools
+        with:
+          tools: cargo-deb@3.7.0 cargo-about@0.6.6
+      - name: Supported GNU target
+        run: rustup target add "$GIWRI_TARGET"
       - name: Third-party license attributions
         run: bash ./scripts/attributions.sh
       - name: Build for the supported GNU target

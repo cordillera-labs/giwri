@@ -587,44 +587,18 @@ skips, missing results and the docs-only path. Both run in preflight and
 without requiring a branch-protection change or serializing static checks after
 full tests.
 
-**Runner labels and non-root.** Each self-hosted runner label means only
-what it says. Capacity is a ladder of **cumulative threshold labels**: CPU
-`cpu-2 cpu-4 cpu-8 cpu-16` and memory `mem-1g mem-2g mem-4g mem-8g
-mem-16g mem-32g`, powers of two. There is no `cpu-1`: every runner has a
-core, so a job that needs one names no CPU label. A runner carries *every*
-rung it meets (an 8-core / 11G host carries `cpu-2 cpu-4 cpu-8 mem-1g mem-2g
-mem-4g mem-8g`), and a job lists only its minimums, because `runs-on` matches a
-runner holding every listed label and has no "at least" form. `smoke`,
-`test` and `coverage-library` require `cpu-4` and `mem-8g` (provisional
-numbers; change them in `ci.yml` and in `scripts/ci-smoke-graph.test.py`'s
-`capacity` together). That is why truenas-dind (2 CPU / 3G, so `cpu-2 mem-2g`
-at most) can never draw them: a full workspace build runs out of memory there.
-`kernel-sandbox` means only that the host grants the user namespaces,
-Landlock and seccomp the sandbox suites need under `GIWRI_REQUIRE_SANDBOX=1`;
-it says nothing about capacity. `smoke` and `test` require it;
-`coverage-library` (`--lib`, no real sandbox) does not. `fast-sync` means only
-that the storage jobs run on completes disk syncs quickly; `coverage-library`
-requires it, because its tests sync thousands of times and took forty minutes
-against seven on a runner without it. Non-root is **not** a
-label: the workspace's permission-denied witnesses (chmod-000/0555
-refusal tests) need a uid that mode bits bind, and the jobs establish that
-themselves by running every toolchain, build and test command through
-`scripts/ci-drop-root.sh`. On a non-root runner it execs the command
-unchanged; on a root runner (for example a rootless-podman container) it runs
-the command as a non-root build user with its own `HOME`, `CARGO_HOME` and
-`RUSTUP_HOME`, after handing it the checkout, and it refuses, naming the
-witnesses, if it cannot drop or still finds itself uid 0. It never runs the
-command as root. `scripts/ci-drop-root.test.sh` witnesses that contract with
-the root paths stubbed (and, with `GIWRI_TEST_DOCKER=1`, once as real uid 0 in
-a throwaway container); `scripts/ci-smoke-graph.test.py` requires the labels
-and the wrapped commands. The checkout stays the build user's after the job,
-and a persistent runner reuses it, so every job runs
-`scripts/ci-trust-checkout.sh` right after `actions/checkout`: as root over a
-checkout root does not own, it adds that one checkout to the system git
-`safe.directory` list, once, so root's git does not refuse it as "dubious
-ownership" (`scripts/ci-trust-checkout.test.sh` witnesses it). Both witness
-harnesses stub `id`, which cannot change `$EUID`, so they refuse to run as
-root; CI runs them through `scripts/ci-drop-root.sh` like the jobs it wraps.
+**Hosted runners only.** Every workflow job runs on GitHub's `ubuntu-24.04`
+image. The repository is public, so a pull request from anyone brings its own
+code, and a persistent machine must never run it. The image is named rather
+than `ubuntu-latest` because it is also the package's declared build baseline.
+Its jobs run as a non-root user, which the permission-denied witnesses
+(chmod-000/0555 refusal tests) need. It denies unprivileged user namespaces to
+unprofiled programs, so `smoke` and `test` lift that restriction on their own
+disposable machine before running the sandbox suites under
+`GIWRI_REQUIRE_SANDBOX=1`. `scripts/ci-smoke-graph.test.py` holds all of this.
+It cannot protect a self-hosted runner that is still registered, because the
+workflow file in a pull request decides that pull request's runners: none may
+stay registered to this repository.
 
 Smoke **does not** replace the root and satellite workspace tests, kernel/
 crash conformance, LLVM coverage, license/security audits, or CI's merge gates.

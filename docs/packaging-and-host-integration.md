@@ -648,9 +648,8 @@ rewrites the `target/release/` asset paths declared in `crates/giwri-cli/Cargo.t
 to that directory when it is given the same `--target`. Omitting it from either
 command leaves the two looking in different places.
 
-Package **construction** is ordinary unprivileged build work. It may run on a
-self-hosted or ephemeral runner as long as that runner provides the declared
-build baseline and the job does not install the resulting package, load kernel
+Package **construction** is ordinary unprivileged build work. It may run on
+any machine that provides the declared build baseline, as long as the job does not install the resulting package, load kernel
 policy, or modify host-wide security configuration. The runner choice for this
 archive-construction step is operational, not part of GIWRI's execution
 semantics.

@@ -14,8 +14,8 @@ permissions:
   actions: write
 
 # Benchmark work is deliberately disposable on pull requests: a newer push to
-# the same PR supersedes the old render and should release the self-hosted
-# runner immediately. Manual dispatches are kept separate and are not
+# the same PR supersedes the old render and should release its runner
+# immediately. Manual dispatches are kept separate and are not
 # cancelled by PR activity.
 concurrency:
   group: armillary-benchmark-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('dispatch-{0}', github.ref) }}
@@ -27,15 +27,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Keep the software renderer as a real fallback benchmark. The
-        # hardware lane disables software rasterization, so an old or
-        # unavailable runner GPU is reported as unavailable instead of being
-        # silently measured through SwiftShader.
-        renderer: [hardware, software]
-    # Do not require AVX here. This benchmark can probe any Linux runner and
-    # report browser/GPU incompatibility as evidence rather than excluding
-    # older machines such as Zebes before they are tested.
-    runs-on: [self-hosted, linux]
+        # Hosted runners have no GPU. scripts/armillary-benchmark.cjs still
+        # measures `hardware` on a machine that has one.
+        renderer: [software]
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       BENCH_FRAMES: '360'
@@ -59,7 +54,7 @@ jobs:
           npm install --prefix "$deps" --no-save \
             playwright@1.63.0 \
             ffmpeg-static@5.2.0
-          # Do not use --with-deps on self-hosted runners: Playwright's
+          # Do not use --with-deps here: Playwright's
           # distro fallback tries to invoke sudo/apt, which CI does not have.
           # Install only the pinned Chromium payload and let the launch step
           # tell us whether the runner is missing a concrete shared library.
@@ -177,7 +172,8 @@ jobs:
         # Free any stale copies before asking GitHub for more artifact storage.
         # GitHub's account-wide quota is recalculated asynchronously, so this is
         # preventive rather than a guarantee that a currently-full quota clears.
-        if: ${{ always() }}
+        # A fork's token is read-only and cannot delete artifacts.
+        if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
@@ -204,7 +200,8 @@ jobs:
         # Each renderer/PR artifact name is a rolling slot. Keep the newest
         # occupant and retire older copies so repeated visual benchmarking
         # cannot refill the shared Actions artifact quota.
-        if: ${{ always() }}
+        # A fork's token is read-only and cannot delete artifacts.
+        if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-

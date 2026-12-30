@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Witness CI's smoke-before-expensive-gates dependency contract.
+"""Witness CI's smoke-before-expensive-gates and hosted-runner contracts.
 
 Read this repository's intentionally small YAML job structure without pulling
 a YAML package into quality-preflight. The checks below cover only the job
@@ -11,6 +11,7 @@ import re
 import sys
 
 WORKFLOW = Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml"
+HOSTED = "ubuntu-24.04"
 HEADERS = re.compile(r"(?m)^  ([a-z][a-z0-9_-]*):[ \t]*$")
 
 
@@ -34,6 +35,21 @@ def guard(job: str) -> str:
     return match.group(1) if match else ""
 
 
+def foreign_runners(name: str, source: str) -> list[str]:
+    """Every job runs on GitHub's own disposable machines.
+
+    The repository is public: a pull request from anyone runs its own code, so
+    a persistent machine must never pick one up. Naming one image also keeps
+    the package on its declared build baseline, and the sandbox suites on a
+    host whose user-namespace policy the workflow knows how to open.
+    """
+    declared = re.findall(r"(?m)^\s+runs-on:[ \t]*(.*?)[ \t]*$", source)
+    if not declared:
+        return [f"{name} declares no runner"]
+    return [f"{name} runs on '{runner}', not {HOSTED}"
+            for runner in declared if runner != HOSTED]
+
+
 def violations(source: str) -> list[str]:
     found = sections(source)
     errors: list[str] = []
@@ -48,8 +64,8 @@ def violations(source: str) -> list[str]:
     if ("needs.classify.outputs.docs_only != 'true'" not in guard(smoke)
             or "needs.preflight.result == 'success'" not in guard(smoke)):
         errors.append("smoke must skip docs-only and require a successful preflight")
-    if "run: bash ./scripts/ci-drop-root.sh bash ./scripts/smoke.sh" not in smoke:
-        errors.append("smoke must execute the real, fail-closed smoke script as non-root")
+    if "run: bash ./scripts/smoke.sh" not in smoke:
+        errors.append("smoke must execute the real, fail-closed smoke script")
     if 'GIWRI_REQUIRE_SANDBOX: "1"' not in smoke:
         errors.append("smoke must enforce the full test job's sandbox expectation")
     if "bash ./scripts/require-git-floor.sh" not in smoke:
@@ -81,36 +97,12 @@ def violations(source: str) -> list[str]:
     if "cargo test --workspace --all-features" in quality:
         errors.append("required quality must not re-run workspace tests")
 
-    # Each label means only what it says. `cpu-N`/`mem-Ng` are cumulative
-    # capacity thresholds (a runner carries every rung it meets; a job names
-    # its minimums), and these minimums keep the full workspace build off
-    # truenas-dind (2 CPU / 3G), where it runs out of memory. `kernel-sandbox`:
-    # the host grants the user namespaces, Landlock and seccomp that smoke and
-    # tests refuse to skip. Desktop needs the WebKitGTK development libraries,
-    # which runners labelled tauri-build provide. `fast-sync`: coverage took
-    # forty minutes against seven on a runner whose disk syncs slowly. The minimums are spelled once
-    # here so the owner can adjust them alongside ci.yml.
-    capacity = "cpu-4, mem-8g"
-    for name, labels in (
-        ("smoke", f"{capacity}, kernel-sandbox"),
-        ("test", f"{capacity}, kernel-sandbox"),
-        ("coverage", f"{capacity}, fast-sync"),
-        ("desktop", "tauri-build"),
-    ):
-        if f"runs-on: [self-hosted, linux, {labels}]\n" not in found[name]:
-            errors.append(f"{name} requires a runner labelled {labels}")
-
-    # Permission-sensitive Rust tests must never run as root. Non-root is not a
-    # runner label any more: a root runner's job drops to a build user through
-    # scripts/ci-drop-root.sh, which refuses rather than run as root. So every
-    # command that builds or runs those tests must go through it.
-    for name, command in (
-        ("smoke", "bash ./scripts/ci-drop-root.sh bash ./scripts/smoke.sh"),
-        ("test", "bash ./scripts/ci-drop-root.sh cargo test --workspace --all-features"),
-        ("coverage", "bash ./scripts/ci-drop-root.sh bash ./scripts/coverage.sh"),
-    ):
-        if f"run: {command}\n" not in found[name]:
-            errors.append(f"{name} must run its tests through ci-drop-root.sh")
+    # The hosted image denies unprivileged user namespaces until told otherwise.
+    for name in ("smoke", "test"):
+        if "kernel.apparmor_restrict_unprivileged_userns=0" not in found[name]:
+            errors.append(f"{name} must allow the sandbox its user namespaces")
+    if "run: bash ./scripts/coverage.sh\n" not in found["coverage"]:
+        errors.append("coverage must run the coverage gate")
 
     # Exactly one full workspace test runner, in the dedicated test job.
     suite = "cargo test --workspace --all-features"
@@ -154,7 +146,7 @@ def main() -> int:
     # Negative witnesses: every protected edge and the fail-closed required
     # quality status must be able to detect a representative regression.
     mutations = (
-        ("smoke", "run: bash ./scripts/ci-drop-root.sh bash ./scripts/smoke.sh", "run: true"),
+        ("smoke", "run: bash ./scripts/smoke.sh", "run: true"),
         ("smoke", "needs.classify.outputs.docs_only != 'true'", "true"),
         ("quality_checks", "needs: [classify, preflight, smoke]",
          "needs: [classify, preflight]"),
@@ -167,39 +159,25 @@ def main() -> int:
         ("test", "cargo test --workspace --all-features", "echo no full suite"),
         ("desktop", "needs.smoke.result == 'success'", "true"),
         ("coverage", "needs.smoke.result == 'success'", "true"),
-        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g, fast-sync]",
-         "runs-on: [self-hosted, linux, mem-8g, fast-sync]"),
-        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g, fast-sync]",
-         "runs-on: [self-hosted, linux, cpu-4, fast-sync]"),
-        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g, fast-sync]",
-         "runs-on: [self-hosted, linux, cpu-4, mem-2g, fast-sync]"),
-        ("coverage", "runs-on: [self-hosted, linux, cpu-4, mem-8g, fast-sync]",
-         "runs-on: [self-hosted, linux, cpu-4, mem-8g]"),
-        ("smoke", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",
-         "runs-on: [self-hosted, linux, mem-8g, kernel-sandbox]"),
-        ("smoke", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",
-         "runs-on: [self-hosted, linux, cpu-4, kernel-sandbox]"),
-        ("smoke", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",
-         "runs-on: [self-hosted, linux, cpu-4, mem-8g]"),
-        ("test", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",
-         "runs-on: [self-hosted, linux, mem-8g, kernel-sandbox]"),
-        ("test", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",
-         "runs-on: [self-hosted, linux, cpu-4, kernel-sandbox]"),
-        ("test", "runs-on: [self-hosted, linux, cpu-4, mem-8g, kernel-sandbox]",
-         "runs-on: [self-hosted, linux, cpu-4, mem-8g]"),
-        ("smoke", "run: bash ./scripts/ci-drop-root.sh bash ./scripts/smoke.sh",
-         "run: bash ./scripts/smoke.sh"),
-        ("test", "run: bash ./scripts/ci-drop-root.sh cargo test --workspace --all-features",
-         "run: cargo test --workspace --all-features"),
-        ("coverage", "run: bash ./scripts/ci-drop-root.sh bash ./scripts/coverage.sh",
-         "run: ./scripts/coverage.sh"),
-        ("desktop", "runs-on: [self-hosted, linux, tauri-build]",
-         "runs-on: [self-hosted, linux]"),
+        ("coverage", "run: bash ./scripts/coverage.sh", "run: true"),
+        ("smoke", "kernel.apparmor_restrict_unprivileged_userns=0", "nothing"),
+        ("test", "kernel.apparmor_restrict_unprivileged_userns=0", "nothing"),
     )
     for job, old, new in mutations:
         broken = mutate_job(source, job, old, new)
         if not violations(broken):
             print(f"CI smoke graph witness failed to reject {job} mutation", file=sys.stderr)
+            return 1
+
+    workflows = sorted(WORKFLOW.parent.glob("*.y*ml"))
+    foreign = [error for path in workflows
+               for error in foreign_runners(path.name, path.read_text(encoding="utf-8"))]
+    if foreign:
+        print("CI runner contract is broken:\n  " + "\n  ".join(foreign), file=sys.stderr)
+        return 1
+    for runner in ("[self-hosted, linux]", "self-hosted", "ubuntu-latest", ""):
+        if not foreign_runners("fixture", f"jobs:\n  a:\n    runs-on: {runner}\n"):
+            print(f"CI runner witness failed to reject '{runner}'", file=sys.stderr)
             return 1
     print("GIWRI smoke CI dependency-graph witnesses passed.")
     return 0
