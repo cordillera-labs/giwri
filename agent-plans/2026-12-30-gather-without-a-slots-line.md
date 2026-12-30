@@ -57,11 +57,11 @@ The documents describe a population as its own value: engine-produced, read only
 
 ### Step 1: Tests first
 
-- [ ] A Gather with no `slots` parses, validates, and runs, and its consumer reads the same directory
-- [ ] The same Ritual with and without the line has one normalized-definition digest, and every committed digest and golden passes unedited
+- [x] A Gather with no `slots` parses, validates, and runs, and its consumer reads the same directory
+- [x] The same Ritual with and without the line has one normalized-definition digest, and every committed digest and golden passes unedited. Two `definition-text` digests did change, because the text they cover lost the line: the worked example's pin and `feature-loop-overlay.json`. No `normalized-definition` digest did
 - [x] An authored line is refused with its code, location, and instruction by each command 2.2 names, in a root document and in a fill
-- [ ] A run pinned with the line reads in `report`, `show`, `why`, and `status`, and an interrupted one resumes
-- [ ] A recorded Ritual revision that has the line still verifies
+- [x] A run pinned with the line reads in `report`, `show`, `why`, and `status`, and an interrupted one resumes
+- [x] A recorded Ritual revision that has the line still verifies
 - [x] `slots` with another name, another kind, a path, an unknown key, or nothing in it is refused, authored and pinned
 - [x] A population is still refused at `env`, `stdin`, an Expansion's `collection`, a Publish source, and loop `state`, and no message calls it a collection
 
@@ -87,6 +87,6 @@ The documents describe a population as its own value: engine-produced, read only
 
 ### Step 5: Validation
 
-- [ ] Author and run one Ritual through the sandboxed CLI without the line, and read a run recorded before the change
+- [x] Author and run one Ritual through the sandboxed CLI without the line, and read a run recorded before the change. By hand: a run and a tracked revision recorded with the line read and verify, a run killed under the previous commit's build resumed under this one, and the two texts' runs pinned one normalized definition
 - [ ] Architecture checks, formatting, pedantic Clippy with warnings denied, workspace tests, and `scripts/coverage.sh`
 - [ ] Update the description of #229, which carries this change

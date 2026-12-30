@@ -461,7 +461,7 @@ mod tests {
         text.insert_str(line, "slots.population = { kind = \"collection\" }\n");
         let error = load(write_fixture(&text).path()).unwrap_err();
         assert_eq!(crate::error_code::code(&error), "gather_slots_declared");
-        assert!(error.location().ends_with(".slots"), "{error}");
+        assert_eq!(error.location(), "ritual.gather.findings.slots");
         let (_directory, content) = pinned_store();
         let root = preserved(&content, &text);
         let pinned = load_pinned(&content, root, None).unwrap();
