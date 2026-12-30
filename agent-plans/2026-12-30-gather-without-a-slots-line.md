@@ -1,7 +1,7 @@
 # Plan: A Gather Declares No Slots
 
 **Date:** 2026-12-30
-**Status:** In Progress
+**Status:** Complete
 **Scope:** The authored form of a Gather. `slots.population = { kind = "collection" }` is required today, can be written only one way, and names the wrong kind for what a consumer reads. The line goes; what a Gather records and delivers does not change.
 
 **Consumes:** `agent-plans/2026-12-28-runtime-expansion-and-gather.md`, `docs/gather-projection-and-materialization-semantics.md`
@@ -88,5 +88,5 @@ The documents describe a population as its own value: engine-produced, read only
 ### Step 5: Validation
 
 - [x] Author and run one Ritual through the sandboxed CLI without the line, and read a run recorded before the change. By hand: a run and a tracked revision recorded with the line read and verify, a run killed under the previous commit's build resumed under this one, and the two texts' runs pinned one normalized definition
-- [ ] Architecture checks, formatting, pedantic Clippy with warnings denied, workspace tests, and `scripts/coverage.sh`
-- [ ] Update the description of #229, which carries this change
+- [x] Architecture checks, formatting, pedantic Clippy with warnings denied, workspace tests, and `scripts/coverage.sh`
+- [x] Update the description of #229, which carries this change
