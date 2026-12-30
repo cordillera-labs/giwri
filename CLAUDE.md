@@ -14,6 +14,10 @@ Keep implementation, tests, and documentation consistent. Preserve the repositor
 
 Read the relevant documents below before changing architecture, semantics, terminology, or persistence in their domain. The `docs/` directory is authoritative; this index groups them by concern.
 
+**For people using GIWRI:**
+- `README.md`, `docs/README.md`, `docs/using-giwri.md` — keep these short and plain; link to a design document rather than restating it
+- `CHANGELOG.md` — each released version; its section becomes the release notes
+
 **Architecture and roadmap:**
 - `docs/roadmap.md` — milestones, V1 release boundary, feature sequencing
 - `docs/technical-spec.md` — architecture snapshot
@@ -72,12 +76,12 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/reconstruction-fidelity-metric.md` — reconstruction fidelity metric
 
 **Research and tooling:**
-- `docs/empirical-agentic-graph-engineering.md` — EAGE thesis and research framing
-- `docs/eage-paper-and-preliminary-results-plan.md` — paper plan
-- `docs/empirical-graph-literature-review-agenda.md` — literature review agenda
-- `docs/workflow-tooling-failure-matrix.md` — workflow tooling failure matrix
-- `docs/workflow-tooling-failure-matrix-research.md` — failure-mode research
-- `docs/corpbook-code-review-workflow-analysis.md` — Corpbook workflow archaeology
+- `docs/research/empirical-agentic-graph-engineering.md` — EAGE thesis and research framing
+- `docs/research/eage-paper-and-preliminary-results-plan.md` — paper plan
+- `docs/research/empirical-graph-literature-review-agenda.md` — literature review agenda
+- `docs/research/workflow-tooling-failure-matrix.md` — workflow tooling failure matrix
+- `docs/research/workflow-tooling-failure-matrix-research.md` — failure-mode research
+- `docs/research/corpbook-code-review-workflow-analysis.md` — Corpbook workflow archaeology
 - `docs/user-stories.md` — user stories
 - `docs/gui-visual-design.md` — GUI visual language, rendering posture, and responsive interaction design
 - `docs/developer-tooling.md` — `giwri-dev` self-inspection interface

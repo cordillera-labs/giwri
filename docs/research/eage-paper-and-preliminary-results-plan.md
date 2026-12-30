@@ -471,7 +471,7 @@ Close the remaining execution-contract/reuse work, implement declared mapped exp
 
 ### Step 2 — land Milestone 5 research-capable control flow
 
-**[Superseded wording, 2026-11-27]** GIWRI realizes conditional and recovery paths through consumer-declared admission, not producer routing; "routing" here names the research category ([`../agent-plans/2026-11-07-consumer-declared-admission.md`](../agent-plans/2026-11-07-consumer-declared-admission.md)).
+**[Superseded wording, 2026-11-27]** GIWRI realizes conditional and recovery paths through consumer-declared admission, not producer routing; "routing" here names the research category ([`../agent-plans/2026-11-07-consumer-declared-admission.md`](../../agent-plans/2026-11-07-consumer-declared-admission.md)).
 
 Implement conditional routing/recovery and bounded revenance so the reference suite can represent evaluator-driven correction, recovery paths, and recurrence-budget interventions rather than restricting the paper to DAG-shaped specimens.
 

@@ -325,7 +325,7 @@ The user can perform a retrospective over real longitudinal operation before dec
 
 See:
 
-- [`empirical-agentic-graph-engineering.md`](empirical-agentic-graph-engineering.md)
+- [`empirical-agentic-graph-engineering.md`](research/empirical-agentic-graph-engineering.md)
 - [`execution-identity-and-environment.md`](execution-identity-and-environment.md)
 - [`workflow-definition-lineage.md`](workflow-definition-lineage.md)
 
@@ -397,7 +397,7 @@ A retry count, evaluator placement, recovery edge, recurrence budget, prompt fra
 - retained raw evidence;
 - later simulation/counterfactual analysis outside the kernel.
 
-See [`empirical-agentic-graph-engineering.md`](empirical-agentic-graph-engineering.md).
+See [`empirical-agentic-graph-engineering.md`](research/empirical-agentic-graph-engineering.md).
 
 ---
 

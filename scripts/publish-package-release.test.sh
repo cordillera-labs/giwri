@@ -25,10 +25,12 @@ esac
 GH
 chmod +x "$tmpdir/bin/gh"
 
+printf '# Changelog\n\n## 0.3.0\n\nlater\n\n## 0.2.0\n\nfan out\n\n## 0.1.0\n\nearlier\n' > "$tmpdir/changes.md"
+
 publish() {
     : > "$log"
     PATH="$tmpdir/bin:$PATH" GH_LOG="$log" GITHUB_REPOSITORY=o/r GITHUB_SHA=abc123 \
-        GITHUB_REF="$1" HAS_RELEASE="$2" ORDER="${3:-ahead}" ASSETS="${4:-}" \
+        GITHUB_REF="$1" GIWRI_CHANGELOG="$tmpdir/changes.md" HAS_RELEASE="$2" ORDER="${3:-ahead}" ASSETS="${4:-}" \
         bash "$repo_root/scripts/publish-package-release.sh" "$deb" > "$tmpdir/out" 2>&1
 }
 fail() { echo "FAIL: $1" >&2; cat "$tmpdir/out" "$log" >&2; exit 1; }
@@ -56,6 +58,16 @@ silent '--prerelease'
 
 publish refs/tags/v0.2.0 no || fail "a version tag publishes"
 logged '^release create v0\.2\.0 .*--verify-tag'
+logged '^fan out$'
+logged '^Built from abc123\.$'
+silent 'later|earlier'
+
+if publish refs/tags/v0.3.0 no; then fail "a tag must match the package version"; fi
+[ ! -s "$log" ] || fail "a mismatched version must change nothing"
+
+sed -i '/^## 0\.2\.0$/d' "$tmpdir/changes.md"
+if publish refs/tags/v0.2.0 no; then fail "a version needs its changelog section"; fi
+[ ! -s "$log" ] || fail "a version without notes must change nothing"
 
 if publish refs/tags/v0.2.0 yes; then fail "a published version must not be replaced"; fi
 [ ! -s "$log" ] || fail "a refused version must change nothing"

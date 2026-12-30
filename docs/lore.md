@@ -24,6 +24,54 @@ After it became critical infrastructure, the High Wizards retrospectively establ
 
 The friendly technical product name is **Goblin Loop Engine**. Operators commonly call it **Goblin**. During incidents, High Wizards may refer to it as **The Thing Under the Boiler Room**. Critics called it **The Corpse Compiler**, which only caused everyone else to start doing so too.
 
+## The story
+
+giwri was created in a boiler room so deep beneath the ivory spires of the high wizards that its function is not consistently recorded in the municipal ledgers, despite the systems passing through it being critical to the city above. Necroburough is capable of impossible feats of magic, but direct civic heat magic is heavily restricted after centuries of fires, elemental incidents, runaway enchantments, and other reasons the High Ossuary insists are available in the relevant appendices. The legally straightforward solution is therefore an enormous, soot-blackened network of boilers, pumps, heat exchangers, and steam mains that would not look out of place in the nineteenth century.
+
+Much of the steamworks is fed by residual heat leaking upward from the municipal Dragon's lair while it slumbers. The Dragon is an engine of terrifying destructive potential and is, by all available evidence, bored to tears by its accidental career in district heating. The dead do not particularly care whether a chamber is warm, but the living operators, apprentices, clerks, hospitals, kitchens, baths, and residences do. This makes the steamworks both indispensable and strangely easy for a mostly undead bureaucracy to treat as ancillary infrastructure.
+
+Skivrik Gravegrin began there: self taught, effectively outside the formal magical hierarchy, maintaining systems too low in the city and too mundane in purpose to attract prestige but too interconnected to be allowed to fail. He built GIWRI as an illicit system of magical automations to route around the bureaucratic nonsense imposed on his municipal necropolis.
+
+Skivrik called his invention:
+
+>    GIWRI — Gravegrin’s Inferior-but-Working Ritual Index
+
+The word inferior was a strategic choice. Skivrik knew the High Wizards would dismiss something that sounded important. He described GIWRI as a private list that happened to wake only the **Summons** actually required by a **Ritual**. It was also a prank. The official systems were technically sophisticated, highly ceremonial, and routinely over-eager. Skivrik wanted to prove that they could be outperformed by “a list.”
+
+The list worked.
+
+When the city became dependent on GIWRI, the High Ossuary could not bear to acknowledge that critical municipal infrastructure was called Gravegrin’s Inferior-but-Working Ritual Index. Renaming it would have broken source inscriptions, ritual interfaces, cache records, old seals, boiler-room signage, and a great deal of institutional pride. So the Wizards performed the most natural bureaucratic act available: they declared that the acronym had always meant something else.
+
+>    GIWRI — Grimoire Index of Warding, Ritual, and Interment
+
+The official institutional explanation is that giwri is and has always been a sanctioned project of the High Ossuary, given that it stared in their basement. Skivrik doesn't mind too much because his familiar Mori, Principal Raven of Cache Invalidation, reminds all bystanders where it came form.
+
+> “*IN-FER-IOR*.”
+>
+> - Mori, every single time. 
+
+Necroburough has been around for untold eons, filled with magic, monsters, and mayhem. But centuries ago the high wizards tamed it into a marvel of undead civilization through rigorous bureaucracy, self-enforcing magic with provable outcomes, and rigorous licensure and certification programs on the use of magic, production and enchantment of artifacts, and disposal of damaged, decaying, and wild magical artifacts and creatures. At least, that's what the wizards say. A djinn in the underspires might call it a stifling boot on the natural magical spirit of all living and unliving things. Do mind that the wizards have ruled that no one is to speak or listen to a djinn without at least 5 years of apprenticeship experience in the writing of Arcane Covenants and an 85% score on the Binding Arts & Rites (B.A.R.) Examination as a result of countless incidents. The wizards are not incompetent, per se, but their bureaucracy creaks and groans under it's own weight every minute of every moon. Their rules are just as likely to cause problems as to prevent them, and no one has time to read every tome anyway. But every rune has been written in blood that gives the rule itself a life of sorts to enforce it's edict, often in ways no one predicted and no one remembers how to change, given the age of most of them. And so, the wizards add yet more rules every time a problem arises, and Necroburough creaks along despite the difficulty of doing anything at all.
+
+giwri started as a 'little list' of **Rituals**, each composed of **Summons** that could wake reanimated labor only when work actually needed doing. The runtime workers raised to perform those **Wakings** came to be called **Servitors**. It was neither rigorous nor certified, but it made the plumbing work. The dead are not the most reliable of agents, and the wizards distrust such things which lack their vital judgement and obliviousness to mortal danger. The undead are perfectly happy to build a bridge to nowhere over a lava pit and then route deliveries through it. Relying on the unreliable offends many wizards, but their own systems had broken down to the point where the mostly reliable undead were a substantial improvement in managing the mundane affairs of Necroburough.
+
+Skivrik's rise through the High Ossuary is less a story of institutional acceptance than of accumulating dependency. He starts beneath the bottom of the formal hierarchy and is promoted, titled, licensed, exempted, and repeatedly disciplined because each attempt to treat him as disposable reveals another municipal system that is not. Eventually the self-enforcing disciplinary magic itself begins consulting GIWRI to determine whether Skivrik's access is operationally required. More than one order barring him from critical infrastructure has therefore opened the forbidden door for him because maintaining the system enforcing the order was, according to the Index, necessary work.
+
+The resulting carve-outs are now part of the same blood-written bureaucracy the Wizards intended to use to contain him. Skivrik finds this extremely funny. The High Ossuary does not. GIWRI becomes critical infrastructure of exactly the kind that gains exceptions, approvals, forgotten sections, and sacred compatibility requirements, and the circle of dead bureaucracy begins to repeat again.
+
+That is also where the technical recursion becomes literal. Once GIWRI's own Rituals accumulate enough retries, recovery paths, evaluator stages, prompts, exceptions, and inherited graph structure, Skivrik does not merely turn destructive software-maintenance techniques on GIWRI's source code. He turns the Index on its own operational doctrine: measure which paths are actually traversed, perturb rare failures, ablate inherited branches, compare alternative graph structures, and ask what evidence says each piece still deserves to exist.
+
+> **“Ah. We’ve become Wizards.”**
+
+> Skivrik Gravegrin, Senior Dependency Necromancer, Unauthorized Reanimator of the Lesser Dead, Keeper of the Second Spare Key, and Repeatedly Barred from Six Cemeteries.
+> 
+> - Skivrik's legal title on Official Letterhead when he must produce a notarized Arcane Covenant.
+
+Skivrik is not evil in a grand, world-ending sense. He is a brilliant, observant, deeply unserious systems necromancer who learned the art because it gave him new and better ways to irritate pompous people.
+
+Under the jokes, Skivrik has a stubbornly serious engineering ethic: wake only what needs waking, explain why it woke, keep known facts separate from guesses, and let failures happen only inside bounded blast radii. He distrusts ceremony without evidence and inherited rules without witnesses; if a High Wizard says “that cannot possibly happen,” Skivrik would rather build the smallest safe counterexample than argue about it for six meetings. His methods are irreverent, but the point is always causal clarity, reversible experiments, and less needless work for both the living and the dead.
+
+> **“The dead deserve rest. The living deserve short feedback loops.”**
+
 ## Operational vocabulary
 
 | Lore | Technical meaning |

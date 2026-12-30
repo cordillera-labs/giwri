@@ -236,6 +236,8 @@ This is the final major V1 capability. It is intentionally implemented after the
 
 ## Post-V1 research sequence and EAGE publication boundary
 
+> **[Revised 2026-12-30]** No paper is being written, so "publication" below is no longer a goal and sets no deadline or order. The features themselves (experiments over retained history, fault campaigns, static verification) are still wanted; their order after Milestone 4 is open.
+
 Milestone 4 remains the **minimal V1 release boundary**. The immediate milestones after it are deliberately ordered around the next research objective rather than around infrastructure completeness: GIWRI must first represent a large fraction of realistic agentic control structures, then support longitudinal controlled comparison over retained evidence, then add reusable fault campaigns. Static Ritual verification follows immediately after that publication-oriented sequence so the same declared graph can be checked formally before execution as well as characterized empirically after execution. Large-object scaling, tiered storage, lifecycle hardening, human gates, notification infrastructure, and self-hosting remain valuable, but they are not prerequisites for the first Empirical Agentic Graph Engineering results paper.
 
 The research sequence therefore has three explicit gates:

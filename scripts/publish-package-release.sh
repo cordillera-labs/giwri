@@ -4,7 +4,8 @@
 #   main             -> `continuous`, a prerelease each main build replaces
 #   release/<line>   -> `release-<line>`, the distribution build of that line,
 #                       replaced by the line's next build
-#   v<version> tag   -> that tag's own release, published once
+#   v<version> tag   -> that tag's own release, published once, with the
+#                       version's section of CHANGELOG.md as its notes
 #
 # Release files do not count toward the account-wide Actions storage quota,
 # which has failed uploads in every repository on the account when full.
@@ -48,8 +49,28 @@ case "$GITHUB_REF" in
             echo "release ${tag} is already published; a version is not replaced" >&2
             exit 1
         fi
+        version="${tag#v}"
+        for package in "$@"; do
+            case "$(basename "$package")" in
+                "giwri_${version}-"*) ;;
+                *)
+                    echo "$(basename "$package") is not version ${version}: set the workspace version before tagging" >&2
+                    exit 1
+                    ;;
+            esac
+        done
+        changes="$(awk -v heading="## ${version}" '
+            $0 == heading { found = 1; next }
+            /^## / { found = 0 }
+            found' "${GIWRI_CHANGELOG:-CHANGELOG.md}")"
+        if [ -z "${changes//[[:space:]]/}" ]; then
+            echo "CHANGELOG.md has no '## ${version}' section" >&2
+            exit 1
+        fi
         gh release create "$tag" "$@" "${repo[@]}" \
-            --verify-tag --title "GIWRI ${tag}" --notes "$notes"
+            --verify-tag --title "GIWRI ${tag}" --notes "${changes}
+
+${notes}"
         exit 0
         ;;
     *)

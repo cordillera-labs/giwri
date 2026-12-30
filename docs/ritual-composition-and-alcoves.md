@@ -208,7 +208,7 @@ After flattening, `again`'s atoms name `build/compile` and the `test/test_shards
 
 ## 9. Answers to the subgraph failure modes
 
-[`workflow-tooling-failure-matrix.md`](workflow-tooling-failure-matrix.md) lists "Subgraph abstraction hides global scheduling/caching" and reference case 22, *Subgraph reuse*: "same component instantiated twice remains visible to global scheduler/provenance".
+[`workflow-tooling-failure-matrix.md`](research/workflow-tooling-failure-matrix.md) lists "Subgraph abstraction hides global scheduling/caching" and reference case 22, *Subgraph reuse*: "same component instantiated twice remains visible to global scheduler/provenance".
 
 | Failure mode | Answer |
 | --- | --- |

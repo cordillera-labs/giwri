@@ -155,4 +155,4 @@ Plan-review finalization—how a trusted component attaches review/plan provenan
 - `docs/semantic-value-and-slot-model.md`: proposed JSON semantic slot and typed result envelope.
 - `docs/typed-value-flow-design.md`: proposed extension of slot and input-binding semantics to invocation, loop, and joined predecessor sources.
 - `agent-plans/2026-08-29-plan-review-process-plan.md`: convergence, tentative ten-round budget, immutable round history, and explicit project-state carry.
-- `docs/workflow-tooling-failure-matrix-research.md` and `docs/static-analysis-and-workflow-verification.md`: comparative failure modes and loop soundness obligations.
+- `docs/research/workflow-tooling-failure-matrix-research.md` and `docs/static-analysis-and-workflow-verification.md`: comparative failure modes and loop soundness obligations.
