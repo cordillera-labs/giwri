@@ -141,24 +141,14 @@ pub(crate) fn source_contract(
             .get(name)
             .map(|argument| ValueContract::json(argument.shape.clone())),
         AdmissionValueSource::ProjectCapture => Some(ValueContract::opaque(SlotKind::Tree)),
-        AdmissionValueSource::Slot(reference) => {
-            if let Some(slot) = ritual
-                .summons
-                .get(&reference.producer)
-                .and_then(|summon| summon.slots.get(&reference.slot))
-            {
-                Some(ValueContract {
-                    kind: slot.kind,
-                    shape: slot.shape.clone(),
-                })
-            } else {
-                ritual
-                    .gathers
-                    .get(&reference.producer)
-                    .and_then(|gather| gather.slots.get(&reference.slot))
-                    .map(|slot| ValueContract::opaque(slot.kind))
-            }
-        }
+        AdmissionValueSource::Slot(reference) => ritual
+            .summons
+            .get(&reference.producer)
+            .and_then(|summon| summon.slots.get(&reference.slot))
+            .map(|slot| ValueContract {
+                kind: slot.kind,
+                shape: slot.shape.clone(),
+            }),
         AdmissionValueSource::ExpansionItem
         | AdmissionValueSource::Disposition(_)
         | AdmissionValueSource::State { .. }

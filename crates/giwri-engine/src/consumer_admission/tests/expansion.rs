@@ -35,7 +35,6 @@ outcomes.fail = { exit = 1 }
 [ritual.gather.collected]
 expansion = "parts"
 member-slot = "report"
-slots.population = { kind = "collection" }
 outcomes.good = { all = "pass" }
 outcomes.bad = { fewer-than = "100%", of = ["pass"] }
 [ritual.summon.fold]
@@ -288,7 +287,6 @@ outcomes.fail = { exit = 1 }
 [ritual.gather.collected]
 expansion = "parts"
 member-slot = "report"
-slots.population = { kind = "collection" }
 outcomes.good = { all = "pass" }
 outcomes.bad = { fewer-than = "100%", of = ["pass"] }
 "#

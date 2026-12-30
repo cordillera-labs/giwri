@@ -1,8 +1,8 @@
 //! Static source and delivery contracts for consumer inputs.
 
 use giwri_grammar::{
-    AdmissionValuePath, AdmissionValueSource, ConsumerInputSource, ConsumerRitual, InputDelivery,
-    IterationField, JsonShape, Name, SlotKind, ValueContract,
+    AdmissionValuePath, AdmissionValueSource, ConsumerGather, ConsumerInputSource, ConsumerRitual,
+    InputDelivery, IterationField, JsonShape, Name, SlotKind, ValueContract,
 };
 
 /// A consumer input cannot be resolved or delivered under its declared contract.
@@ -163,6 +163,18 @@ pub(crate) fn input_contract(
         AdmissionValueSource::ExpansionItem if path.fields.is_empty() => return Ok(None),
         AdmissionValueSource::ExpansionItem => {
             return Err("an expansion item has no declared JSON field");
+        }
+        // A population is no slot kind: the engine makes the directory, and
+        // only a `target` can hold it.
+        AdmissionValueSource::Slot(reference)
+            if ritual.gathers.contains_key(&reference.producer)
+                && reference.slot == ConsumerGather::output() =>
+        {
+            return if path.fields.is_empty() {
+                Ok(None)
+            } else {
+                Err("a Gather's population has no declared JSON field")
+            };
         }
         AdmissionValueSource::Disposition(producer) => {
             let summon = ritual.summons.contains_key(producer);

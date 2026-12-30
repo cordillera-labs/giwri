@@ -235,7 +235,7 @@ fn composed(
 /// Parses and validates a Ritual document from already-pinned source text,
 /// with no fill: a plain Ritual, or a fill run on its own.
 ///
-/// This is [`load`] without the disk, and without the rule only an author is
+/// This is [`load`] without the disk, and without the rules only an author is
 /// held to ([`Composition::check_authoring`]), used when an execution
 /// resumes from the exact `DefinitionText` preserved in its `GraphInstance`.
 /// It deliberately does not resolve a source path or consult mutable files.
@@ -448,6 +448,31 @@ mod tests {
         let (_directory, content) = pinned_store();
         let root = preserved(&content, &text);
         assert_eq!(load_pinned(&content, root, None).unwrap().source_text, text);
+    }
+
+    /// A Gather's `slots` line says nothing, so an author is told to delete it
+    /// and a run that pinned it still loads, as the same definition.
+    #[test]
+    fn a_gather_that_declares_slots_is_refused_authored_and_loads_pinned() {
+        let plain = include_str!("../tests/fixtures/admission-mapped-expansion.toml");
+        let gather = plain.find("[ritual.gather.").unwrap();
+        let line = gather + plain[gather..].find("member-slot").unwrap();
+        let mut text = plain.to_owned();
+        text.insert_str(line, "slots.population = { kind = \"collection\" }\n");
+        let error = load(write_fixture(&text).path()).unwrap_err();
+        assert_eq!(crate::error_code::code(&error), "gather_slots_declared");
+        assert!(error.location().ends_with(".slots"), "{error}");
+        let (_directory, content) = pinned_store();
+        let root = preserved(&content, &text);
+        let pinned = load_pinned(&content, root, None).unwrap();
+        assert_eq!(pinned.source_text, text);
+        assert_eq!(
+            pinned.identity.normalized_definition(),
+            load(write_fixture(plain).path())
+                .unwrap()
+                .identity
+                .normalized_definition()
+        );
     }
 
     /// Names which layer produced `error`, for a plain string comparison.

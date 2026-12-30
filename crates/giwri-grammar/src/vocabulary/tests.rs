@@ -28,7 +28,6 @@ const CLOSED_TABLES: &[(&str, &[&str])] = &[
     ("summon input entry", ritual_document::input::KEYS),
     ("summon stdin", ritual_document::stdin::KEYS),
     ("summon slot", ritual_document::summon_slot::KEYS),
-    ("gather slot", ritual_document::gather_slot::KEYS),
     ("capture summon", ritual_document::capture_summon::KEYS),
     ("publish summon", ritual_document::publish_summon::KEYS),
     (

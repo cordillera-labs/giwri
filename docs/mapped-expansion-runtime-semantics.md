@@ -174,9 +174,10 @@ covers exactly that tree, so it changes when any fact in the index changes. This
 replaces the earlier "minimal" default projection of values and keys: a
 `contract_failed` member would otherwise vanish from its reader's view.
 
-The `population` slot's declared kind stays `collection`. It can be bound only to
-a view target. As an `env` value, `stdin`, another Expansion's collection, a
-field path, a Publish source, or a loop `state` source it is refused.
+A population is its own value and not a `collection`, and a Gather does not
+declare it. It can be bound only to a view target. As an `env` value, `stdin`,
+another Expansion's collection, a field path, a Publish source, or a loop
+`state` source it is refused.
 
 `<gather>.disposition` is unchanged: `{ n, outcomes, schema }`.
 

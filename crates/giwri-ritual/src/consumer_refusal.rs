@@ -16,6 +16,7 @@ pub enum ConsumerRefusalCode {
     OverlappingInputTargets,
     OverlappingCacheScope,
     SlotAtFreshDirectory,
+    GatherSlotsDeclared,
     InvalidBoundary,
     InvalidRetry,
     InvalidEntry,

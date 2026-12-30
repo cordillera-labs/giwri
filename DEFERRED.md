@@ -46,6 +46,12 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** The owed reclamation change contradicts existing tests that may not be edited without the owner.
 - **Status:** Completed (2026-11-25): the owner approved typed reclamation for the three families, and the contradicting assertion now expects the concurrent run to succeed.
 
+## Checking a collection's elements where it is produced (2026-12-30)
+- **Deferred from:** `agent-plans/2026-12-30-gather-without-a-slots-line.md`.
+- **What remains:** A way for a Summon to declare what the elements of its `collection` slot look like, so that `[2, 1]`, an element without the Expansion's key, or a repeated key fails the step that wrote the list.
+- **Why deferred:** It adds authored surface: a `shape` for collection elements, or a check derived from the Expansion that reads the slot, which one producer may have several of. Today any JSON array satisfies the slot, and the Expansion site settles `contract_failed` with the detail and the element's index.
+- **Status:** Pending
+
 ## Nested expansion and shared templates (2026-12-28)
 - **Deferred from:** `agent-plans/2026-12-28-runtime-expansion-and-gather.md`; `docs/mapped-expansion-runtime-semantics.md` ("Not in this version").
 - **What remains:** An Expansion whose collection comes from another Expansion's template, and one template used by several Expansions. Validation refuses both.

@@ -93,13 +93,14 @@ use crate::condition_normalization::attempt_record;
 use crate::declaration_normalization::normalized_argument_definitions_record;
 use crate::record_members;
 use giwri_domain::{CANONICAL_RECORD_SCHEMA, CanonicalJson, CanonicalJsonError};
+use giwri_grammar::ConsumerGather;
 use giwri_grammar::DomainSchemas;
 use giwri_grammar::FaultOverlay;
 use giwri_grammar::Name;
 use giwri_grammar::SlotRef;
 use giwri_grammar::{
     Adapter, Binding, BoundarySummon, CaptureSummon, NameService, PublishDestination,
-    PublishSummon, RuntimeDefinition, SummonSlot,
+    PublishSummon, RuntimeDefinition, SlotKind, SummonSlot,
 };
 use std::fmt;
 
@@ -674,25 +675,16 @@ pub(crate) fn expansion_site_members(
     ]
 }
 
-/// The members a Gather has: its Expansion, the member
-/// slot it gathers, and its population slots.
-pub(crate) fn gather_members(
-    expansion: &Name,
-    member_slot: &Name,
-    slots: &std::collections::BTreeMap<Name, giwri_grammar::GatherSlot>,
-) -> Vec<(String, CanonicalJson)> {
-    let slots = slots
-        .iter()
-        .map(|(name, slot)| {
-            member(
-                name.as_str(),
-                CanonicalJson::object_of_distinct_members(vec![member(
-                    "kind",
-                    CanonicalJson::string(slot.kind.keyword()),
-                )]),
-            )
-        })
-        .collect();
+/// The members a Gather has: its Expansion, the member slot it gathers, and
+/// `slots`.
+///
+/// `slots` is a constant. An author used to spell it out and could write only
+/// this, so keeping it gives a Ritual the same identity with the line and
+/// without it, and every identity recorded before the line went still holds.
+pub(crate) fn gather_members(expansion: &Name, member_slot: &Name) -> Vec<(String, CanonicalJson)> {
+    let kind = CanonicalJson::string(SlotKind::Collection.keyword());
+    let population = CanonicalJson::object_of_distinct_members(vec![member("kind", kind)]);
+    let slots = vec![member(ConsumerGather::output().as_str(), population)];
     vec![
         member("expansion", CanonicalJson::string(expansion.as_str())),
         member("member-slot", CanonicalJson::string(member_slot.as_str())),

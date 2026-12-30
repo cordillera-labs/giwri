@@ -1,5 +1,5 @@
-//! The rule only an author is held to: a slot whose value is a file is not
-//! at a directory the engine makes.
+//! The rules only an author is held to: a slot whose value is a file is not
+//! at a directory the engine makes, and a Gather declares no slots.
 
 use super::*;
 
@@ -118,4 +118,53 @@ fn recording_holds_a_ritual_to_it_with_or_without_alcoves() {
         let refusal = Composition::check_parent(text).unwrap_err();
         assert_eq!(refusal.location(), location, "{refusal}");
     }
+}
+
+/// A fill body with a population, and the line a Gather no longer has.
+const GATHERED: &str = concat!(
+    "[ritual.summon.list]\ncommand = [\"true\"]\nafter = [\"unit\"]\nslots.items = { stream = \"stdout\", kind = \"collection\" }\n",
+    "[ritual.expansion.parts]\ntemplate = \"part\"\ncollection = \"list.items\"\nkey = \"id\"\n",
+    "[ritual.summon.part]\ncommand = [\"true\"]\ninput = [{ from = \"expansion.item\", target = \"/item\", access = \"read\" }]\nslots.v = { stream = \"stdout\", kind = \"file\" }\n",
+    "[ritual.gather.all]\nexpansion = \"parts\"\nmember-slot = \"v\"\n",
+);
+const DECLARED: &str = "slots.population = { kind = \"collection\" }\n";
+
+/// The line says nothing, so it changes no identity, and a composition reads
+/// it; an author is told to delete it, in whichever document has it.
+#[test]
+fn a_gather_that_declares_its_output_is_refused_where_it_was_written() {
+    let plain = format!(
+        "{}[ritual]\nname = \"r\"\nentries = [\"unit\"]\ndefault-runtime = \"local\"\n[ritual.runtime.local]\n[ritual.summon.unit]\ncommand = [\"true\"]\n{GATHERED}",
+        giwri_grammar::schema_line!()
+    );
+    let spelled = format!("{plain}{DECLARED}");
+    let (without, with) = (composed(&plain, &[]), composed(&spelled, &[]));
+    assert_eq!(without.flattened_definition(), with.flattened_definition());
+    assert_eq!(without.check_authoring(), Ok(()));
+    let refusal = with.check_authoring().unwrap_err();
+    assert_eq!(
+        (located(&refusal), refusal.message().as_str()),
+        (
+            (
+                "admission:GatherSlotsDeclared".to_owned(),
+                Component::Root,
+                "ritual.gather.all.slots".to_owned()
+            ),
+            "every Gather has the one output 'population' without declaring it; delete this line"
+        )
+    );
+    assert_eq!(
+        Composition::check_parent(&spelled).unwrap_err().location(),
+        "ritual.gather.all.slots"
+    );
+    assert!(Composition::check_parent(&plain).is_ok());
+
+    let test = format!("{TEST}{GATHERED}{DECLARED}");
+    let refusal = composed(&two_alcoves(), &[("build", BUILD), ("test", &test)])
+        .check_authoring()
+        .unwrap_err();
+    assert_eq!(
+        (refusal.component().clone(), refusal.location()),
+        (Component::Fill(name("test")), "ritual.gather.all.slots")
+    );
 }

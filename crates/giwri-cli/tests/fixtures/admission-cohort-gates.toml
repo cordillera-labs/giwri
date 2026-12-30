@@ -72,7 +72,6 @@ outcomes.no = { exit = 1 }
 [ritual.gather.votes]
 expansion = "voters"
 member-slot = "ballot"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = "yes" }
 outcomes.reject = { fewer-than = "75%", of = "yes" }    # complementary for every population size, including 0
 outcomes.broken = { any = { disposition = ["execution_failed", "contract_failed"] } }

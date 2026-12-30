@@ -147,6 +147,8 @@ A JSON array does not become a `collection` merely because its syntax is an arra
 
 This distinction prevents an ordinary structured configuration array from silently acquiring fan-out semantics.
 
+A Gather's population is not a `collection`. It is what became of a mapped collection's members, produced by the engine and delivered as a directory, and no slot declares it.
+
 ---
 
 ## 3. Slot contracts are semantic; adapters are producer-specific
@@ -290,7 +292,7 @@ Recommended mapping:
 | PNG/JPEG/WebP | `file` | `image` + declared media type |
 | PDF | `file` | `document` / `pdf` |
 | arbitrary structured object | `json` | `json`, `json-fields`, `table`, etc. |
-| finite mapped population | `collection` | collection-specific views |
+| finite collection to map | `collection` | collection-specific views |
 
 A self-contained rich presentation may also use a `tree` value, for example an HTML document plus local styles/images. Whether a client supports rendering such a bundle is a capability question, not a kernel semantic.
 

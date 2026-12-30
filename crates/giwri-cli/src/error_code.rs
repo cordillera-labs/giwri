@@ -107,7 +107,6 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::InvalidAcknowledgement(_) => "invalid_acknowledgement",
         DefinitionErrorKind::InvalidTypedInput(_) => "invalid_typed_input",
         DefinitionErrorKind::ShapeOnNonJsonSlot => "shape_on_non_json_slot",
-        DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
         DefinitionErrorKind::InvalidTimeout(_) => "invalid_timeout",
         DefinitionErrorKind::CapabilitiesOnSummon => "capabilities_on_summon",
         DefinitionErrorKind::InvalidEnvironmentVariableName(_) => {
@@ -118,9 +117,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::MissingSecretDelivery => "missing_secret_delivery",
         DefinitionErrorKind::DuplicateSecretReference(_) => "duplicate_secret_reference",
         DefinitionErrorKind::DuplicateSecretDeliveryTarget(_) => "duplicate_secret_delivery_target",
-        DefinitionErrorKind::UndefinedGatherSlot(_) => "undefined_gather_slot",
-        DefinitionErrorKind::UndefinedGatherSlotKind(_) => "undefined_gather_slot_kind",
-        DefinitionErrorKind::MissingGatherPopulationSlot => "missing_gather_population_slot",
+        DefinitionErrorKind::UndefinedGatherSlots => "undefined_gather_slots",
         DefinitionErrorKind::ProbabilityOutOfRange(_) => "probability_out_of_range",
         DefinitionErrorKind::UndeclaredFaultTarget(_) => "undeclared_fault_target",
         DefinitionErrorKind::DuplicateFaultTarget(_) => "duplicate_fault_target",
@@ -169,6 +166,7 @@ fn admission_code(code: ConsumerRefusalCode) -> &'static str {
         ConsumerRefusalCode::OverlappingInputTargets => "overlapping_input_targets",
         ConsumerRefusalCode::OverlappingCacheScope => "overlapping_cache_scope",
         ConsumerRefusalCode::SlotAtFreshDirectory => "slot_at_fresh_directory",
+        ConsumerRefusalCode::GatherSlotsDeclared => "gather_slots_declared",
         ConsumerRefusalCode::InvalidBoundary => "invalid_boundary",
         ConsumerRefusalCode::InvalidRetry => "invalid_retry",
         ConsumerRefusalCode::InvalidEntry => "invalid_entry",
@@ -652,10 +650,6 @@ mod tests {
                 "shape_on_non_json_slot",
             ),
             (
-                DefinitionErrorKind::UnexpectedSlotPath,
-                "unexpected_slot_path",
-            ),
-            (
                 DefinitionErrorKind::InvalidTimeout(
                     giwri_grammar::AuthoredDurationError::MissingUnit,
                 ),
@@ -792,27 +786,11 @@ mod tests {
         }
     }
 
-    /// The V0.0.1 authored Gather surface's document-shape errors.
     #[test]
-    fn every_gather_shape_error_kind_has_a_stable_code() {
-        let cases: &[(DefinitionErrorKind, &str)] = &[
-            (
-                DefinitionErrorKind::UndefinedGatherSlot(name("a")),
-                "undefined_gather_slot",
-            ),
-            (
-                DefinitionErrorKind::UndefinedGatherSlotKind(giwri_grammar::SlotKind::File),
-                "undefined_gather_slot_kind",
-            ),
-            (
-                DefinitionErrorKind::MissingGatherPopulationSlot,
-                "missing_gather_population_slot",
-            ),
-        ];
-        for (kind, expected) in cases {
-            let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
-            assert_eq!((kind, code(&error)), (kind, *expected));
-        }
+    fn a_gather_slots_table_has_a_stable_code() {
+        let kind = DefinitionErrorKind::UndefinedGatherSlots;
+        let error = GiwriError::Definition(DefinitionError::new("x", kind));
+        assert_eq!(code(&error), "undefined_gather_slots");
     }
 
     #[test]
@@ -844,6 +822,10 @@ mod tests {
             (
                 ConsumerRefusalCode::SlotAtFreshDirectory,
                 "slot_at_fresh_directory",
+            ),
+            (
+                ConsumerRefusalCode::GatherSlotsDeclared,
+                "gather_slots_declared",
             ),
             (ConsumerRefusalCode::InvalidBoundary, "invalid_boundary"),
             (ConsumerRefusalCode::InvalidRetry, "invalid_retry"),

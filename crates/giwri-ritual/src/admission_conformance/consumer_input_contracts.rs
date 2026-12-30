@@ -69,7 +69,7 @@ fn guarded_current_occurrence_inputs_validate_exact_classifier_membership() {
 
 fn inputs(body: &str) -> Result<(), ConsumerInputError> {
     let text = format!(
-        "name='test'\nentries=['source']\n[argument.label]\nkind='json'\nshape={{type='string',max_bytes=20}}\n[summon.source]\ncommand=['true']\nslots.file={{kind='file',path='/out'}}\nslots.flag={{kind='json',path='/flag',shape={{type='boolean'}}}}\n[summon.snapshot]\ncapture={{source='external/'}}\nslots.tree={{kind='tree'}}\n[summon.items]\ncommand=['true']\nslots.list={{kind='collection',path='/out'}}\n[summon.worker]\ncommand=['true']\n[expansion.site]\ntemplate='worker'\ncollection='items.list'\nkey='id'\n[summon.consumer]\ncommand=['true']\n{body}"
+        "name='test'\nentries=['source']\n[argument.label]\nkind='json'\nshape={{type='string',max_bytes=20}}\n[summon.source]\ncommand=['true']\nslots.file={{kind='file',path='/out'}}\nslots.flag={{kind='json',path='/flag',shape={{type='boolean'}}}}\n[summon.snapshot]\ncapture={{source='external/'}}\nslots.tree={{kind='tree'}}\n[summon.items]\ncommand=['true']\nslots.list={{kind='collection',path='/out'}}\n[summon.worker]\ncommand=['true']\n[expansion.site]\ntemplate='worker'\ncollection='items.list'\nkey='id'\n[gather.all]\nexpansion='site'\nmember-slot='out'\n[summon.consumer]\ncommand=['true']\n{body}"
     );
     let value: toml::Value = toml::from_str(&text).unwrap();
     validate_consumer_inputs(&ConsumerRitual::from_authored(&value, "ritual").unwrap())
@@ -104,6 +104,22 @@ fn each_undeliverable_input_names_its_reason() {
             "an expansion item has no declared JSON field",
         ),
         (
+            "input=[{from='all.population',env='P'}]",
+            "environment delivery requires a constrained JSON scalar",
+        ),
+        (
+            "stdin={from='all.population'}",
+            "stdin requires an immutable file",
+        ),
+        (
+            "input=[{from='all.population.members',target='/in',access='read'}]",
+            "a Gather's population has no declared JSON field",
+        ),
+        (
+            "input=[{from='all.other',target='/in',access='read'}]",
+            "unknown input source",
+        ),
+        (
             "input=[{from='source.iteration.number',env='N'}]",
             "iteration source requires a bounded loop entry",
         ),
@@ -124,6 +140,7 @@ fn each_undeliverable_input_names_its_reason() {
 fn delivered_sources_that_carry_a_contract_are_accepted() {
     for body in [
         "input=[{evidence-from='source.flag',env='FLAG'}]",
+        "input=[{from='all.population',target='/in',access='read'}]",
         "input=[{from='site.disposition',target='/in',access='read'}]",
         "input=[{from='site.disposition.disposition',target='/in',access='read'}]",
         "input=[{from='site.disposition.detail',target='/in',access='read'}]",

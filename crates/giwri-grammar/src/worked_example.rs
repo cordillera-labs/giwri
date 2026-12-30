@@ -114,7 +114,6 @@ key        = "scenario_id"
 [ritual.gather.scenario-results]
 expansion   = "scenario-runs"
 member-slot = "result"
-slots.population = { kind = "collection" }
 
 [ritual.summon.report]
 command = ["scripts/report.sh"]

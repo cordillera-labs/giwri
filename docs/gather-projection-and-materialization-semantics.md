@@ -159,12 +159,11 @@ The authored Gather remains intentionally small:
 [ritual.gather.results]
 expansion   = "runs"
 member-slot = "result"
-slots.population = { kind = "collection" }
 ```
 
-`member-slot` is the first projection shorthand: it selects one declared template slot for the population projection. `population` is the one defined Gather output of this schema version and is a collection semantic value.
+`member-slot` is the first projection shorthand: it selects one declared template slot for the population projection. `population` is the one Gather output of this schema version. It is produced by the engine under that name, so a Gather declares no slots, and it is its own value rather than a `collection` slot: a consumer reads it as a directory, and an Expansion cannot map it.
 
-Accordingly, the parser must accept exactly this Gather output shape. Arbitrary Gather slot names or `file`/`tree` Gather-slot kinds would claim projection/materialization semantics the schema has not defined and therefore require a future `giwri_schema` version rather than permissive acceptance today.
+**[Settled 2026-12-30, owner decision]** The `slots.population = { kind = "collection" }` line every Gather once had to carry is gone: it admitted one spelling, and named the wrong kind. An authored document that has it is refused; recorded text that has it still reads as the same definition. A `slots` table returns only with a projection that gives an author something to choose.
 
 The underlying total population model is richer than this first shorthand. Future schema versions may expose richer projection declarations and named materializable outputs without changing what an Expansion population means.
 

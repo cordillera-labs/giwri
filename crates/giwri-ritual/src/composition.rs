@@ -18,8 +18,8 @@ mod checks;
 mod parent_local;
 mod rename;
 
+use crate::authoring::check_authored;
 use crate::consumer_normalization::normalized_consumer_ritual_record;
-use crate::view_scopes::check_slots_at_fresh_directories;
 use crate::{ConsumerRefusal, ConsumerRefusalCode, DocumentIdentity, IdentityError};
 use crate::{NormalizationError, ValidatedConsumerRitual};
 use acknowledgements::Merged;
@@ -351,16 +351,16 @@ impl Composition {
         self.flattened_definition
     }
 
-    /// The rule an author is held to and a recorded run is not: a slot whose
-    /// value is a file is not at a directory the engine makes. Such a slot can
-    /// never be satisfied, but a Ritual pinned before the rule still says what
-    /// ran, so only a loader of authored text asks.
+    /// The rules an author is held to and a recorded run is not: a slot whose
+    /// value is a file is not at a directory the engine makes, and a Gather
+    /// does not spell out its one output. A Ritual pinned before a rule still
+    /// says what ran, so only a loader of authored text asks.
     ///
     /// # Errors
     ///
-    /// Returns the first such slot, located in the component that wrote it.
+    /// Returns the first breach, located in the component that wrote it.
     pub fn check_authoring(&self) -> Result<(), CompositionRefusal> {
-        check_slots_at_fresh_directories(self.ritual.ritual()).map_err(|error| {
+        check_authored(self.ritual.ritual()).map_err(|error| {
             let (component, location) = component_location(error.location(), &self.alcoves);
             admission(component, error.with_location(location))
         })

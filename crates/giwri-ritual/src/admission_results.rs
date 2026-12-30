@@ -13,8 +13,9 @@ use giwri_domain::{
     SetupStep, UnavailableReason,
 };
 use giwri_grammar::{
-    AdmissionValueSource, AttemptTest, BoundarySummon, ConsumerRitual, ConsumerSummon,
-    DetailEvidence, DetailTest, GateSelector, JsonShape, Name, PublishDestination, ValueComparison,
+    AdmissionValueSource, AttemptTest, BoundarySummon, ConsumerGather, ConsumerRitual,
+    ConsumerSummon, DetailEvidence, DetailTest, GateSelector, JsonShape, Name, PublishDestination,
+    ValueComparison,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -184,7 +185,7 @@ pub fn derive_cohort_alphabets(
                     let template = &ritual.expansions.get(&gather.expansion)?.template;
                     crate::analyze_dynamic_cohort(&view, template, outcomes, None).ok()
                 });
-                (name, analysis, gather.slots.keys().cloned().collect())
+                (name, analysis, BTreeSet::from([ConsumerGather::output()]))
             })
             .chain(ritual.groups.iter().map(|(name, group)| {
                 let analysis =

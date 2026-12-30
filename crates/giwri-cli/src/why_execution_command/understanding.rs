@@ -1044,7 +1044,7 @@ pub fn explain_fact(
             let ritual = view.pinned.validated().ritual();
             let declared = Name::new(slot).ok().filter(|slot| match id.kind() {
                 RecordKind::Activation => ritual.summons[&name(&of)].slots.contains_key(slot),
-                RecordKind::GatherResolution => ritual.gathers[&name(&of)].slots.contains_key(slot),
+                RecordKind::GatherResolution => *slot == giwri_grammar::ConsumerGather::output(),
                 _ => false,
             });
             declared.ok_or_else(|| {

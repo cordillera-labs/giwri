@@ -1837,7 +1837,6 @@ key = "id"
 [ritual.gather.collected]
 expansion = "tasks"
 member-slot = "report"
-slots.population = { kind = "collection" }
 '''
 [[case.result]]
 summon = "classify"
@@ -1953,7 +1952,6 @@ key = "id"
 [ritual.gather.collected]
 expansion = "tasks"
 member-slot = "report"
-slots.population = { kind = "collection" }
 '''
 [[case.result]]
 summon = "classify"
@@ -3519,7 +3517,6 @@ key = "id"
 [ritual.gather.collected]
 expansion = "parts"
 member-slot = "report"
-slots.population = { kind = "collection" }
 '''
 [[case.result]]
 summon = "split"
@@ -3596,7 +3593,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 '''
 [[case.result]]
@@ -3960,7 +3956,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -4166,7 +4161,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -4378,7 +4372,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -4595,7 +4588,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -4806,7 +4798,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -5003,7 +4994,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -5234,7 +5224,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -5436,7 +5425,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -5642,7 +5630,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -5838,7 +5825,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -6468,7 +6454,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -6659,7 +6644,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -6869,7 +6853,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -7141,7 +7124,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -7337,7 +7319,6 @@ key = "id"
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 [ritual.group.test_shards]
@@ -8577,7 +8558,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 '''
@@ -8682,7 +8662,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 '''
@@ -9326,7 +9305,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 [ritual.group.g]
 members = ["s1", "s2"]
@@ -11147,7 +11125,6 @@ key = "id"
 [ritual.gather.tally]
 expansion = "fan"
 member-slot = "unread"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.reject = { fewer-than = "75%", of = ["yes"] }
 outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }, { disposition = "contract_failed" }] }
@@ -11226,7 +11203,6 @@ key = "id"
 [ritual.gather.tally]
 expansion = "fan"
 member-slot = "unread"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.reject = { fewer-than = "75%", of = ["yes"] }
 outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }, { disposition = "contract_failed" }] }
@@ -11308,7 +11284,6 @@ key = "id"
 [ritual.gather.tally]
 expansion = "fan"
 member-slot = "unread"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.reject = { fewer-than = "75%", of = ["yes"] }
 outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }, { disposition = "contract_failed" }] }
@@ -11385,7 +11360,6 @@ key = "id"
 [ritual.gather.tally]
 expansion = "fan"
 member-slot = "unread"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.reject = { fewer-than = "75%", of = ["yes"] }
 outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }, { disposition = "contract_failed" }] }
@@ -11463,7 +11437,6 @@ key = "id"
 [ritual.gather.tally]
 expansion = "fan"
 member-slot = "unread"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.reject = { fewer-than = "75%", of = ["yes"] }
 outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }, { disposition = "contract_failed" }] }
@@ -11545,7 +11518,6 @@ key = "id"
 [ritual.gather.tally]
 expansion = "fan"
 member-slot = "unread"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }] }
 outcomes.sound = { fewer-than = 1, of = [{ disposition = "execution_failed" }] }
@@ -11780,7 +11752,6 @@ key = "id"
 [ritual.gather.tally]
 expansion = "fan"
 member-slot = "unread"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.reject = { fewer-than = "75%", of = ["yes"] }
 outcomes.broken = { at-least = 1, of = [{ disposition = "execution_failed" }, { disposition = "contract_failed" }] }
@@ -13198,7 +13169,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 '''
 [[case.result]]
@@ -13338,7 +13308,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 '''
 [[case.result]]
@@ -14032,7 +14001,6 @@ key = "id"
 [ritual.gather.votes]
 expansion = "voters"
 member-slot = "ballot"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.reject = { fewer-than = "75%", of = ["yes"] }
 '''
@@ -19472,7 +19440,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 '''
@@ -19549,7 +19516,6 @@ key = "id"
 [ritual.gather.votes]
 expansion = "voters"
 member-slot = "ballot"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.reject = { fewer-than = "75%", of = ["yes"] }
 '''
@@ -19616,7 +19582,6 @@ key = "id"
 [ritual.gather.votes]
 expansion = "voters"
 member-slot = "ballot"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.reject = { fewer-than = "75%", of = ["yes"] }
 '''
@@ -19683,7 +19648,6 @@ key = "id"
 [ritual.gather.votes]
 expansion = "voters"
 member-slot = "ballot"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.reject = { fewer-than = "75%", of = ["yes"] }
 outcomes.always = { at-least = 0, of = [{ disposition = "resolved" }] }
@@ -19774,7 +19738,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 '''
@@ -19874,7 +19837,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 '''
@@ -20032,7 +19994,6 @@ key = "id"
 [ritual.gather.collected]
 expansion = "parts"
 member-slot = "report"
-slots.population = { kind = "collection" }
 '''
 [[case.result]]
 summon = "split"
@@ -20107,7 +20068,6 @@ key = "id"
 [ritual.gather.votes]
 expansion = "voters"
 member-slot = "ballot"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.reject = { fewer-than = "75%", of = ["yes"] }
 '''
@@ -22844,7 +22804,6 @@ key = "id"
 [ritual.gather.votes]
 expansion = "voters"
 member-slot = "ballot"
-slots.population = { kind = "collection" }
 outcomes.accept = { at-least = "75%", of = ["yes"] }
 outcomes.reject = { fewer-than = "75%", of = ["yes"] }
 [ritual.group.grouped]
@@ -22938,7 +22897,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { at-least = "100%", of = ["approve"] }
 outcomes.changes = { fewer-than = "100%", of = ["approve"] }
 '''
@@ -28152,7 +28110,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 '''
 [[case.result]]
@@ -28292,7 +28249,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 '''
 [[case.result]]
@@ -28436,7 +28392,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 '''
 [[case.result]]
@@ -28576,7 +28531,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 [ritual.group.grouped]
 members = ["fan"]
@@ -28720,7 +28674,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 [ritual.group.grouped]
 members = ["fan"]
@@ -28863,7 +28816,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 outcomes.always = { at-least = 0, of = [{ disposition = "resolved" }] }
 '''
@@ -29008,7 +28960,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 '''
 [[case.result]]
@@ -29148,7 +29099,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 '''
 [[case.result]]
@@ -29288,7 +29238,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 '''
 [[case.result]]
@@ -29428,7 +29377,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 '''
 [[case.result]]
@@ -29564,7 +29512,6 @@ key = "id"
 [ritual.gather.gw]
 expansion = "fan"
 member-slot = "v"
-slots.population = { kind = "collection" }
 outcomes.ok = { at-least = "100%", of = ["ok"] }
 '''
 [[case.result]]

@@ -131,11 +131,8 @@ fn an_expansion_names_a_template_and_a_collection() {
             &site("u", "t.items").replace("expansion.e", "expansion.f"),
         ],
     );
-    let gather = |slot: &str| {
-        format!(
-            "[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"{slot}\"\nslots.population = {{ kind = \"collection\" }}\n"
-        )
-    };
+    let gather =
+        |slot: &str| format!("[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"{slot}\"\n");
     assert_refused(
         Code::InvalidGather,
         "ritual.gather.g",
@@ -1139,7 +1136,7 @@ outcomes.ok = {{ exit = [0] }}
             ),
         )
     };
-    let fan = "[ritual.expansion.fan]\ntemplate = \"w\"\ncollection = \"a.items\"\nkey = \"id\"\n[ritual.gather.gw]\nexpansion = \"fan\"\nmember-slot = \"v\"\nslots.population = { kind = \"collection\" }\noutcomes.ok = { at-least = \"100%\", of = [\"ok\"] }\n";
+    let fan = "[ritual.expansion.fan]\ntemplate = \"w\"\ncollection = \"a.items\"\nkey = \"id\"\n[ritual.gather.gw]\nexpansion = \"fan\"\nmember-slot = \"v\"\noutcomes.ok = { at-least = \"100%\", of = [\"ok\"] }\n";
 
     let join = summon(
         "report",
@@ -1171,7 +1168,7 @@ fn gathered() -> String {
     [
         summon("a", ITEMS),
         summon("t", &template),
-        "[ritual.expansion.e]\ntemplate = \"t\"\ncollection = \"a.items\"\nkey = \"id\"\n[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"f\"\nslots.population = { kind = \"collection\" }\n".to_owned(),
+        "[ritual.expansion.e]\ntemplate = \"t\"\ncollection = \"a.items\"\nkey = \"id\"\n[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"f\"\n".to_owned(),
     ]
     .concat()
 }

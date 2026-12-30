@@ -195,7 +195,6 @@ outcomes.changes = { value = "notes.approve", eq = false }
 [ritual.gather.code_review_results]
 expansion = "code_reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 # Both count the reviews that object, so when `split` finds no groups there is
 # no objection and the code is approved. A crashed review objects.
 outcomes.approved = { fewer-than = 1, of = ["changes", { disposition = ["execution_failed", "contract_failed"] }] }

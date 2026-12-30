@@ -6,8 +6,8 @@
 use super::rename::{CONTRACT, Mapper, Role, Site, map_ritual, namespaced};
 use super::{CompositionCode as Code, Fault};
 use giwri_grammar::{
-    AdmissionValuePath, AdmissionValueSource, ConsumerRitual, ImportedContract, Name, SlotRef,
-    ValueContract, validate_value_contract_compatibility,
+    AdmissionValuePath, AdmissionValueSource, ConsumerGather, ConsumerRitual, ImportedContract,
+    Name, SlotRef, ValueContract, validate_value_contract_compatibility,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -124,20 +124,14 @@ impl Mapper for ReadBeyond {
     }
 }
 
-/// The value contract of a fill producer's slot, or `None` when no producer
+/// The value contract of a fill producer's slot, or `None` when no Summon
 /// declares it.
 fn slot_contract(ritual: &ConsumerRitual, slot: &SlotRef) -> Option<ValueContract> {
-    if let Some(summon) = ritual.summons.get(&slot.producer) {
-        return summon.slots.get(&slot.slot).map(|declared| ValueContract {
-            kind: declared.kind,
-            shape: declared.shape.clone(),
-        });
-    }
-    ritual
-        .gathers
-        .get(&slot.producer)
-        .and_then(|gather| gather.slots.get(&slot.slot))
-        .map(|declared| ValueContract::opaque(declared.kind))
+    let declared = ritual.summons.get(&slot.producer)?.slots.get(&slot.slot)?;
+    Some(ValueContract {
+        kind: declared.kind,
+        shape: declared.shape.clone(),
+    })
 }
 
 /// The outcome labels `producer` declares, or `None` when it is not a Summon,
@@ -211,11 +205,13 @@ pub(super) fn fill_local(
             role: Role::Construct,
         };
         let declared = slot_contract(ritual, from).ok_or_else(|| {
-            fault(
-                Code::InvalidContract,
-                &site,
-                format!("'{from}' is no slot of a producer of this Ritual"),
-            )
+            let gathered = ritual.gathers.contains_key(&from.producer);
+            let why = if gathered && from.slot == ConsumerGather::output() {
+                "is a Gather's population, which only an input of the same Ritual can read"
+            } else {
+                "is no slot of a producer of this Ritual"
+            };
+            fault(Code::InvalidContract, &site, format!("'{from}' {why}"))
         })?;
         validate_value_contract_compatibility(&declared, &contract.contract.outputs[output])
             .map_err(|error| {

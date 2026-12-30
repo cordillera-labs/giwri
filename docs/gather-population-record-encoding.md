@@ -386,8 +386,8 @@ exactly.
 - **No acceptance judgment beyond declared count outcomes.** Top-k, winner
   selection, and richer quality gates are ordinary downstream computation.
 - **No reverse index** from a population digest to the observations of it.
-- **No authored Gather surface change.** `expansion`, `member-slot`, and the
-  single `slots.population` output are unchanged.
+- **No authored Gather surface.** That is `expansion`, `member-slot`, and
+  optional `outcomes`; the single `population` output is not declared.
 - **No order-sensitive population.** A declared per-site opt-in stays in
   `DEFERRED.md`; an author who needs order carries an index inside the item.
 - **No physical storage decision.**

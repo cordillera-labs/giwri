@@ -110,7 +110,7 @@ pub use retry_policy::RetryPolicy;
 pub use ritual::{
     AccessMode, Adapter, AmbiguousRetry, Binding, BindingKind, BoundarySummon, Capability,
     CapabilityClass, CaptureSummon, ConsumerExpansion, ConsumerGather, ConsumerRitual,
-    ConsumerSummon, DiagnosticCapture, Disposition, GatherSlot, NameService, PayloadIdentity,
+    ConsumerSummon, DiagnosticCapture, Disposition, NameService, PayloadIdentity,
     PublishDestination, PublishSummon, ReusePolicy, RuntimeDefinition, SlotKind, StreamName,
     StreamSlot, SummonSlot,
 };

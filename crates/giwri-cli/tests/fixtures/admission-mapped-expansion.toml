@@ -30,7 +30,6 @@ outcomes.blocked = { exit = 1 }
 [ritual.gather.findings]
 expansion = "reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.agreed = { all = "clean" }
 outcomes.disputed = { fewer-than = "100%", of = ["clean"] }
 

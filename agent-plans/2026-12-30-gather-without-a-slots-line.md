@@ -1,7 +1,7 @@
 # Plan: A Gather Declares No Slots
 
 **Date:** 2026-12-30
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** The authored form of a Gather. `slots.population = { kind = "collection" }` is required today, can be written only one way, and names the wrong kind for what a consumer reads. The line goes; what a Gather records and delivers does not change.
 
 **Consumes:** `agent-plans/2026-12-28-runtime-expansion-and-gather.md`, `docs/gather-projection-and-materialization-semantics.md`
@@ -24,7 +24,7 @@ After this plan a Gather is its `expansion`, its `member-slot`, and optional `ou
 
 ## 2. Decisions
 
-### 2.1 The schema version (owner decision O1)
+### 2.1 The schema version (owner decision O1: **A**, 2026-12-30)
 
 `docs/authored-surface-schema.md` moves the version for a breaking change, and a build reads only its own version. That includes the definition text pinned in every recorded run. Tried on 2026-12-30: a build identical but for accepting `0.7.0` was pointed at a project whose runs were recorded under `0.6.0`.
 
@@ -43,8 +43,6 @@ The loss covers every earlier run, with or without a Gather. `v0.1.0`, released 
 
 A is defensible because the document's meaning does not change, and no released build could run a Gather. `slot_at_fresh_directory` set the precedent on 2026-12-29: a rule that holds an author and not recorded text. The exception is written into the schema document, limited to a line that carried no choice.
 
-The checklist below is for A. Choosing B replaces 2.2 and Step 3, and adds the version edits across fixtures, goldens, examples, and documents.
-
 ### 2.2 One meaning, one identity
 
 - The normalized Gather record keeps its `slots` member as a constant. Every normalized-definition digest, golden, and recorded identity stays byte-identical, and a Ritual with the line and the same Ritual without it are the same definition. Only their `DefinitionText` digests differ.
@@ -61,31 +59,31 @@ The documents describe a population as its own value: engine-produced, read only
 
 - [ ] A Gather with no `slots` parses, validates, and runs, and its consumer reads the same directory
 - [ ] The same Ritual with and without the line has one normalized-definition digest, and every committed digest and golden passes unedited
-- [ ] An authored line is refused with its code, location, and instruction by each command 2.2 names, in a root document and in a fill
+- [x] An authored line is refused with its code, location, and instruction by each command 2.2 names, in a root document and in a fill
 - [ ] A run pinned with the line reads in `report`, `show`, `why`, and `status`, and an interrupted one resumes
 - [ ] A recorded Ritual revision that has the line still verifies
-- [ ] `slots` with another name, another kind, a path, an unknown key, or nothing in it is refused, authored and pinned
-- [ ] A population is still refused at `env`, `stdin`, an Expansion's `collection`, a Publish source, and loop `state`, and no message calls it a collection
+- [x] `slots` with another name, another kind, a path, an unknown key, or nothing in it is refused, authored and pinned
+- [x] A population is still refused at `env`, `stdin`, an Expansion's `collection`, a Publish source, and loop `state`, and no message calls it a collection
 
 ### Step 2: Grammar and normalization
 
-- [ ] `slots` is optional on a Gather, and the parsed Gather records only whether it was written
-- [ ] The three refusals about Gather slot names, kinds, and absence become one, and the wording that says materialization is undefined goes
-- [ ] Readers of a Gather's slot table (normalization, admission results, composition checks, `why`) use the one engine-defined output
-- [ ] The normalized record keeps its constant member, and a comment says why
+- [x] `slots` is optional on a Gather, and the parsed Gather records only whether it was written
+- [x] The three refusals about Gather slot names, kinds, and absence become one, and the wording that says materialization is undefined goes
+- [x] Readers of a Gather's slot table (normalization, admission results, composition checks, `why`) use the one engine-defined output
+- [x] The normalized record keeps its constant member, and a comment says why
 
 ### Step 3: The authoring rule
 
-- [ ] `gather_slots_declared`, its machine code, and its place in `check_authoring`
+- [x] `gather_slots_declared`, its machine code, and its place in `check_authoring`
 
 ### Step 4: Fixtures, examples, and documents
 
-- [ ] Remove the line from `examples/feature-loop`, the CLI fixtures, and inline test Rituals, except where the line is the point
-- [ ] Change the generator in `spikes/admission-model` and regenerate its expectations; only authored text may differ
-- [ ] `docs/authored-surface-schema.md`: the Gather section, the worked example and its byte-for-byte copy, and the O1 exception beside the version rule
-- [ ] `docs/gather-projection-and-materialization-semantics.md`, `docs/mapped-expansion-runtime-semantics.md`, and `docs/gather-population-record-encoding.md`: the authored form and what a population is called
-- [ ] `docs/semantic-value-and-slot-model.md`: a population is not a `collection`
-- [ ] `DEFERRED.md`: checking a collection's elements where it is produced, so that a bad list fails its producer and not the Expansion
+- [x] Remove the line from `examples/feature-loop`, the CLI fixtures, and inline test Rituals, except where the line is the point
+- [x] Change the generator in `spikes/admission-model` and regenerate its expectations; only authored text may differ
+- [x] `docs/authored-surface-schema.md`: the Gather section, the worked example and its byte-for-byte copy, and the O1 exception beside the version rule
+- [x] `docs/gather-projection-and-materialization-semantics.md`, `docs/mapped-expansion-runtime-semantics.md`, and `docs/gather-population-record-encoding.md`: the authored form and what a population is called
+- [x] `docs/semantic-value-and-slot-model.md`: a population is not a `collection`
+- [x] `DEFERRED.md`: checking a collection's elements where it is produced, so that a bad list fails its producer and not the Expansion
 
 ### Step 5: Validation
 

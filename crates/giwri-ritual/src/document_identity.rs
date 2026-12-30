@@ -434,7 +434,7 @@ mod tests {
         let identity = identity(WORKED_EXAMPLE);
         assert_eq!(
             identity.definition_text().to_string(),
-            "definition-text:b3:820b49633e687bbc8114e57149310608c6def47ff367a7385f71fa8d859c04c0"
+            "definition-text:b3:c7234a4d16283a12699c2b51866927c478b91dbd47778dd59e72cc9920c10f2f"
         );
         assert_eq!(
             identity.normalized_definition().to_string(),

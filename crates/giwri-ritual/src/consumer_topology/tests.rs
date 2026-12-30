@@ -180,7 +180,7 @@ fn a_vacuous_outcome_and_a_fewer_than_count_are_spelled() {
                 "input = [{{ from = \"expansion.item\", target = \"/in/item.json\", access = \"read\" }}]\n{JSON}outcomes.ok = {{ exit = 0 }}\n"
             ),
         ),
-        "[ritual.gather.all]\nexpansion = \"each\"\nmember-slot = \"v\"\nslots.population = { kind = \"collection\" }\noutcomes.none = \"vacuous\"\noutcomes.few = { fewer-than = 2, of = [\"ok\"] }\noutcomes.many = { at-least = 2, of = [\"ok\"] }\n",
+        "[ritual.gather.all]\nexpansion = \"each\"\nmember-slot = \"v\"\noutcomes.none = \"vacuous\"\noutcomes.few = { fewer-than = 2, of = [\"ok\"] }\noutcomes.many = { at-least = 2, of = [\"ok\"] }\n",
     ]);
     let cohort = &topology.cohorts[0];
     assert_eq!(cohort.kind, TopologyNodeKind::Gather);
@@ -316,9 +316,7 @@ fn coverage_too_large_to_examine_is_reported_unless_it_is_exhaustive() {
             &summon("a", item),
             "[ritual.expansion.each]\ntemplate = \"t\"\ncollection = \"a.items\"\nkey = \"id\"\n",
             &summon("t", &template),
-            &format!(
-                "[ritual.gather.all]\nexpansion = \"each\"\nmember-slot = \"v\"\nslots.population = {{ kind = \"collection\" }}\n{outcomes}"
-            ),
+            &format!("[ritual.gather.all]\nexpansion = \"each\"\nmember-slot = \"v\"\n{outcomes}"),
         ])
     };
     let covering = gather(
@@ -543,7 +541,7 @@ fn reporting_rituals() -> Vec<(&'static str, Vec<String>)> {
         summon("a", item),
         "[ritual.expansion.each]\ntemplate = \"t\"\ncollection = \"a.items\"\nkey = \"id\"\n".to_owned(),
         summon("t", &template),
-        "[ritual.gather.all]\nexpansion = \"each\"\nmember-slot = \"v\"\nslots.population = { kind = \"collection\" }\noutcomes.none = \"vacuous\"\noutcomes.fine = { all = \"ok\" }\noutcomes.not = { at-least = 1, of = [\"bad\", { disposition = [\"execution_failed\", \"contract_failed\"] }] }\n".to_owned(),
+        "[ritual.gather.all]\nexpansion = \"each\"\nmember-slot = \"v\"\noutcomes.none = \"vacuous\"\noutcomes.fine = { all = \"ok\" }\noutcomes.not = { at-least = 1, of = [\"bad\", { disposition = [\"execution_failed\", \"contract_failed\"] }] }\n".to_owned(),
     ];
     vec![
         ("[\"a\", \"b\", \"c\", \"d\"]", counted.to_vec()),

@@ -56,7 +56,6 @@ outcomes.fail = { exit = 1 }
 [ritual.gather.collected]
 expansion = "parts"
 member-slot = "report"
-slots.population = { kind = "collection" }
 outcomes.good = { all = "pass" }
 outcomes.bad = { fewer-than = "100%", of = ["pass"] }
 [ritual.summon.fold]
@@ -444,7 +443,6 @@ outcomes.stopped = "stopped"
 [ritual.gather.collected]
 expansion = "parts"
 member-slot = "report"
-slots.population = {{ kind = "collection" }}
 [ritual.summon.fold]
 command = ["sh", "-c", "cp in/parts/index.json out/index"]
 when = {{ producer = "watch", outcome = "stopped" }}
@@ -537,7 +535,6 @@ outcomes.fail = { exit = 1 }
 [ritual.gather.collected]
 expansion = "parts"
 member-slot = "report"
-slots.population = { kind = "collection" }
 outcomes.good = { all = "pass" }
 outcomes.bad = { fewer-than = "100%", of = ["pass"] }
 "#
