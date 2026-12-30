@@ -250,7 +250,7 @@ fn the_fixture_holds_every_specimen_and_the_default_verdicts() {
         .iter()
         .filter(|case| case["name"].as_str().unwrap().contains('~'))
         .count();
-    assert_eq!((cases.len(), mutations), (314, 180));
+    assert_eq!((cases.len(), mutations), (315, 180));
     let unauthorable: BTreeSet<&str> = cases
         .iter()
         .filter_map(|case| case.get("not_authorable")?.as_str())

@@ -6,7 +6,7 @@ use super::{
     ExecutionContinuationRecord, ExecutorInstanceId, GiwriError, GraphInstanceRecord,
     LocalObjectStore, MachineWarning, Name, Path, ProjectAnchor, ProjectConfig, RecordId,
     RecordKind, SandboxKind, Unsandboxed, capture_config_with_pinned_grant,
-    graph_instance_admission_error, open_content_substrate_anchored, secret_source,
+    open_content_substrate_anchored, recorded_run_error, secret_source,
 };
 use std::collections::BTreeMap;
 
@@ -102,7 +102,7 @@ pub(super) fn pinned_sandbox_kind(
     project_root: &Path,
 ) -> Result<SandboxKind, GiwriError> {
     SandboxKind::from_keyword(instance.executor_profile()).ok_or_else(|| {
-        graph_instance_admission_error(
+        recorded_run_error(
             project_root,
             format!(
                 "the pinned executor profile '{}' is unsupported by this build",
@@ -126,7 +126,7 @@ pub(super) fn resume_capture_config(
         admission_capture.authority().invocation(),
         giwri_domain::InvocationCause::InstanceAdmission { .. }
     ) {
-        return Err(graph_instance_admission_error(
+        return Err(recorded_run_error(
             project_root,
             "the GraphInstance does not link to a valid instance-admission Capture".to_owned(),
         ));
@@ -146,7 +146,7 @@ pub(super) fn resume_capture_config(
 /// The one refusal every pinned-history failure of a resume becomes, located
 /// at the project root: shared, so each failure path reaches the same code.
 fn refused_at<E: std::fmt::Display>(project_root: &Path) -> impl Fn(E) -> GiwriError + '_ {
-    move |error| graph_instance_admission_error(project_root, error.to_string())
+    move |error| recorded_run_error(project_root, error.to_string())
 }
 
 /// Verifies that the admission tree and every value beneath it is
@@ -195,13 +195,13 @@ pub(super) fn load_pinned_invocation_facts(
     // their InvocationValues fact beside it. A history without either predates
     // typed inputs and is not resumable: no compatibility is kept for it.
     let (Some(arguments), Some(record)) = (effective.arguments(), record) else {
-        return Err(graph_instance_admission_error(
+        return Err(recorded_run_error(
             project_root,
             "the selected GraphInstance has no validated root InvocationValues fact".to_owned(),
         ));
     };
     if !record.matches_configuration(effective) {
-        return Err(graph_instance_admission_error(
+        return Err(recorded_run_error(
             project_root,
             "the InvocationValues fact does not match the pinned effective configuration"
                 .to_owned(),
@@ -260,7 +260,7 @@ fn decode_pinned_argument_bytes(
     project_root: &Path,
 ) -> Result<giwri_domain::CanonicalJson, GiwriError> {
     let value = giwri_domain::CanonicalJson::parse(bytes).map_err(|error| {
-        graph_instance_admission_error(
+        recorded_run_error(
             project_root,
             format!("pinned invocation value '{name}' is not canonical JSON: {error}"),
         )
@@ -269,7 +269,7 @@ fn decode_pinned_argument_bytes(
         || giwri_domain::ContentDigest::compute(giwri_domain::DigestDomain::JsonValue, bytes)
             != digest
     {
-        return Err(graph_instance_admission_error(
+        return Err(recorded_run_error(
             project_root,
             format!("pinned invocation value '{name}' does not match its digest"),
         ));
@@ -290,10 +290,7 @@ fn invocation_values_from_pinned(
 ) -> Result<giwri_engine::InvocationValues, GiwriError> {
     match giwri_engine::InvocationValues::from_pinned(declarations, pinned) {
         Ok(values) => Ok(values),
-        Err(error) => Err(graph_instance_admission_error(
-            project_root,
-            error.to_string(),
-        )),
+        Err(error) => Err(recorded_run_error(project_root, error.to_string())),
     }
 }
 
@@ -362,7 +359,7 @@ pub(super) fn map_resume_workspace(
 ) -> Result<tempfile::TempDir, GiwriError> {
     match result {
         Ok(workspace) => Ok(workspace),
-        Err(error) => Err(graph_instance_admission_error(
+        Err(error) => Err(recorded_run_error(
             project_root,
             format!("cannot create workspace: {error}"),
         )),

@@ -458,7 +458,7 @@ fn gather_record(
     gather: &ConsumerGather,
     location: &str,
 ) -> Result<CanonicalJson, NormalizationError> {
-    let mut members = gather_members(&gather.expansion, &gather.member_slot, &gather.slots);
+    let mut members = gather_members(&gather.expansion, &gather.member_slot);
     if let Some(outcomes) = &gather.outcomes {
         members.push(member(
             "outcomes",

@@ -123,11 +123,13 @@ pub enum RecordKind {
     GroupResult,
     /// A launch, cancel, stop, or settlement claim on one fail-fast member.
     MemberClaim,
+    /// The population one Gather observed over one settled expansion.
+    GatherResolution,
 }
 
 impl RecordKind {
     /// Every record family, for exhaustive traversal and conformance checks.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::Grimoire,
         Self::RitualRevision,
         Self::TetherResolution,
@@ -161,6 +163,7 @@ impl RecordKind {
         Self::GroupStop,
         Self::GroupResult,
         Self::MemberClaim,
+        Self::GatherResolution,
     ];
 
     /// Returns the stable canonical keyword naming this record family.
@@ -200,6 +203,7 @@ impl RecordKind {
             Self::GroupStop => "group_stop",
             Self::GroupResult => "group_result",
             Self::MemberClaim => "member_claim",
+            Self::GatherResolution => "gather_resolution",
         }
     }
 }
@@ -357,6 +361,7 @@ mod tests {
             (RecordKind::GroupStop, "group_stop"),
             (RecordKind::GroupResult, "group_result"),
             (RecordKind::MemberClaim, "member_claim"),
+            (RecordKind::GatherResolution, "gather_resolution"),
         ];
 
         assert_eq!(cases.len(), RecordKind::ALL.len());

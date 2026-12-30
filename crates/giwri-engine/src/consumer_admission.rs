@@ -1,8 +1,8 @@
 //! The pull scheduler of the consumer-declared (0.6) runtime.
 //!
-//! Durable authority is the immutable fact graph: Activations, `Exhaustion`s
-//! and `GroupResult`s, each with its scope path, its anchors, and the facts it
-//! read. [`AdmissionProjection`] is a derived view of those facts and
+//! Durable authority is the immutable fact graph: Activations, `Exhaustion`s,
+//! `GroupResult`s, `ExpansionInstance`s and `GatherResolution`s, each with its
+//! scope path, its anchors, and the facts it read. [`AdmissionProjection`] is a derived view of those facts and
 //! [`ConsumerScheduler::decide`] is a pure function of it and the validated
 //! [`ConsumerExecutionPlan`]: it never re-derives alternatives, frontiers,
 //! decision points or the loop forest, and a projection rebuilt from the same
@@ -18,8 +18,8 @@ use crate::AdmissionKind;
 use giwri_domain::{Disposition, RecordId};
 use giwri_grammar::Name;
 use giwri_ritual::{
-    ConsumerExecutionPlan, MAX_CONSUMER_ACTIVATIONS, MemberResult, PlanAlternative, PlanNode,
-    PlanNodeKind, PlanSource, PlanTest, fail_fast_fires, settle_cohort,
+    ConsumerExecutionPlan, MAX_CONSUMER_ACTIVATIONS, MemberResult, PlanAlternative, PlanCohort,
+    PlanNode, PlanNodeKind, PlanSource, PlanTest, fail_fast_fires, settle_cohort,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
@@ -103,6 +103,10 @@ pub enum FactFamily {
     Exhaustion,
     /// A group occurrence's `GroupResult`.
     Group,
+    /// One visit of an expansion site, recorded as its `ExpansionInstance`.
+    Expansion,
+    /// A `GatherResolution`.
+    Gather,
 }
 
 /// One fact as the scheduler reads it.
@@ -119,12 +123,15 @@ pub struct ConsumerFact {
     /// The other facts it read: resolved inputs and guard classifiers, or a
     /// cohort's counted members.
     pub reads: Vec<RecordId>,
-    /// Its result, once settled. An `Exhaustion` or `GroupResult` is settled
+    /// Its result, once settled. Every family but an Activation is settled
     /// when recorded.
     pub result: Option<SettledResult>,
     /// A loop entry's state selections, in declared order: the source fact,
     /// or `None` for a value fixed before any producer ran.
     pub states: Vec<Option<RecordId>>,
+    /// The `MappedOccurrence`s it is about: an expansion's own members in
+    /// order, or the one a member Activation runs.
+    pub occurrences: Vec<RecordId>,
 }
 
 /// Why the scheduler cannot continue soundly.
@@ -357,6 +364,10 @@ pub struct PlannedAdmission {
     /// A loop entry's state selections, in declared order, as
     /// [`PinnedInput::Fact`] or [`PinnedInput::Given`].
     pub states: Vec<PinnedInput>,
+    /// The `MappedOccurrence` a member of an expansion runs. The member is
+    /// anchored on its expansion in the projection, and on this occurrence
+    /// in its recorded key.
+    pub occurrence: Option<RecordId>,
 }
 
 /// The first thing that keeps one admission alternative from holding, in
@@ -429,6 +440,10 @@ fn atom_holds(test: &PlanTest, result: &SettledResult) -> bool {
 pub enum ConsumerDecision {
     /// Admit a consumer.
     Admit(PlannedAdmission),
+    /// Decide and record one visit of an expansion site, whose collection is
+    /// its one input. What it decides is in the collection, which only the
+    /// caller can read; [`PlannedAdmission::expansion_fact`] is its fact.
+    Expand(PlannedAdmission),
     /// Record a loop's exhaustion at its final visit.
     Exhaust {
         loop_index: usize,
@@ -442,7 +457,7 @@ pub enum ConsumerDecision {
         scope: VisitPath,
         anchors: Vec<RecordId>,
     },
-    /// Record a complete group occurrence's result.
+    /// Record a complete group's result, or a Gather's resolution.
     Cohort {
         node: usize,
         scope: VisitPath,
@@ -461,6 +476,9 @@ pub struct ConsumerScheduler<'plan> {
     unselected: BTreeSet<usize>,
 }
 
+/// One occurrence of a cohort: its scope, its anchors, and its members.
+type Occurrence = (VisitPath, Vec<RecordId>, Vec<RecordId>);
+
 type OccurrenceKey = (usize, VisitPath, Vec<RecordId>);
 
 /// The anchors an `again` alternative held on, and the fact each atom read.
@@ -478,8 +496,7 @@ impl<'plan> ConsumerScheduler<'plan> {
     ///
     /// # Errors
     ///
-    /// Refuses what this runtime cannot execute soundly: expansion sites and
-    /// Gathers, and a budget list that does not match the loops.
+    /// Refuses a budget list that does not match the loops.
     pub fn new(
         plan: &'plan ConsumerExecutionPlan,
         budgets: Vec<u32>,
@@ -488,16 +505,6 @@ impl<'plan> ConsumerScheduler<'plan> {
             return Err(AdmissionFault::Unsupported(
                 "a loop without a positive visit budget".to_owned(),
             ));
-        }
-        if let Some(node) = plan
-            .nodes()
-            .iter()
-            .find(|node| matches!(node.kind, PlanNodeKind::Site | PlanNodeKind::Gather))
-        {
-            return Err(AdmissionFault::Unsupported(format!(
-                "expansions ('{}')",
-                node.name
-            )));
         }
         Ok(Self {
             plan,
@@ -541,6 +548,7 @@ impl<'plan> ConsumerScheduler<'plan> {
         self.cohorts(facts, &mut batch)?;
         self.exhaustions(facts, &mut batch)?;
         self.admissions(facts, &mut batch)?;
+        self.members(facts, &mut batch)?;
         let admitted = batch
             .decisions
             .iter()
@@ -775,63 +783,163 @@ impl<'plan> ConsumerScheduler<'plan> {
             let Some(cohort) = node.cohort.as_ref() else {
                 continue;
             };
-            let context = self.node(cohort.members[0]).scope;
-            for scope in self.visit_scopes(facts, context) {
-                let per_member: Vec<Vec<RecordId>> = cohort
-                    .members
+            for (scope, anchors, members) in self.cohort_occurrences(facts, cohort)? {
+                let key = (group, scope.clone(), anchors.clone());
+                if Self::facts_at(facts, group, &scope)
                     .iter()
-                    .map(|member| Self::facts_at(facts, *member, &scope))
+                    .any(|id| facts.facts[id].anchors == anchors)
+                {
+                    continue;
+                }
+                let settled: Vec<MemberResult> = members
+                    .iter()
+                    .filter_map(|id| facts.settled_result(*id))
+                    .map(SettledResult::member_result)
                     .collect();
-                for first in &per_member[0] {
-                    let anchors = facts.get(*first)?.anchors.clone();
-                    let members: Option<Vec<RecordId>> = per_member
-                        .iter()
-                        .map(|candidates| {
-                            candidates
-                                .iter()
-                                .copied()
-                                .find(|id| facts.facts[id].anchors == anchors)
-                        })
-                        .collect();
-                    let Some(members) = members else {
-                        continue;
-                    };
-                    let key = (group, scope.clone(), anchors.clone());
-                    if Self::facts_at(facts, group, &scope)
-                        .iter()
-                        .any(|id| facts.facts[id].anchors == anchors)
-                    {
-                        continue;
-                    }
-                    let settled: Vec<MemberResult> = members
-                        .iter()
-                        .filter_map(|id| facts.settled_result(*id))
-                        .map(SettledResult::member_result)
-                        .collect();
-                    let mut stopped = facts.is_stopped(group, &scope, &anchors);
-                    let n = u64::try_from(members.len()).expect("a group's size fits in u64");
-                    if let Some(rule) = &cohort.fail_fast
-                        && !stopped
-                        && fail_fast_fires(rule, &settled, n)
-                    {
-                        stopped = true;
-                        batch.decisions.push(ConsumerDecision::Stop {
-                            node: group,
-                            scope: scope.clone(),
-                            anchors: anchors.clone(),
-                        });
-                    }
-                    if settled.len() != members.len() || !batch.keys.insert(key) {
-                        continue;
-                    }
-                    batch.decisions.push(ConsumerDecision::Cohort {
+                let mut stopped = facts.is_stopped(group, &scope, &anchors);
+                let n = u64::try_from(members.len()).expect("a group's size fits in u64");
+                if let Some(rule) = &cohort.fail_fast
+                    && !stopped
+                    && fail_fast_fires(rule, &settled, n)
+                {
+                    stopped = true;
+                    batch.decisions.push(ConsumerDecision::Stop {
                         node: group,
                         scope: scope.clone(),
-                        anchors,
-                        members,
-                        outcomes: settle_cohort(&cohort.outcomes, &settled, stopped),
+                        anchors: anchors.clone(),
                     });
                 }
+                if settled.len() != members.len() || !batch.keys.insert(key) {
+                    continue;
+                }
+                batch.decisions.push(ConsumerDecision::Cohort {
+                    node: group,
+                    scope,
+                    anchors,
+                    members,
+                    outcomes: settle_cohort(&cohort.outcomes, &settled, stopped),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Every occurrence of a cohort whose members are all admitted: its
+    /// scope, its anchors, and its members in declared or collection order.
+    fn cohort_occurrences(
+        &self,
+        facts: &AdmissionProjection,
+        cohort: &PlanCohort,
+    ) -> Result<Vec<Occurrence>, AdmissionFault> {
+        let mut occurrences = Vec::new();
+        if let Some(site) = cohort.site {
+            for (id, expansion) in Self::expansions(facts, site) {
+                let admitted = self.admitted_members(facts, id);
+                let members: Option<Vec<RecordId>> = expansion
+                    .occurrences
+                    .iter()
+                    .map(|occurrence| admitted.get(occurrence).copied())
+                    .collect();
+                if let Some(members) = members {
+                    occurrences.push((expansion.scope.clone(), vec![id], members));
+                }
+            }
+            return Ok(occurrences);
+        }
+        let context = self.node(cohort.members[0]).scope;
+        for scope in self.visit_scopes(facts, context) {
+            let per_member: Vec<Vec<RecordId>> = cohort
+                .members
+                .iter()
+                .map(|member| Self::facts_at(facts, *member, &scope))
+                .collect();
+            for first in &per_member[0] {
+                let anchors = facts.get(*first)?.anchors.clone();
+                let members: Option<Vec<RecordId>> = per_member
+                    .iter()
+                    .map(|candidates| {
+                        candidates
+                            .iter()
+                            .copied()
+                            .find(|id| facts.facts[id].anchors == anchors)
+                    })
+                    .collect();
+                if let Some(members) = members {
+                    occurrences.push((scope.clone(), anchors, members));
+                }
+            }
+        }
+        Ok(occurrences)
+    }
+
+    /// Every visit of `site` that has a membership, in recorded order.
+    fn expansions(
+        facts: &AdmissionProjection,
+        site: usize,
+    ) -> impl Iterator<Item = (RecordId, &ConsumerFact)> {
+        Self::facts_of(facts, site).filter(|(_, fact)| {
+            fact.result
+                .as_ref()
+                .is_some_and(|result| result.disposition == Disposition::Resolved)
+        })
+    }
+
+    /// The admitted members of one expansion, by occurrence.
+    fn admitted_members(
+        &self,
+        facts: &AdmissionProjection,
+        expansion: RecordId,
+    ) -> HashMap<RecordId, RecordId> {
+        self.node(facts.facts[&expansion].node)
+            .template
+            .into_iter()
+            .flat_map(|template| Self::facts_of(facts, template))
+            .filter(|(_, member)| member.anchors == [expansion])
+            .flat_map(|(id, member)| member.occurrences.iter().map(move |one| (*one, id)))
+            .collect()
+    }
+
+    /// Admit every recorded member of every expansion that is not admitted
+    /// yet. Members differ only in their occurrence: each is anchored on the
+    /// expansion and pins the same inputs, apart from its item.
+    fn members(
+        &self,
+        facts: &AdmissionProjection,
+        batch: &mut Batch,
+    ) -> Result<(), AdmissionFault> {
+        for (site, node) in self.plan.nodes().iter().enumerate() {
+            let Some(template) = node.template else {
+                continue;
+            };
+            for (id, expansion) in Self::expansions(facts, site) {
+                let admitted = self.admitted_members(facts, id);
+                let mut waiting = expansion
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| !admitted.contains_key(occurrence))
+                    .peekable();
+                if waiting.peek().is_none() {
+                    continue;
+                }
+                let scope = &expansion.scope;
+                // An input its producer resolved without is never supplied:
+                // the members stay unadmitted, as any reader of it would.
+                let Ok(inputs) = self.pin_inputs(facts, template, scope, &[id], &[])? else {
+                    continue;
+                };
+                batch.decisions.extend(waiting.map(|occurrence| {
+                    ConsumerDecision::Admit(PlannedAdmission {
+                        node: template,
+                        kind: AdmissionKind::Member,
+                        alternative: 0,
+                        scope: scope.clone(),
+                        anchors: vec![id],
+                        evidence: Vec::new(),
+                        inputs: inputs.clone(),
+                        states: Vec::new(),
+                        occurrence: Some(*occurrence),
+                    })
+                }));
             }
         }
         Ok(())
@@ -872,7 +980,11 @@ impl<'plan> ConsumerScheduler<'plan> {
         batch: &mut Batch,
     ) -> Result<(), AdmissionFault> {
         for (index, node) in self.plan.nodes().iter().enumerate() {
-            if node.kind != PlanNodeKind::Summon || self.unselected.contains(&index) {
+            // A template has no admission of its own: `members` admits it.
+            if !matches!(node.kind, PlanNodeKind::Summon | PlanNodeKind::Site)
+                || node.template_of.is_some()
+                || self.unselected.contains(&index)
+            {
                 continue;
             }
             if let Some(loop_index) = node.entry_of {
@@ -958,7 +1070,13 @@ impl<'plan> ConsumerScheduler<'plan> {
                 if self.node(consumer).entry_of.is_some() {
                     batch.visits.insert((consumer, scope.to_vec()));
                 }
-                batch.decisions.push(ConsumerDecision::Admit(admission));
+                batch
+                    .decisions
+                    .push(if self.node(consumer).kind == PlanNodeKind::Site {
+                        ConsumerDecision::Expand(admission)
+                    } else {
+                        ConsumerDecision::Admit(admission)
+                    });
             }
         }
         Ok(())
@@ -1043,6 +1161,7 @@ impl<'plan> ConsumerScheduler<'plan> {
             evidence,
             inputs,
             states,
+            occurrence: None,
         }))
     }
 
@@ -1280,9 +1399,32 @@ pub fn admission_reads<'a>(positions: impl IntoIterator<Item = &'a PinnedInput>)
     reads
 }
 
+impl PlannedAdmission {
+    /// The fact of an expansion visit admitted like this one, which decided
+    /// `result` over `occurrences`.
+    #[must_use]
+    pub fn expansion_fact(
+        &self,
+        result: SettledResult,
+        occurrences: Vec<RecordId>,
+    ) -> ConsumerFact {
+        ConsumerFact {
+            family: FactFamily::Expansion,
+            node: self.node,
+            scope: self.scope.clone(),
+            anchors: self.anchors.clone(),
+            reads: admission_reads(&self.inputs),
+            result: Some(result),
+            states: Vec::new(),
+            occurrences,
+        }
+    }
+}
+
 impl ConsumerDecision {
     /// The fact this decision records, as the projection reads it; `None`
-    /// for a stop, which the projection holds as a marker.
+    /// for a stop, which the projection holds as a marker, and for an
+    /// expansion, whose result is not decided yet.
     #[must_use]
     pub fn fact(&self, plan: &ConsumerExecutionPlan) -> Option<ConsumerFact> {
         match self {
@@ -1303,6 +1445,7 @@ impl ConsumerDecision {
                             _ => None,
                         })
                         .collect(),
+                    occurrences: admission.occurrence.into_iter().collect(),
                 })
             }
             Self::Exhaust {
@@ -1318,24 +1461,59 @@ impl ConsumerDecision {
                 reads: Vec::new(),
                 result: Some(SettledResult::recorded(None)),
                 states: Vec::new(),
+                occurrences: Vec::new(),
             }),
-            Self::Stop { .. } => None,
+            Self::Expand(_) | Self::Stop { .. } => None,
             Self::Cohort {
                 node,
                 scope,
                 anchors,
                 members,
                 outcomes,
-            } => Some(ConsumerFact {
-                family: FactFamily::Group,
-                node: *node,
-                scope: scope.clone(),
-                anchors: anchors.clone(),
-                reads: members.clone(),
-                result: Some(cohort_result(outcomes.iter().cloned())),
-                states: Vec::new(),
-            }),
+            } => Some(cohort_fact(
+                &plan.nodes()[*node],
+                *node,
+                scope.clone(),
+                anchors.clone(),
+                members.clone(),
+                outcomes.iter().cloned(),
+            )),
         }
+    }
+}
+
+/// The fact of a complete cohort: a `GroupResult`, or a `GatherResolution`,
+/// which also resolves the Gather's slots.
+#[must_use]
+pub fn cohort_fact(
+    described: &PlanNode,
+    node: usize,
+    scope: VisitPath,
+    anchors: Vec<RecordId>,
+    members: Vec<RecordId>,
+    outcomes: impl IntoIterator<Item = Name>,
+) -> ConsumerFact {
+    let gather = described.kind == PlanNodeKind::Gather;
+    ConsumerFact {
+        family: if gather {
+            FactFamily::Gather
+        } else {
+            FactFamily::Group
+        },
+        node,
+        scope,
+        anchors,
+        reads: members,
+        result: Some(SettledResult {
+            slots: described
+                .cohort
+                .iter()
+                .flat_map(|cohort| cohort.slots.iter().cloned())
+                .collect(),
+            ..cohort_result(outcomes)
+        }),
+        states: Vec::new(),
+        occurrences: Vec::new(),
     }
 }
 

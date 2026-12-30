@@ -150,10 +150,18 @@ pub enum DigestDomain {
     /// Canonical `MemberClaim` bodies: one claim on a fail-fast member's
     /// final record or settlement.
     MemberClaim,
+    /// Canonical `ExpansionInstance` bodies: one visit of an expansion site
+    /// and the membership, or the failure, it decided.
+    ExpansionInstance,
+    /// Canonical `MappedOccurrence` bodies: one member of one expansion.
+    MappedOccurrence,
+    /// Canonical `GatherResolution` bodies: the population one Gather
+    /// observed and the members it observed it from.
+    GatherResolution,
 }
 
 impl DigestDomain {
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 43] = [
         Self::FileContent,
         Self::Tree,
         Self::DefinitionText,
@@ -194,6 +202,9 @@ impl DigestDomain {
         Self::GroupStop,
         Self::GroupResult,
         Self::MemberClaim,
+        Self::ExpansionInstance,
+        Self::MappedOccurrence,
+        Self::GatherResolution,
     ];
 
     #[must_use]
@@ -239,12 +250,15 @@ impl DigestDomain {
             Self::GroupStop => "group-stop",
             Self::GroupResult => "group-result",
             Self::MemberClaim => "member-claim",
+            Self::ExpansionInstance => "expansion-instance",
+            Self::MappedOccurrence => "mapped-occurrence",
+            Self::GatherResolution => "gather-resolution",
         }
     }
 
     /// BLAKE3 key-derivation context providing this domain's separation.
     ///
-    /// The `v1` component versions the canonicalization/schema contract for
+    /// The version component states the canonicalization/schema contract for
     /// the domain; changing a domain's canonical encoding requires a new
     /// context rather than silently reusing this one.
     #[must_use]
@@ -265,7 +279,9 @@ impl DigestDomain {
             Self::Activation => "giwri:v1:activation",
             Self::CollectionValue => "giwri:v1:collection-value",
             Self::JsonValue => "giwri:v1:json-value",
-            Self::GatherPopulation => "giwri:v1:gather-population",
+            // The v1 context is burned: schema 1 was retired before any
+            // population was written under it.
+            Self::GatherPopulation => "giwri:v2:gather-population",
             Self::HistoryGrimoire => "giwri:v1:history-grimoire",
             Self::HistoryRitualRevision => "giwri:v1:history-ritual-revision",
             Self::HistoryTetherResolution => "giwri:v1:history-tether-resolution",
@@ -290,6 +306,9 @@ impl DigestDomain {
             Self::GroupStop => "giwri:v1:group-stop",
             Self::GroupResult => "giwri:v1:group-result",
             Self::MemberClaim => "giwri:v1:member-claim",
+            Self::ExpansionInstance => "giwri:v1:expansion-instance",
+            Self::MappedOccurrence => "giwri:v1:mapped-occurrence",
+            Self::GatherResolution => "giwri:v1:gather-resolution",
         }
     }
 }
@@ -656,13 +675,24 @@ mod tests {
             (DigestDomain::GroupStop, "group-stop"),
             (DigestDomain::GroupResult, "group-result"),
             (DigestDomain::MemberClaim, "member-claim"),
+            (DigestDomain::ExpansionInstance, "expansion-instance"),
+            (DigestDomain::MappedOccurrence, "mapped-occurrence"),
+            (DigestDomain::GatherResolution, "gather-resolution"),
         ];
         assert_eq!(cases.len(), DigestDomain::ALL.len());
         for (domain, name) in cases {
             assert_eq!(domain.as_str(), name);
             assert_eq!(domain.to_string(), name);
             assert_eq!(name.parse::<DigestDomain>().unwrap(), domain);
-            assert_eq!(domain.derivation_context(), format!("giwri:v1:{name}"));
+            let version = if domain == DigestDomain::GatherPopulation {
+                "v2"
+            } else {
+                "v1"
+            };
+            assert_eq!(
+                domain.derivation_context(),
+                format!("giwri:{version}:{name}")
+            );
         }
         assert_eq!(DigestAlgorithm::Blake3.to_string(), "b3");
         assert_eq!(

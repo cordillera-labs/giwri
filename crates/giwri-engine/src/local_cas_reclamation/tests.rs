@@ -973,10 +973,16 @@ fn a_settlement_claim_keeps_what_it_published_and_refuses_while_still_staged() {
 }
 
 #[test]
-fn malformed_group_results_and_claims_refuse_the_plan() {
+fn malformed_consumer_records_refuse_the_plan() {
     for (kind, domain) in [
         (RecordKind::GroupResult, DigestDomain::GroupResult),
         (RecordKind::MemberClaim, DigestDomain::MemberClaim),
+        (
+            RecordKind::ExpansionInstance,
+            DigestDomain::ExpansionInstance,
+        ),
+        (RecordKind::MappedOccurrence, DigestDomain::MappedOccurrence),
+        (RecordKind::GatherResolution, DigestDomain::GatherResolution),
     ] {
         let (_root, content) = project();
         let registry = MemoryRecordRegistry::new();

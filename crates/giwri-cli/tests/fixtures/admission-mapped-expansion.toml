@@ -1,0 +1,45 @@
+# Fixture 16 of the consumer-declared admission plan: a collection fanned out
+# over one template, gathered whole, and judged by the Gather's own outcomes.
+giwri_schema = "0.6.0"
+
+[ritual]
+name = "mapped-review"
+entries = ["split"]
+default-runtime = "local"
+
+[ritual.runtime.local]
+
+[ritual.summon.split]
+command = ["sh", "-c", "cat > out/groups.json <<'EOF'\n[{\"id\":\"parser\",\"files\":2},{\"id\":\"cli\",\"files\":0},{\"id\":\"store\",\"files\":3}]\nEOF\n"]
+binding = [{ kind = "create", path = "/out/" }]
+slots.groups = { path = "/out/groups.json", kind = "collection" }
+
+[ritual.expansion.reviews]
+template = "review"
+collection = "split.groups"
+key = "id"
+
+[ritual.summon.review]
+command = ["sh", "-c", "cp in/group.json out/notes; ! grep -q '\"files\":0' in/group.json"]
+input = [{ from = "expansion.item", target = "/in/group.json", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.notes = { path = "/out/notes", kind = "file" }
+outcomes.clean = { exit = 0 }
+outcomes.blocked = { exit = 1 }
+
+[ritual.gather.findings]
+expansion = "reviews"
+member-slot = "notes"
+outcomes.agreed = { all = "clean" }
+outcomes.disputed = { fewer-than = "100%", of = ["clean"] }
+
+[ritual.summon.triage]
+command = ["sh", "-c", "set -e; cat in/findings/index.json; for member in in/findings/0*; do cat \"$member/value\"; done"]
+when = { producer = "findings", outcome = "disputed" }
+input = [{ from = "findings.population", target = "/in/findings", access = "read" }]
+slots.report = { stream = "stdout", limit = "1MiB", kind = "file" }
+
+[ritual.summon.explain_bad_split]
+command = ["sh", "-c", "cat in/site.json"]
+when = { producer = "reviews", disposition = "contract_failed" }
+input = [{ from = "reviews.disposition", target = "/in/site.json", access = "read" }]

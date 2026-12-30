@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use crate::config::{ClaimScope, EntryDecisionScope, LeafRule};
-use crate::engine::{Claim, Engine, Env, Ev, FKind, St, Val, FS, V};
+use crate::engine::{Claim, Engine, Env, Ev, FKind, St, Val, FS, SITE_FAILED, V};
 use crate::model::{AtomC, Kind, Model, SrcC};
 use crate::ritual::Disp;
 
@@ -930,7 +930,7 @@ impl Exploration<'_> {
                     names.join("+")
                 }
             }
-            FS::Settled(r) if self.eng.m.nodes[k.node].kind == Kind::Site => {
+            FS::Settled(r) if *r < SITE_FAILED && self.eng.m.nodes[k.node].kind == Kind::Site => {
                 format!("population {r}")
             }
             _ => {

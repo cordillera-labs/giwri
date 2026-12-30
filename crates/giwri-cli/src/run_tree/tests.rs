@@ -489,12 +489,17 @@ fn the_headline_and_the_unsuccessful_ends_say_how_the_run_ended() {
     );
     assert_eq!(
         headline(ended(run(), &[("a", "", "failure")])),
-        "demo  ✗ failed"
+        "demo  ✗ failed: 0 of 1 end succeeded"
     );
     assert_eq!(
         headline(ended(run(), &[("a", "", "success"), ("b", "", "failure")])),
-        "demo  ✗ partly succeeded, 1 of 2 ends"
+        "demo  ✗ partly succeeded: 1 of 2 ends"
     );
+    let mut handled = ended(run(), &[("b", "", "success")]);
+    handled["went_wrong"] = json!({
+        "steps": [{ "node": "a", "scope": "", "disposition": "execution_failed", "exit_code": 2 }],
+    });
+    assert_eq!(headline(handled), "demo  ✗ finished: a failed (exit 2)");
     assert_eq!(headline(ended(run(), &[])), "demo  ? unfinished");
     let mut held = run();
     held["quiescent"] = json!(true);
@@ -515,7 +520,7 @@ fn the_headline_and_the_unsuccessful_ends_say_how_the_run_ended() {
     assert_eq!(
         drawn(&topology, &[finished], UNICODE),
         "\
-demo  ✗ partly succeeded, 1 of 4 ends
+demo  ✗ partly succeeded: 1 of 4 ends; 1 blocked
 
 ✓ a
 
@@ -580,8 +585,8 @@ fn a_listed_run_states_its_standing_as_the_headline_does() {
         ),
         (
             ended(run(), &[("a", "", "failure")]),
-            "✗ failed",
-            "x failed",
+            "✗ failed: 0 of 1 end succeeded",
+            "x failed: 0 of 1 end succeeded",
         ),
         (run(), "● in progress", "* in progress"),
         (held, "● running or interrupted", "* running or interrupted"),
@@ -673,4 +678,59 @@ fn an_unreadable_run_is_listed_by_its_identity_with_a_note() {
     let plain = unreadable("graph_instance:1", PLAIN);
     assert!(plain.is_ascii() && !plain.contains('\u{1b}'), "{plain}");
     assert!(unreadable("graph_instance:1", COLOR).contains("\u{1b}[2m"));
+}
+
+/// Members that ended alike share one line whatever their number, and only
+/// the first few are named; a key is printed escaped.
+#[test]
+fn a_population_folds_by_how_its_members_ended() {
+    let keys: Vec<String> = (0..7)
+        .map(|n| format!("k{n}"))
+        .chain(["a\u{1b}b".to_owned()])
+        .collect();
+    let members: Vec<Value> = keys
+        .iter()
+        .map(|key| {
+            let mut member = settled("each", "", "resolved", &["plum"]);
+            if key.starts_with('a') {
+                member = unsettled("each", "", "active");
+            }
+            member["activation"] = json!(key);
+            member["member"] = json!({
+                "expansion": "expansion_instance:1", "occurrence": key, "key": key,
+            });
+            if key == "k6" {
+                member["caches"] = json!(["cache 'c': discarded: timed out"]);
+            }
+            member
+        })
+        .collect();
+    let mut branch = branch(&[], &members, &[]);
+    let expansion = |site: &str, id: &str, members: &[String]| {
+        json!({
+            "expansion": id, "site": site, "scope": "",
+            "producer": { "fact": "activation:0", "of": "split" },
+            "disposition": "resolved", "members": members,
+        })
+    };
+    branch["expansions"] = json!([
+        expansion("other", "expansion_instance:2", &keys[..1]),
+        expansion("sites", "expansion_instance:1", &keys),
+    ]);
+    let nodes = [
+        ("each", "summon"),
+        ("other", "expansion"),
+        ("sites", "expansion"),
+    ];
+    assert_eq!(
+        drawn(&topology(&nodes, &[], &[]), &[branch], PLAIN),
+        "\
+demo  * in progress
+
+other  1 member
+sites  8 members
+|- + each: plum  (7: k0, k1, k2, k3, k4, 2 more)
+| `- k6: cache 'c': discarded: timed out
+`- * each  in progress  (1: a\\u{1b}b)"
+    );
 }

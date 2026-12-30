@@ -1,5 +1,4 @@
-//! Execute the shipped feature-loop example (plan §2.3, with a static review
-//! group in place of the fan-out) through the actual CLI binary.
+//! Execute the shipped feature-loop example (plan §2.3) through the actual CLI binary.
 
 #![cfg(unix)]
 
@@ -53,12 +52,20 @@ fn giwri_json(root: &Path, args: &[&str]) -> (bool, serde_json::Value) {
 
 /// The example as it ships, run with `arguments`.
 fn run(arguments: &[&str]) -> (TempDir, bool, serde_json::Value) {
+    run_edited(arguments, str::to_owned)
+}
+
+/// The example with its Ritual's text changed by `edit`.
+fn run_edited(
+    arguments: &[&str],
+    edit: impl FnOnce(&str) -> String,
+) -> (TempDir, bool, serde_json::Value) {
     let project = TempDir::new().expect("a temporary project");
     let root = project.path();
     fs::create_dir(root.join("src")).expect("the source directory");
-    let shipped_ritual = shipped_example::on_the_local_runtime(include_str!(
+    let shipped_ritual = edit(&shipped_example::on_the_local_runtime(include_str!(
         "../../../examples/feature-loop/ritual.toml"
-    ));
+    )));
     for (name, text) in [
         (
             "giwri.toml",
@@ -210,6 +217,28 @@ fn valued(labels: &[(&[&str], usize)]) -> Vec<(Vec<String>, String)> {
     expected
 }
 
+/// Nothing to review is nothing to object to: the first attempt whose tests
+/// pass is delivered, rather than retried until the budget is spent.
+#[test]
+fn no_groups_to_review_delivers_without_another_attempt() {
+    let (_project, success, envelope) = run_edited(&[], |ritual| {
+        let start = ritual
+            .find("printf '[{")
+            .expect("`split` prints its groups");
+        let end = start + ritual[start..].find(" > out").expect("into a file");
+        format!("{}printf '[]'{}", &ritual[..start], &ritual[end..])
+    });
+    assert!(success, "{envelope}");
+    assert_eq!(
+        leaves(&envelope),
+        [("deliver".to_owned(), String::new(), "success".to_owned())],
+        "{envelope}"
+    );
+    for (summon, expected) in [("implement", 2), ("split", 1), ("code_review", 0)] {
+        assert_eq!(attempted(&envelope, summon), expected, "{summon}");
+    }
+}
+
 #[test]
 fn one_scripted_feature_round_plans_retries_and_delivers() {
     let (project, success, envelope) = run(&[]);
@@ -225,8 +254,8 @@ fn one_scripted_feature_round_plans_retries_and_delivers() {
         ("plan", 2),
         ("plan_check", 2),
         ("implement", 3),
-        ("review_api", 2),
-        ("review_core", 2),
+        ("split", 2),
+        ("code_review", 4),
         ("review", 1),
         ("deliver", 1),
         ("escalate", 0),
@@ -250,10 +279,9 @@ fn one_scripted_feature_round_plans_retries_and_delivers() {
     // Every agent gate selects its labels from its JSON verdict.
     for (summon, expected) in [
         ("plan_check", valued(&[(&["ready"], 1), (&["revise"], 1)])),
-        ("review_api", valued(&[(&["approve"], 2)])),
         (
-            "review_core",
-            valued(&[(&["approve"], 1), (&["changes"], 1)]),
+            "code_review",
+            valued(&[(&["approve"], 3), (&["changes"], 1)]),
         ),
         ("review", valued(&[(&["accept"], 1)])),
     ] {
@@ -294,6 +322,18 @@ fn one_scripted_feature_round_plans_retries_and_delivers() {
     );
     assert_eq!(retry[2]["fact"]["of"], "test_shards", "{retry}");
     assert_eq!(retry[2]["resolution"], "previous_visit", "{retry}");
+    // Attempt 3 receives attempt 2's whole review population.
+    let reviewed = admitted_inputs(
+        root,
+        &decisions,
+        "implement",
+        &[prep.id(), implements[2].id()],
+    );
+    assert_eq!(
+        reviewed[6]["fact"]["of"], "code_review_results",
+        "{reviewed}"
+    );
+    assert_eq!(reviewed[6]["resolution"], "previous_visit", "{reviewed}");
     let start = admitted_inputs(
         root,
         &decisions,

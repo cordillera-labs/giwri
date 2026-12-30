@@ -287,7 +287,12 @@ fn requirement_scan_derives_ordinary_context_from_the_complete_ritual() {
         "name='template'\nentries=['source']\n[summon.source]\ncommand=['source']\nslots.items={kind='collection',path='/out/items'}\n[summon.worker]\ncommand=['worker']\noutcomes.ok={exit=0}\noutcomes.retry={exit=75}\n[expansion.site]\ntemplate='worker'\ncollection='source.items'\nkey='id'",
     );
     assert_eq!(derived(&template, "worker"), expected);
-    assert_eq!(failures(&derived(&template, "site")), BTreeSet::new());
+    let site = derived(&template, "site");
+    assert_eq!(site.len(), 2, "a membership, or none");
+    assert_eq!(
+        failures(&site),
+        BTreeSet::from([Disposition::ContractFailed])
+    );
 }
 
 #[test]

@@ -22,6 +22,9 @@ shape = { type = "integer", min = 1, max = 5 }
 default = 3
 
 [ritual.summon.review]
+# Running it twice is safe: it writes only to its own view, so an interrupted
+# run resumes. A repeat costs another model session.
+ambiguous_retry = "safe"
 command = ["bash", "-c", '''set -eu
 mkdir -p /tmp/codex "$GIWRI_SCOPE_OUT"/work
 cp -a "$GIWRI_SCOPE_IN_WORK"/. "$GIWRI_SCOPE_OUT"/work/
@@ -51,6 +54,7 @@ timeout = "2h"
 scratch = "4GiB"
 
 [ritual.summon.fix]
+ambiguous_retry = "safe"
 command = ["bash", "-c", '''set -eu
 mkdir -p "$GIWRI_SCOPE_OUT"/work /tmp/codex
 cp -a "$GIWRI_SCOPE_IN_WORK"/. "$GIWRI_SCOPE_OUT"/work/

@@ -1,8 +1,8 @@
 //! Static source and delivery contracts for consumer inputs.
 
 use giwri_grammar::{
-    AdmissionValuePath, AdmissionValueSource, ConsumerInputSource, ConsumerRitual, InputDelivery,
-    IterationField, JsonShape, Name, SlotKind, ValueContract,
+    AdmissionValuePath, AdmissionValueSource, ConsumerGather, ConsumerInputSource, ConsumerRitual,
+    InputDelivery, IterationField, JsonShape, Name, SlotKind, ValueContract,
 };
 
 /// A consumer input cannot be resolved or delivered under its declared contract.
@@ -17,7 +17,7 @@ pub struct ConsumerInputError {
 /// Validate declared input and stdin source kinds and delivery adapters.
 ///
 /// Scope, reachability, and optional input decisions are checked separately.
-/// Expansion item and disposition contents have no pinned shape yet, so only
+/// Expansion item and disposition contents have no declared shape, so only
 /// their existence and adapters that require a known scalar/file are checked.
 ///
 /// # Errors
@@ -158,7 +158,24 @@ pub(crate) fn input_contract(
     path: &AdmissionValuePath,
 ) -> Result<Option<ValueContract>, &'static str> {
     let mut contract = match &path.source {
-        AdmissionValueSource::ExpansionItem => return Ok(None),
+        // An element of a collection has no declared shape, so no field of
+        // it is known to exist.
+        AdmissionValueSource::ExpansionItem if path.fields.is_empty() => return Ok(None),
+        AdmissionValueSource::ExpansionItem => {
+            return Err("an expansion item has no declared JSON field");
+        }
+        // A population is no slot kind: the engine makes the directory, and
+        // only a `target` can hold it.
+        AdmissionValueSource::Slot(reference)
+            if ritual.gathers.contains_key(&reference.producer)
+                && reference.slot == ConsumerGather::output() =>
+        {
+            return if path.fields.is_empty() {
+                Ok(None)
+            } else {
+                Err("a Gather's population has no declared JSON field")
+            };
+        }
         AdmissionValueSource::Disposition(producer) => {
             let summon = ritual.summons.contains_key(producer);
             let cohort =
@@ -168,18 +185,17 @@ pub(crate) fn input_contract(
                 return Err("unknown disposition producer");
             }
             if let Some(field) = path.fields.first() {
-                // Expansion disposition contents are not pinned yet; the
-                // producer is a Summon when it is neither cohort nor site.
-                let exists = expansion
+                let exists = field.as_str() == "schema"
                     || if cohort {
-                        matches!(field.as_str(), "outcomes" | "n" | "schema")
+                        matches!(field.as_str(), "outcomes" | "n")
+                    } else if expansion {
+                        matches!(field.as_str(), "disposition" | "detail" | "n")
                     } else {
-                        matches!(
-                            field.as_str(),
-                            "disposition" | "outcomes" | "detail" | "schema"
-                        )
+                        matches!(field.as_str(), "disposition" | "outcomes" | "detail")
                     };
-                if !exists {
+                // Nothing beneath a field is declared: `detail` and `n` may
+                // be null.
+                if !exists || path.fields.len() > 1 {
                     return Err("unknown disposition field");
                 }
             }

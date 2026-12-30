@@ -54,7 +54,7 @@ input = [
   { from = "build.artifacts", target = "/dist/", access = "read" },
 ]
 binding = [
-  { kind = "create", path = "/results/report.json" },
+  { kind = "create", path = "/results/" },
   { kind = "create", path = "/test-workspace/" },
 ]
 slots.test-report = { path = "/results/report.json", kind = "file" }
@@ -66,7 +66,7 @@ input = [
   { from = "build.artifacts", target = "/dist/", access = "read" },
 ]
 binding = [
-  { kind = "create", path = "/results/lint.json" },
+  { kind = "create", path = "/results/" },
 ]
 slots.lint-report = { path = "/results/lint.json", kind = "file" }
 
@@ -77,9 +77,9 @@ input = [
   { evidence-from = "unit-tests.workspace", target = "/evidence/workspace/", access = "read" },
 ]
 binding = [
-  { kind = "create", path = "/diagnosis.json" },
+  { kind = "create", path = "/out/" },
 ]
-slots.diagnosis = { path = "/diagnosis.json", kind = "file" }
+slots.diagnosis = { path = "/out/diagnosis.json", kind = "file" }
 
 [ritual.summon.audit-log]
 command = ["scripts/send-audit.sh"]
@@ -102,9 +102,9 @@ input = [
   { from = "expansion.item", target = "/scenario.json", access = "read" },
 ]
 binding = [
-  { kind = "create", path = "/result.json" },
+  { kind = "create", path = "/out/" },
 ]
-slots.result = { path = "/result.json", kind = "file" }
+slots.result = { path = "/out/result.json", kind = "file" }
 
 [ritual.expansion.scenario-runs]
 template   = "run-scenario"
@@ -114,7 +114,6 @@ key        = "scenario_id"
 [ritual.gather.scenario-results]
 expansion   = "scenario-runs"
 member-slot = "result"
-slots.population = { kind = "collection" }
 
 [ritual.summon.report]
 command = ["scripts/report.sh"]
@@ -124,9 +123,9 @@ input = [
   { from = "scenario-results.population", target = "/inputs/scenarios/", access = "read" },
 ]
 binding = [
-  { kind = "create", path = "/report.html" },
+  { kind = "create", path = "/out/" },
 ]
-slots.report = { path = "/report.html", kind = "file" }
+slots.report = { path = "/out/report.html", kind = "file" }
 
 [ritual.summon.observe-external]
 capture = { source = "external-results/", exclude = ["external-results/scratch"] }

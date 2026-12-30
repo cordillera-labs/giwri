@@ -627,8 +627,7 @@ mod tests {
     use super::*;
     use crate::authored_duration::AuthoredDuration;
     use crate::ritual::{
-        AccessMode, AmbiguousRetry, BindingKind, Capability, Disposition, GatherSlot, ReusePolicy,
-        SlotKind,
+        AccessMode, AmbiguousRetry, BindingKind, Capability, Disposition, ReusePolicy, SlotKind,
     };
     use crate::worked_example::WORKED_EXAMPLE;
 
@@ -875,12 +874,7 @@ mod tests {
         let gather = &ritual.gathers[&name("scenario-results")];
         assert_eq!(gather.expansion, name("scenario-runs"));
         assert_eq!(gather.member_slot, name("result"));
-        assert_eq!(
-            gather.slots[&name("population")],
-            GatherSlot {
-                kind: SlotKind::Collection
-            }
-        );
+        assert!(!gather.declares_slots);
 
         let overlay = document
             .fault_overlay

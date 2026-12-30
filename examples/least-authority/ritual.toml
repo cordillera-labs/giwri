@@ -29,8 +29,12 @@ secrets = [{ ref = "publish", file = "publish-token" }]
 # Each witness records what the payload could and could not see. `absent`
 # lines are the point: separation is not the payload's restraint, the other
 # Runtime's credential is simply not there.
+# Both networked steps say what an interruption may do. `repair` writes only
+# to its own view, so a resume may run it again; `publish` may already have
+# sent something, so an interrupted one holds the run.
 [ritual.summon.repair]
 runtime = "agent"
+ambiguous_retry = "safe"
 command = ["/bin/sh", "-c", "printf 'model=%s publish-token=%s\n' \"${MODEL_API_KEY:+present}\" \"${GIWRI_SECRET_FILE_PUBLISH:-absent}\" > /work/patch.txt"]
 binding = [{ kind = "create", path = "/work/" }]
 slots.patch = { path = "/work/patch.txt", kind = "file" }
@@ -43,6 +47,7 @@ slots.report = { path = "/results/report.txt", kind = "file" }
 
 [ritual.summon.publish]
 runtime = "publish"
+ambiguous_retry = "unsafe"
 command = ["/bin/sh", "-c", "cat /in/report.txt > /out/published.txt; printf 'publish=%s model=%s\n' \"$(cat \"$GIWRI_SECRET_FILE_PUBLISH\" > /dev/null && echo readable)\" \"${MODEL_API_KEY:-absent}\" >> /out/published.txt"]
 input = [{ from = "offline-test.report", target = "/in/report.txt", access = "read" }]
 binding = [{ kind = "create", path = "/out/" }]

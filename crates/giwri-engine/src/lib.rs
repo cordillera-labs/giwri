@@ -212,6 +212,10 @@ mod entry_selection;
 mod exec_records;
 mod execution_view;
 mod exhaustion_record;
+mod expansion_records;
+mod gather_delivery;
+mod gather_population;
+mod gather_resolution_record;
 mod git_provenance;
 mod group_stop_record;
 mod harvest;
@@ -222,6 +226,7 @@ mod invocation_record;
 mod invocation_values;
 mod local_cas_reclamation;
 mod loop_visit_record;
+mod mapped_membership;
 mod materialization_cache;
 mod member_arbitration;
 mod member_recovery;
@@ -430,6 +435,12 @@ pub use execution_view::{
     discard_tree,
 };
 pub use exhaustion_record::ExhaustionRecord;
+pub use expansion_records::{
+    ExpansionInstanceParts, ExpansionInstanceRecord, ExpansionResult, MappedOccurrenceRecord,
+};
+pub use gather_delivery::preserve_gather_delivery;
+pub use gather_population::{GatherPopulation, MemberFate, PopulationMember};
+pub use gather_resolution_record::{GatherResolutionParts, GatherResolutionRecord, GatheredMember};
 pub use git_provenance::{DirtySummary, GitProvenance, HeadState, observe_git};
 pub use group_stop_record::{GroupStopKey, GroupStopRecord};
 pub use harvest::{
@@ -457,6 +468,7 @@ pub use local_cas_reclamation::{
 pub use loop_visit_record::{
     LoopVisitKey, LoopVisitParent, LoopVisitRecord, MAX_LOOP_VISITS, PreviousLoopVisit,
 };
+pub use mapped_membership::decide_membership;
 pub use materialization_cache::{CacheError, CacheErrorKind, CopyMechanism, MaterializationCache};
 pub use member_arbitration::{GroupArbiter, MemberGate, SettlementArbitration, WakingAdmission};
 pub use member_recovery::{

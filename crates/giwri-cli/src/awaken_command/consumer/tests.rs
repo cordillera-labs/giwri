@@ -537,6 +537,9 @@ fn a_lower_layer_error_keeps_its_location() {
     assert!(message(&failed.refused_at("there").unwrap_err()).contains("there"));
     assert_eq!(failed.text(), Err("broken".to_owned()));
     assert!(message(&failed.admitted_at(Path::new("/r.toml")).unwrap_err()).contains("r.toml"));
+    // A recorded run's steps may have run, so its refusal is the reason alone.
+    let recorded = failed.recorded_at(Path::new("/project")).unwrap_err();
+    assert_eq!(recorded.to_string(), "/project: broken");
 }
 
 #[test]
@@ -560,6 +563,7 @@ fn recorded_facts_outside_the_pinned_plan_or_lineage_are_refused() {
         reads: Vec::new(),
         result: None,
         states: Vec::new(),
+        occurrences: Vec::new(),
     };
     let mut projection = giwri_engine::consumer_admission::AdmissionProjection::default();
     assert!(

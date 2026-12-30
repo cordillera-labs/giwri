@@ -1685,6 +1685,9 @@ pub(crate) const fn is_execution_segment_family(kind: RecordKind) -> bool {
             | RecordKind::GroupStop
             | RecordKind::GroupResult
             | RecordKind::MemberClaim
+            | RecordKind::ExpansionInstance
+            | RecordKind::MappedOccurrence
+            | RecordKind::GatherResolution
             | RecordKind::RuntimeResolution
             | RecordKind::RuntimeResolutionResult
             | RecordKind::ReuseDecision

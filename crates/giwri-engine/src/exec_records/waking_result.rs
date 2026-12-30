@@ -415,6 +415,12 @@ impl WakingResultConditionFacts {
     pub const fn attempt(&self) -> RecordedAttempt {
         self.attempt
     }
+
+    /// The process's exit code, when it exited.
+    #[must_use]
+    pub const fn exit_code(&self) -> Option<i32> {
+        self.attempt.exit_code()
+    }
 }
 
 /// What one recorded `WakingResult` says about the attempt it belongs to.
@@ -586,6 +592,7 @@ pub struct WakingResultEvidence {
     waking: WakingId,
     disposition: Disposition,
     detail: Option<DetailCode>,
+    attempt: RecordedAttempt,
     elapsed_ms: u64,
     observed_at: ObservationTimestamp,
     candidates: Vec<RecordedSlot>,
@@ -593,6 +600,7 @@ pub struct WakingResultEvidence {
     cleanup: CleanupOutcome,
     secrets: crate::secret_resolution::RecordedSecretDelivery,
     unpublished_caches: Vec<UnpublishedCache>,
+    retention: EvidenceRetention,
 }
 
 impl WakingResultEvidence {
@@ -626,6 +634,7 @@ impl WakingResultEvidence {
                 waking: reader.named("waking", |id| id.parse().ok())?,
                 disposition: reader.named("disposition", Disposition::from_key)?,
                 detail,
+                attempt: RecordedAttempt::decode(reader.required_member("outcome")?)?,
                 elapsed_ms: reader.count("elapsed_ms")?,
                 observed_at: reader.object("observed_at", decode_timestamp)?,
                 candidates: reader.object("candidate", |candidates| {
@@ -642,14 +651,30 @@ impl WakingResultEvidence {
                     crate::secret_resolution::RecordedSecretDelivery::decode,
                 )?,
                 unpublished_caches: UnpublishedCache::decode_member(reader)?,
+                retention: reader.named("retention", EvidenceRetention::of_keyword)?,
             })
         })
+    }
+
+    /// Whether this attempt kept what a stream no slot claimed had said. An
+    /// attempt that resolved never does; for one that did, a diagnostic
+    /// stream with nothing kept said nothing.
+    #[must_use]
+    pub const fn retains_diagnostics(&self) -> bool {
+        !matches!(self.disposition, Disposition::Resolved)
+            && self.retention.retains(self.disposition)
     }
 
     /// The durable identity of the record this evidence came from.
     #[must_use]
     pub const fn id(&self) -> RecordId {
         self.id
+    }
+
+    /// The process's exit code, when it exited.
+    #[must_use]
+    pub const fn exit_code(&self) -> Option<i32> {
+        self.attempt.exit_code()
     }
 
     /// The attempt this is the terminal fact of.

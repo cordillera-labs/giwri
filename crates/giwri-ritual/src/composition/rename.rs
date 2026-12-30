@@ -164,7 +164,7 @@ pub(super) fn map_ritual<M: Mapper>(
         let ConsumerGather {
             expansion,
             member_slot,
-            slots,
+            declares_slots,
             outcomes,
         } = gather;
         mapped_gathers.insert(
@@ -178,7 +178,7 @@ pub(super) fn map_ritual<M: Mapper>(
                     ),
                 )?,
                 member_slot: member_slot.clone(),
-                slots: slots.clone(),
+                declares_slots: *declares_slots,
                 outcomes: outcomes.clone(),
             },
         );

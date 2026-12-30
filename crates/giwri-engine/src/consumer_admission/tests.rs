@@ -85,6 +85,7 @@ impl Run {
 fn family(decision: &ConsumerDecision) -> RecordKind {
     match decision {
         ConsumerDecision::Admit(_) => RecordKind::Activation,
+        ConsumerDecision::Expand(_) => RecordKind::ExpansionInstance,
         ConsumerDecision::Exhaust { .. } => RecordKind::Exhaustion,
         ConsumerDecision::Cohort { .. } => RecordKind::GroupResult,
         ConsumerDecision::Stop { .. } => RecordKind::GroupStop,
@@ -122,15 +123,36 @@ fn run_until(
                     anchors,
                 } => {
                     stops += 1;
-                    let cohort = plan.nodes()[*node].cohort.as_ref().unwrap();
                     for member in admitted.iter().filter(|item| {
-                        cohort.members.contains(&item.admission.node)
+                        let member = &plan.nodes()[item.admission.node];
+                        let site = member
+                            .template_of
+                            .and_then(|site| plan.nodes()[site].group_of);
+                        (member.group_of == Some(*node) || site == Some(*node))
                             && item.admission.scope == *scope
                             && item.admission.anchors == *anchors
                     }) {
                         stopped_members.insert(member.id);
                     }
                     facts.record_stop(*node, scope.clone(), anchors.clone());
+                }
+                // The labels a site's oracle answers are its members' keys.
+                ConsumerDecision::Expand(admission) => {
+                    let ordinal = admission.scope.last().map_or(0, |visit| visit.1);
+                    let site = plan.nodes()[admission.node].name.to_string();
+                    let answer = oracle(&site, ordinal).expect("a site settles at once");
+                    let occurrences: Vec<RecordId> = answer
+                        .labels
+                        .iter()
+                        .flatten()
+                        .map(|_| RecordId::generate(RecordKind::MappedOccurrence))
+                        .collect();
+                    let result = SettledResult {
+                        labels: None,
+                        ..answer
+                    };
+                    let fact = admission.expansion_fact(result, occurrences);
+                    facts.insert(id, fact).unwrap();
                 }
                 ConsumerDecision::Admit(admission) => admitted.push(Admitted {
                     id,
@@ -909,6 +931,7 @@ fn the_projection_is_an_identity_preserving_union() {
         reads: Vec::new(),
         result: None,
         states: Vec::new(),
+        occurrences: Vec::new(),
     };
     facts.insert(id, fact.clone()).unwrap();
     facts.insert(id, fact.clone()).unwrap();
@@ -961,6 +984,7 @@ fn two_occurrences_in_one_current_scope_are_an_ambiguity_not_a_choice() {
                     reads: Vec::new(),
                     result: Some(resolved(&["elsewhere"], &[])),
                     states: Vec::new(),
+                    occurrences: Vec::new(),
                 },
             )
             .unwrap();
@@ -988,6 +1012,7 @@ fn the_activation_ceiling_is_enforced_at_decision_time() {
                 reads: Vec::new(),
                 result: Some(resolved(&[], &["value"])),
                 states: Vec::new(),
+                occurrences: Vec::new(),
             },
         )
         .unwrap();
@@ -1004,6 +1029,7 @@ fn the_activation_ceiling_is_enforced_at_decision_time() {
                     reads: Vec::new(),
                     result: None,
                     states: Vec::new(),
+                    occurrences: Vec::new(),
                 },
             )
             .unwrap();
@@ -1105,19 +1131,11 @@ fn put_at(
                 reads: reads.to_vec(),
                 result,
                 states: Vec::new(),
+                occurrences: Vec::new(),
             },
         )
         .unwrap();
     id
-}
-
-fn refused(text: &str) -> String {
-    let plan = plan(text);
-    let budgets = vec![1; plan.loops().len()];
-    match ConsumerScheduler::new(&plan, budgets) {
-        Err(fault) => fault.to_string(),
-        Ok(_) => panic!("the scheduler accepted an unsupported plan"),
-    }
 }
 
 #[test]
@@ -1497,17 +1515,6 @@ fn an_unsettled_fact_behind_the_anchors_is_an_absent_optional_read() {
     assert_eq!(reader.inputs, vec![PinnedInput::Absent { guard: None }]);
 }
 
-#[test]
-fn expansions_are_refused_when_the_scheduler_is_built() {
-    let text = format!(
-        "{HEADER}[ritual.summon.a]\ncommand = [\"true\"]\nbinding = [{{ kind = \"create\", path = \"/out/\" }}]\n\
-         slots.items = {{ path = \"/out/items\", kind = \"collection\" }}\n\
-         [ritual.summon.w]\ncommand = [\"true\"]\ninput = [{{ from = \"expansion.item\", target = \"/in/item\", access = \"read\" }}]\n\
-         [ritual.expansion.each]\ntemplate = \"w\"\ncollection = \"a.items\"\nkey = \"id\"\n"
-    );
-    assert!(refused(&text).contains("expansions"), "{text}");
-}
-
 const UNRELATED_GUARD: &str = concat!(
     "\n",
     giwri_grammar::schema_line!(),
@@ -1754,4 +1761,5 @@ fn only_a_fact_position_names_a_fact() {
     assert_eq!(PinnedInput::Given.fact(), None);
 }
 
+mod expansion;
 mod frontier;

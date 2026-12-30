@@ -31,7 +31,9 @@
 
 use crate::content_index::{ContentDescriptor, ContentIndex};
 use crate::durability::{DurabilityObservation, FailPoint};
-use crate::object_store::{ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore};
+use crate::object_store::{
+    ObjectStat, ObjectStoreCapabilities, ObjectStoreProperty, PhysicalObjectStore,
+};
 use crate::preserve_observation::{
     PreserveObservation, PreserveObservationHandle, PreserveObserver,
 };
@@ -328,6 +330,19 @@ impl<P: PhysicalObjectStore> ContentStore<P> {
     /// Returns the underlying storage failure when the adapter cannot answer.
     pub fn contains(&self, digest: &ContentDigest) -> StoreResult<bool> {
         self.objects.contains(&physical_identity(digest))
+    }
+
+    /// How many bytes are stored under `digest`, or `None` when nothing is.
+    ///
+    /// Like [`Self::contains`], this verifies nothing: it is what a listing
+    /// says of a value without reading it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying storage failure when the adapter cannot answer.
+    pub fn size(&self, digest: &ContentDigest) -> StoreResult<Option<u64>> {
+        let stat = self.objects.stat(&physical_identity(digest))?;
+        Ok(stat.map(ObjectStat::size_bytes))
     }
 }
 

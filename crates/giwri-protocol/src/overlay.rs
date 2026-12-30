@@ -19,7 +19,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The schema number of [`RuntimeOverlay`].
-pub const RUNTIME_OVERLAY_SCHEMA: u32 = 1;
+pub const RUNTIME_OVERLAY_SCHEMA: u32 = 2;
 
 /// One `GraphInstance` at one verified registry snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,7 +64,12 @@ pub struct OverlayBranch {
     pub claimants: Vec<OverlayClaimant>,
     /// Every admitted Activation, by visit path and node.
     pub activations: Vec<OverlayActivation>,
-    /// Every group occurrence's recorded `GroupResult`.
+    /// Every recorded expansion: a site with its membership, or why it has
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expansions: Vec<OverlayExpansion>,
+    /// Every recorded cohort result: a group occurrence's `GroupResult`, or
+    /// a Gather's `GatherResolution`.
     pub cohorts: Vec<OverlayCohort>,
     /// Every `GroupStop` of the lineage.
     pub stops: Vec<OverlayStop>,
@@ -75,6 +80,65 @@ pub struct OverlayBranch {
     /// Before quiescence, every other settled fact nothing has claimed yet,
     /// by visit path and node; empty once quiescent.
     pub unclaimed: Vec<OverlayUnclaimed>,
+    /// What went wrong in the branch's final state, whether or not the
+    /// Ritual handled it; absent when nothing did.
+    #[serde(default, skip_serializing_if = "OverlayWentWrong::is_empty")]
+    pub went_wrong: OverlayWentWrong,
+}
+
+/// What went wrong in a branch's final state: every step that ended other
+/// than `resolved` and every loop that ended exhausted, in the last visit of
+/// each loop around it, and every unsuccessful leaf wherever it is. A failure
+/// that a later visit followed was repaired or superseded, and a member that a
+/// fail-fast stop cancelled is told by its group's result; neither is here.
+/// An outcome's authored name never puts a step here.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayWentWrong {
+    /// By visit path, then node, disposition and exit code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<OverlayFailedStep>,
+    /// By visit path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loops: Vec<OverlaySpentLoop>,
+}
+
+impl OverlayWentWrong {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.steps.is_empty() && self.loops.is_empty()
+    }
+}
+
+/// A Summon, or an expansion site, that did not resolve; the members of one
+/// expansion that ended alike share one entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayFailedStep {
+    /// The Summon or site, a node id of the static document.
+    pub node: String,
+    /// Its visit path, empty at the root.
+    pub scope: String,
+    pub disposition: String,
+    /// The exit code of the attempt that settled it, when that one exited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// The mapped keys of the members that ended so, sorted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    /// How many members of the expansion were admitted, when its Summon is a
+    /// template.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub population: Option<usize>,
+}
+
+/// A loop that wanted another visit after its last permitted one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlaySpentLoop {
+    /// The loop's entry, a node id of the static document.
+    pub entry: String,
+    /// The path of its final visit.
+    pub scope: String,
+    /// Its visit budget, all of which it used.
+    pub budget: u32,
 }
 
 /// One loop visit.
@@ -101,7 +165,7 @@ pub struct OverlayVisit {
     /// and leaves say that.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub statuses: Vec<String>,
-    /// The Summons outside the loop admitted on the visit's facts.
+    /// The Summons and expansions outside the loop admitted on the visit's facts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exited_by: Vec<String>,
     /// The `Exhaustion` that names the visit, its loop's final one.
@@ -118,6 +182,9 @@ pub struct OverlayActivation {
     pub node: String,
     /// Its visit path, empty at the root.
     pub scope: String,
+    /// The expansion member it runs, when its Summon is a template.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<OverlayMember>,
     /// `active`, `held`, or `settled`.
     pub state: String,
     /// Its settled result, once settled.
@@ -136,6 +203,59 @@ pub struct OverlayActivation {
     /// §4.1, §4.8): a fail-fast stop can decide whether they are present.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timing_dependent: Vec<usize>,
+}
+
+impl OverlayActivation {
+    /// The Activation's Summon, with the mapped key of the member it runs
+    /// when that is a template: `review["parser"]`.
+    #[must_use]
+    pub fn name(&self) -> String {
+        match &self.member {
+            Some(member) => mapped_name(&self.node, &member.key),
+            None => self.node.clone(),
+        }
+    }
+}
+
+/// One member of a mapped expansion, spelled `node["key"]` with the key
+/// quoted and escaped, so a key holding a quote, a line break or a terminal
+/// control stays one readable name.
+#[must_use]
+pub fn mapped_name(node: &str, key: &str) -> String {
+    format!("{node}[{key:?}]")
+}
+
+/// Which member of which expansion an Activation runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayMember {
+    /// The `ExpansionInstance` record.
+    pub expansion: String,
+    /// The `MappedOccurrence` record.
+    pub occurrence: String,
+    /// Its mapped key, unique in its expansion.
+    pub key: String,
+}
+
+/// One recorded expansion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayExpansion {
+    /// The `ExpansionInstance` record.
+    pub expansion: String,
+    /// The expansion site, a node id of the static document.
+    pub site: String,
+    /// Its visit path, empty at the root.
+    pub scope: String,
+    /// The Activation whose resolution holds the collection.
+    pub producer: OverlayFact,
+    /// `resolved`, or `contract_failed` for a collection that has no
+    /// membership.
+    pub disposition: String,
+    /// Why it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Every member's mapped key, in the collection's order, admitted yet or
+    /// not.
+    pub members: Vec<String>,
 }
 
 /// The attempts of an Activation that had more than one.
@@ -160,14 +280,18 @@ pub struct OverlayResult {
     /// Its outcome set; absent when it has no outcome contract or failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcomes: Option<Vec<String>>,
+    /// The exit code of the attempt that settled it, when that one exited;
+    /// absent for a result no attempt of its own produced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
 }
 
-/// One group occurrence's result.
+/// One cohort's result: a group occurrence's, or a Gather's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverlayCohort {
-    /// The `GroupResult` record.
+    /// The `GroupResult` or `GatherResolution` record.
     pub result: String,
-    /// The group, a node id of the static document.
+    /// The group or Gather, a node id of the static document.
     pub group: String,
     /// Its visit path, empty at the root.
     pub scope: String,
@@ -197,8 +321,8 @@ pub struct OverlayStop {
 /// claims, where that absence is final.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct OverlayLeaf {
-    /// The fact's record identity: an `Activation`, `Exhaustion` or
-    /// `GroupResult`.
+    /// The fact's record identity: an `Activation`, `Exhaustion`,
+    /// `GroupResult`, `ExpansionInstance` or `GatherResolution`.
     pub fact: String,
     /// The Summon, group, or exhausted loop's entry it is a fact of.
     pub node: String,

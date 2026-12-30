@@ -107,7 +107,6 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::InvalidAcknowledgement(_) => "invalid_acknowledgement",
         DefinitionErrorKind::InvalidTypedInput(_) => "invalid_typed_input",
         DefinitionErrorKind::ShapeOnNonJsonSlot => "shape_on_non_json_slot",
-        DefinitionErrorKind::UnexpectedSlotPath => "unexpected_slot_path",
         DefinitionErrorKind::InvalidTimeout(_) => "invalid_timeout",
         DefinitionErrorKind::CapabilitiesOnSummon => "capabilities_on_summon",
         DefinitionErrorKind::InvalidEnvironmentVariableName(_) => {
@@ -118,9 +117,7 @@ fn definition_code(kind: &DefinitionErrorKind) -> &'static str {
         DefinitionErrorKind::MissingSecretDelivery => "missing_secret_delivery",
         DefinitionErrorKind::DuplicateSecretReference(_) => "duplicate_secret_reference",
         DefinitionErrorKind::DuplicateSecretDeliveryTarget(_) => "duplicate_secret_delivery_target",
-        DefinitionErrorKind::UndefinedGatherSlot(_) => "undefined_gather_slot",
-        DefinitionErrorKind::UndefinedGatherSlotKind(_) => "undefined_gather_slot_kind",
-        DefinitionErrorKind::MissingGatherPopulationSlot => "missing_gather_population_slot",
+        DefinitionErrorKind::UndefinedGatherSlots => "undefined_gather_slots",
         DefinitionErrorKind::ProbabilityOutOfRange(_) => "probability_out_of_range",
         DefinitionErrorKind::UndeclaredFaultTarget(_) => "undeclared_fault_target",
         DefinitionErrorKind::DuplicateFaultTarget(_) => "duplicate_fault_target",
@@ -168,6 +165,8 @@ fn admission_code(code: ConsumerRefusalCode) -> &'static str {
         ConsumerRefusalCode::DeclaredScopeConflict => "declared_scope_conflict",
         ConsumerRefusalCode::OverlappingInputTargets => "overlapping_input_targets",
         ConsumerRefusalCode::OverlappingCacheScope => "overlapping_cache_scope",
+        ConsumerRefusalCode::SlotAtFreshDirectory => "slot_at_fresh_directory",
+        ConsumerRefusalCode::GatherSlotsDeclared => "gather_slots_declared",
         ConsumerRefusalCode::InvalidBoundary => "invalid_boundary",
         ConsumerRefusalCode::InvalidRetry => "invalid_retry",
         ConsumerRefusalCode::InvalidEntry => "invalid_entry",
@@ -273,6 +272,7 @@ fn cli_code(kind: &CliErrorKind) -> &'static str {
         CliErrorKind::NoEnclosingProject => "no_enclosing_project",
         CliErrorKind::MalformedLocalConfig(_) => "malformed_local_config",
         CliErrorKind::NoRecordedRun => "no_recorded_run",
+        CliErrorKind::ShowArguments(_) => "show_arguments_refused",
     }
 }
 
@@ -288,7 +288,9 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::NoEntrySelected(_) => "no_entry_selected",
         ExecErrorKind::InvalidEntryName(_) => "invalid_entry_name",
         ExecErrorKind::UnsupportedExecution(_) => "unsupported_execution",
-        ExecErrorKind::GraphInstanceAdmission(_) => "graph_instance_admission",
+        ExecErrorKind::GraphInstanceAdmission(_) | ExecErrorKind::RecordedRunRefused(_) => {
+            "graph_instance_admission"
+        }
         ExecErrorKind::RitualRevisionAssociation(_) => "ritual_revision_association_failed",
         ExecErrorKind::RitualRevisionAssociationChoiceRequired(_) => {
             "ritual_revision_association_choice_required"
@@ -325,6 +327,13 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::UnknownActivation(_) => "unknown_activation",
         ExecErrorKind::UnknownRuntimeResolution(_) => "unknown_runtime_resolution",
         ExecErrorKind::UnknownGraphInstance(_) => "unknown_graph_instance",
+        ExecErrorKind::UnknownStep { .. } => "unknown_step",
+        ExecErrorKind::AmbiguousStep { .. } => "ambiguous_step",
+        ExecErrorKind::UnknownTry { .. } => "unknown_try",
+        ExecErrorKind::UnknownOutput { .. } => "unknown_output",
+        ExecErrorKind::UnknownOutputPath { .. } => "unknown_output_path",
+        ExecErrorKind::OutputIsDirectory { .. } => "output_is_directory",
+        ExecErrorKind::OutputNotKept { .. } => "output_not_kept",
         ExecErrorKind::MalformedSecretSelection(_) => "malformed_secret_selection",
         ExecErrorKind::InvocationArgument(_) => "invocation_argument_refused",
         ExecErrorKind::RecordKindMismatch { .. } => "record_kind_mismatch",
@@ -643,10 +652,6 @@ mod tests {
                 "shape_on_non_json_slot",
             ),
             (
-                DefinitionErrorKind::UnexpectedSlotPath,
-                "unexpected_slot_path",
-            ),
-            (
                 DefinitionErrorKind::InvalidTimeout(
                     giwri_grammar::AuthoredDurationError::MissingUnit,
                 ),
@@ -783,27 +788,11 @@ mod tests {
         }
     }
 
-    /// The V0.0.1 authored Gather surface's document-shape errors.
     #[test]
-    fn every_gather_shape_error_kind_has_a_stable_code() {
-        let cases: &[(DefinitionErrorKind, &str)] = &[
-            (
-                DefinitionErrorKind::UndefinedGatherSlot(name("a")),
-                "undefined_gather_slot",
-            ),
-            (
-                DefinitionErrorKind::UndefinedGatherSlotKind(giwri_grammar::SlotKind::File),
-                "undefined_gather_slot_kind",
-            ),
-            (
-                DefinitionErrorKind::MissingGatherPopulationSlot,
-                "missing_gather_population_slot",
-            ),
-        ];
-        for (kind, expected) in cases {
-            let error = GiwriError::Definition(DefinitionError::new("x", kind.clone()));
-            assert_eq!((kind, code(&error)), (kind, *expected));
-        }
+    fn a_gather_slots_table_has_a_stable_code() {
+        let kind = DefinitionErrorKind::UndefinedGatherSlots;
+        let error = GiwriError::Definition(DefinitionError::new("x", kind));
+        assert_eq!(code(&error), "undefined_gather_slots");
     }
 
     #[test]
@@ -831,6 +820,14 @@ mod tests {
             (
                 ConsumerRefusalCode::OverlappingCacheScope,
                 "overlapping_cache_scope",
+            ),
+            (
+                ConsumerRefusalCode::SlotAtFreshDirectory,
+                "slot_at_fresh_directory",
+            ),
+            (
+                ConsumerRefusalCode::GatherSlotsDeclared,
+                "gather_slots_declared",
             ),
             (ConsumerRefusalCode::InvalidBoundary, "invalid_boundary"),
             (ConsumerRefusalCode::InvalidRetry, "invalid_retry"),
@@ -1179,6 +1176,10 @@ mod tests {
             (CliErrorKind::NoEnclosingProject, "no_enclosing_project"),
             (CliErrorKind::NoRecordedRun, "no_recorded_run"),
             (
+                CliErrorKind::ShowArguments(String::new()),
+                "show_arguments_refused",
+            ),
+            (
                 CliErrorKind::MalformedLocalConfig(String::new()),
                 "malformed_local_config",
             ),
@@ -1287,6 +1288,10 @@ mod tests {
             ),
             (
                 ExecErrorKind::GraphInstanceAdmission(String::new()),
+                "graph_instance_admission",
+            ),
+            (
+                ExecErrorKind::RecordedRunRefused(String::new()),
                 "graph_instance_admission",
             ),
             (
@@ -1514,6 +1519,72 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_show_exec_error_kind_has_a_stable_code() {
+        use crate::exec_error::ExecError;
+
+        let cases: &[(ExecErrorKind, &str)] = &[
+            (
+                ExecErrorKind::UnknownStep {
+                    step: String::new(),
+                    steps: Vec::new(),
+                },
+                "unknown_step",
+            ),
+            (
+                ExecErrorKind::AmbiguousStep {
+                    step: String::new(),
+                    steps: Vec::new(),
+                },
+                "ambiguous_step",
+            ),
+            (
+                ExecErrorKind::UnknownTry {
+                    step: String::new(),
+                    number: 2,
+                    made: 1,
+                },
+                "unknown_try",
+            ),
+            (
+                ExecErrorKind::UnknownOutput {
+                    step: String::new(),
+                    output: String::new(),
+                    outputs: Vec::new(),
+                },
+                "unknown_output",
+            ),
+            (
+                ExecErrorKind::UnknownOutputPath {
+                    step: String::new(),
+                    output: String::new(),
+                    path: String::new(),
+                },
+                "unknown_output_path",
+            ),
+            (
+                ExecErrorKind::OutputIsDirectory {
+                    step: String::new(),
+                    output: String::new(),
+                    files: Vec::new(),
+                },
+                "output_is_directory",
+            ),
+            (
+                ExecErrorKind::OutputNotKept {
+                    step: String::new(),
+                    output: String::new(),
+                    reason: String::new(),
+                },
+                "output_not_kept",
+            ),
+        ];
+        for (kind, expected) in cases {
+            let error = GiwriError::Exec(ExecError::new("x", kind.clone()));
+            assert_eq!((kind, code(&error)), (kind, *expected));
+        }
+    }
+
     /// The execution-understanding questions' rejections (plan 2026-11-28
     /// §3.6): a typed identity of the wrong family, a malformed or unknown
     /// one, and a Summon, slot or instance the recorded facts do not hold.
@@ -1624,6 +1695,10 @@ mod tests {
             (TopologyReport::UnhandledExhaustion, "unhandled_exhaustion"),
             (TopologyReport::UnhandledFailure, "unhandled_failure"),
             (TopologyReport::UnhandledOutcome, "unhandled_outcome"),
+            (
+                TopologyReport::UnstatedAmbiguousRetry,
+                "unstated_ambiguous_retry",
+            ),
         ];
         for (report, expected) in reports {
             assert_eq!(topology_report_code(report), expected);

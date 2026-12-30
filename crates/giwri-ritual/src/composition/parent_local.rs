@@ -18,6 +18,7 @@ use super::rename::map_ritual;
 use super::{
     Component, CompositionRefusal, admission, bound_sources, check_bindings, pushed_admission,
 };
+use crate::authoring::check_authored;
 use crate::{ConsumerGraph, ConsumerRefusal, DocumentIdentity};
 use giwri_grammar::{
     AccessMode, Adapter, Alcove, Binding, BindingKind, ConsumerControl, ConsumerInput,
@@ -199,9 +200,9 @@ impl super::Composition {
     /// The checks a parent passes where no fill is bound: its grammar, its
     /// Alcove references, its acknowledgements against each contract, each
     /// Alcove input's binding, and the validator's reference checks over its
-    /// own nodes, with each Alcove standing in as an abstract producer. It
-    /// claims no graph-level validity. A root that declares no Alcove is
-    /// composed as it stands.
+    /// own nodes, with each Alcove standing in as an abstract producer, and
+    /// [`Self::check_authoring`]'s rules. It claims no graph-level validity. A
+    /// root that declares no Alcove is composed as it stands.
     ///
     /// # Errors
     ///
@@ -209,12 +210,14 @@ impl super::Composition {
     pub fn check_parent(root: &str) -> Result<DocumentIdentity, CompositionRefusal> {
         let (identity, document) = DocumentIdentity::compute(root)
             .map_err(|error| super::identity_refusal(Component::Root, error))?;
-        match document.composition() {
-            Some(giwri_grammar::CompositionDeclarations::Alcoves(alcoves)) => {
-                check(document.ritual(), alcoves)?;
-                Ok(identity)
-            }
-            _ => Self::compose(root, &BTreeMap::new()).map(|composition| composition.root),
+        if let Some(giwri_grammar::CompositionDeclarations::Alcoves(alcoves)) =
+            document.composition()
+        {
+            check(document.ritual(), alcoves)?;
+        } else {
+            Self::compose(root, &BTreeMap::new())?;
         }
+        check_authored(document.ritual()).map_err(|error| admission(Component::Root, error))?;
+        Ok(identity)
     }
 }

@@ -167,6 +167,30 @@
       "cases": [
         {
           "case": "disposition",
+          "claimants": [
+            {
+              "by": "cohort",
+              "claimant": "code_review_results",
+              "covers": "all"
+            }
+          ],
+          "claimed": "all",
+          "name": "resolved"
+        },
+        {
+          "case": "disposition",
+          "claimants": [],
+          "claimed": "none",
+          "ends": "failure",
+          "name": "contract_failed"
+        }
+      ],
+      "producer": "code_reviews"
+    },
+    {
+      "cases": [
+        {
+          "case": "disposition",
           "claimants": [],
           "claimed": "none",
           "ends": "success",
@@ -976,6 +1000,15 @@
       "message": "the exhaustion of 'prep' is handled by nothing and ends as an exhausted leaf",
       "nodes": [
         "prep.exhaustion"
+      ]
+    },
+    {
+      "code": "unhandled_failure",
+      "edges": [],
+      "location": "ritual.expansion.code_reviews",
+      "message": "results of 'code_reviews' ending contract_failed are handled by nothing and end as a failure leaf",
+      "nodes": [
+        "code_reviews"
       ]
     },
     {

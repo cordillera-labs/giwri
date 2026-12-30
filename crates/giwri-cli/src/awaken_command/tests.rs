@@ -884,7 +884,7 @@ fn a_linear_ritual_resolves_every_summon_unsandboxed() {
             .iter()
             .all(|visit| visit.disposition == "resolved")
     );
-    assert!(render_summary(&payload).starts_with("ritual succeeded: 1 successes out of 1"));
+    assert!(render_summary(&payload).starts_with("ritual succeeded\n"));
 }
 
 /// A producer whose declared value the consumer reads on its standard
@@ -1534,7 +1534,9 @@ fn a_failing_command_is_reported_as_a_terminal_disposition_not_an_error() {
     assert_eq!(outcome.successes, 0);
     assert_eq!(outcome.failures, 1);
     assert_eq!(outcome.success_fraction.as_deref(), Some("0/1"));
-    assert!(render_summary(&payload).contains("not resolved"));
+    assert!(render_summary(&payload).starts_with(
+        "ritual failed: 0 of 1 end succeeded; build failed (exit 1)\nSee what it produced with `giwri show "
+    ));
 }
 
 /// With no `--entry` given, a single-entry Ritual auto-selects its sole

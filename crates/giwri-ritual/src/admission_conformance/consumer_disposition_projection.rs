@@ -36,6 +36,10 @@ fn disposition_projection_checks_known_top_level_fields() {
         assert!(graph(path, true).is_ok(), "valid cohort field: {path}");
     }
     assert!(
+        graph("source.disposition.detail.code", false).is_err(),
+        "nothing beneath a disposition field is declared"
+    );
+    assert!(
         graph("source.disposition.outcome", false).is_err(),
         "a Summon delivers its outcome set, not the historical singular outcome"
     );

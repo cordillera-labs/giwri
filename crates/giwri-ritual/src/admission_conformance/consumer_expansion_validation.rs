@@ -50,7 +50,7 @@ fn dynamic_group_requires_fail_fast_and_forbids_gather_outcomes() {
     let mixed = "[group.g]\nmembers=['site','source']\nfail-fast={stop-on=[{disposition='execution_failed'}]}\noutcomes.stop='stopped'";
     assert!(graph(mixed, INPUT).is_err());
     let gather = format!(
-        "{stopped}\n[gather.gathered]\nexpansion='site'\nmember-slot='value'\nslots.population={{kind='collection'}}\noutcomes.ok={{all={{disposition='resolved'}}}}"
+        "{stopped}\n[gather.gathered]\nexpansion='site'\nmember-slot='value'\noutcomes.ok={{all={{disposition='resolved'}}}}"
     );
     assert!(graph(&gather, INPUT).is_err());
 }

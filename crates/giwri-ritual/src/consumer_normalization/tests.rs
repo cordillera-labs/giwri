@@ -124,13 +124,11 @@ slots.notes = { path = "/out/notes.json", kind = "json" }
 [ritual.gather.results]
 expansion = "reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 outcomes.approved = { all = { disposition = "resolved" } }
 
 [ritual.gather.plain]
 expansion = "reviews"
 member-slot = "notes"
-slots.population = { kind = "collection" }
 
 [ritual.acknowledge]
 fetch = { unhandled_failure = ["execution_failed", "contract_failed"] }
@@ -367,8 +365,8 @@ const SEMANTIC_EDITS: &[(&str, &str)] = &[
         "collection = \"split.other\"",
     ),
     (
-        "member-slot = \"notes\"\nslots.population = { kind = \"collection\" }\noutcomes",
-        "member-slot = \"other\"\nslots.population = { kind = \"collection\" }\noutcomes",
+        "member-slot = \"notes\"\noutcomes",
+        "member-slot = \"other\"\noutcomes",
     ),
     (
         "outcomes.approved = { all = { disposition = \"resolved\" } }\n",

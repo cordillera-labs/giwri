@@ -86,6 +86,12 @@ impl Status {
         matches!(self, Self::Settled(_) | Self::Cancelled)
     }
 
+    /// Whether a site settled with a membership. A failed one has no members
+    /// and no cohort.
+    fn is_expanded(self, results: &[NodeResult]) -> bool {
+        matches!(self, Self::Settled(class) if results[class].disposition == Disposition::Resolved)
+    }
+
     const fn is_impossible(self) -> bool {
         matches!(self, Self::Unadmitted { possible: false })
     }
@@ -676,6 +682,11 @@ impl<'m> Reachability<'m> {
         self.status(scope, state, node, None).is_final()
     }
 
+    fn is_expanded(&self, scope: &Scope, state: &State, site: usize) -> bool {
+        self.status(scope, state, site, None)
+            .is_expanded(&self.results.classes[site])
+    }
+
     fn atom_holds(&self, scope: &Scope, state: &State, atom: &ModelAtom) -> bool {
         self.settled_result(scope, state, atom.producer)
             .is_some_and(|result| atom.accepts(result))
@@ -904,11 +915,14 @@ impl<'m> Reachability<'m> {
                     .iter()
                     .any(|alternative| self.admits(scope, state, node, alternative, false))
                 {
-                    advance(if described.kind == NodeKind::Site {
-                        FIRST_RESULT
+                    if described.kind == NodeKind::Site {
+                        // A site runs nothing: it settles at once.
+                        for class in 0..self.results.classes[node].len() {
+                            advance(encode(FIRST_RESULT, class));
+                        }
                     } else {
-                        PENDING
-                    });
+                        advance(PENDING);
+                    }
                 }
             }
             NodeKind::Group | NodeKind::Gather | NodeKind::Exhaustion => {
@@ -916,7 +930,7 @@ impl<'m> Reachability<'m> {
                 // with its loop; a dynamic cohort may settle any way once its
                 // population is fixed.
                 let site = described.cohort.as_ref().and_then(|cohort| cohort.site);
-                if site.is_some_and(|site| self.is_final(scope, state, site)) {
+                if site.is_some_and(|site| self.is_expanded(scope, state, site)) {
                     for class in 0..self.results.classes[node].len() {
                         advance(encode(FIRST_RESULT, class));
                     }
@@ -1203,7 +1217,7 @@ impl Reachability<'_> {
             let Some(template) = model.nodes[site].template else {
                 continue;
             };
-            if !self.is_final(scope, state, site) {
+            if !self.is_expanded(scope, state, site) {
                 continue;
             }
             for input in &model.nodes[template].inputs {

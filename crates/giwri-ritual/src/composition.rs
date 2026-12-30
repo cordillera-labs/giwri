@@ -18,6 +18,7 @@ mod checks;
 mod parent_local;
 mod rename;
 
+use crate::authoring::check_authored;
 use crate::consumer_normalization::normalized_consumer_ritual_record;
 use crate::{ConsumerRefusal, ConsumerRefusalCode, DocumentIdentity, IdentityError};
 use crate::{NormalizationError, ValidatedConsumerRitual};
@@ -348,6 +349,21 @@ impl Composition {
     #[must_use]
     pub const fn flattened_definition(&self) -> ContentDigest {
         self.flattened_definition
+    }
+
+    /// The rules an author is held to and a recorded run is not: a slot whose
+    /// value is a file is not at a directory the engine makes, and a Gather
+    /// does not spell out its one output. A Ritual pinned before a rule still
+    /// says what ran, so only a loader of authored text asks.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first breach, located in the component that wrote it.
+    pub fn check_authoring(&self) -> Result<(), CompositionRefusal> {
+        check_authored(self.ritual.ritual()).map_err(|error| {
+            let (component, location) = component_location(error.location(), &self.alcoves);
+            admission(component, error.with_location(location))
+        })
     }
 
     /// The component a flattened node belongs to: exact, because no
@@ -768,24 +784,7 @@ fn relocated(
     if let Some((component, location)) = merged.origin_of(error.location()) {
         return admission(component, error.with_location(location));
     }
-    let parts: Vec<&str> = error.location().splitn(3, '.').collect();
-    let (component, location) = match parts.as_slice() {
-        ["ritual", kind, rest]
-            if matches!(
-                *kind,
-                "summon" | "expansion" | "gather" | "group" | "runtime"
-            ) =>
-        {
-            match component_of(alcoves, rest) {
-                Component::Fill(alcove) => {
-                    let stripped = &rest[alcove.as_str().len() + 1..];
-                    (Component::Fill(alcove), format!("ritual.{kind}.{stripped}"))
-                }
-                other => (other, error.location().to_owned()),
-            }
-        }
-        _ => (Component::Root, error.location().to_owned()),
-    };
+    let (component, location) = component_location(error.location(), alcoves);
     if error.code() == ConsumerRefusalCode::InvalidEntry && matches!(component, Component::Fill(_))
     {
         return CompositionRefusal::new(
@@ -799,6 +798,29 @@ fn relocated(
         );
     }
     admission(component, error.with_location(location))
+}
+
+/// The component a location in the flattened graph belongs to, by the
+/// namespace of the construct it names, and the location within it.
+fn component_location(flattened: &str, alcoves: &BTreeSet<Name>) -> (Component, String) {
+    let parts: Vec<&str> = flattened.splitn(3, '.').collect();
+    match parts.as_slice() {
+        ["ritual", kind, rest]
+            if matches!(
+                *kind,
+                "summon" | "expansion" | "gather" | "group" | "runtime"
+            ) =>
+        {
+            match component_of(alcoves, rest) {
+                Component::Fill(alcove) => {
+                    let stripped = &rest[alcove.as_str().len() + 1..];
+                    (Component::Fill(alcove), format!("ritual.{kind}.{stripped}"))
+                }
+                other => (other, flattened.to_owned()),
+            }
+        }
+        _ => (Component::Root, flattened.to_owned()),
+    }
 }
 
 #[cfg(test)]

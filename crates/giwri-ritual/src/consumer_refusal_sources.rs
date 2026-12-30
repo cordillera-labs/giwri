@@ -217,6 +217,7 @@ impl From<StateContractError> for ConsumerRefusal {
     fn from(error: StateContractError) -> Self {
         let (StateContractError::UnknownSource { entry, state, .. }
         | StateContractError::InvalidProjection { entry, state, .. }
+        | StateContractError::Population { entry, state, .. }
         | StateContractError::Incompatible { entry, state, .. }) = &error;
         Self::new(
             Code::InvalidState,

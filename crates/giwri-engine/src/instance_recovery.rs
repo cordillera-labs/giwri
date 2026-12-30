@@ -1897,6 +1897,33 @@ impl BranchOwnership {
                         other_joined_record: None,
                     }
                 }
+                RecordKind::ExpansionInstance => {
+                    let value = decode_consumer_fact(
+                        content,
+                        registered,
+                        crate::ExpansionInstanceRecord::decode,
+                        crate::ExpansionInstanceRecord::id,
+                    )?;
+                    joining(value.parts().owner, value.parts().provenance)
+                }
+                RecordKind::MappedOccurrence => {
+                    let value = decode_consumer_fact(
+                        content,
+                        registered,
+                        crate::MappedOccurrenceRecord::decode,
+                        crate::MappedOccurrenceRecord::id,
+                    )?;
+                    joining(value.owner(), value.expansion())
+                }
+                RecordKind::GatherResolution => {
+                    let value = decode_consumer_fact(
+                        content,
+                        registered,
+                        crate::GatherResolutionRecord::decode,
+                        crate::GatherResolutionRecord::id,
+                    )?;
+                    joining(value.parts().owner, value.parts().key.anchors()[0])
+                }
                 RecordKind::GroupStop => {
                     let value = decode_admitted_identity(
                         content,
@@ -1931,8 +1958,6 @@ impl BranchOwnership {
                 | RecordKind::GraphInstance
                 | RecordKind::InvocationValues
                 | RecordKind::ExecutionContinuation
-                | RecordKind::ExpansionInstance
-                | RecordKind::MappedOccurrence
                 | RecordKind::Promotion
                 | RecordKind::Interment
                 | RecordKind::Resurrection => continue,
@@ -2251,6 +2276,18 @@ fn boundary_authority(
         giwri_domain::InvocationCause::Direct { .. }
         | giwri_domain::InvocationCause::InstanceAdmission { .. }
         | giwri_domain::InvocationCause::Workflow { .. } => (None, None),
+    }
+}
+
+/// A fact one continuation wrote about no single Activation, whose lineage
+/// must also hold the fact it names.
+const fn joining(owner: RecordId, joined: RecordId) -> OwnerFact {
+    OwnerFact {
+        owner: Some(owner),
+        activation: None,
+        legacy_root_owner: false,
+        joined_record: Some(joined),
+        other_joined_record: None,
     }
 }
 

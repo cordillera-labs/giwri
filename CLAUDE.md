@@ -59,7 +59,8 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/experimental-version-control.md` — GIWRI as experimental version control
 
 **Mapped expansion and gather:**
-- `docs/gather-population-record-encoding.md` — population record encoding (frozen)
+- `docs/mapped-expansion-runtime-semantics.md` — runtime Expansion/Gather: order of facts, site failure, records, the directory a Gather consumer reads, resume
+- `docs/gather-population-record-encoding.md` — population record encoding (schema 2, frozen; schema 1 retired)
 - `docs/gather-population-record-sketch.md` — population record design sketch
 - `docs/gather-projection-and-materialization-semantics.md` — gather projection and materialization
 - `docs/definition-bundling-and-continuation-semantics.md` — bundling and continuation

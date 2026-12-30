@@ -6,14 +6,15 @@
 //! fact" is a scan of what consumers recorded about it: each admitted
 //! Activation's `AdmissionDecision` anchors and evidence and its
 //! `ResolvedInputSet` pins (as `why activation` renders them), each
-//! `GroupResult`'s counted members, and each `Exhaustion`'s decision-point
+//! `GroupResult`'s or `GatherResolution`'s counted members, each
+//! `ExpansionInstance`'s collection, and each `Exhaustion`'s decision-point
 //! anchors. `--trace` reads the same pins backward from one consumer, and
 //! `why fact` forward to one fact. The walker is never handed the
 //! producer's own records, so forward use cannot consult them. The scan is
 //! linear in the branch's facts and is computed on demand
 //! (`FUTURE_SCALING_CONCERNS.md`, "Forward use is a scan").
 
-use giwri_protocol::{OverlayActivation, OverlayCohort, OverlayInput};
+use giwri_protocol::{OverlayActivation, OverlayCohort, OverlayExpansion, OverlayInput};
 use std::collections::HashMap;
 
 /// How a consumer used a fact.
@@ -27,8 +28,10 @@ pub(super) enum UseKind {
     Input,
     /// It is the classifier occurrence that decided a guarded position.
     Guard,
-    /// A `GroupResult` counted it as a member.
+    /// A `GroupResult` or `GatherResolution` counted it as a member.
     Member,
+    /// An `ExpansionInstance` mapped the collection it resolved.
+    Collection,
 }
 
 impl UseKind {
@@ -40,6 +43,7 @@ impl UseKind {
             Self::Input => "input",
             Self::Guard => "guard",
             Self::Member => "member",
+            Self::Collection => "collection",
         }
     }
 }
@@ -47,7 +51,8 @@ impl UseKind {
 /// One recorded use of a fact by a consumer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Use {
-    /// The consumer's record: an Activation, `GroupResult` or `Exhaustion`.
+    /// The consumer's record: an Activation, `GroupResult`,
+    /// `GatherResolution`, `ExpansionInstance` or `Exhaustion`.
     pub(super) consumer: String,
     /// The fact it used.
     pub(super) fact: String,
@@ -70,11 +75,14 @@ pub(super) struct BranchPins<'a> {
 }
 
 impl<'a> BranchPins<'a> {
-    /// The uses recorded by one branch's admitted Activations, group
-    /// results and exhaustions, in that order, each consumer's in record
-    /// order: anchors, evidence, then input positions.
+    /// The uses recorded by one branch's admitted Activations, expansions,
+    /// cohort results and exhaustions, in that order, each consumer's in
+    /// record order: anchors, evidence, then input positions. A member is
+    /// anchored on its occurrence, which is a use of the expansion that
+    /// recorded it.
     pub(super) fn of(
         activations: &'a [OverlayActivation],
+        expansions: &[OverlayExpansion],
         cohorts: &[OverlayCohort],
         exhaustions: &[ExhaustionUse<'_>],
     ) -> Self {
@@ -94,6 +102,9 @@ impl<'a> BranchPins<'a> {
             positions.insert(consumer, admission.inputs.as_slice());
             for anchor in &admission.anchors {
                 record(consumer, &anchor.fact, UseKind::Anchor, None);
+            }
+            if let Some(member) = &activation.member {
+                record(consumer, &member.expansion, UseKind::Anchor, None);
             }
             for (position, evidence) in admission.evidence.iter().enumerate() {
                 record(
@@ -116,6 +127,14 @@ impl<'a> BranchPins<'a> {
                     );
                 }
             }
+        }
+        for expansion in expansions {
+            record(
+                &expansion.expansion,
+                &expansion.producer.fact,
+                UseKind::Collection,
+                None,
+            );
         }
         for cohort in cohorts {
             for member in &cohort.members {
@@ -148,7 +167,7 @@ mod tests {
     use super::*;
     use giwri_domain::{RecordId, RecordKind};
     use giwri_protocol::{
-        OverlayAdmission, OverlayEvidence, OverlayFact, OverlayGuard, OverlayInput,
+        OverlayAdmission, OverlayEvidence, OverlayFact, OverlayGuard, OverlayInput, OverlayMember,
     };
 
     fn fact(id: &str, of: &str) -> OverlayFact {
@@ -170,11 +189,27 @@ mod tests {
         }
     }
 
+    /// An admission on `anchors` that read nothing.
+    fn admission(decision: &str, kind: &str, anchors: Vec<OverlayFact>) -> OverlayAdmission {
+        OverlayAdmission {
+            decision: decision.to_owned(),
+            kind: kind.to_owned(),
+            scope: String::new(),
+            visits: Vec::new(),
+            alternative: Vec::new(),
+            anchors,
+            evidence: Vec::new(),
+            inputs: Vec::new(),
+            group: None,
+        }
+    }
+
     fn consumer(id: &str, admission: OverlayAdmission) -> OverlayActivation {
         OverlayActivation {
             activation: id.to_owned(),
             node: "consumer".to_owned(),
             scope: String::new(),
+            member: None,
             state: "settled".to_owned(),
             result: None,
             attempts: None,
@@ -200,13 +235,8 @@ mod tests {
             label: "pick".to_owned(),
             selected: false,
         });
-        let admission = OverlayAdmission {
-            decision: "admission_decision:x".to_owned(),
-            kind: "when".to_owned(),
-            scope: String::new(),
-            visits: Vec::new(),
+        let read = OverlayAdmission {
             alternative: vec!["'producer' outcome in [go]".to_owned()],
-            anchors: vec![fact(&unrecorded, "producer")],
             evidence: vec![OverlayEvidence {
                 fact: fact(&unrecorded, "producer"),
                 fate: None,
@@ -217,23 +247,17 @@ mod tests {
                 guarded,
                 input(2, "given", None),
             ],
-            group: None,
+            ..admission(
+                "admission_decision:x",
+                "when",
+                vec![fact(&unrecorded, "producer")],
+            )
         };
         let activations = [
-            consumer(&reader, admission),
+            consumer(&reader, read),
             consumer(
                 &other,
-                OverlayAdmission {
-                    decision: "admission_decision:y".to_owned(),
-                    kind: "when".to_owned(),
-                    scope: String::new(),
-                    visits: Vec::new(),
-                    alternative: Vec::new(),
-                    anchors: Vec::new(),
-                    evidence: Vec::new(),
-                    inputs: Vec::new(),
-                    group: None,
-                },
+                admission("admission_decision:y", "when", Vec::new()),
             ),
         ];
         let cohort = OverlayCohort {
@@ -249,7 +273,7 @@ mod tests {
             exhaustion: "exhaustion:x",
             anchors: &anchors,
         };
-        let pins = BranchPins::of(&activations, &[cohort], &[exhaustion]);
+        let pins = BranchPins::of(&activations, &[], &[cohort], &[exhaustion]);
         let found: Vec<(&str, UseKind, Option<usize>)> = pins
             .forward(&unrecorded)
             .map(|item| (item.consumer.as_str(), item.by, item.position))
@@ -282,10 +306,65 @@ mod tests {
             UseKind::Input,
             UseKind::Guard,
             UseKind::Member,
+            UseKind::Collection,
         ]
         .into_iter()
         .map(UseKind::keyword)
         .collect();
-        assert_eq!(spelled, ["anchor", "evidence", "input", "guard", "member"]);
+        assert_eq!(
+            spelled,
+            [
+                "anchor",
+                "evidence",
+                "input",
+                "guard",
+                "member",
+                "collection"
+            ]
+        );
+    }
+
+    /// An expansion uses the collection it mapped, and each member the
+    /// expansion its own anchor, a `MappedOccurrence`, was recorded with.
+    #[test]
+    fn a_membership_is_used_through_its_expansion() {
+        let mut member = consumer(
+            "activation:member",
+            admission(
+                "admission_decision:x",
+                "member",
+                vec![fact("mapped_occurrence:x", "each[\"a\"]")],
+            ),
+        );
+        member.member = Some(OverlayMember {
+            expansion: "expansion_instance:x".to_owned(),
+            occurrence: "mapped_occurrence:x".to_owned(),
+            key: "a".to_owned(),
+        });
+        let expansion = OverlayExpansion {
+            expansion: "expansion_instance:x".to_owned(),
+            site: "each".to_owned(),
+            scope: String::new(),
+            producer: fact("activation:split", "split"),
+            disposition: "resolved".to_owned(),
+            detail: None,
+            members: vec!["a".to_owned()],
+        };
+        let activations = [member];
+        let pins = BranchPins::of(&activations, &[expansion], &[], &[]);
+        for (used, consumer, by) in [
+            (
+                "activation:split",
+                "expansion_instance:x",
+                UseKind::Collection,
+            ),
+            ("expansion_instance:x", "activation:member", UseKind::Anchor),
+        ] {
+            let found: Vec<_> = pins
+                .forward(used)
+                .map(|item| (item.consumer.as_str(), item.by))
+                .collect();
+            assert_eq!(found, [(consumer, by)]);
+        }
     }
 }

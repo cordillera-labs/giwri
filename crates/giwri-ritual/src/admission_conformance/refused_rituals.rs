@@ -118,11 +118,21 @@ fn an_expansion_names_a_template_and_a_collection() {
         &[&a, &summon("t", ""), &site("t", "a.items")],
     );
     assert_refused(Code::InvalidTemplate, "ritual.summon.t.input", &[&a, &t]);
-    let gather = |slot: &str| {
-        format!(
-            "[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"{slot}\"\nslots.population = {{ kind = \"collection\" }}\n"
-        )
-    };
+    // The members of one expansion cannot each expand again.
+    let nested = summon("t", &format!("{ITEMS}{item}"));
+    assert_refused(
+        Code::InvalidExpansion,
+        "ritual.expansion.f.collection",
+        &[
+            &a,
+            &nested,
+            &summon("u", item),
+            &site("t", "a.items"),
+            &site("u", "t.items").replace("expansion.e", "expansion.f"),
+        ],
+    );
+    let gather =
+        |slot: &str| format!("[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"{slot}\"\n");
     assert_refused(
         Code::InvalidGather,
         "ritual.gather.g",
@@ -1126,7 +1136,7 @@ outcomes.ok = {{ exit = [0] }}
             ),
         )
     };
-    let fan = "[ritual.expansion.fan]\ntemplate = \"w\"\ncollection = \"a.items\"\nkey = \"id\"\n[ritual.gather.gw]\nexpansion = \"fan\"\nmember-slot = \"v\"\nslots.population = { kind = \"collection\" }\noutcomes.ok = { at-least = \"100%\", of = [\"ok\"] }\n";
+    let fan = "[ritual.expansion.fan]\ntemplate = \"w\"\ncollection = \"a.items\"\nkey = \"id\"\n[ritual.gather.gw]\nexpansion = \"fan\"\nmember-slot = \"v\"\noutcomes.ok = { at-least = \"100%\", of = [\"ok\"] }\n";
 
     let join = summon(
         "report",
@@ -1150,6 +1160,80 @@ slots.hint = { path = \"/out/hint\", kind = \"file\" }
 /// Overlapping cohort outcomes are accepted, and one consumer of either
 /// label is one atomic alternative, admitted once; consumers of labels that
 /// can co-hold are not required to be exclusive with each other.
+/// An expansion over `a.items`, gathered as `g`.
+fn gathered() -> String {
+    let template = format!(
+        "input = [{{ from = \"expansion.item\", target = \"/in/i\", access = \"read\" }}]\n{FILE}"
+    );
+    [
+        summon("a", ITEMS),
+        summon("t", &template),
+        "[ritual.expansion.e]\ntemplate = \"t\"\ncollection = \"a.items\"\nkey = \"id\"\n[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"f\"\n".to_owned(),
+    ]
+    .concat()
+}
+
+#[test]
+fn a_failed_site_admits_its_handlers_and_no_reader_of_its_population() {
+    const FAILED: &str = "producer = \"e\", disposition = \"contract_failed\"";
+    const POPULATION: &str = "from = \"g.population\", target = \"/in/g\", access = \"read\"";
+    let when = |detail: &str| format!("when = {{ {FAILED}{detail} }}\n");
+    let key = ", detail = { code = \"mapped_key_invalid\" }";
+    // Every state decides the optional population: a failed site never has one.
+    assert_accepted(&[
+        &gathered(),
+        &summon("fold", &format!("input = [{{ {POPULATION} }}]\n")),
+        &summon("give_up", &when("")),
+        &summon("repair", &when(key)),
+        &summon(
+            "report",
+            &format!(
+                "when = {{ any = [{{ producer = \"g\", disposition = \"resolved\" }}, {{ {FAILED} }}] }}\ninput = [{{ {POPULATION}, optional = true }}]\n"
+            ),
+        ),
+    ]);
+    let unsatisfiable = |body: String| {
+        assert_refused(
+            Code::UnsatisfiableAdmission,
+            "ritual.summon.z.when",
+            &[&gathered(), &summon("z", &body)],
+        );
+    };
+    unsatisfiable(format!("{}input = [{{ {POPULATION} }}]\n", when("")));
+    // Only a site decides a membership, and that is all it can fail at.
+    unsatisfiable(when(", detail = { code = \"slot_missing\" }"));
+    unsatisfiable(when("").replace("contract_failed", "execution_failed"));
+    unsatisfiable(when(key).replace("\"e\"", "\"a\""));
+    // The first two details are told apart; a disposition alone covers both.
+    assert_refused(
+        Code::NonExclusiveAlternatives,
+        "ritual.summon.z.when",
+        &[
+            &gathered(),
+            &summon(
+                "z",
+                &format!("when = {{ any = [{{ {FAILED} }}, {{ {FAILED}{key} }}] }}\n"),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_population_is_not_loop_state() {
+    assert_refused(
+        Code::InvalidState,
+        "ritual.summon.l.state.s",
+        &[
+            &gathered(),
+            &summon(
+                "l",
+                "max_visits = { from = \"invocation.n\" }\nagain = { producer = \"d\", outcome = \"x\" }\nstate.s = { kind = \"collection\", initial = \"g.population\", previous = \"d.v\" }\n",
+            ),
+            &summon("d", &format!("after = [\"l\"]\n{GATE}")),
+        ],
+    );
+}
+
 #[test]
 fn a_consumer_of_an_overlapping_cohort_pair_is_accepted() {
     let member = "outcomes.yes = { exit = 0 }\noutcomes.no = { exit = 1 }\n";

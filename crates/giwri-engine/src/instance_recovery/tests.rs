@@ -3926,6 +3926,30 @@ fn branch_ownership_refuses_undecodable_execution_records() {
     }
 }
 
+/// An undecodable membership or Gather breaks its lineage rather than being
+/// one family's unreadable body.
+#[test]
+fn branch_ownership_refuses_undecodable_populations() {
+    for kind in [
+        RecordKind::AdmissionDecision,
+        RecordKind::ExpansionInstance,
+        RecordKind::MappedOccurrence,
+        RecordKind::GatherResolution,
+    ] {
+        let fixture = BranchFixture::new();
+        let malformed = RecordId::generate(kind);
+        fixture.admit(malformed, DigestDomain::FileContent, b"not a record body");
+        let admissions = fixture.registry.enumerate(None).unwrap();
+        let failure = BranchOwnership::read(&fixture.content, &admissions).unwrap_err();
+        assert!(
+            failure
+                .to_string()
+                .contains(&format!("admitted {kind} {malformed} cannot be recovered")),
+            "{failure}"
+        );
+    }
+}
+
 #[test]
 fn branch_ownership_refuses_an_activation_body_admitted_under_another_identity() {
     let fixture = BranchFixture::new();

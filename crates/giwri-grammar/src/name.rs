@@ -81,6 +81,11 @@ impl Name {
         Ok(Self(value))
     }
 
+    /// The slot name the engine gives a Gather's one output.
+    pub(crate) fn population() -> Self {
+        Self("population".to_owned())
+    }
+
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0

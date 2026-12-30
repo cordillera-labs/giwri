@@ -7,7 +7,7 @@
 //! the detail of its governing terminal classification, or the shape of its
 //! governing attempt.
 
-use crate::{TerminalEvidence, WakingResultConditionFacts};
+use crate::{DispositionDetail, RecordedAttempt, TerminalEvidence};
 use giwri_domain::{CanonicalJson, Disposition};
 use giwri_grammar::{AdmissionValueSource, DetailEvidence, DetailTest, Name};
 use giwri_ritual::AdmissionCondition;
@@ -16,16 +16,17 @@ use std::collections::BTreeMap;
 /// Whether `condition` holds on one settled result.
 ///
 /// A value test reads one of the producer's own JSON slots, `outputs`, and
-/// holds only on a resolution that has it. A detail or attempt test needs the
-/// governing `WakingResult`, so a fate without one (a cancellation)
-/// satisfies neither. An outcome or exhaustion condition is not an observed
+/// holds only on a resolution that has it. A detail test reads the detail the
+/// producer settled with, and an attempt test the attempt that settled it, so
+/// a fate with neither (a cancellation) satisfies no such test. An outcome or exhaustion condition is not an observed
 /// test and never holds here.
 #[must_use]
 pub fn observed_condition_holds(
     condition: &AdmissionCondition,
     disposition: Disposition,
     outputs: Option<&BTreeMap<Name, CanonicalJson>>,
-    waking: Option<&WakingResultConditionFacts>,
+    actual: Option<&DispositionDetail>,
+    attempted: Option<RecordedAttempt>,
 ) -> bool {
     match condition {
         AdmissionCondition::Value { path, comparison } => {
@@ -46,9 +47,9 @@ pub fn observed_condition_holds(
         } => {
             *expected == disposition
                 && match (detail, attempt) {
-                    (Some(detail), _) => waking.is_some_and(|waking| detail_holds(waking, detail)),
+                    (Some(detail), _) => actual.is_some_and(|actual| detail_holds(actual, detail)),
                     (None, Some(attempt)) => {
-                        waking.is_some_and(|waking| waking.attempt().matches(*attempt))
+                        attempted.is_some_and(|attempted| attempted.matches(*attempt))
                     }
                     (None, None) => false,
                 }
@@ -70,16 +71,14 @@ pub(crate) fn project<'a>(value: &'a CanonicalJson, fields: &[Name]) -> Option<&
     })
 }
 
-/// The governing classification carries `detail`'s code, and the evidence
-/// member it names when it names one.
-fn detail_holds(waking: &WakingResultConditionFacts, detail: &DetailTest) -> bool {
-    waking.classification().detail().is_some_and(|actual| {
-        actual.code() == detail.code
-            && detail
-                .evidence
-                .as_ref()
-                .is_none_or(|expected| evidence_matches(actual.evidence(), expected))
-    })
+/// The settled detail has `detail`'s code, and the evidence member it names
+/// when it names one.
+fn detail_holds(actual: &DispositionDetail, detail: &DetailTest) -> bool {
+    actual.code() == detail.code
+        && detail
+            .evidence
+            .as_ref()
+            .is_none_or(|expected| evidence_matches(actual.evidence(), expected))
 }
 
 fn evidence_matches(actual: &TerminalEvidence, expected: &DetailEvidence) -> bool {
@@ -97,6 +96,7 @@ fn evidence_matches(actual: &TerminalEvidence, expected: &DetailEvidence) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use giwri_domain::DetailCode;
     use giwri_grammar::{AdmissionValuePath, SlotRef, ValueComparison};
 
     fn name(text: &str) -> Name {
@@ -127,7 +127,7 @@ mod tests {
     fn a_value_test_reads_a_resolved_json_slot_field() {
         let outputs = verdict(7);
         let holds = |condition: &AdmissionCondition, disposition| {
-            observed_condition_holds(condition, disposition, Some(&outputs), None)
+            observed_condition_holds(condition, disposition, Some(&outputs), None, None)
         };
         let resolved = Disposition::Resolved;
         assert!(holds(
@@ -163,6 +163,7 @@ mod tests {
         assert!(!observed_condition_holds(
             &value_test(&["score"], seven()),
             resolved,
+            None,
             None,
             None
         ));
@@ -206,6 +207,7 @@ mod tests {
                     &value_test(&["a", "b", "c"], comparison.clone()),
                     Disposition::Resolved,
                     Some(&outputs),
+                    None,
                     None
                 ),
                 comparison.accepts(&CanonicalJson::integer(3)),
@@ -234,8 +236,37 @@ mod tests {
                 &condition,
                 Disposition::Resolved,
                 Some(&outputs),
+                None,
                 None
             ));
+        }
+    }
+
+    #[test]
+    fn a_detail_test_reads_the_settled_detail_whatever_settled_it() {
+        let condition = |code| AdmissionCondition::Disposition {
+            producer: name("site"),
+            disposition: Disposition::ContractFailed,
+            detail: Some(DetailTest {
+                code,
+                evidence: None,
+            }),
+            attempt: None,
+        };
+        let detail = DispositionDetail::mapped_key_invalid(3);
+        for (code, actual, expected) in [
+            (DetailCode::MappedKeyInvalid, Some(&detail), true),
+            (DetailCode::MappedKeyDuplicate, Some(&detail), false),
+            (DetailCode::MappedKeyInvalid, None, false),
+        ] {
+            let holds = observed_condition_holds(
+                &condition(code),
+                Disposition::ContractFailed,
+                None,
+                actual,
+                None,
+            );
+            assert_eq!(holds, expected, "{code:?}");
         }
     }
 

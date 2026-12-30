@@ -24,6 +24,84 @@ an ID or `--latest`; without one it is a usage error (exit status 2). A project
 with no recorded run is refused with exit status 1 and the `no_recorded_run`
 error code, and nothing is created. Bare `giwri report` lists recent runs.
 
+## How a run ended
+
+`invoke`, `resume`, `report`, `status` and `list runs` say how a run ended in
+the same words, which one function writes:
+
+| Words | Symbol | Meaning |
+|---|---|---|
+| `succeeded` | `✓` | every end is a success, and nothing went wrong |
+| `finished: 2 of 3 review failed` | `✗` | every end is a success, and the Ritual handled something that went wrong |
+| `partly succeeded: 1 of 2 ends; build failed (exit 2)` | `✗` | some ends are successes and some are not |
+| `failed: 0 of 1 end succeeded; build failed (exit 2)` | `✗` | no end is a success |
+| `still open: …` | `●` | work remains, or a held step awaits reconciliation |
+| `unfinished: …` | `?` | it has no end, and nothing is left to run |
+
+In the tree's headline and in run lists, an open or unfinished run keeps its
+shorter words (`in progress`, `running or interrupted`, `unfinished`).
+
+*Went wrong* is a recorded fact about the run's final state: a step that ended
+other than `resolved`, or a loop that ended exhausted, in the last visit of
+each loop around it; and every end that is not a success, wherever it is. A
+failure that a later visit followed is not named. Neither is a member that a
+fail-fast stop cancelled. A declared outcome never counts, whatever its author
+called it: a review that answers `reject` did its work. The words name three
+such things and count the rest. The members of one expansion are one of them.
+
+`--json` carries the same facts as `went_wrong`, in `report`'s and `invoke`'s
+`outcome` and in each branch of the overlay. It is absent when nothing went
+wrong:
+
+```json
+{
+  "steps": [{ "node": "review", "scope": "", "disposition": "execution_failed",
+              "exit_code": 2, "members": ["div.py", "mul.py"], "population": 3 }],
+  "loops": [{ "entry": "fix", "scope": "fix#3", "budget": 3 }]
+}
+```
+
+`invoke` and `resume` exit 0 when every end is a success and 1 otherwise, so a
+run that finished exits 0. With `--strict`, a run that finished exits 3.
+
+When something went wrong, `invoke`, `resume` and `report` print the command
+that shows the first such step: ``See what it produced with `giwri show
+graph_instance:… 'review[div.py]'` ``.
+
+## What a step produced
+
+`giwri show <graph-instance> <step>` prints how one step ended and what it
+kept: its slots, and its standard output and error. `giwri show
+<graph-instance>` lists every step that ran, with the names and sizes of what
+each kept. `--latest` takes the place of the run in both: `giwri show --latest
+<step>`. Bare `giwri show` lists recent runs.
+
+A step is named as the tree names it. `fix` is its latest visit, `fix#1` and
+`prep#1/fix#1` a particular one, `fix#1/test` a step inside a visit, and
+`review[div.py]` one member by its key. The identity of its `Activation` also
+names it. A name that several members share lists them.
+
+`--slot <name>`, `--stdout` and `--stderr` write exactly that value's bytes and
+nothing else, so they can be piped. For a directory, which includes a Gather's
+`population`, the selector takes a path inside it: `--slot
+population/0001/value`. `--try <n>` chooses an earlier try of a retried step.
+`--json` gives identities, sizes and, for one step, the files of each
+directory. It is refused with a selector.
+
+`show` prints only what the history kept, and creates, repairs and changes
+nothing. An output that is not there says why: the step wrote nothing to the
+stream, or resolved and no slot claimed the stream, or did not make the slot;
+or the bytes are no longer in the project's store. A long stream may have kept only its two ends. Then the
+report says so between them, and a selector writes both ends and a note on
+standard error.
+
+Without a selector, each line of a value is indented under its heading, at most
+64 KiB of it is printed, and control and text-direction characters are spelled
+out, so that a step cannot drive the reader's terminal or pass for the report.
+A value that is not UTF-8 gives its size and identity.
+
+## The tree
+
 Each symbol and color in the tree stands for something GIWRI recorded, never
 for an outcome's authored name, which is printed as written:
 
@@ -87,7 +165,7 @@ The top-level field is `project`, for example:
 Project discovery starts at the process working directory and walks upward to
 the nearest initialized root. An explicit `--project` path takes precedence
 and must itself be initialized. Project-state commands include `status`,
-`capture status`, `list`, `report`, bare `invoke`, and `ritual status`.
+`capture status`, `list`, `report`, `show`, bare `invoke`, and `ritual status`.
 
 `giwri ritual status <parent>` describes the current parent and imported fill
 definitions. Contract members are compared structurally and differences are

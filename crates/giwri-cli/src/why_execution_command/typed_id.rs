@@ -151,9 +151,11 @@ pub(super) const FACT: Accepts = Accepts {
         RecordKind::Activation,
         RecordKind::Exhaustion,
         RecordKind::GroupResult,
+        RecordKind::ExpansionInstance,
+        RecordKind::GatherResolution,
     ],
     bare: Some(RecordKind::Activation),
-    asked: "an Activation, Exhaustion or GroupResult",
+    asked: "an Activation, Exhaustion, GroupResult, ExpansionInstance or GatherResolution",
 };
 
 /// `why grimoire`.
@@ -184,11 +186,11 @@ pub(super) const EXHAUSTION: Accepts = Accepts {
     asked: "an Exhaustion",
 };
 
-/// `why group-result`.
+/// `why group-result`, which answers for a Gather's cohort too.
 pub(super) const GROUP_RESULT: Accepts = Accepts {
-    kinds: &[RecordKind::GroupResult],
+    kinds: &[RecordKind::GroupResult, RecordKind::GatherResolution],
     bare: None,
-    asked: "a GroupResult",
+    asked: "a GroupResult or GatherResolution",
 };
 
 /// `why group-stop`.

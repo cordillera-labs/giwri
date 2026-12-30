@@ -28,6 +28,7 @@ mod admission_model;
 mod admission_reachability;
 mod admission_results;
 mod admission_scopes;
+mod authoring;
 mod cohort_validation;
 mod composition;
 mod condition_normalization;

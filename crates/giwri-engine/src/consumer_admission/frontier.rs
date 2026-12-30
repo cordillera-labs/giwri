@@ -99,11 +99,12 @@ impl ClaimantClass {
     }
 }
 
-/// One potential claimant: a Summon in one scope it could be admitted in.
-/// An admitted, settled one is not a claimant any more, and is absent.
+/// One potential claimant: a Summon or expansion site in one scope it could
+/// be admitted in. An admitted, settled one is not a claimant any more, and is
+/// absent. The members one expansion is still to admit are one claimant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claimant {
-    /// The Summon's plan node.
+    /// Its plan node.
     pub node: usize,
     /// Why it would be (or was) admitted.
     pub kind: AdmissionKind,
@@ -179,8 +180,9 @@ impl DerivedFrontier {
 
     /// The potential claimant of Summon `node` in `scope` (a loop entry's
     /// scope ends with the visit it would open), if it is one. A claimant
-    /// is one Summon in one scope: an unsettled Activation, or a scope with
-    /// no fact of that Summon yet, never both.
+    /// is one node in one scope: an unsettled Activation, or a scope with
+    /// no fact of that node yet, never both. Of an expansion's unsettled
+    /// members, this is the first.
     #[must_use]
     pub fn claimant(&self, node: usize, scope: &[(usize, u32)]) -> Option<&Claimant> {
         self.claimants
@@ -197,6 +199,10 @@ impl DerivedFrontier {
             .count()
     }
 }
+
+/// Members an expansion is still to admit: their template, their scope, and
+/// what they miss.
+type Waiting = (usize, VisitPath, Option<Vec<(usize, AdmissionMiss)>>);
 
 impl ConsumerScheduler<'_> {
     /// §6's derived frontier: each potential claimant's live class, each
@@ -243,6 +249,12 @@ impl ConsumerScheduler<'_> {
             }
             potential.push((consumer, kind, scope, assessed));
         }
+        for (template, scope, assessed) in self.waiting_members(facts)? {
+            if assessed.is_none() {
+                seeds.insert(template);
+            }
+            potential.push((template, AdmissionKind::Member, scope, assessed));
+        }
         let consumers = self.consumers();
         let live = Self::downstream(&consumers, &seeds);
         for (node, kind, scope, assessed) in potential {
@@ -286,9 +298,11 @@ impl ConsumerScheduler<'_> {
     }
 
     /// Why an admitted fact was admitted, read off its scope: a loop entry's
-    /// first visit, a later visit, or a `when`.
+    /// first visit, a later visit, an expansion's member, or a `when`.
     fn kind_of(&self, fact: &ConsumerFact) -> AdmissionKind {
-        match (self.node(fact.node).entry_of, fact.scope.last()) {
+        let node = self.node(fact.node);
+        match (node.entry_of, fact.scope.last()) {
+            _ if node.template_of.is_some() => AdmissionKind::Member,
             (Some(_), Some((_, 1))) => AdmissionKind::FirstVisit,
             (Some(_), _) => AdmissionKind::Again,
             (None, _) => AdmissionKind::When,
@@ -304,7 +318,9 @@ impl ConsumerScheduler<'_> {
     ) -> Vec<(usize, AdmissionKind, VisitPath, VisitPath)> {
         let mut claims = Vec::new();
         for (index, node) in self.plan.nodes().iter().enumerate() {
-            if node.kind != PlanNodeKind::Summon {
+            if !matches!(node.kind, PlanNodeKind::Summon | PlanNodeKind::Site)
+                || node.template_of.is_some()
+            {
                 continue;
             }
             let Some(loop_index) = node.entry_of else {
@@ -325,6 +341,29 @@ impl ConsumerScheduler<'_> {
             }
         }
         claims
+    }
+
+    /// Every expansion with members still to admit: their template, their
+    /// scope, and `None` when they are admitted now, or the input they miss.
+    fn waiting_members(&self, facts: &AdmissionProjection) -> Result<Vec<Waiting>, AdmissionFault> {
+        let mut waiting = Vec::new();
+        for (site, node) in self.plan.nodes().iter().enumerate() {
+            let Some(template) = node.template else {
+                continue;
+            };
+            for (id, expansion) in Self::expansions(facts, site) {
+                if self.admitted_members(facts, id).len() == expansion.occurrences.len() {
+                    continue;
+                }
+                let scope = expansion.scope.clone();
+                let miss = self
+                    .pin_inputs(facts, template, &scope, &[id], &[])?
+                    .err()
+                    .map(|input| vec![(0, AdmissionMiss::InputUnavailable { input })]);
+                waiting.push((template, scope, miss));
+            }
+        }
+        Ok(waiting)
     }
 
     /// `None` when some alternative admits now; otherwise each
@@ -435,8 +474,14 @@ impl ConsumerScheduler<'_> {
                     edge(producer, index);
                 }
             }
-            for member in node.cohort.iter().flat_map(|cohort| &cohort.members) {
-                edge(*member, index);
+            if let Some(site) = node.template_of {
+                edge(site, index);
+            }
+            if let Some(cohort) = &node.cohort {
+                let template = cohort.site.and_then(|site| nodes[site].template);
+                for member in cohort.members.iter().chain(&cohort.site).chain(&template) {
+                    edge(*member, index);
+                }
             }
         }
         for item in self.plan.loops() {
@@ -573,9 +618,7 @@ impl ConsumerScheduler<'_> {
     }
 
     fn admitted_under(facts: &AdmissionProjection, node: usize, prefix: &[(usize, u32)]) -> bool {
-        Self::facts_of(facts, node).any(|(_, fact)| {
-            fact.family == FactFamily::Activation && fact.scope.starts_with(prefix)
-        })
+        Self::facts_of(facts, node).any(|(_, fact)| fact.scope.starts_with(prefix))
     }
 
     /// §6 `blocked`: some potential claimant required the fact and became
@@ -587,6 +630,10 @@ impl ConsumerScheduler<'_> {
         id: RecordId,
         leaf: &ConsumerFact,
     ) -> Option<usize> {
+        // Members that can never be admitted strand their own expansion.
+        if leaf.family == FactFamily::Expansion && !leaf.occurrences.is_empty() {
+            return self.node(leaf.node).template;
+        }
         for (consumer, node) in self.plan.nodes().iter().enumerate() {
             for alternative in node.first.iter().chain(&node.again) {
                 if !alternative.requirements.contains(&leaf.node) {

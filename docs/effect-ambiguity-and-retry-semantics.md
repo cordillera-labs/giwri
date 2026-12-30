@@ -211,7 +211,7 @@ Requirement: effective `ambiguous_retry` is `safe`; recovery may abandon/fence t
 
 A Summon selects a Runtime declaring `network`, and does not explicitly set `ambiguous_retry`. GIWRI crashes after recording a Waking but before recording a `WakingResult`.
 
-Requirement: effective `ambiguous_retry` is `unsafe`; automatic replay is blocked and the Activation remains unresolved pending explicit recovery/reconciliation.
+Requirement: effective `ambiguous_retry` is `unsafe`; automatic replay is blocked and the Activation remains unresolved pending explicit recovery/reconciliation. `giwri check` reports the Summon beforehand (`unstated_ambiguous_retry`), and the refused resume names it.
 
 ### AR-03 — Explicit safe override
 

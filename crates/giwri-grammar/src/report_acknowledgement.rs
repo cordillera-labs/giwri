@@ -40,6 +40,7 @@ pub enum ReportKind {
     UnhandledExhaustion,
     UnhandledFailure,
     UnhandledOutcome,
+    UnstatedAmbiguousRetry,
 }
 
 /// What, within its node, one report is about.
@@ -61,7 +62,7 @@ pub type Acknowledgements = BTreeMap<Name, Acknowledged>;
 
 impl ReportKind {
     /// Every kind, in order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::CohortCoverageGap,
         Self::CohortCoverageUnexamined,
         Self::CohortUncountedResult,
@@ -71,6 +72,7 @@ impl ReportKind {
         Self::UnhandledExhaustion,
         Self::UnhandledFailure,
         Self::UnhandledOutcome,
+        Self::UnstatedAmbiguousRetry,
     ];
 
     /// The stable code.
@@ -86,6 +88,7 @@ impl ReportKind {
             Self::UnhandledExhaustion => authored::UNHANDLED_EXHAUSTION,
             Self::UnhandledFailure => authored::UNHANDLED_FAILURE,
             Self::UnhandledOutcome => authored::UNHANDLED_OUTCOME,
+            Self::UnstatedAmbiguousRetry => authored::UNSTATED_AMBIGUOUS_RETRY,
         }
     }
 

@@ -1976,7 +1976,7 @@ fn expansion_sites_reject_missing_and_unknown_keys() {
 }
 
 #[test]
-fn a_gather_names_engine_produced_population_slots() {
+fn a_gather_has_one_output_and_declares_no_slots() {
     fn gather(body: &str) -> std::result::Result<ConsumerRitual, DefinitionError> {
         let text = format!(
             concat!(
@@ -1992,128 +1992,58 @@ fn a_gather_names_engine_produced_population_slots() {
         ritual(&text)
     }
 
-    let parsed = gather(concat!(
-        "expansion = \"runs\"\n",
-        "member-slot = \"result\"\n",
-        "slots.population = { kind = \"collection\" }\n"
-    ))
-    .unwrap();
+    let named = "expansion = \"runs\"\nmember-slot = \"result\"\n";
+    let parsed = gather(named).unwrap();
     let declared = &parsed.gathers[&name("results")];
     assert_eq!(declared.expansion, name("runs"));
     assert_eq!(declared.member_slot, name("result"));
-    assert_eq!(
-        declared.slots[&name("population")],
-        GatherSlot {
-            kind: SlotKind::Collection
-        }
-    );
+    assert!(!declared.declares_slots);
+    assert_eq!(ConsumerGather::output(), name("population"));
 
-    assert_eq!(
-        gather(concat!(
-            "expansion = \"runs\"\n",
-            "member-slot = \"result\"\n",
-            "slots.population = { kind = \"collection\", path = \"/p.json\" }\n"
-        ))
-        .err()
-        .unwrap()
-        .kind(),
-        &DefinitionErrorKind::UnexpectedSlotPath
-    );
     assert_eq!(
         gather("expansion = \"runs\"\n").err().unwrap().kind(),
         &DefinitionErrorKind::MissingKey
     );
     assert_eq!(
-        gather(concat!(
-            "expansion = \"runs\"\n",
-            "member-slot = \"result\"\n",
-            "slots.population = { kind = \"collection\" }\n",
-            "complete = true\n"
-        ))
-        .err()
-        .unwrap()
-        .kind(),
+        gather(&format!("{named}complete = true\n"))
+            .err()
+            .unwrap()
+            .kind(),
         &DefinitionErrorKind::UnknownKey("complete".to_owned())
     );
-    assert_eq!(
-        gather(concat!(
-            "expansion = \"runs\"\n",
-            "member-slot = \"result\"\n",
-            "slots.\"a b\" = { kind = \"collection\" }\n"
-        ))
-        .err()
-        .unwrap()
-        .kind(),
-        &DefinitionErrorKind::InvalidName(NameError::Whitespace)
-    );
-}
 
-/// The V0.0.1 authored Gather surface accepts exactly one slot, named
-/// `population`, of kind `collection`; see
-/// `docs/gather-projection-and-materialization-semantics.md` "V0.0.1
-/// authored Gather surface".
-#[test]
-fn gather_slots_are_constrained_to_the_v0_0_1_population_shape() {
-    fn gather(body: &str) -> std::result::Result<ConsumerRitual, DefinitionError> {
-        let text = format!(
-            concat!(
-                "name = \"r\"\n",
-                "entries = [\"only\"]\n",
-                "[ritual.summon.only]\n",
-                "command = [\"true\"]\n",
-                "[ritual.gather.results]\n",
-                "{}"
-            ),
-            body
-        );
-        ritual(&text)
+    // Text written before 2026-12-30 had to spell the output out, one way.
+    for spelled in [
+        "slots.population = { kind = \"collection\" }\n",
+        "slots = { population = { kind = \"collection\" } }\n",
+        "slots.population.kind = \"collection\"\n",
+    ] {
+        let parsed = gather(&format!("{named}{spelled}")).unwrap();
+        assert!(parsed.gathers[&name("results")].declares_slots);
     }
-
-    let undefined_slot = gather(concat!(
-        "expansion = \"runs\"\n",
-        "member-slot = \"result\"\n",
-        "slots.extra = { kind = \"collection\" }\n"
-    ))
-    .err()
-    .unwrap();
-    assert_eq!(
-        undefined_slot.location(),
-        "ritual.gather.results.slots.extra"
-    );
-    assert_eq!(
-        undefined_slot.kind(),
-        &DefinitionErrorKind::UndefinedGatherSlot(name("extra"))
-    );
-
-    for kind in ["file", "tree"] {
-        let undefined_kind = gather(&format!(
-            "expansion = \"runs\"\nmember-slot = \"result\"\nslots.population = {{ kind = \"{kind}\" }}\n"
-        ))
-        .err()
-        .unwrap();
+    for other in [
+        "slots = {}\n",
+        "slots.extra = { kind = \"collection\" }\n",
+        "slots.\"a b\" = { kind = \"collection\" }\n",
+        "slots.population = 1\n",
+        "slots.population = {}\n",
+        "slots.population = { kind = \"file\" }\n",
+        "slots.population = { kind = \"tree\" }\n",
+        "slots.population = { kind = \"stream\" }\n",
+        "slots.population = { kind = \"collection\", path = \"/p.json\" }\n",
+        "slots.population = { stream = \"stdout\", kind = \"collection\" }\n",
+        "slots = { population = { kind = \"collection\" }, extra = { kind = \"file\" } }\n",
+    ] {
+        let error = gather(&format!("{named}{other}")).err().unwrap();
         assert_eq!(
-            undefined_kind.location(),
-            "ritual.gather.results.slots.population"
-        );
-        let expected_kind = if kind == "file" {
-            SlotKind::File
-        } else {
-            SlotKind::Tree
-        };
-        assert_eq!(
-            undefined_kind.kind(),
-            &DefinitionErrorKind::UndefinedGatherSlotKind(expected_kind)
+            (other, error.location(), error.kind()),
+            (
+                other,
+                "ritual.gather.results.slots",
+                &DefinitionErrorKind::UndefinedGatherSlots
+            )
         );
     }
-
-    let missing_population = gather("expansion = \"runs\"\nmember-slot = \"result\"\nslots = {}\n")
-        .err()
-        .unwrap();
-    assert_eq!(missing_population.location(), "ritual.gather.results");
-    assert_eq!(
-        missing_population.kind(),
-        &DefinitionErrorKind::MissingGatherPopulationSlot
-    );
 }
 
 #[test]
@@ -2125,8 +2055,7 @@ fn the_three_construct_kinds_share_one_producer_namespace() {
         "command = [\"true\"]\n",
         "[ritual.gather.only]\n",
         "expansion = \"runs\"\n",
-        "member-slot = \"result\"\n",
-        "slots.population = { kind = \"collection\" }\n"
+        "member-slot = \"result\"\n"
     ))
     .err()
     .unwrap();
@@ -2144,7 +2073,7 @@ fn no_construct_may_claim_the_reserved_project_producer() {
         ),
         concat!(
             "[ritual.gather.project]\nexpansion = \"runs\"\n",
-            "member-slot = \"result\"\nslots.population = { kind = \"collection\" }\n"
+            "member-slot = \"result\"\n"
         ),
     ] {
         let text = format!(
@@ -2515,35 +2444,12 @@ fn gathers_validate_every_declared_key() {
             "expansion = \"runs\"\nmember-slot = \"a.b\"\n".to_owned(),
             DefinitionErrorKind::InvalidName(NameError::DottedSeparator),
         ),
-        (named.to_owned(), DefinitionErrorKind::MissingKey),
         (
             format!("{named}slots = 1\n"),
             DefinitionErrorKind::UnexpectedType {
                 expected: "a table",
                 found: "integer",
             },
-        ),
-        (
-            format!("{named}slots.population = 1\n"),
-            DefinitionErrorKind::UnexpectedType {
-                expected: "a table",
-                found: "integer",
-            },
-        ),
-        (
-            format!("{named}slots.population = {{}}\n"),
-            DefinitionErrorKind::MissingKey,
-        ),
-        (
-            format!("{named}slots.population = {{ kind = \"stream\" }}\n"),
-            DefinitionErrorKind::UnknownValue {
-                value: "stream".to_owned(),
-                expected: "\"file\", \"tree\", \"collection\" (a stream is an adapter beside 'path', not a slot kind)",
-            },
-        ),
-        (
-            format!("{named}slots.population = {{ kind = \"collection\", size = 1 }}\n"),
-            DefinitionErrorKind::UnknownKey("size".to_owned()),
         ),
     ] {
         assert_eq!((&body, gather(&body)), (&body, expected));
@@ -2719,23 +2625,6 @@ fn neither_boundary_kind_nor_gather_admits_a_stream_adapter() {
         )),
         DefinitionErrorKind::CaptureSlotPath,
         "the two adapters are refused apart, because they are two different mistakes"
-    );
-
-    let gather = ritual(concat!(
-        "name = \"r\"\nentries = [\"only\"]\n",
-        "[ritual.summon.only]\ncommand = [\"true\"]\n",
-        "slots.scenarios = { path = \"/m.json\", kind = \"collection\" }\n",
-        "[ritual.expansion.runs]\n",
-        "template = \"only\"\ncollection = \"only.scenarios\"\nkey = \"k\"\n",
-        "[ritual.gather.results]\n",
-        "expansion = \"runs\"\nmember-slot = \"result\"\n",
-        "slots.population = { stream = \"stdout\", kind = \"collection\" }\n"
-    ))
-    .expect_err("a gather value is engine-produced from population facts");
-    assert_eq!(
-        gather.kind(),
-        &DefinitionErrorKind::UnknownKey("stream".to_owned()),
-        "the gather slot table has no adapter vocabulary to refuse against"
     );
 }
 
@@ -3338,25 +3227,6 @@ fn a_summon_slot_claims_exactly_its_declared_keys() {
 }
 
 #[test]
-fn a_gather_slot_claims_exactly_its_declared_keys() {
-    closed_table(
-        "gather slot",
-        gather_slot::KEYS,
-        &[
-            (gather_slot::PATH, "\"/out\""),
-            (gather_slot::KIND, "\"collection\""),
-        ],
-        &[gather_slot::KIND],
-        |entries| {
-            document_kind(&format!(
-                "{CONSTRUCT_BASE}[ritual.gather.g]\nexpansion = \"e\"\nmember-slot = \"m\"\nslots.population = {{ {} }}\n",
-                inline(entries)
-            ))
-        },
-    );
-}
-
-#[test]
 fn a_capture_summon_claims_exactly_its_declared_keys() {
     closed_table(
         "capture summon",
@@ -3427,7 +3297,7 @@ fn a_gather_claims_exactly_its_declared_keys() {
             (gather::MEMBER_SLOT, "\"m\""),
             (gather::SLOTS, "{ population = { kind = \"collection\" } }"),
         ],
-        &[gather::EXPANSION, gather::MEMBER_SLOT, gather::SLOTS],
+        &[gather::EXPANSION, gather::MEMBER_SLOT],
         |entries| {
             document_kind(&format!(
                 "{CONSTRUCT_BASE}[ritual.gather.g]\n{}\n",

@@ -157,7 +157,7 @@ fn why_summon_explains_one_admission_by_its_recorded_decision() {
     for line in why_text
         .lines()
         .skip_while(|line| !line.starts_with("  admitted ("))
-        .take_while(|line| !line.starts_with("  loop "))
+        .take_while(|line| !line.starts_with("  loop ") && !line.starts_with("  see "))
     {
         assert!(text.contains(line.trim_start()), "{line}\n---\n{text}");
     }
