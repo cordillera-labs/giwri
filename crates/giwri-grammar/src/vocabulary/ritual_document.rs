@@ -486,6 +486,7 @@ pub mod acknowledge {
     pub const UNHANDLED_EXHAUSTION: &str = "unhandled_exhaustion";
     pub const UNHANDLED_FAILURE: &str = "unhandled_failure";
     pub const UNHANDLED_OUTCOME: &str = "unhandled_outcome";
+    pub const UNSTATED_AMBIGUOUS_RETRY: &str = "unstated_ambiguous_retry";
     pub const KEYS: &[&str] = &[
         COHORT_COVERAGE_GAP,
         COHORT_COVERAGE_UNEXAMINED,
@@ -496,6 +497,7 @@ pub mod acknowledge {
         UNHANDLED_EXHAUSTION,
         UNHANDLED_FAILURE,
         UNHANDLED_OUTCOME,
+        UNSTATED_AMBIGUOUS_RETRY,
     ];
 }
 

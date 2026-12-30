@@ -543,12 +543,55 @@ fn reporting_rituals() -> Vec<(&'static str, Vec<String>)> {
         summon("t", &template),
         "[ritual.gather.all]\nexpansion = \"each\"\nmember-slot = \"v\"\noutcomes.none = \"vacuous\"\noutcomes.fine = { all = \"ok\" }\noutcomes.not = { at-least = 1, of = [\"bad\", { disposition = [\"execution_failed\", \"contract_failed\"] }] }\n".to_owned(),
     ];
+    let networked = [NETWORK.to_owned(), summon("a", "runtime = \"net\"\n")];
     vec![
+        ("[\"a\"]", networked.to_vec()),
         ("[\"a\", \"b\", \"c\", \"d\"]", counted.to_vec()),
         ("[\"a\"]", side.to_vec()),
         ("[\"b\"]", continuation.to_vec()),
         ("[\"a\"]", gathered.to_vec()),
     ]
+}
+
+const NETWORK: &str = "[ritual.runtime.net]\ncapabilities = [\"network\"]\n";
+
+/// A step that reaches the network cannot be replayed after an
+/// interruption unless its author says it can, so silence is reported, and
+/// either answer ends it.
+#[test]
+fn a_networked_summon_that_states_no_ambiguous_retry_is_reported() {
+    let reports = |ritual: ValidatedConsumerRitual| {
+        ritual
+            .topology()
+            .diagnostics
+            .iter()
+            .filter(|found| found.code == TopologyReport::UnstatedAmbiguousRetry)
+            .map(|found| (found.location.clone(), found.message.clone()))
+            .collect::<Vec<_>>()
+    };
+    let one = |body: &str| reports(validated("[\"a\"]", &[NETWORK, &summon("a", body)]).unwrap());
+    assert_eq!(
+        one("runtime = \"net\"\n"),
+        [(
+            "ritual.summon.a".to_owned(),
+            "'a' may reach the network and does not say whether running it twice is safe, so a run interrupted while it works cannot be resumed; declare ambiguous_retry = \"safe\", or \"unsafe\" to keep it so".to_owned()
+        )]
+    );
+    for stated in ["safe", "unsafe"] {
+        let body = format!("runtime = \"net\"\nambiguous_retry = \"{stated}\"\n");
+        assert_eq!(one(&body), [], "{stated}");
+    }
+    assert_eq!(one(""), [], "offline");
+
+    // The default Runtime grants it too, and a boundary Summon has none.
+    let text = "name = \"r\"\nentries = [\"a\"]\ndefault-runtime = \"net\"\n[runtime.net]\ncapabilities = [\"network\"]\n[summon.a]\ncapture = { source = \"src/\" }\nslots.t = { kind = \"tree\" }\n[summon.b]\ncommand = [\"x\"]\nafter = [\"a\"]\n";
+    let value: toml::Value = toml::from_str(text).unwrap();
+    let ritual = ConsumerRitual::from_authored(&value, "ritual").unwrap();
+    let found = reports(ValidatedConsumerRitual::validate(ritual).unwrap());
+    assert_eq!(
+        found.iter().map(|(at, _)| at.as_str()).collect::<Vec<_>>(),
+        ["ritual.summon.b"]
+    );
 }
 
 /// Every report kind occurs in one of these Rituals, and each Ritual that

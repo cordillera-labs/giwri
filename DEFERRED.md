@@ -46,6 +46,18 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Why deferred:** The owed reclamation change contradicts existing tests that may not be edited without the owner.
 - **Status:** Completed (2026-11-25): the owner approved typed reclamation for the three families, and the contradicting assertion now expects the concurrent run to succeed.
 
+## Releasing a run held by an ambiguous attempt (2026-12-30)
+- **Deferred from:** `agent-plans/2026-12-30-say-when-a-step-cannot-be-resumed.md`; `docs/effect-ambiguity-and-retry-semantics.md` (AR-02).
+- **What remains:** A command by which a person says what became of an interrupted `unsafe` attempt, or that it may run again, so that its run can be resumed. Until then such a run can only be started again.
+- **Why deferred:** It records a person's judgment as a new durable fact, which needs its own record, authority, and conflict rules. `giwri check` now reports the steps that can end this way, and the refused resume says what to do.
+- **Status:** Pending
+
+## Reading what an unclaimed stream printed (2026-12-30)
+- **Deferred from:** `agent-plans/2026-12-30-say-when-a-step-cannot-be-resumed.md`; found by the first run with live agents.
+- **What remains:** A step whose only work is to print keeps nothing when it succeeds, unless a slot claims the stream; `giwri show` says so. Decide whether `giwri check` should report a step that produces nothing anyone can read, or whether resolved output should be kept.
+- **Why deferred:** Keeping it changes what a run stores, and a step run only for its effect is legitimate.
+- **Status:** Pending
+
 ## Checking a collection's elements where it is produced (2026-12-30)
 - **Deferred from:** `agent-plans/2026-12-30-gather-without-a-slots-line.md`.
 - **What remains:** A way for a Summon to declare what the elements of its `collection` slot look like, so that `[2, 1]`, an element without the Expansion's key, or a repeated key fails the step that wrote the list.

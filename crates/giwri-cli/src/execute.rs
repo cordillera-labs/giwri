@@ -1054,7 +1054,7 @@ fn dispatch_resume(
         Ok(continuation) => {
             let error = GiwriError::from(crate::exec_error::ExecError::new(
                 "continuation",
-                crate::exec_error::ExecErrorKind::GraphInstanceAdmission(format!(
+                crate::exec_error::ExecErrorKind::RecordedRunRefused(format!(
                     "expected an ExecutionContinuation record id, found {}",
                     continuation.kind()
                 )),
@@ -1064,7 +1064,7 @@ fn dispatch_resume(
         Err(error) => {
             let error = GiwriError::from(crate::exec_error::ExecError::new(
                 "continuation",
-                crate::exec_error::ExecErrorKind::GraphInstanceAdmission(format!(
+                crate::exec_error::ExecErrorKind::RecordedRunRefused(format!(
                     "expected a typed ExecutionContinuation record id: {error}"
                 )),
             ));

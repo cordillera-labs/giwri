@@ -646,10 +646,10 @@ fn derived<T>(
     let plan = pinned.validated.execution_plan();
     let ritual = pinned.validated.ritual();
     let recovered =
-        recovered_projection(content, branch, plan, ritual).admitted_at(project_root)?;
+        recovered_projection(content, branch, plan, ritual).recorded_at(project_root)?;
     let held = held(branch, ritual);
     let outcome = {
-        let scheduler = pinned.scheduler().admitted_at(project_root)?;
+        let scheduler = pinned.scheduler().recorded_at(project_root)?;
         outcome(
             &scheduler,
             plan,
@@ -661,7 +661,7 @@ fn derived<T>(
                 populations: &recovered.populations,
             },
         )
-        .admitted_at(project_root)?
+        .recorded_at(project_root)?
     };
     then(Derivation {
         pinned,

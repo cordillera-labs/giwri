@@ -91,6 +91,9 @@ outcomes.codex = { value = "choice.harness", eq = "codex" }
 outcomes.claude = { value = "choice.harness", eq = "claude" }
 
 [ritual.summon.codex]
+# Running it twice is safe: it writes only to its own view, so an interrupted
+# run resumes. A repeat costs another model session.
+ambiguous_retry = "safe"
 runtime = "codex"
 when = { producer = "attempt", outcome = "codex" }
 command = ["bash", "-c", '''set -eu
@@ -154,6 +157,7 @@ timeout = "2h"
 scratch = "24GiB"
 
 [ritual.summon.claude]
+ambiguous_retry = "safe"
 runtime = "claude"
 when = { producer = "attempt", outcome = "claude" }
 command = ["bash", "-c", '''set -euo pipefail
@@ -341,6 +345,7 @@ scratch = "64GiB"
 # modify. When its model fails to answer it exits 75 and is tried again on the
 # same change.
 [ritual.summon.review_codex]
+ambiguous_retry = "safe"
 runtime = "codex"
 retry = { on = { kind = "exited", exit_code = 75 }, attempts = 3, delay = "1m" }
 when = { all = [{ producer = "checks", outcome = "pass" }, { producer = "attempt", outcome = "codex" }] }
@@ -381,6 +386,7 @@ timeout = "1h"
 scratch = "8GiB"
 
 [ritual.summon.review_claude]
+ambiguous_retry = "safe"
 runtime = "claude"
 retry = { on = { kind = "exited", exit_code = 75 }, attempts = 3, delay = "1m" }
 when = { all = [{ producer = "checks", outcome = "pass" }, { producer = "attempt", outcome = "claude" }] }
@@ -439,6 +445,7 @@ publish = { from = "candidate.work", destination = ".", mode = "merge", base = "
 # check or review crashed or ran out of time. That says nothing about the change,
 # so the agent is not asked to fix it.
 [ritual.summon.handoff]
+ambiguous_retry = "safe"
 when = { any = [
   { exhausted = "attempt" },
   { producer = "checks", outcome = "broken" },

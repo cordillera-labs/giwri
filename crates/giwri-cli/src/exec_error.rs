@@ -28,6 +28,9 @@ pub enum ExecErrorKind {
     /// could not be completed, so graph execution never began. This is an
     /// instance-admission failure, not a failed Activation or Waking outcome.
     GraphInstanceAdmission(String),
+    /// A run that is already recorded could not be resumed or read. Its
+    /// steps may have run, so this never says that none did.
+    RecordedRunRefused(String),
     /// The bound history could not associate a valid matching `RitualRevision`
     /// with this execution definition.
     RitualRevisionAssociation(String),
@@ -350,7 +353,9 @@ impl fmt::Display for ExecErrorKind {
             Self::InvalidEntryName(message) => {
                 write!(f, "'--entry' is not a valid name: {message}")
             }
-            Self::UnsupportedExecution(message) | Self::InvocationArgument(message) => {
+            Self::UnsupportedExecution(message)
+            | Self::InvocationArgument(message)
+            | Self::RecordedRunRefused(message) => {
                 f.write_str(message)
             }
             Self::GraphInstanceAdmission(message) => write!(
@@ -653,6 +658,10 @@ mod tests {
                  root is unreadable",
             ),
             (
+                ExecErrorKind::RecordedRunRefused("the pinned text is missing".to_owned()),
+                "the pinned text is missing",
+            ),
+            (
                 ExecErrorKind::RitualRevisionAssociation("wrong Grimoire".to_owned()),
                 "RitualRevision association was refused before Capture: wrong Grimoire",
             ),
@@ -945,6 +954,7 @@ mod tests {
             ExecErrorKind::NoEntrySelected(vec!["a".to_owned()]),
             ExecErrorKind::InvalidEntryName("bad".to_owned()),
             ExecErrorKind::GraphInstanceAdmission("bad".to_owned()),
+            ExecErrorKind::RecordedRunRefused("bad".to_owned()),
             ExecErrorKind::RitualRevisionAssociation("bad".to_owned()),
             ExecErrorKind::RitualRevisionAssociationChoiceRequired("bad".to_owned()),
             ExecErrorKind::RitualRevisionAssociationCancelled,

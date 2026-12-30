@@ -9,7 +9,7 @@
 use super::{
     AnySandbox, admit_graph_instance, graph_instance_admission_error,
     graph_instance_admission_result, graph_instance_source, json_file_projection,
-    resolve_invocation_arguments, secret_source, select_sandbox,
+    recorded_run_error, resolve_invocation_arguments, secret_source, select_sandbox,
 };
 use crate::cli_error::GiwriError;
 use crate::content_substrate::open_content_substrate_anchored;
@@ -96,6 +96,7 @@ trait Located<T> {
     fn refused_at(self, location: &str) -> Result<T, GiwriError>;
     fn text(self) -> Result<T, String>;
     fn admitted_at(self, path: &Path) -> Result<T, GiwriError>;
+    fn recorded_at(self, path: &Path) -> Result<T, GiwriError>;
 }
 
 impl<T, E: std::fmt::Display> Located<T> for Result<T, E> {
@@ -113,6 +114,10 @@ impl<T, E: std::fmt::Display> Located<T> for Result<T, E> {
 
     fn admitted_at(self, path: &Path) -> Result<T, GiwriError> {
         self.map_err(|error| graph_instance_admission_error(path, error.to_string()))
+    }
+
+    fn recorded_at(self, path: &Path) -> Result<T, GiwriError> {
+        self.map_err(|error| recorded_run_error(path, error.to_string()))
     }
 }
 
@@ -2789,9 +2794,9 @@ pub(crate) fn pinned_definition(
         |error| match error {
             PinnedLoadError::Refused(refused) if refused.file().is_some() => refused,
             PinnedLoadError::Refused(refused) => {
-                graph_instance_admission_error(project_root, refused.to_string())
+                recorded_run_error(project_root, refused.to_string())
             }
-            PinnedLoadError::Text(detail) => graph_instance_admission_error(project_root, detail),
+            PinnedLoadError::Text(detail) => recorded_run_error(project_root, detail),
         },
     )
 }
@@ -2842,7 +2847,7 @@ impl PinnedRun {
         branch: &giwri_engine::BranchRecovery,
         project_root: &Path,
     ) -> Result<Self, GiwriError> {
-        let refuse = |detail: String| graph_instance_admission_error(project_root, detail);
+        let refuse = |detail: String| recorded_run_error(project_root, detail);
         let instance = branch.graph_instance_record();
         // The pinned configuration: its digest is the instance's, verified
         // by the load, and its decoder re-derives it.
@@ -2949,7 +2954,7 @@ pub(super) fn resume(
         retain_scratch_on_limit,
     } = environment;
     let project_root = anchored.path();
-    let refuse = |detail: String| graph_instance_admission_error(project_root, detail);
+    let refuse = |detail: String| recorded_run_error(project_root, detail);
     // Finish whatever a crash left of the branch's fail-fast arbitration
     // first (plan §4.8): a won settlement is published from its staging, a
     // stop-won member gets the fate its claim named, and contradictory
@@ -3017,8 +3022,14 @@ pub(super) fn resume(
         return Ok((payload, sound));
     }
     if let Some(blocked) = branch.frontier().blocked().next() {
+        let summon = branch
+            .activation_records()
+            .iter()
+            .find(|record| record.activation_id() == blocked.activation())
+            .expect("a frontier Activation is one of the branch's records")
+            .summon();
         return Err(refuse(format!(
-            "{}; no child continuation was admitted",
+            "{}; no child continuation was admitted. This run cannot go on, so start a new one; if running '{summon}' twice is safe, declare ambiguous_retry = \"safe\" on it before that",
             blocked.state()
         )));
     }

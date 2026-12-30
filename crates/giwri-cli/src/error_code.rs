@@ -288,7 +288,9 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
         ExecErrorKind::NoEntrySelected(_) => "no_entry_selected",
         ExecErrorKind::InvalidEntryName(_) => "invalid_entry_name",
         ExecErrorKind::UnsupportedExecution(_) => "unsupported_execution",
-        ExecErrorKind::GraphInstanceAdmission(_) => "graph_instance_admission",
+        ExecErrorKind::GraphInstanceAdmission(_) | ExecErrorKind::RecordedRunRefused(_) => {
+            "graph_instance_admission"
+        }
         ExecErrorKind::RitualRevisionAssociation(_) => "ritual_revision_association_failed",
         ExecErrorKind::RitualRevisionAssociationChoiceRequired(_) => {
             "ritual_revision_association_choice_required"
@@ -1289,6 +1291,10 @@ mod tests {
                 "graph_instance_admission",
             ),
             (
+                ExecErrorKind::RecordedRunRefused(String::new()),
+                "graph_instance_admission",
+            ),
+            (
                 ExecErrorKind::RitualRevisionAssociation(String::new()),
                 "ritual_revision_association_failed",
             ),
@@ -1689,6 +1695,10 @@ mod tests {
             (TopologyReport::UnhandledExhaustion, "unhandled_exhaustion"),
             (TopologyReport::UnhandledFailure, "unhandled_failure"),
             (TopologyReport::UnhandledOutcome, "unhandled_outcome"),
+            (
+                TopologyReport::UnstatedAmbiguousRetry,
+                "unstated_ambiguous_retry",
+            ),
         ];
         for (report, expected) in reports {
             assert_eq!(topology_report_code(report), expected);

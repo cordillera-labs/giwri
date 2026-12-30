@@ -19,6 +19,7 @@ pub(super) fn diagnostics(
     cohort_coverage(validation, &mut found);
     timing(validation, edges, &mut found);
     per_visit(validation, &mut found);
+    unstated_replay(validation, &mut found);
     found.sort_by(|left, right| {
         let key = |found: &TopologyDiagnostic| {
             (
@@ -294,6 +295,33 @@ fn timing(validation: &Validation<'_>, edges: &Edges, found: &mut Vec<TopologyDi
         );
         diagnostic.edges.push(edge);
         found.push(diagnostic);
+    }
+}
+
+/// Commands whose interrupted attempt blocks a resume only because their
+/// Runtime grants external effect and they do not say what a replay may do.
+fn unstated_replay(validation: &Validation<'_>, found: &mut Vec<TopologyDiagnostic>) {
+    let ritual = validation.ritual;
+    for (name, summon) in &ritual.summons {
+        let blocks = summon.boundary.is_none()
+            && summon.ambiguous_retry.is_none()
+            && crate::effective_runtime(ritual, name)
+                .is_some_and(|runtime| runtime.definition().grants_external_effect());
+        if blocks {
+            let node = validation
+                .model
+                .index_of(&crate::ConsumerGraphNode::Named(name.clone()));
+            found.push(report(
+                Report::UnstatedAmbiguousRetry,
+                validation.model.location(node),
+                format!(
+                    "{} may reach the network and does not say whether running it twice is safe, so a run interrupted while it works cannot be resumed; declare ambiguous_retry = \"safe\", or \"unsafe\" to keep it so",
+                    validation.model.describe(node)
+                ),
+                vec![validation.id(node)],
+                (name.clone(), Qualifier::Whole),
+            ));
+        }
     }
 }
 
