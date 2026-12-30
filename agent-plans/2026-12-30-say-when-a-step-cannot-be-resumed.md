@@ -1,7 +1,7 @@
 # Plan: Say When an Interrupted Step Cannot Be Resumed
 
 **Date:** 2026-12-30
-**Status:** In Progress
+**Status:** Complete
 **Scope:** What the first run with live agents found. A step that reaches the network cannot be replayed after an interruption unless its author says so, and nothing says that before the run is lost; the refusal then claims that nothing ran; and the documents do not say that a cohort outcome ignores failed members.
 
 **Consumes:** `agent-plans/2026-12-28-runtime-expansion-and-gather.md`
@@ -44,4 +44,4 @@
 ### Step 5: Validation
 
 - [x] The live-run Ritual is reported by `giwri check` and, interrupted, is refused in the new words
-- [ ] Architecture checks, formatting, pedantic Clippy with warnings denied, workspace tests, and `scripts/coverage.sh`
+- [x] Architecture checks, formatting, pedantic Clippy with warnings denied, workspace tests, and `scripts/coverage.sh`
