@@ -21,6 +21,7 @@ pub(crate) const INCLUDE: &str = "include";
 pub(crate) const COMMAND: &str = "command";
 pub(crate) const TIMEOUT: &str = "timeout";
 pub(crate) const SCRATCH: &str = "scratch";
+pub(crate) const SHARED_MEMORY: &str = "shared_memory";
 pub(crate) const IDENTITY: &str = "identity";
 
 #[cfg(test)]
@@ -42,6 +43,7 @@ mod tests {
         assert_eq!(super::COMMAND, summon::COMMAND);
         assert_eq!(super::TIMEOUT, summon::TIMEOUT);
         assert_eq!(super::SCRATCH, summon::SCRATCH);
+        assert_eq!(super::SHARED_MEMORY, summon::SHARED_MEMORY);
         assert_eq!(super::IDENTITY, summon::IDENTITY);
     }
 }

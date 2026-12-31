@@ -38,9 +38,9 @@
 //! in-flight Waking rather than growth without bound.
 
 use crate::engine_private_location::EnginePrivateLocation;
-use crate::{CleanupOutcome, DispositionDetail, ScratchBound};
+use crate::{CleanupOutcome, DispositionDetail};
 use giwri_domain::WakingId;
-use giwri_sandbox::StopRequest;
+use giwri_sandbox::{StopRequest, SurfaceBound};
 use giwri_threshold::anchored_walk::{Directory, Measured, Usage};
 use posix::fcntl::Flock;
 use std::ffi::OsStr;
@@ -122,7 +122,7 @@ impl ScratchDirectory {
     /// `ended` says the Waking is over or the watchdog stops it.
     pub(crate) fn watch(
         &self,
-        bound: ScratchBound,
+        bound: SurfaceBound,
         interval: Duration,
         stop: &StopRequest,
         ended: &Receiver<()>,
@@ -153,7 +153,7 @@ pub(crate) enum ScratchVerdict {
     Within,
     /// The watchdog found the scratch past the bound, having counted this
     /// much, and requested the Waking's stop.
-    Exceeded(Usage, ScratchBound),
+    Exceeded(Usage, SurfaceBound),
     /// The watchdog was refused part of the scratch for [`UNMEASURED_POLLS`]
     /// polls running, last for this reason, and requested the Waking's stop.
     Unmeasurable(String),
@@ -196,7 +196,7 @@ impl ScratchVerdict {
 /// watch ends.
 pub(crate) fn watch(
     directory: &Directory,
-    bound: ScratchBound,
+    bound: SurfaceBound,
     interval: Duration,
     stop: &StopRequest,
     ended: &Receiver<()>,
@@ -221,7 +221,7 @@ pub(crate) fn watch(
 /// was closed to the walk.
 fn judge(
     polled: io::Result<Measured>,
-    bound: ScratchBound,
+    bound: SurfaceBound,
     unmeasured: &mut u32,
 ) -> Option<ScratchVerdict> {
     let refusal = match polled {
@@ -281,9 +281,9 @@ fn sweep_unheld(engine_root: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DispositionDetail, ScratchBound};
+    use crate::DispositionDetail;
     use giwri_domain::DetailCode;
-    use giwri_sandbox::StopRequest;
+    use giwri_sandbox::{StopRequest, SurfaceBound};
     use giwri_threshold::anchored_walk::Directory;
     use std::fs;
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
@@ -297,7 +297,7 @@ mod tests {
     /// requested.
     fn watched(
         directory: &std::path::Path,
-        bound: ScratchBound,
+        bound: SurfaceBound,
         settle: Duration,
     ) -> (ScratchVerdict, bool) {
         let held = Directory::open(directory).expect("the directory opens");
@@ -320,7 +320,7 @@ mod tests {
         fs::write(root.path().join("small"), vec![1_u8; 4096]).unwrap();
         let (verdict, stopped) = watched(
             root.path(),
-            ScratchBound::new(1024 * 1024, 64),
+            SurfaceBound::new(1024 * 1024, 64),
             Duration::from_millis(60),
         );
         assert_eq!(verdict, ScratchVerdict::Within);
@@ -337,7 +337,7 @@ mod tests {
         // for the end of the Waking would be no watchdog at all.
         let (verdict, stopped) = watched(
             root.path(),
-            ScratchBound::new(64 * 1024, 64),
+            SurfaceBound::new(64 * 1024, 64),
             Duration::from_millis(60),
         );
         assert!(
@@ -368,7 +368,7 @@ mod tests {
         }
         let (verdict, stopped) = watched(
             root.path(),
-            ScratchBound::new(u64::MAX, 8),
+            SurfaceBound::new(u64::MAX, 8),
             Duration::from_millis(60),
         );
         assert!(
@@ -388,7 +388,7 @@ mod tests {
         std::os::unix::fs::symlink(outside.path().join("large"), root.path().join("link")).unwrap();
         let (verdict, stopped) = watched(
             root.path(),
-            ScratchBound::new(64 * 1024, 64),
+            SurfaceBound::new(64 * 1024, 64),
             Duration::from_millis(60),
         );
         assert_eq!(verdict, ScratchVerdict::Within);
@@ -408,7 +408,7 @@ mod tests {
         let (_ended, finished) = mpsc::channel::<()>();
         let verdict = watch(
             &held,
-            ScratchBound::new(u64::MAX, u64::MAX),
+            SurfaceBound::new(u64::MAX, u64::MAX),
             QUICK,
             &stop,
             &finished,
@@ -432,7 +432,7 @@ mod tests {
     /// directory closed for a moment, however often, stops nothing.
     #[test]
     fn a_scratch_closed_only_for_a_moment_is_left_alone() {
-        let bound = ScratchBound::new(u64::MAX, u64::MAX);
+        let bound = SurfaceBound::new(u64::MAX, u64::MAX);
         let refused = || Err(io::Error::from_raw_os_error(5));
         let root = tempfile::tempdir().unwrap();
         let held = Directory::open(root.path()).expect("the directory opens");
@@ -466,7 +466,7 @@ mod tests {
         let held = Directory::open(root.path()).expect("the directory opens");
         let measured = held.usage_within(Usage::new(64 * 1024, 64));
         fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
-        let verdict = judge(measured, ScratchBound::new(64 * 1024, 64), &mut 0)
+        let verdict = judge(measured, SurfaceBound::new(64 * 1024, 64), &mut 0)
             .expect("the first poll decides");
         assert_eq!(
             verdict.detail(),
@@ -571,7 +571,7 @@ mod tests {
         let stop = StopRequest::new();
         let (_ended, finished) = mpsc::channel::<()>();
         assert!(matches!(
-            scratch.watch(ScratchBound::new(4096, 64), QUICK, &stop, &finished),
+            scratch.watch(SurfaceBound::new(4096, 64), QUICK, &stop, &finished),
             ScratchVerdict::Exceeded(..)
         ));
         assert!(stop.is_requested());

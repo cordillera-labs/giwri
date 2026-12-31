@@ -182,6 +182,13 @@ pub struct WhyCeilings {
     pub scratch_bytes: u64,
     pub scratch_entries: u64,
     pub scratch_status: String,
+    /// The size of the payload's private `/dev/shm`, absent for a Waking
+    /// recorded before payloads had one.
+    pub shared_memory_bytes: Option<u64>,
+    /// The number of names it admitted, absent likewise.
+    pub shared_memory_entries: Option<u64>,
+    /// Whether the backend established that bound, absent likewise.
+    pub shared_memory_status: Option<String>,
 }
 
 /// What became of one of a payload's own streams.
@@ -1870,8 +1877,23 @@ fn stream_envelope_of(limit_bytes: Option<u64>) -> WhyStreamEnvelope {
     }
 }
 
+/// The payload's private `/dev/shm`, or that it had none.
+fn render_shared_memory(ceilings: &WhyCeilings) -> String {
+    match (
+        ceilings.shared_memory_bytes,
+        ceilings.shared_memory_entries,
+        &ceilings.shared_memory_status,
+    ) {
+        (Some(bytes), Some(entries), Some(status)) => {
+            format!("    shared memory: {bytes} bytes over {entries} entries, {status}")
+        }
+        _ => "    shared memory: none; this Waking ran before /dev/shm was provided".to_owned(),
+    }
+}
+
 /// The recorded ceilings, rendered as history states them.
 fn ceilings_of(ceilings: &giwri_engine::EffectiveResourceCeilings) -> WhyCeilings {
+    let shared_memory = ceilings.shared_memory();
     WhyCeilings {
         wall_clock_ms: u64::try_from(ceilings.wall_clock().as_millis()).unwrap_or(u64::MAX),
         stdout_bytes: ceilings.stdout_bytes(),
@@ -1881,6 +1903,9 @@ fn ceilings_of(ceilings: &giwri_engine::EffectiveResourceCeilings) -> WhyCeiling
         scratch_bytes: ceilings.scratch().bytes(),
         scratch_entries: ceilings.scratch().entries(),
         scratch_status: ceilings.scratch_status().keyword().to_owned(),
+        shared_memory_bytes: shared_memory.map(|held| held.bound().bytes()),
+        shared_memory_entries: shared_memory.map(|held| held.bound().entries()),
+        shared_memory_status: shared_memory.map(|held| held.status().keyword().to_owned()),
     }
 }
 
@@ -3162,6 +3187,7 @@ pub fn render_waking(answer: &WhyWaking) -> String {
         "    writable scratch: {} bytes over {} entries, {}",
         ceilings.scratch_bytes, ceilings.scratch_entries, ceilings.scratch_status
     ));
+    lines.push(render_shared_memory(ceilings));
     lines.push(format!(
         "  runtime: result {} is {}",
         answer.runtime.runtime_resolution_result, answer.runtime.status
@@ -4378,6 +4404,18 @@ mod tests {
             "the status is asserted on the scratch line itself: two fragments matched anywhere              would pass on the core-file line's own `not_established`: {rendered}"
         );
         assert!(
+            rendered.contains("shared memory: 67108864 bytes over 4096 entries, not_established"),
+            "{rendered}"
+        );
+        let mut older = answer.clone();
+        older.envelope.ceilings.shared_memory_bytes = None;
+        older.envelope.ceilings.shared_memory_entries = None;
+        older.envelope.ceilings.shared_memory_status = None;
+        assert!(
+            render_waking(&older).contains("shared memory: none"),
+            "a Waking recorded without one is said to have had none"
+        );
+        assert!(
             rendered.contains("sandbox unsandboxed"),
             "the enforcement backend is rendered beside the ceilings it explains: {rendered}"
         );
@@ -4394,6 +4432,9 @@ mod tests {
             "scratch_bytes",
             "scratch_entries",
             "scratch_status",
+            "shared_memory_bytes",
+            "shared_memory_entries",
+            "shared_memory_status",
         ] {
             assert!(
                 !ceilings[dimension].is_null(),

@@ -35,7 +35,7 @@ use giwri_sandbox::{
     Availability, CaptureEndpoint, CaptureMode, CaptureRouting, CapturedBytes, DeliveredSecret,
     InputRouting, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting, PACKAGED_HELPER_PATH,
     ResourceCeiling, RuntimeProjection, Sandbox, SandboxError, SandboxHandle, SandboxKind,
-    SandboxSpec, ScopeGrant, SecretDelivery, SetupStage, SetupStep, TerminalOutcome,
+    SandboxSpec, ScopeGrant, SecretDelivery, SetupStage, SetupStep, SurfaceBound, TerminalOutcome,
     UnavailableReason, Writability, probe,
 };
 use std::collections::BTreeMap;
@@ -235,6 +235,7 @@ impl Fixture {
             Duration::from_secs(30),
         )
         .scratch_in(self.scratch())
+        .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
         .granting(scopes)
         .routing(
             OutputRouting::File(self.at("stdout")),
@@ -1017,6 +1018,276 @@ fn criterion_4_the_engine_policy_hardening_is_what_the_payload_observes() {
     println!("criterion 4: engine-policy hardening — {said}");
 }
 
+/// The host's `python3`, or `None` with a printed reason.
+///
+/// The specimen for what a payload actually asks of `/dev/shm`: its standard
+/// library opens POSIX semaphores and shared memory objects by the ordinary
+/// names. A host that must measure this suite must have one.
+fn python_is_present(criterion: &str) -> bool {
+    let present = ["/usr/local/bin/python3", "/usr/bin/python3"]
+        .iter()
+        .any(|path| Path::new(path).exists());
+    if !present {
+        assert!(
+            !sandbox_is_required(),
+            "{criterion} needs python3 on a host that must measure it"
+        );
+        println!("SKIP {criterion}: this host has no python3");
+    }
+    present
+}
+
+/// Named semaphores and shared memory objects work, which is what a process
+/// pool needs and what a `/dev` holding only device nodes refused.
+#[test]
+fn a_payload_opens_named_semaphores_and_shared_memory() {
+    let Some(sandbox) = kernel_sandbox("shared memory") else {
+        return;
+    };
+    if !python_is_present("shared memory") {
+        return;
+    }
+    let fixture = Fixture::new();
+    // `PATH` is exported because Python starts its own resource tracker, and a
+    // fixture that tells the payload no environment leaves it unable to find
+    // itself.
+    let script = r#"export PATH; python3 -c '
+import multiprocessing, multiprocessing.pool
+from multiprocessing import shared_memory
+context = multiprocessing.get_context("fork")
+with context.Pool(2) as pool:
+    print("pool=%s" % pool.map(abs, [-1, -2]))
+with multiprocessing.pool.ThreadPool(2) as pool:
+    print("threads=%s" % pool.map(abs, [-3]))
+with context.Lock():
+    print("lock=held")
+held = shared_memory.SharedMemory(create=True, size=1 << 20)
+held.buf[0] = 7
+seen = shared_memory.SharedMemory(name=held.name)
+print("shared=%d" % seen.buf[0])
+seen.close()
+held.close()
+held.unlink()
+'"#;
+    let outcome = run(&sandbox, &fixture.running(script));
+    assert_eq!(
+        outcome,
+        TerminalOutcome::Exited { code: 0 },
+        "stderr: {}",
+        fixture.complained()
+    );
+    let said = fixture.said();
+    for (key, expected) in [
+        ("pool", "[1, 2]"),
+        ("threads", "[3]"),
+        ("lock", "held"),
+        ("shared", "7"),
+    ] {
+        assert_eq!(reported(&said, key), expected, "{said}");
+    }
+}
+
+/// The surface is a tmpfs of the size asked for that runs nothing, and it adds
+/// nothing else to what a payload may do in `/dev` — namespace root included,
+/// which cannot remount it larger.
+#[test]
+fn shared_memory_is_its_own_bounded_tmpfs_and_opens_nothing_else_in_dev() {
+    let Some(sandbox) = kernel_sandbox("shared memory's own mount") else {
+        return;
+    };
+    for identity in [
+        giwri_grammar::PayloadIdentity::User,
+        giwri_grammar::PayloadIdentity::Root,
+    ] {
+        let fixture = Fixture::new();
+        let spec = fixture
+            .running(
+                "echo \"mount=$(grep ' /dev/shm ' /proc/self/mountinfo)\"; \
+                 echo \"mode=$(stat -c %a /dev/shm)\"; \
+                 command -v mount >/dev/null && echo tool=present; \
+                 mount -o remount,size=1g /dev/shm 2>/dev/null \
+                     && echo remount=granted || echo remount=denied; \
+                 echo \"after=$(grep ' /dev/shm ' /proc/self/mountinfo)\"; \
+                 cp /bin/true /dev/shm/run && echo copied=yes; \
+                 /dev/shm/run 2>/dev/null && echo exec=granted || echo exec=denied; \
+                 (: > /dev/sibling) 2>/dev/null && echo sibling=granted || echo sibling=denied; \
+                 mkdir /dev/other 2>/dev/null && echo other=granted || echo other=denied",
+            )
+            .identifying_payload_as(identity)
+            .sharing_memory(SurfaceBound::new(3 << 20, 77));
+        assert_eq!(
+            run(&sandbox, &spec),
+            TerminalOutcome::Exited { code: 0 },
+            "stderr: {}",
+            fixture.complained()
+        );
+        let said = fixture.said();
+        let mount = reported(&said, "mount");
+        for expected in [
+            "nosuid",
+            "nodev",
+            "noexec",
+            " - tmpfs ",
+            "size=3072k",
+            "nr_inodes=77",
+        ] {
+            assert!(mount.contains(expected), "{expected} in {mount}");
+        }
+        assert_eq!(
+            reported(&said, "after"),
+            mount,
+            "the bound is not the payload's to move"
+        );
+        for (key, expected) in [
+            ("mode", "1777"),
+            ("tool", "present"),
+            ("remount", "denied"),
+            ("copied", "yes"),
+            ("exec", "denied"),
+            ("sibling", "denied"),
+            ("other", "denied"),
+        ] {
+            assert_eq!(reported(&said, key), expected, "{key}: {said}");
+        }
+    }
+}
+
+/// Past either half of the bound a write is refused with `ENOSPC`, and a
+/// mapped page the tmpfs cannot supply raises `SIGBUS`. Those are the two
+/// symptoms the documents name, so both are measured.
+#[test]
+fn shared_memory_past_its_bound_is_refused_by_the_kernel() {
+    let Some(sandbox) = kernel_sandbox("shared memory's bound") else {
+        return;
+    };
+    if !python_is_present("shared memory's bound") {
+        return;
+    }
+    let fixture = Fixture::new();
+    let spec = fixture
+        .running(
+            r#"python3 -c '
+import errno, os
+def refusal(act):
+    try:
+        act()
+    except OSError as error:
+        return errno.errorcode[error.errno]
+    return "none"
+def fill():
+    with open("/dev/shm/bytes", "wb", buffering=0) as file:
+        while True:
+            file.write(b"x" * 65536)
+print("bytes=%s held=%d" % (refusal(fill), os.path.getsize("/dev/shm/bytes")))
+os.unlink("/dev/shm/bytes")
+def names():
+    for index in range(64):
+        open("/dev/shm/name%d" % index, "w").close()
+print("entries=%s" % refusal(names))
+for name in os.listdir("/dev/shm"):
+    os.unlink("/dev/shm/" + name)
+'
+python3 -c '
+import mmap, os
+file = os.open("/dev/shm/mapped", os.O_RDWR | os.O_CREAT)
+os.ftruncate(file, 4 << 20)
+pages = mmap.mmap(file, 4 << 20)
+for offset in range(0, 4 << 20, 4096):
+    pages[offset] = 1
+' 2>/dev/null
+echo "mapped=$?""#,
+        )
+        .sharing_memory(SurfaceBound::new(1 << 20, 16));
+    assert_eq!(
+        run(&sandbox, &spec),
+        TerminalOutcome::Exited { code: 0 },
+        "stderr: {}",
+        fixture.complained()
+    );
+    let said = fixture.said();
+    assert_eq!(
+        reported(&said, "bytes"),
+        "ENOSPC held=1048576",
+        "the whole bound is usable and not a byte more: {said}"
+    );
+    assert_eq!(reported(&said, "entries"), "ENOSPC", "{said}");
+    assert_eq!(
+        reported(&said, "mapped"),
+        "135",
+        "128 + SIGBUS, for a page the bound cannot supply: {said}"
+    );
+}
+
+/// Private to one Waking: neither a concurrent one nor the host sees what is
+/// in it, and nothing of it is left on the host.
+#[test]
+fn shared_memory_is_private_to_one_waking() {
+    let Some(sandbox) = kernel_sandbox("shared memory's privacy") else {
+        return;
+    };
+    let ours = format!("giwri-host-{}", std::process::id());
+    let on_host = Path::new("/dev/shm").join(&ours);
+    std::fs::write(&on_host, "host").expect("the host's /dev/shm is writable");
+
+    let script = |name: &str| {
+        format!("echo {name} > /dev/shm/{ours}-{name}; sleep 0.4; echo \"seen=$(ls -A /dev/shm)\"")
+    };
+    let first = Fixture::new();
+    let second = Fixture::new();
+    let one = sandbox.launch(&first.running(&script("one"))).unwrap();
+    let two = sandbox.launch(&second.running(&script("two"))).unwrap();
+    let ended = (one.wait().unwrap(), two.wait().unwrap());
+    std::fs::remove_file(&on_host).unwrap();
+    assert_eq!(
+        ended,
+        (
+            TerminalOutcome::Exited { code: 0 },
+            TerminalOutcome::Exited { code: 0 }
+        )
+    );
+    for (name, fixture) in [("one", &first), ("two", &second)] {
+        assert_eq!(
+            reported(&fixture.said(), "seen"),
+            format!("{ours}-{name}"),
+            "{name} sees its own object and nothing else"
+        );
+        assert!(
+            !Path::new("/dev/shm")
+                .join(format!("{ours}-{name}"))
+                .exists()
+        );
+    }
+}
+
+/// A bound the kernel would not hold ends setup at its own step, before the
+/// payload starts. A size this large rounds past the end of the kernel's own
+/// page count, where a tmpfs either refuses it or takes it as no bound at all.
+#[test]
+fn a_shared_memory_bound_the_kernel_does_not_take_fails_setup() {
+    let Some(sandbox) = kernel_sandbox("shared memory's refusal") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let spec = fixture
+        .running("echo ran")
+        .sharing_memory(SurfaceBound::new(u64::MAX, 4_096));
+    let refused = sandbox
+        .launch(&spec)
+        .and_then(SandboxHandle::wait)
+        .expect_err("an unbounded surface is never handed to a payload");
+    assert!(
+        matches!(
+            &refused,
+            SandboxError::SetupFailed {
+                step: SetupStep::SharedMemory,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(fixture.said(), "", "the payload never started");
+}
+
 /// One `key=value` line the payload printed.
 fn reported(said: &str, key: &str) -> String {
     said.lines()
@@ -1450,6 +1721,7 @@ fn criterion_8_a_ceiling_is_reported_as_a_timeout_rather_than_a_signal() {
         limit,
     )
     .scratch_in(fixture.scratch())
+    .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     .granting(fixture.running("true").scopes().to_vec())
     .routing(
         OutputRouting::File(fixture.at("stdout")),
@@ -1517,6 +1789,7 @@ fn criterion_9_setup_spawn_and_payload_failures_stay_distinct() {
         Duration::from_secs(30),
     )
     .scratch_in(fixture.scratch())
+    .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     .granting(fixture.running("true").scopes().to_vec());
     let error = sandbox
         .launch(&absent_image)
@@ -1667,6 +1940,7 @@ fn realized(fixture: &Fixture, realization: &Realization, script: &str) -> Sandb
         Duration::from_secs(30),
     )
     .scratch_in(fixture.scratch())
+    .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     .projecting(vec![RuntimeProjection::new(
         realization.root().to_path_buf(),
         PathBuf::from("/"),
@@ -1789,12 +2063,16 @@ fn a_realization_shipping_giwris_own_facility_directories_still_launches() {
     for facility in ["dev", "run"] {
         std::fs::create_dir_all(realization.root().join(facility)).unwrap();
     }
+    let shipped = realization.root().join("dev/shm");
+    std::fs::create_dir_all(&shipped).unwrap();
+    std::fs::write(shipped.join("shipped"), "image").unwrap();
     let fixture = Fixture::new();
 
     let spec = realized(
         &fixture,
         &realization,
         "cat /dev/null && echo 'device nodes bound'; \
+         test ! -e /dev/shm/shipped && echo made > /dev/shm/made && echo 'shared memory is ours'; \
          cat /run/giwri-secrets/token; \
          echo written > /out/made.txt && echo 'nested scope writable'",
     )
@@ -1813,6 +2091,10 @@ fn a_realization_shipping_giwris_own_facility_directories_still_launches() {
     assert!(
         said.contains("device nodes bound"),
         "a projected /dev is still where GIWRI binds the device nodes: {said}"
+    );
+    assert!(
+        said.contains("shared memory is ours"),
+        "a shipped /dev/shm is replaced by the Waking's own: {said}"
     );
     assert!(
         said.contains("ghp_measured"),
@@ -1885,6 +2167,7 @@ fn a_realization_that_cannot_be_projected_fails_setup_rather_than_running_withou
         Duration::from_secs(30),
     )
     .scratch_in(fixture.scratch())
+    .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     .projecting(vec![RuntimeProjection::new(
         fixture.at("no-such-realization"),
         PathBuf::from("/"),
@@ -1983,6 +2266,7 @@ fn realized_from_store(
         Duration::from_secs(30),
     )
     .scratch_in(fixture.scratch())
+    .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     .projecting(realization.projections())
     .granting(vec![
         ScopeGrant::new(

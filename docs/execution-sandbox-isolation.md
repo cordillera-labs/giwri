@@ -67,7 +67,7 @@ Everything in this table is implemented and exercised. Components considered for
 | Component | Role |
 | --- | --- |
 | **`nix` crate** | Safe Rust wrappers for `unshare(2)` with `CLONE_NEWUSER \| CLONE_NEWNS \| CLONE_NEWPID \| CLONE_NEWIPC \| CLONE_NEWUTS` (plus `CLONE_NEWNET` when network authority is denied), `pivot_root(2)`, `mount(2)`, `umount2(2)`, `prctl(PR_SET_PDEATHSIG)`, `setrlimit(2)`, `sethostname(2)`, `kill(2)`, `waitpid(2)`. Provides the namespace and mount isolation that defines the sandbox boundary. Maintained by the `nix-rust` team; the S11 spike verified that every wrapper the composition needs is a safe `fn`. |
-| **`landlock` crate** | Official upstream Rust binding for the Landlock LSM (Linux 5.13+), used at ABI V5. Unprivileged, no-root filesystem access control applied after the root is constructed: read-only on `/`, read-write on `/tmp`, `/dev`, and each materialized writable filesystem scope. Waking effects are not generic filesystem scopes; a typed effect adapter that needs a device/socket mount must add only that selected facility. **Load-bearing, not defense in depth** — see below. Official project from the Landlock kernel maintainers. |
+| **`landlock` crate** | Official upstream Rust binding for the Landlock LSM (Linux 5.13+), used at ABI V5. Unprivileged, no-root filesystem access control applied after the root is constructed: read-only on `/`, read-write on `/tmp`, the home, `/dev/shm`, each device node in `/dev`, and each materialized writable filesystem scope. Waking effects are not generic filesystem scopes; a typed effect adapter that needs a device/socket mount must add only that selected facility. **Load-bearing, not defense in depth** — see below. Official project from the Landlock kernel maintainers. |
 | **`setrlimit`** | The per-*process* ceiling seam: CPU time, address space, file size, descriptors, processes, core size. The helper applies every ceiling the specification carries, and R0 measured what each one then bounds — see [Measured per-Waking ceiling mechanisms](#measured-per-waking-ceiling-mechanisms). Only the core-file slot is Waking-scoped in the sense the public vocabulary needs, and it is the only one the executor populates, at zero, for every Waking. The other five are per-process hardening whose sum over a Waking's processes is unbounded; a later plan that wants them applied adds the constant, its envelope record and its constancy test together. |
 
 The layer is a few thousand lines of safe Rust across the crate and its helper binary. Each piece is individually testable and replaceable, and the whole of it sits behind one `Sandbox` trait so the mechanism can be replaced without the Waking lifecycle learning anything about namespaces.
@@ -88,6 +88,7 @@ qualification and skips green with a printed reason rather than passing quietly.
 | address-space size | `RLIMIT_AS` | **one process's virtual address space**. Under 256 MiB the payload could not reserve 1 GiB — and made the host hold 320 MiB of tmpfs pages anyway | the allocation fails and the payload is told; no signal | this is not a memory ceiling. tmpfs pages are host memory the payload never maps, so any field spelled "memory" over this mechanism is false the moment the payload writes to `/tmp` |
 | maximum single-file size | `RLIMIT_FSIZE` | **one file**. A 4096-byte ceiling stopped an 8 KiB write at exactly 4096 bytes and permitted 512 separate 4096-byte files — 2 MiB — without complaint | `SIGXFSZ`; `EFBIG` where the signal is handled or ignored | per-file and per-process. It bounds no footprint, and publishing it as though it did is the mislabelling `waking-resource-ceiling-semantics.md` §8 forbids |
 | engine-provided writable-scratch footprint (narrowed 2026-09-06 from whole-Waking; disk-backed 2026-12-03) | **[Revised 2026-12-03]** none in the helper: the engine creates a per-Waking directory beneath its state directory, the helper binds it at its staging point, and the engine's watchdog polls its allocated bytes and entries and stops the Waking past either (`waking-resource-ceiling-semantics.md` §8). Until 2026-12-03 it was `size=` and `nr_inodes=` on the helper's `/tmp` tmpfs, verified after the mount and refused at a `scratch-bound` setup step; both that step and its `scratch-bound-unavailable` diagnosis are retired. The root tmpfs keeps a fixed helper bound, read back through the mount-and-verify path and refused at the `root-tmpfs` step, plus a per-node `from_file` Landlock grant under `/dev` as hardening; host-backed writable scopes are outside the dimension | **the engine's, not any process's or any mount's** — the watchdog sees every process's writes through the one directory. The tmpfs bound it replaced was measured 2026-09-06 on zebes (x86-64, kernel 7.0.0-29-generic, unprivileged user namespaces permitted): `size=1m,nr_inodes=16` accepted exactly 1 048 576 bytes and 14 further names | the Waking is stopped and terminalizes `execution_failed/scratch_limit_exceeded` (or `scratch_unmeasurable`, when part of the directory stays closed to the watchdog); a write between two polls can pass the bound first, so the status is `monitored` and the poll interval is recorded beside it (the tmpfs answered `ENOSPC` with no signal) | a disk directory pins no host memory, which a tmpfs per running Waking did; declared writable scopes stay outside the dimension by name and their growth stays an open hole (`waking-resource-ceiling-semantics.md` §11 item 13) |
+| private `/dev/shm` (added 2026-12-31) | `size=` and `nr_inodes=` on its own tmpfs, read back after the mount | **the whole Waking**: every process writes through the one mount. A 1 MiB bound accepted exactly 1 048 576 bytes | `ENOSPC` for a write or a new name; `SIGBUS` for touching a mapped page the tmpfs cannot supply | host memory, taken as pages are written and at most the bound. The engine is not told, so it cannot name the ceiling as the cause |
 | open-file count | `RLIMIT_NOFILE` | **one process's descriptor table**, counting what it inherited: a ceiling of 64 left room for 61 further descriptors | `EMFILE` error return; no signal | per process, and inherited, so a Waking's total open descriptors are bounded by ceiling × processes rather than by the ceiling |
 | process/task count | `RLIMIT_NPROC` | **every process the real user id owns in the user namespace** — not the ones this Waking started. A ceiling of 4 refused the payload's very first spawn with `EAGAIN`, although it had created nothing | `EAGAIN` at `fork`; no signal | not Waking-local wherever the payload shares a user namespace with the account, which is every unsandboxed Waking. It becomes Waking-local only inside the helper's nested user namespace, whose ucounts start near zero — a claim no host available to this work could measure |
 | core-file production | `RLIMIT_CORE` | **the crashing process's dump.** At zero, an aborting payload left nothing beside it | the crash signal is unchanged; no dump is written | the ceiling is checked before `core_pattern` is consulted, so zero suppresses the dump whether the pattern names a file or a pipe (the R0 host's is an apport pipe). No value a workflow could choose changes anything a Waking can observe |
@@ -216,6 +217,7 @@ stage 2  (the same binary, PID 1 of the new PID namespace)
         |      /home/giwri; detach the staging mount
         |    bind each materialized filesystem scope; remount read-only scopes MS_RDONLY
         |    minimal /dev (null, zero, full, random, urandom)
+        |    tmpfs /dev/shm under the recorded bound (1777)
         |    GIWRI's generated /etc from its fixed template (0755 dir, 0644 files)
         |    tmpfs the secret facility (0700); write its files (0600)
         |    mount /proc                   <- BEFORE pivot_root
@@ -231,11 +233,22 @@ disk-backed: both are the engine's per-Waking directory
 `<state dir>/scratch/<waking>/`, its `tmp/` (`1777`) and `home/` (`0755`), which
 the helper binds rather than mounting a tmpfs, and which the engine removes when
 the Waking ends. Files the payload writes there are owned by the invoking
-account, as a writable scope's are. The root tmpfs is the only RAM-backed
-construction surface left, with its fixed bound, plus the secret facility,
-which must stay in memory (`runtime-environment-and-secret-semantics.md` §8.0).
+account, as a writable scope's are. What stays in memory is the root tmpfs, with
+its fixed bound; the secret facility, which must
+(`runtime-environment-and-secret-semantics.md` §8.0); and `/dev/shm`.
 The helper refuses a scratch directory that already holds a `tmp/` or `home/`,
 so a directory is never shared between Wakings.
+
+**[Added 2026-12-31]** The payload has a private `/dev/shm`: a tmpfs of its own,
+`1777`, `nosuid,nodev,noexec`, under the bound the Waking records
+(`waking-resource-ceiling-semantics.md` §8). POSIX semaphores and shared memory
+live there, so without it Python's `multiprocessing.Pool` and anything else that
+opens one failed with `ENOENT`. It is mounted by the path that mounts the root
+tmpfs, read back the same way, and refused at the `shared-memory` step when the
+kernel did not take the bound. Landlock grants the payload that directory and
+nothing else new under `/dev`. It is in memory because it has to be: measured
+2026-12-31, a C library of version 2.31 refuses every semaphore with `ENOSYS`
+when `/dev/shm` is a directory on ext4, where 2.41 accepts it.
 
 Waking external-effect authority is not a materialized filesystem scope. If a concrete typed effect adapter exposes a process-visible facility, that adapter must add the selected facility to the private root, descriptor table, namespace, or broker configuration explicitly and define its authority; the generic filesystem scope machinery does not manufacture an effect surface.
 
@@ -247,7 +260,7 @@ Three constraints in that ordering are not stylistic, and each was established b
 - **`/proc` before `pivot_root`.** The kernel's `mount_too_revealing()` check refuses a fresh procfs when the mount namespace is owned by a non-initial user namespace and no fully visible procfs is already present. Detaching the old root removes the last one, so mounting afterwards fails with `EPERM`. The same constraint applies to `sysfs`.
 - **Read-only binds need an explicit remount.** A bind mount does not inherit read-only from the flags of the original `mount` call: `MS_BIND` first, then a second `MS_BIND | MS_REMOUNT | MS_RDONLY` on the same target. Omitting the second call yields a silently writable "read-only" input, which no test catches unless it specifically tries to write to a read-only scope.
 
-**Landlock is required, not optional.** Mount topology alone leaves the sandbox's own tmpfs root writable: a payload can create files anywhere in the pivoted root that no read-only bind happens to cover. The ruleset — read-only on `/`, read-write only on the materialized writable filesystem scopes plus `/tmp`, the home facility `/home/giwri`, and `/dev` — closes that, at no measurable cost. A kernel that will not enforce it is a degraded configuration to be classified, not silently accepted; `landlock`'s best-effort compatibility level degrades gracefully by design, so the returned `RulesetStatus` is checked and `NotEnforced` is treated as unavailability.
+**Landlock is required, not optional.** Mount topology alone leaves the sandbox's own tmpfs root writable: a payload can create files anywhere in the pivoted root that no read-only bind happens to cover. The ruleset — read-only on `/`, read-write only on the materialized writable filesystem scopes plus `/tmp`, the home facility `/home/giwri`, `/dev/shm`, and each device node — closes that, at no measurable cost. A kernel that will not enforce it is a degraded configuration to be classified, not silently accepted; `landlock`'s best-effort compatibility level degrades gracefully by design, so the returned `RulesetStatus` is checked and `NotEnforced` is treated as unavailability.
 
 **The request travels on a pipe, not in `argv`.** Protocol version 1 handed the
 request to stage 1 as `argv[1]`, which is world-readable through
@@ -314,7 +327,7 @@ been given.
 
 Precedence follows the ordering: the realization first, then the scratch surface
 (`/tmp` and the home), then the materialized filesystem scopes, then GIWRI's
-own `/dev`, composed `/etc`, secret facility and `/proc`. A scope may be declared
+own `/dev` and `/dev/shm`, composed `/etc`, secret facility and `/proc`. A scope may be declared
 beneath `/home/giwri` — that is how content is placed in the home on purpose —
 but a scope at or beneath `/proc`, `/dev`, `/etc` or `/tmp` is refused before
 launch ("which GIWRI creates itself"), as is a scope that would cover the home:

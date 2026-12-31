@@ -123,6 +123,15 @@ A run never writes to your project by itself. A Ritual can end with a
 [Publish step](boundary-summon-semantics.md), or you can publish a result by
 hand: see `giwri publish --help`.
 
+## Give a step more shared memory
+
+A step gets 64 MiB of shared memory at `/dev/shm`. If one that uses it fails with
+"no space left on device" or a bus error, ask for more:
+
+```toml
+shared_memory = "1GiB"
+```
+
 ## Keep scratch files for debugging
 
 Scratch files are deleted when a step ends. With `--retain-scratch-on-limit`,

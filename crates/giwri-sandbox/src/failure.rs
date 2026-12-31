@@ -263,6 +263,7 @@ mod tests {
             SetupStep::ReadOnlyRemount,
             SetupStep::ScratchSurface,
             SetupStep::DeviceNodes,
+            SetupStep::SharedMemory,
             SetupStep::EtcFacility,
             SetupStep::MountProc,
             SetupStep::PivotRoot,
@@ -318,6 +319,21 @@ mod tests {
         assert_eq!(
             UnavailableReason::from_keyword("scratch-bound-unavailable"),
             None
+        );
+    }
+
+    /// Shared memory has the helper's own bound, so mounting it and holding it
+    /// to that bound are one named step.
+    #[test]
+    fn shared_memory_is_a_mount_step_of_its_own() {
+        assert_eq!(SetupStep::SharedMemory.keyword(), "shared-memory");
+        assert_eq!(
+            SetupStep::from_keyword("shared-memory"),
+            Some(SetupStep::SharedMemory)
+        );
+        assert_eq!(
+            SetupStep::SharedMemory.stage(),
+            SetupStage::RootConstruction
         );
     }
 

@@ -95,6 +95,9 @@ pub enum SetupStep {
     ScratchSurface,
     /// The minimal `/dev` and its device nodes.
     DeviceNodes,
+    /// The Waking's private `/dev/shm`: a tmpfs of its own, mounted under the
+    /// bound the request states and read back to see that the kernel took it.
+    SharedMemory,
     /// GIWRI's own `/etc`: the directory and the files it writes there.
     EtcFacility,
     /// The private secret facility tmpfs, and the ephemeral files written into
@@ -135,7 +138,7 @@ impl SetupStep {
     /// authority that boundary gives up. Landlock follows it because the
     /// ruleset grants no write access under `/proc`, so the nested identity
     /// maps can only be written while no ruleset is enforced yet.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::ProtocolDecode,
         Self::DeathSignal,
         Self::Unshare,
@@ -152,6 +155,7 @@ impl SetupStep {
         Self::Bind,
         Self::ReadOnlyRemount,
         Self::DeviceNodes,
+        Self::SharedMemory,
         Self::EtcFacility,
         Self::SecretFacility,
         Self::MountProc,
@@ -188,6 +192,7 @@ impl SetupStep {
             Self::ReadOnlyRemount => "read-only-remount",
             Self::ScratchSurface => "scratch-surface",
             Self::DeviceNodes => "device-nodes",
+            Self::SharedMemory => "shared-memory",
             Self::EtcFacility => "etc-facility",
             Self::SecretFacility => "secret-facility",
             Self::MountProc => "mount-proc",
@@ -321,6 +326,7 @@ impl UnavailableReason {
             | SetupStep::ReadOnlyRemount
             | SetupStep::ScratchSurface
             | SetupStep::DeviceNodes
+            | SetupStep::SharedMemory
             | SetupStep::EtcFacility
             | SetupStep::SecretFacility
             | SetupStep::MountProc

@@ -4,7 +4,8 @@
 //! `docs/waking-resource-ceiling-semantics.md` §1 states one law and §8 closes
 //! one vocabulary on measurement. This module is both of them as a value: the
 //! wall clock, the two stream capture ceilings, core-file bytes fixed at zero,
-//! and the engine-provided writable-scratch footprint — and nothing else, not
+//! the engine-provided writable-scratch footprint, and the private `/dev/shm`
+//! — and nothing else, not
 //! because five further `setrlimit` slots are unavailable but because R0
 //! measured each of them and none bounds *the Waking* (`§8`, "Measured and
 //! deliberately not admitted").
@@ -44,7 +45,7 @@
 use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use giwri_domain::CanonicalJson;
 use giwri_grammar::{AuthoredDuration, ByteLimit};
-use giwri_sandbox::{ResourceCeiling, SandboxKind};
+use giwri_sandbox::{ResourceCeiling, SandboxKind, SurfaceBound};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -98,37 +99,40 @@ pub const DEFAULT_SCRATCH_ENTRIES: u64 = 65_536;
 /// chose it are in `docs/waking-resource-ceiling-semantics.md` §8.
 pub const SCRATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
-/// The bound on the engine-provided writable scratch surface: bytes and
-/// entries, both halves needed and neither a substitute for the other.
+/// The size of a Waking's private `/dev/shm` when its Summon authors no
+/// `shared_memory` (owner decision, 2026-12-31).
 ///
-/// R0 measured `RLIMIT_FSIZE` permitting 512 individually legal files, and a
-/// payload can exhaust a filesystem's inodes while writing almost nothing.
-/// The engine's watchdog holds both halves across every process the payload
-/// starts; it needs no `setrlimit` slot and no mount option.
+/// What container runtimes give by default. The surface is in memory, so this
+/// is also what one Waking can pin there without its author asking for more;
+/// pages are taken only as they are written.
+pub const DEFAULT_SHARED_MEMORY_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The number of names a Waking's `/dev/shm` admits.
+///
+/// Never authored. A process pool uses a handful of names, and the bound is
+/// there because an empty file costs kernel memory the byte half never counts.
+pub const DEFAULT_SHARED_MEMORY_ENTRIES: u64 = 4_096;
+
+/// What one Waking's private `/dev/shm` was bounded at, and whether the
+/// backend held it there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScratchBound {
-    bytes: u64,
-    entries: u64,
+pub struct SharedMemoryCeiling {
+    bound: SurfaceBound,
+    status: EnforcementStatus,
 }
 
-impl ScratchBound {
-    /// The bound admitting `bytes` of allocated content across `entries`
-    /// names.
+impl SharedMemoryCeiling {
+    /// The bytes and names admitted.
     #[must_use]
-    pub const fn new(bytes: u64, entries: u64) -> Self {
-        Self { bytes, entries }
+    pub const fn bound(self) -> SurfaceBound {
+        self.bound
     }
 
-    /// The byte half.
+    /// Whether the backend established the bound. The unsandboxed path gives
+    /// a payload the host's own `/dev/shm`, so there it is not established.
     #[must_use]
-    pub const fn bytes(self) -> u64 {
-        self.bytes
-    }
-
-    /// The entry half.
-    #[must_use]
-    pub const fn entries(self) -> u64 {
-        self.entries
+    pub const fn status(self) -> EnforcementStatus {
+        self.status
     }
 }
 
@@ -186,11 +190,13 @@ impl EnforcementStatus {
             .find(|status| status.keyword() == value)
     }
 
-    /// What `sandbox` can establish for the core-file ceiling.
+    /// What `sandbox` can establish for a ceiling its helper applies: the
+    /// core-file ceiling and the shared memory bound.
     ///
     /// The one place the backend decides that status, so a second backend
     /// cannot arrive with a third opinion: the namespace helper applies
-    /// `RLIMIT_CORE`, and the development path does not.
+    /// `RLIMIT_CORE` and mounts `/dev/shm`, and the development path does
+    /// neither.
     #[must_use]
     pub const fn of_backend(sandbox: SandboxKind) -> Self {
         match sandbox {
@@ -227,6 +233,8 @@ pub enum CeilingMechanism {
     Rlimit(ResourceCeiling),
     /// The engine's watchdog over the Waking's disk-backed scratch directory.
     ScratchWatchdog,
+    /// The size and inode options of the tmpfs the helper mounts.
+    BoundedTmpfs,
 }
 
 /// One dimension of the closed V1 resource vocabulary.
@@ -245,18 +253,25 @@ pub enum ResourceDimension {
     ScratchBytes,
     /// The scratch surface's entry count, engine policy.
     ScratchEntries,
+    /// The private `/dev/shm`'s bytes, authored as `shared_memory`, else engine
+    /// policy.
+    SharedMemoryBytes,
+    /// The private `/dev/shm`'s entry count, engine policy.
+    SharedMemoryEntries,
 }
 
 impl ResourceDimension {
     /// Every dimension the V1 vocabulary admits, in the order §8 tabulates
     /// them.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::WallClock,
         Self::StdoutBytes,
         Self::StderrBytes,
         Self::CoreFileBytes,
         Self::ScratchBytes,
         Self::ScratchEntries,
+        Self::SharedMemoryBytes,
+        Self::SharedMemoryEntries,
     ];
 
     /// The stable name this dimension is explained under.
@@ -269,6 +284,8 @@ impl ResourceDimension {
             Self::CoreFileBytes => "core_file_bytes",
             Self::ScratchBytes => "scratch_bytes",
             Self::ScratchEntries => "scratch_entries",
+            Self::SharedMemoryBytes => "shared_memory_bytes",
+            Self::SharedMemoryEntries => "shared_memory_entries",
         }
     }
 
@@ -280,6 +297,7 @@ impl ResourceDimension {
             Self::StdoutBytes | Self::StderrBytes => CeilingMechanism::BoundedReader,
             Self::CoreFileBytes => CeilingMechanism::Rlimit(ResourceCeiling::CoreFileBytes),
             Self::ScratchBytes | Self::ScratchEntries => CeilingMechanism::ScratchWatchdog,
+            Self::SharedMemoryBytes | Self::SharedMemoryEntries => CeilingMechanism::BoundedTmpfs,
         }
     }
 
@@ -291,7 +309,11 @@ impl ResourceDimension {
     pub const fn engine_policy(self) -> bool {
         match self {
             Self::WallClock | Self::StdoutBytes | Self::StderrBytes => false,
-            Self::CoreFileBytes | Self::ScratchBytes | Self::ScratchEntries => true,
+            Self::CoreFileBytes
+            | Self::ScratchBytes
+            | Self::ScratchEntries
+            | Self::SharedMemoryBytes
+            | Self::SharedMemoryEntries => true,
         }
     }
 }
@@ -304,9 +326,11 @@ pub struct EffectiveResourceCeilings {
     stderr_bytes: Option<u64>,
     core_file_bytes: u64,
     core_file: EnforcementStatus,
-    scratch: ScratchBound,
+    scratch: SurfaceBound,
     scratch_status: EnforcementStatus,
     scratch_poll: Option<Duration>,
+    /// `None` only for a Waking recorded before payloads had a `/dev/shm`.
+    shared_memory: Option<SharedMemoryCeiling>,
 }
 
 impl EffectiveResourceCeilings {
@@ -349,7 +373,23 @@ impl EffectiveResourceCeilings {
     /// anything watches.
     #[must_use]
     pub const fn with_scratch_bytes(mut self, bytes: u64) -> Self {
-        self.scratch = ScratchBound::new(bytes, self.scratch.entries());
+        self.scratch = SurfaceBound::new(bytes, self.scratch.entries());
+        self
+    }
+
+    /// The shared memory byte half `authored` resolves to.
+    #[must_use]
+    pub fn shared_memory_bytes_of(authored: Option<ByteLimit>) -> u64 {
+        authored.map_or(DEFAULT_SHARED_MEMORY_BYTES, ByteLimit::bytes)
+    }
+
+    /// The same ceilings, with the shared memory bound's byte half `bytes`.
+    #[must_use]
+    pub fn with_shared_memory_bytes(mut self, bytes: u64) -> Self {
+        self.shared_memory = self.shared_memory.map(|held| SharedMemoryCeiling {
+            bound: SurfaceBound::new(bytes, held.bound.entries()),
+            ..held
+        });
         self
     }
 
@@ -374,12 +414,19 @@ impl EffectiveResourceCeilings {
             stderr_bytes,
             core_file_bytes: CORE_FILE_BYTES,
             core_file: EnforcementStatus::of_backend(sandbox),
-            scratch: ScratchBound::new(DEFAULT_SCRATCH_BYTES, DEFAULT_SCRATCH_ENTRIES),
+            scratch: SurfaceBound::new(DEFAULT_SCRATCH_BYTES, DEFAULT_SCRATCH_ENTRIES),
             scratch_status,
             scratch_poll: match scratch_status {
                 EnforcementStatus::Monitored => Some(SCRATCH_POLL_INTERVAL),
                 EnforcementStatus::Enforced | EnforcementStatus::NotEstablished => None,
             },
+            shared_memory: Some(SharedMemoryCeiling {
+                bound: SurfaceBound::new(
+                    DEFAULT_SHARED_MEMORY_BYTES,
+                    DEFAULT_SHARED_MEMORY_ENTRIES,
+                ),
+                status: EnforcementStatus::of_backend(sandbox),
+            }),
         }
     }
 
@@ -442,7 +489,7 @@ impl EffectiveResourceCeilings {
 
     /// The engine-provided writable-scratch footprint.
     #[must_use]
-    pub const fn scratch(&self) -> ScratchBound {
+    pub const fn scratch(&self) -> SurfaceBound {
         self.scratch
     }
 
@@ -459,6 +506,13 @@ impl EffectiveResourceCeilings {
         self.scratch_poll
     }
 
+    /// The private `/dev/shm`, absent only for a Waking recorded before
+    /// payloads had one.
+    #[must_use]
+    pub const fn shared_memory(&self) -> Option<SharedMemoryCeiling> {
+        self.shared_memory
+    }
+
     /// The value of `dimension`, absent exactly when the dimension is
     /// inactive.
     ///
@@ -473,12 +527,18 @@ impl EffectiveResourceCeilings {
             ResourceDimension::CoreFileBytes => Some(self.core_file_bytes),
             ResourceDimension::ScratchBytes => Some(self.scratch.bytes()),
             ResourceDimension::ScratchEntries => Some(self.scratch.entries()),
+            ResourceDimension::SharedMemoryBytes => {
+                self.shared_memory.map(|held| held.bound.bytes())
+            }
+            ResourceDimension::SharedMemoryEntries => {
+                self.shared_memory.map(|held| held.bound.entries())
+            }
         }
     }
 
     /// The status of `dimension`, absent for an authored dimension.
     #[must_use]
-    pub const fn status(&self, dimension: ResourceDimension) -> Option<EnforcementStatus> {
+    pub fn status(&self, dimension: ResourceDimension) -> Option<EnforcementStatus> {
         match dimension {
             ResourceDimension::WallClock
             | ResourceDimension::StdoutBytes
@@ -486,6 +546,9 @@ impl EffectiveResourceCeilings {
             ResourceDimension::CoreFileBytes => Some(self.core_file),
             ResourceDimension::ScratchBytes | ResourceDimension::ScratchEntries => {
                 Some(self.scratch_status)
+            }
+            ResourceDimension::SharedMemoryBytes | ResourceDimension::SharedMemoryEntries => {
+                self.shared_memory.map(SharedMemoryCeiling::status)
             }
         }
     }
@@ -552,6 +615,22 @@ impl EffectiveResourceCeilings {
                 CanonicalJson::saturating_integer(i128::from(millisecond_count(poll))),
             ));
         }
+        if let Some(held) = self.shared_memory {
+            members.extend([
+                member(
+                    ResourceDimension::SharedMemoryBytes.keyword(),
+                    CanonicalJson::saturating_integer(i128::from(held.bound.bytes())),
+                ),
+                member(
+                    ResourceDimension::SharedMemoryEntries.keyword(),
+                    CanonicalJson::saturating_integer(i128::from(held.bound.entries())),
+                ),
+                member(
+                    SHARED_MEMORY_STATUS,
+                    CanonicalJson::string(held.status.keyword()),
+                ),
+            ]);
+        }
         // Absent rather than zero: a stream no slot claimed has no capture
         // ceiling, and stating one would claim a bound on a capture that never
         // happened.
@@ -577,6 +656,10 @@ impl EffectiveResourceCeilings {
     /// it decodes unchanged. What is refused is disagreement — an interval
     /// beside a status that watched nothing, or a `monitored` status without
     /// the interval that makes its overshoot window a recorded fact.
+    ///
+    /// The three shared memory members are read the same way: a body with none
+    /// of them was written when a payload had no `/dev/shm`, and one with only
+    /// some is refused.
     pub(crate) fn decode(reader: &BodyReader<'_>) -> Result<Self, RecordDecodeError> {
         reader.object("ceilings", |ceilings| {
             let scratch_status =
@@ -589,6 +672,7 @@ impl EffectiveResourceCeilings {
                     "a poll interval stated exactly when the scratch footprint is monitored",
                 ));
             }
+            let shared_memory = decode_shared_memory(ceilings)?;
             Ok(Self {
                 wall_clock: Duration::from_millis(
                     ceilings.count(ResourceDimension::WallClock.keyword())?,
@@ -597,15 +681,37 @@ impl EffectiveResourceCeilings {
                 stderr_bytes: optional_count(ceilings, ResourceDimension::StderrBytes.keyword())?,
                 core_file_bytes: ceilings.count(ResourceDimension::CoreFileBytes.keyword())?,
                 core_file: ceilings.named("core_file_status", EnforcementStatus::from_keyword)?,
-                scratch: ScratchBound::new(
+                scratch: SurfaceBound::new(
                     ceilings.count(ResourceDimension::ScratchBytes.keyword())?,
                     ceilings.count(ResourceDimension::ScratchEntries.keyword())?,
                 ),
                 scratch_status,
                 scratch_poll,
+                shared_memory,
             })
         })
     }
+}
+
+/// The member stating whether the shared memory bound was established.
+const SHARED_MEMORY_STATUS: &str = "shared_memory_status";
+
+/// The shared memory ceiling, when the record states one.
+fn decode_shared_memory(
+    ceilings: &BodyReader<'_>,
+) -> Result<Option<SharedMemoryCeiling>, RecordDecodeError> {
+    let bytes = ResourceDimension::SharedMemoryBytes.keyword();
+    let entries = ResourceDimension::SharedMemoryEntries.keyword();
+    if [bytes, entries, SHARED_MEMORY_STATUS]
+        .iter()
+        .all(|member| ceilings.optional_member(member).is_none())
+    {
+        return Ok(None);
+    }
+    Ok(Some(SharedMemoryCeiling {
+        bound: SurfaceBound::new(ceilings.count(bytes)?, ceilings.count(entries)?),
+        status: ceilings.named(SHARED_MEMORY_STATUS, EnforcementStatus::from_keyword)?,
+    }))
 }
 
 /// A ceiling as a millisecond count, saturating rather than refusing for the
@@ -689,6 +795,55 @@ mod tests {
             EffectiveResourceCeilings::scratch_bytes_of(None),
             DEFAULT_SCRATCH_BYTES
         );
+        assert_eq!(
+            EffectiveResourceCeilings::shared_memory_bytes_of(Some(
+                ByteLimit::parse("1GiB").expect("a byte limit")
+            )),
+            1 << 30
+        );
+        assert_eq!(
+            EffectiveResourceCeilings::shared_memory_bytes_of(None),
+            DEFAULT_SHARED_MEMORY_BYTES
+        );
+    }
+
+    /// A Waking recorded before payloads had a `/dev/shm` reads as having had
+    /// none, and encodes back to its own bytes; a body stating only part of
+    /// the ceiling is refused.
+    #[test]
+    fn an_older_body_had_no_shared_memory_and_a_partial_one_is_refused() {
+        let current = ceilings();
+        let text = String::from_utf8(enclosing(&current)).expect("canonical bytes are text");
+        let members = [
+            r#""shared_memory_bytes":67108864,"#,
+            r#""shared_memory_entries":4096,"#,
+            r#""shared_memory_status":"enforced","#,
+        ];
+        assert!(text.contains(&members.concat()), "{text}");
+
+        let older = text.replace(&members.concat(), "");
+        let body = parsed(older.as_bytes()).expect("the body parses");
+        let read = BodyReader::item("envelope", &body, EffectiveResourceCeilings::decode)
+            .expect("a body from before the ceiling decodes");
+        assert_eq!(read.shared_memory(), None);
+        assert_eq!(read.with_shared_memory_bytes(1), read);
+        for dimension in [
+            ResourceDimension::SharedMemoryBytes,
+            ResourceDimension::SharedMemoryEntries,
+        ] {
+            assert_eq!(read.value(dimension), None);
+            assert_eq!(read.status(dimension), None);
+        }
+        assert_eq!(enclosing(&read), older.as_bytes());
+        assert_ne!(read, current);
+
+        for dropped in members {
+            let partial = text.replace(dropped, "");
+            let body = parsed(partial.as_bytes()).expect("the body still parses");
+            let refused = BodyReader::item("envelope", &body, EffectiveResourceCeilings::decode)
+                .expect_err("part of a ceiling is not one");
+            assert!(format!("{refused}").contains("shared_memory"), "{refused}");
+        }
     }
 
     /// An authored byte half replaces the default and leaves the entry half,
@@ -700,7 +855,7 @@ mod tests {
             let authored = default.with_scratch_bytes(2 << 30);
             assert_eq!(
                 authored.scratch(),
-                ScratchBound::new(2 << 30, DEFAULT_SCRATCH_ENTRIES)
+                SurfaceBound::new(2 << 30, DEFAULT_SCRATCH_ENTRIES)
             );
             assert_eq!(authored.scratch_status(), default.scratch_status());
             assert_eq!(authored.scratch_poll(), default.scratch_poll());
@@ -794,6 +949,20 @@ mod tests {
                     true,
                     true
                 ),
+                (
+                    "shared_memory_bytes",
+                    CeilingMechanism::BoundedTmpfs,
+                    true,
+                    true,
+                    true
+                ),
+                (
+                    "shared_memory_entries",
+                    CeilingMechanism::BoundedTmpfs,
+                    true,
+                    true,
+                    true
+                ),
             ],
             "each dimension names what bounds it, carries a status exactly when the engine \
              rather than the author sets it, and resolves to a finite value"
@@ -827,6 +996,9 @@ mod tests {
                 "scratch_entries",
                 "scratch_poll_ms",
                 "scratch_status",
+                "shared_memory_bytes",
+                "shared_memory_entries",
+                "shared_memory_status",
                 "stderr_bytes",
                 "stdout_bytes",
                 "wall_clock_ms",
@@ -882,7 +1054,10 @@ mod tests {
         assert_eq!(round_trip(&value), value);
 
         let text = String::from_utf8(enclosing(&value)).expect("canonical bytes are text");
-        let broken = text.replace(r#""enforced""#, r#""probably""#);
+        let broken = text.replace(
+            r#""core_file_status":"enforced""#,
+            r#""core_file_status":"probably""#,
+        );
         let parsed = parsed(broken.as_bytes()).expect("the body still parses");
         let refused = BodyReader::item("envelope", &parsed, EffectiveResourceCeilings::decode)
             .expect_err("an unrecorded status is refused");

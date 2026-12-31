@@ -120,7 +120,7 @@ pub use spec::{
     DIAGNOSTIC_TAIL_BYTES, DeliveredSecret, ETC_FACILITY, GENERATED_NAMESERVERS, GIWRI_FACILITIES,
     HOME_FACILITY, InputRouting, NAME_SERVICE_FILES, NetworkAuthority, OutputRouting,
     ResourceCeiling, RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, StreamCapture,
-    Writability, cache_overlay_refusal,
+    SurfaceBound, Writability, cache_overlay_refusal,
 };
 
 #[cfg(target_os = "linux")]

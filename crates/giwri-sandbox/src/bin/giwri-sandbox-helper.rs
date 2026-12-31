@@ -108,6 +108,9 @@ mod linux {
     /// The entry half of the same fixed bound.
     const ROOT_TMPFS_ENTRIES: u64 = 8_192;
 
+    /// Where a payload's POSIX semaphores and shared memory objects live.
+    const SHARED_MEMORY: &str = "/dev/shm";
+
     /// A failure at a named step, which is the whole diagnostic value of this
     /// binary.
     struct StepFailure {
@@ -479,8 +482,8 @@ mod linux {
             "0755",
             ROOT_TMPFS_BYTES,
             ROOT_TMPFS_ENTRIES,
+            MsFlags::empty(),
             "root",
-            SetupStep::RootTmpfs,
             SetupStep::RootTmpfs,
         )?;
 
@@ -522,6 +525,7 @@ mod linux {
         }
 
         bind_devices(root)?;
+        mount_shared_memory(root, spec)?;
         compose_etc(root, spec)?;
         deliver_secrets(root, spec.secrets())?;
 
@@ -913,46 +917,44 @@ mod linux {
     /// Mounts one bounded tmpfs at `target` and refuses if the kernel did not
     /// take the bound.
     ///
-    /// The root tmpfs is the one RAM-backed surface this helper mounts with a
-    /// bound — the scratch surface is the engine's disk directory, and the
-    /// secret facility holds a few owner-only files — so it is the one caller.
-    /// The mount is the mechanism: a tmpfs `size=`/`nr_inodes=` bound holds
-    /// across every process the payload starts and needs no `setrlimit` slot.
-    /// The verification afterwards is not belt-and-braces: a kernel that
-    /// accepted the mount while ignoring the options would leave the filesystem
-    /// defaulting to half of host memory, which the root's own rationale names
-    /// as the thing its bound exists to prevent, so it is never mounted without
-    /// being read back.
+    /// Two surfaces are mounted this way: the sandbox's own root and the
+    /// payload's `/dev/shm`. The mount is the mechanism: a tmpfs
+    /// `size=`/`nr_inodes=` bound holds across every process the payload
+    /// starts and needs no `setrlimit` slot. The verification afterwards is not
+    /// belt-and-braces: a kernel that accepted the mount while ignoring the
+    /// options would leave the filesystem defaulting to half of host memory,
+    /// which is what the bound exists to prevent, so neither is ever mounted
+    /// without being read back.
     ///
-    /// `mounting` and `verifying` are the steps a failure of each half is
-    /// attributed to; they are the same step for a mount whose vocabulary has
-    /// no separate name for its bound.
+    /// `step` is what a failure of either half is attributed to.
     fn mount_bounded_tmpfs(
         target: &Path,
         mode: &str,
         bytes: u64,
         entries: u64,
+        flags: MsFlags,
         surface: &str,
-        mounting: SetupStep,
-        verifying: SetupStep,
+        step: SetupStep,
     ) -> Staged<()> {
         at(
-            mounting,
+            step,
             mount::<str, Path, str, str>(
                 Some("tmpfs"),
                 target,
                 Some("tmpfs"),
-                MsFlags::empty(),
+                flags,
                 Some(&format!("mode={mode},size={bytes},nr_inodes={entries}")),
             ),
         )?;
 
-        let observed = at(verifying, statvfs(target))?;
+        let observed = at(step, statvfs(target))?;
         // The kernel rounds `size=` up to whole pages and reports the result in
         // blocks, so the comparison is "no larger than asked for, rounded up"
         // rather than an equality that a page size would break. A mount that
         // ignored the option reports half of host memory and fails this by a
-        // wide margin.
+        // wide margin. One smaller than asked for did not take it either: a size
+        // past the kernel's own page count wraps to zero, which a tmpfs reads as
+        // no bound at all and reports as zero blocks.
         let blocks = observed.fragment_size().saturating_mul(observed.blocks());
         let page = nix::unistd::sysconf(nix::unistd::SysconfVar::PAGE_SIZE)
             .ok()
@@ -960,9 +962,9 @@ mod linux {
             .and_then(|size| u64::try_from(size).ok())
             .unwrap_or(4_096);
         let admitted = bytes.saturating_add(page);
-        if blocks > admitted || observed.files() != entries {
+        if blocks > admitted || blocks < bytes || observed.files() != entries {
             return Err(StepFailure {
-                step: verifying,
+                step,
                 detail: format!(
                     "the {surface} tmpfs was asked for {bytes} bytes over {entries} entries and \
                      reports {blocks} bytes over {} entries; this kernel did not take the bound",
@@ -991,6 +993,31 @@ mod linux {
             )?;
         }
         Ok(())
+    }
+
+    /// Mounts the payload's private `/dev/shm`, bounded as the request states.
+    ///
+    /// Its own tmpfs, so nothing written there counts against the root's bound
+    /// or reaches another Waking, and `noexec` because it holds shared data
+    /// rather than programs. The mount namespace takes it away with the Waking.
+    fn mount_shared_memory(root: &Path, spec: &SandboxSpec) -> Staged<()> {
+        let Some(bound) = spec.shared_memory() else {
+            return Err(StepFailure {
+                step: SetupStep::SharedMemory,
+                detail: "the request stated no shared memory bound".to_owned(),
+            });
+        };
+        let target = root.join(SHARED_MEMORY.trim_start_matches('/'));
+        at(SetupStep::SharedMemory, fs::create_dir(&target))?;
+        mount_bounded_tmpfs(
+            &target,
+            "1777",
+            bound.bytes(),
+            bound.entries(),
+            MsFlags::MS_NOSUID | MsFlags::MS_NODEV | MsFlags::MS_NOEXEC,
+            "/dev/shm",
+            SetupStep::SharedMemory,
+        )
     }
 
     /// Mounts the private secret facility and writes the ephemeral files into it.
@@ -1198,7 +1225,12 @@ mod linux {
         )?;
         ruleset = at(SetupStep::Landlock, ruleset.add_rule(readable))?;
 
-        let mut writable: Vec<PathBuf> = vec![PathBuf::from("/tmp"), PathBuf::from(HOME_FACILITY)];
+        let mut writable: Vec<PathBuf> = vec![
+            PathBuf::from("/tmp"),
+            PathBuf::from(HOME_FACILITY),
+            // The mount, not the `/dev` it stands in: see the note below.
+            PathBuf::from(SHARED_MEMORY),
+        ];
         writable.extend(
             spec.scopes()
                 .iter()

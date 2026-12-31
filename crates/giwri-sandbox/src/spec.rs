@@ -888,6 +888,40 @@ impl StreamCapture {
     }
 }
 
+/// The bound on a writable surface the engine provides — a Waking's scratch, or
+/// its private `/dev/shm`: bytes and entries, both halves needed and neither a
+/// substitute for the other.
+///
+/// R0 measured `RLIMIT_FSIZE` permitting 512 individually legal files, and a
+/// payload can exhaust a filesystem's inodes while writing almost nothing. What
+/// holds the bound differs: the engine's watchdog for the scratch, and the
+/// tmpfs itself for `/dev/shm`. Neither needs a `setrlimit` slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurfaceBound {
+    bytes: u64,
+    entries: u64,
+}
+
+impl SurfaceBound {
+    /// The bound admitting `bytes` of content across `entries` names.
+    #[must_use]
+    pub const fn new(bytes: u64, entries: u64) -> Self {
+        Self { bytes, entries }
+    }
+
+    /// The byte half.
+    #[must_use]
+    pub const fn bytes(self) -> u64 {
+        self.bytes
+    }
+
+    /// The entry half.
+    #[must_use]
+    pub const fn entries(self) -> u64 {
+        self.entries
+    }
+}
+
 /// The complete authorization one Waking runs under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxSpec {
@@ -899,6 +933,7 @@ pub struct SandboxSpec {
     timeout: Duration,
     ceilings: BTreeMap<ResourceCeiling, u64>,
     scratch: Option<PathBuf>,
+    shared_memory: Option<SurfaceBound>,
     environment: BTreeMap<String, String>,
     secrets: SecretDelivery,
     name_service: NameService,
@@ -933,6 +968,7 @@ impl SandboxSpec {
             timeout,
             ceilings: BTreeMap::new(),
             scratch: None,
+            shared_memory: None,
             environment: BTreeMap::new(),
             secrets: SecretDelivery::none(),
             name_service: NameService::Generated,
@@ -1012,6 +1048,19 @@ impl SandboxSpec {
     #[must_use]
     pub fn scratch_in(mut self, directory: PathBuf) -> Self {
         self.scratch = Some(directory);
+        self
+    }
+
+    /// The same sandbox, whose payload has a private `/dev/shm` of at most
+    /// `bound`.
+    ///
+    /// A tmpfs rather than part of the scratch surface: POSIX semaphores and
+    /// shared memory objects live there, older C libraries accept nothing
+    /// else, and the mount is what holds the bound. Stating none is refused by
+    /// [`Self::validate_shared_memory`] rather than mounted unbounded.
+    #[must_use]
+    pub fn sharing_memory(mut self, bound: impl Into<Option<SurfaceBound>>) -> Self {
+        self.shared_memory = bound.into();
         self
     }
 
@@ -1174,6 +1223,12 @@ impl SandboxSpec {
         self.scratch.as_deref()
     }
 
+    /// The bound on the payload's private `/dev/shm`, when one is stated.
+    #[must_use]
+    pub const fn shared_memory(&self) -> Option<SurfaceBound> {
+        self.shared_memory
+    }
+
     /// The complete environment the payload is told, and nothing else.
     #[must_use]
     pub const fn environment(&self) -> &BTreeMap<String, String> {
@@ -1306,6 +1361,21 @@ impl SandboxSpec {
             ));
         };
         absolute_utf8(directory, "the scratch directory").map(drop)
+    }
+
+    /// Refuses a specification that states no bound for the payload's
+    /// `/dev/shm`, for the backend that mounts one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SandboxError::Refused`] when no bound is stated.
+    pub fn validate_shared_memory(&self) -> Result<SurfaceBound, SandboxError> {
+        self.shared_memory.ok_or_else(|| {
+            refused(
+                "the payload's /dev/shm states no bound: a tmpfs mounted without one takes \
+                 half of host memory",
+            )
+        })
     }
 
     /// Refuses a Runtime projection that could not be carried out, or could

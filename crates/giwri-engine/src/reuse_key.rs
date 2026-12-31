@@ -87,8 +87,10 @@ use std::fmt;
 /// `monitored` and states its poll interval — but the process-visible
 /// filesystem behind `/tmp` and the home changed shape too (`statfs` answers
 /// differently), which is the same reasoning layout 4 bumped on. Layout 6
-/// adds the selected payload identity to the envelope.
-pub const REUSE_KEY_LAYOUT: i32 = 6;
+/// adds the selected payload identity to the envelope. Layout 7 marks a
+/// kernel-sandboxed payload gaining a private `/dev/shm`, whose bound the
+/// envelope states.
+pub const REUSE_KEY_LAYOUT: i32 = 7;
 
 /// One resolved input, as the payload could observe it.
 ///
@@ -486,7 +488,9 @@ mod tests {
             concat!(
                 r#""envelope":{"ceilings":{"core_file_bytes":0,"core_file_status":"enforced","#,
                 r#""scratch_bytes":1073741824,"scratch_entries":65536,"scratch_poll_ms":500,"#,
-                r#""scratch_status":"monitored","stdout_bytes":4096,"wall_clock_ms":900000},"#,
+                r#""scratch_status":"monitored","#,
+                r#""shared_memory_bytes":67108864,"shared_memory_entries":4096,"#,
+                r#""shared_memory_status":"enforced","stdout_bytes":4096,"wall_clock_ms":900000},"#,
                 r#""network":"denied","scope":[{"kind":"create","path":"/dist"}],"#,
                 r#""stderr":{"mode":"uncaptured"},"stdout":{"mode":"captured"}}"#
             ),
@@ -494,7 +498,7 @@ mod tests {
                 r#""inputs":[{{"access":"read","target":"/in/source.txt","value":"{}"}}]"#,
                 digest(b"the source")
             ),
-            r#""layout":6"#,
+            r#""layout":7"#,
             r#""runtime":"sha256:abcdef""#,
             r#""secrets":[{"delivery":"file","destination":"token","reference":"agent-api"}]"#,
             r#""slots":{"report":{"adapter":{"kind":"path","path":"/dist/report.txt"},"kind":"file"}}"#,
@@ -509,11 +513,11 @@ mod tests {
             "a payload whose standard input is empty reads nothing, and a null would claim \
              it reads something unnamed"
         );
-        assert_eq!(REUSE_KEY_LAYOUT, 6);
+        assert_eq!(REUSE_KEY_LAYOUT, 7);
         assert!(!rendered.contains("gate_selectors"));
         assert_eq!(
             body().key().to_string(),
-            "reuse-key:b3:cae333dbe594044e383701eea6e198573900c0ee370797b1121bc7c567ca63f4"
+            "reuse-key:b3:22770bb0da9cdbeb4d757e90f19b306fa2d9085f5d08072a332b81377ab1a42c"
         );
         assert_eq!(body().key().digest().domain(), DigestDomain::ReuseKey);
         assert_eq!(body(), body().clone());
@@ -716,7 +720,7 @@ mod tests {
         );
         assert_eq!(
             classified.key().to_string(),
-            "reuse-key:b3:24869148be06c5adfdbe11143cb2658b1b845775b5f31dfb568e09f41b2317b8"
+            "reuse-key:b3:318376d59182fec008f248548bd167751ad33f67974162936c79085e73e720d1"
         );
     }
 

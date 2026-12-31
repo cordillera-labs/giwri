@@ -90,7 +90,7 @@ use crate::boundary::TerminalOutcome;
 use crate::failure::{SandboxError, SetupStage, SetupStep, Unavailability, UnavailableReason};
 use crate::spec::{
     CacheMount, DeliveredSecret, InputRouting, NetworkAuthority, OutputRouting, ResourceCeiling,
-    RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, Writability,
+    RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, SurfaceBound, Writability,
 };
 use giwri_grammar::{CacheName, NameService, ViewPath};
 use std::collections::BTreeMap;
@@ -116,8 +116,9 @@ use zeroize::Zeroizing;
 /// tmpfs where the engine is watching a directory, so the two must not meet:
 /// the version says so at the first line rather than leaving it to the
 /// closed field vocabulary. Revision 10 carries the optional namespace-root
-/// payload identity.
-pub const PROTOCOL_VERSION: u32 = 10;
+/// payload identity. Revision 11 carries the bound on the payload's
+/// private `/dev/shm`.
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// The build both ends must agree on.
 pub const BUILD_FINGERPRINT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
@@ -517,6 +518,7 @@ pub fn encode_request(
 ) -> Result<Zeroizing<String>, SandboxError> {
     spec.validate()?;
     spec.validate_scratch()?;
+    let shared_memory = spec.validate_shared_memory()?;
     let mut lines = vec![
         header_line(REQUEST_HEADER),
         format!("stage {}", stage.keyword()),
@@ -568,6 +570,11 @@ pub fn encode_request(
     if let Some(directory) = spec.scratch_directory() {
         lines.push(format!("scratch {}", escape(&directory.to_string_lossy())));
     }
+    lines.push(format!(
+        "shared-memory {} {}",
+        shared_memory.bytes(),
+        shared_memory.entries()
+    ));
     for (name, value) in spec.environment() {
         lines.push(format!("env {} {}", escape(name), escape(value)));
     }
@@ -832,6 +839,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     let mut timeout = None;
     let mut ceilings = BTreeMap::new();
     let mut scratch = None;
+    let mut shared_memory = None;
     let mut environment = BTreeMap::new();
     let mut facility = None;
     let mut name_service = NameService::Generated;
@@ -905,6 +913,12 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
                 ceilings.insert(ceiling, number(line, value, "ceiling")?);
             }
             ["scratch", value] => scratch = Some(absolute_path(line, value)?),
+            ["shared-memory", bytes, entries] => {
+                shared_memory = Some(SurfaceBound::new(
+                    number(line, bytes, "byte count")?,
+                    number(line, entries, "entry count")?,
+                ));
+            }
             ["env", name, value] => {
                 environment.insert(
                     unescape(name).map_err(|detail| field(line, detail))?,
@@ -961,6 +975,9 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
     .reaching(network.ok_or(ProtocolError::Missing { field: "network" })?)
     .bounded_by(ceilings)
     .scratch_in(scratch.ok_or(ProtocolError::Missing { field: "scratch" })?)
+    .sharing_memory(shared_memory.ok_or(ProtocolError::Missing {
+        field: "shared-memory",
+    })?)
     .told(environment)
     .resolving_names_through(name_service)
     .delivering(secret_delivery(facility, secret_files, secret_environment))
@@ -1231,6 +1248,7 @@ mod tests {
     /// refusal.
     fn scratch_bounded(spec: SandboxSpec) -> SandboxSpec {
         spec.scratch_in(PathBuf::from("/engine/scratch/waking"))
+            .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     }
 
     fn path(value: &str) -> ViewPath {
@@ -1244,6 +1262,7 @@ mod tests {
             Duration::from_millis(1500),
         )
         .scratch_in(PathBuf::from("/engine/scratch dir/waking"))
+        .sharing_memory(SurfaceBound::new(1 << 30, 77))
         .projecting(vec![
             RuntimeProjection::new(
                 PathBuf::from("/engine/runtime/aa/rootfs"),
@@ -1301,7 +1320,7 @@ mod tests {
     }
 
     #[test]
-    fn the_v10_reader_refuses_stop_frames_as_requests_and_keeps_its_wire_version() {
+    fn the_v11_reader_refuses_stop_frames_as_requests_and_keeps_its_wire_version() {
         let spec = full_spec();
         let v7 = encode_stop_control_request(&spec, SetupStage::RootConstruction).unwrap();
         assert_eq!(
@@ -1312,11 +1331,11 @@ mod tests {
             })
         );
 
-        let v10 = encode_request(&spec, SetupStage::RootConstruction).unwrap();
-        assert!(v10.starts_with(&format!("{REQUEST_HEADER} {PROTOCOL_VERSION} ")));
+        let v11 = encode_request(&spec, SetupStage::RootConstruction).unwrap();
+        assert!(v11.starts_with(&format!("{REQUEST_HEADER} {PROTOCOL_VERSION} ")));
         assert_eq!(
-            PROTOCOL_VERSION, 10,
-            "namespace-root identity changes the helper request; stop control keeps its own revision"
+            PROTOCOL_VERSION, 11,
+            "the shared memory bound changes the helper request; stop control keeps its own revision"
         );
     }
 
@@ -1947,6 +1966,7 @@ mod tests {
             ("stdout ", "stdout"),
             ("stderr ", "stderr"),
             ("scratch ", "scratch"),
+            ("shared-memory ", "shared-memory"),
         ] {
             let kept: Vec<String> = text
                 .lines()
@@ -1995,6 +2015,24 @@ mod tests {
             &BTreeMap::from([(ResourceCeiling::CoreFileBytes, 0)])
         );
         assert_eq!(decoded, spec);
+
+        // Shared memory is the opposite: a tmpfs of the helper's own, so its
+        // whole bound crosses.
+        assert!(
+            rendered.contains("\nshared-memory 1073741824 77\n"),
+            "{rendered}"
+        );
+        assert_eq!(
+            decoded.shared_memory(),
+            Some(SurfaceBound::new(1 << 30, 77))
+        );
+        for broken in ["shared-memory 1073741824", "shared-memory many 77"] {
+            let text = rendered.replace("shared-memory 1073741824 77", broken);
+            assert!(
+                matches!(decode_request(&text), Err(ProtocolError::Field { .. })),
+                "{broken}"
+            );
+        }
 
         // A request of the tmpfs era is refused at its first retired field
         // rather than read as a surface with no backing.
@@ -2144,6 +2182,25 @@ mod tests {
         assert!(matches!(
             &refusal,
             SandboxError::Refused(detail) if detail.contains("names no directory")
+        ));
+    }
+
+    /// Nor does one stating no shared memory bound: a tmpfs with none would
+    /// default to half of host memory.
+    #[test]
+    fn a_specification_with_no_shared_memory_bound_is_refused_before_the_helper() {
+        let spec = SandboxSpec::new(
+            PathBuf::from("/engine/sandbox"),
+            vec!["/bin/true".to_owned()],
+            Duration::from_secs(1),
+        )
+        .scratch_in(PathBuf::from("/engine/scratch/waking"));
+        assert_eq!(spec.shared_memory(), None);
+        let refusal = encode_request(&spec, SetupStage::NamespaceCreation)
+            .expect_err("an unbounded surface is refused");
+        assert!(matches!(
+            &refusal,
+            SandboxError::Refused(detail) if detail.contains("states no bound")
         ));
     }
 

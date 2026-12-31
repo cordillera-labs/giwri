@@ -3,6 +3,14 @@
 GIWRI is an early alpha: any release may change commands, file formats and
 recorded history.
 
+## 0.3.0
+
+- A sandboxed step has its own `/dev/shm`, so Python's `multiprocessing.Pool` and
+  other programs that use shared memory work. It holds 64 MiB; a step that needs
+  more says so with `shared_memory = "1GiB"`.
+- Steps with `reuse = "exact"` run once more after upgrading, because what they
+  can see has changed.
+
 ## 0.2.1
 
 - On a machine with no CA certificates, a step that needs a container image fails

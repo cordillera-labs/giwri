@@ -35,7 +35,7 @@
 
 use crate::boundary::{Sandbox, SandboxHandle, TerminalOutcome};
 use crate::failure::{SandboxError, Unavailability, UnavailableReason};
-use crate::spec::SandboxSpec;
+use crate::spec::{SandboxSpec, SurfaceBound};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -46,6 +46,10 @@ use std::time::Duration;
 /// The spike measured a sandboxed launch at roughly 10ms. Anything three orders
 /// of magnitude beyond that is a wedged host rather than a slow one.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The shared memory the probe asks for. No payload runs, so the size only has
+/// to be one a host will mount.
+const PROBE_SHARED_MEMORY: SurfaceBound = SurfaceBound::new(1 << 20, 64);
 
 static PROBED: OnceLock<Availability> = OnceLock::new();
 
@@ -100,8 +104,9 @@ pub fn probe(sandbox: &dyn Sandbox, sandbox_root: PathBuf) -> Availability {
     // bind then fails at its own scratch-surface step, which names the host
     // facility at fault just as a real Waking's would.
     drop(std::fs::create_dir_all(&scratch));
-    let spec =
-        SandboxSpec::new(sandbox_root, Vec::new(), PROBE_TIMEOUT).scratch_in(scratch.clone());
+    let spec = SandboxSpec::new(sandbox_root, Vec::new(), PROBE_TIMEOUT)
+        .scratch_in(scratch.clone())
+        .sharing_memory(PROBE_SHARED_MEMORY);
     let image = sandbox.image();
     let ended = sandbox.launch(&spec).and_then(SandboxHandle::wait);
     drop(std::fs::remove_dir_all(&scratch));

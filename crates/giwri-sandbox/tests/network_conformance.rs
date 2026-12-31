@@ -94,7 +94,8 @@
 use giwri_grammar::{Capability, NameService};
 use giwri_sandbox::{
     Availability, GIWRI_FACILITIES, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting,
-    ProjectedEntry, RuntimeProjection, Sandbox, SandboxHandle, SandboxSpec, TerminalOutcome, probe,
+    ProjectedEntry, RuntimeProjection, Sandbox, SandboxHandle, SandboxSpec, SurfaceBound,
+    TerminalOutcome, probe,
 };
 use std::io::{Read as _, Write as _};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs as _};
@@ -510,6 +511,7 @@ fn an_images_etc_is_its_own_entries_beside_what_giwri_generates() {
             Duration::from_secs(5),
         )
         .scratch_in(PathBuf::from("/engine/attempt/scratch"))
+        .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
         .projecting(vec![RuntimeProjection::new(
             realization.root().to_path_buf(),
             PathBuf::from("/"),
@@ -823,6 +825,7 @@ impl Fixture {
             Duration::from_secs(60),
         )
         .scratch_in(self.scratch())
+        .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
         .projecting(vec![RuntimeProjection::new(
             realization.root().to_path_buf(),
             PathBuf::from("/"),
@@ -1230,6 +1233,7 @@ impl Fixture {
             Duration::from_secs(60),
         )
         .scratch_in(self.scratch())
+        .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
         .projecting(realization.projections())
         .reaching(NetworkAuthority::of_capabilities(capabilities))
         .told(StoreRealization::told(authority))

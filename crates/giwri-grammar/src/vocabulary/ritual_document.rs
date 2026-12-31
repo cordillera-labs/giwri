@@ -137,6 +137,8 @@ pub mod summon {
     pub const TIMEOUT: &str = "timeout";
     /// The authored byte ceiling of the Waking's engine-provided scratch.
     pub const SCRATCH: &str = "scratch";
+    /// The authored byte ceiling of the Waking's private `/dev/shm`.
+    pub const SHARED_MEMORY: &str = "shared_memory";
     /// The payload identity admitted inside its private user namespace.
     pub const IDENTITY: &str = "identity";
     /// The standard-input declaration.
@@ -178,6 +180,7 @@ pub mod summon {
         RUNTIME,
         TIMEOUT,
         SCRATCH,
+        SHARED_MEMORY,
         IDENTITY,
         STDIN,
         DIAGNOSTIC_CAPTURE,
