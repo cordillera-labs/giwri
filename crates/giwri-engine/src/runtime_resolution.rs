@@ -532,11 +532,14 @@ impl RuntimeResolutionError {
 impl fmt::Display for RuntimeResolutionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Refused { result, refusal } => write!(
-                f,
-                "the runtime provider refused with '{}', recorded as {result}",
-                refusal.code()
-            ),
+            Self::Refused { result, refusal } => {
+                write!(f, "the runtime provider refused with '{}'", refusal.code())?;
+                let detail = Name::new("detail").expect("a canonical name");
+                if let Some(detail) = refusal.provenance().get(&detail) {
+                    write!(f, " ({detail})")?;
+                }
+                write!(f, ", recorded as {result}")
+            }
             Self::Storage(error) => error.fmt(f),
         }
     }
@@ -1940,6 +1943,21 @@ mod tests {
         );
         assert!(refused.to_string().contains("source_unreachable"));
         assert!(std::error::Error::source(&refused).is_none());
+        let explained = RuntimeResolutionError::Refused {
+            result: RecordId::generate(RecordKind::RuntimeResolutionResult),
+            refusal: ProviderRefusal::new(
+                name("source_unreachable"),
+                crate::runtime_realization::ProviderFacts::stating([(
+                    name("detail"),
+                    crate::runtime_realization::ProviderText::new("no route").unwrap(),
+                )]),
+            ),
+        };
+        assert!(
+            explained
+                .to_string()
+                .contains("'source_unreachable' (no route), recorded as")
+        );
 
         let operations = provider_operations(&store, &registry).expect("a readable history");
         assert_eq!(operations[0].state().keyword(), "failed");

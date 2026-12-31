@@ -299,6 +299,7 @@ fn exec_code(kind: &ExecErrorKind) -> &'static str {
             "ritual_revision_association_cancelled"
         }
         ExecErrorKind::InputResolution(_) => "input_resolution_failed",
+        ExecErrorKind::EngineCrashed(_) => "engine_crashed",
         ExecErrorKind::BoundaryTerminal(_) => "boundary_terminal_unrecorded",
         ExecErrorKind::SandboxUnavailable(_) => "sandbox_unavailable",
         ExecErrorKind::CacheNotFound(_) => "cache_not_found",
@@ -1309,6 +1310,10 @@ mod tests {
             (
                 ExecErrorKind::InputResolution(String::new()),
                 "input_resolution_failed",
+            ),
+            (
+                ExecErrorKind::EngineCrashed(String::new()),
+                "engine_crashed",
             ),
             (
                 ExecErrorKind::BoundaryTerminal(String::new()),

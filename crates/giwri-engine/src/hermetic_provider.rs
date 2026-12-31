@@ -75,7 +75,7 @@ use crate::bootstrap_runtime::{
 };
 use crate::engine_private_location::EnginePrivateLocation;
 use crate::hermetic_blob_cache::BlobCache;
-use crate::hermetic_resolution::{ResolvedUserspace, SOURCELESS, Unrealized, realize};
+use crate::hermetic_resolution::{ResolvedUserspace, SOURCELESS, Unrealized, client, realize};
 use crate::hermetic_store_expression::{EXPRESSION_LAYOUT, NixpkgsPin, archive_url, render};
 use crate::hermetic_store_resolution::{
     Evaluated, INPUT_UNWRITABLE, NIX_CONFIGURATION_DIRECTORY, NIX_STORE_DIRECTORY, PIN_DIVERGENT,
@@ -96,7 +96,6 @@ use giwri_grammar::{
     OciReference, RuntimeDefinition, RuntimeSource,
 };
 use giwri_threshold::anchored_walk::Exchanged;
-use oci_client::Client;
 use oci_client::client::{ClientConfig, ClientProtocol};
 use oci_client::secrets::RegistryAuth;
 use std::collections::{BTreeMap, BTreeSet};
@@ -233,7 +232,10 @@ impl RuntimeRealization for OciRealization {
 pub(crate) struct OciRuntimeProvider {
     provider: Name,
     cache: BlobCache,
-    client: Client,
+    /// How this provider speaks to registries. The client itself is built
+    /// when a registry is about to be asked, so a machine that cannot build
+    /// one is refused there, with a reason.
+    protocol: ClientProtocol,
     /// The engine-private registry credential this provider authenticates
     /// with. Anonymous for every ordinary construction; O6 is the one seam
     /// that supplies anything else, and it does so only in tests — a
@@ -299,19 +301,14 @@ impl OciRuntimeProvider {
         Self {
             provider: canonical("oci"),
             cache: BlobCache::open(cache_root),
-            // Infallible: no proxy and no extra certificates are configured,
-            // which are the only settings whose construction can fail.
-            client: Client::new(ClientConfig {
-                protocol,
-                ..ClientConfig::default()
-            }),
+            protocol,
             credentials,
         }
     }
 }
 
 impl fmt::Debug for OciRuntimeProvider {
-    /// Written out because `oci_client::Client` states nothing about itself,
+    /// Written out because a registry credential must never be printed,
     /// and a provider that could not be printed would make every value
     /// carrying one unprintable.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -356,13 +353,19 @@ impl RuntimeProvider for OciRuntimeProvider {
             }
         };
 
-        realize(
-            shared_runtime(),
-            &self.client,
-            &self.cache,
-            &source,
-            &self.credentials,
-        )
+        client(ClientConfig {
+            protocol: self.protocol.clone(),
+            ..ClientConfig::default()
+        })
+        .and_then(|client| {
+            realize(
+                shared_runtime(),
+                &client,
+                &self.cache,
+                &source,
+                &self.credentials,
+            )
+        })
         .map(|obtained| OciRealization::of(&source, obtained))
         .map_err(|unrealized| refused(&source, &unrealized))
     }
