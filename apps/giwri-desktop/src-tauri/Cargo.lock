@@ -1440,7 +1440,7 @@ dependencies = [
 
 [[package]]
 name = "giwri-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "giwri-domain",
@@ -1460,7 +1460,7 @@ dependencies = [
 
 [[package]]
 name = "giwri-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "giwri-cli",
  "giwri-grammar",
@@ -1473,7 +1473,7 @@ dependencies = [
 
 [[package]]
 name = "giwri-domain"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "serde",
@@ -1483,7 +1483,7 @@ dependencies = [
 
 [[package]]
 name = "giwri-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "giwri-domain",
  "giwri-grammar",
@@ -1504,7 +1504,7 @@ dependencies = [
 
 [[package]]
 name = "giwri-grammar"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "giwri-domain",
  "toml",
@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "giwri-history"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "giwri-domain",
  "giwri-grammar",
@@ -1522,7 +1522,7 @@ dependencies = [
 
 [[package]]
 name = "giwri-lore"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "giwri-domain",
  "giwri-grammar",
@@ -1534,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "giwri-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1542,7 +1542,7 @@ dependencies = [
 
 [[package]]
 name = "giwri-ritual"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "giwri-domain",
  "giwri-grammar",
@@ -1551,7 +1551,7 @@ dependencies = [
 
 [[package]]
 name = "giwri-sandbox"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "caps",
  "giwri-domain",
@@ -1564,7 +1564,7 @@ dependencies = [
 
 [[package]]
 name = "giwri-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "giwri-domain",
  "redb",
@@ -1573,7 +1573,7 @@ dependencies = [
 
 [[package]]
 name = "giwri-threshold"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nix",
 ]

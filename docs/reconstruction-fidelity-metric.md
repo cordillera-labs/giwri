@@ -5,7 +5,7 @@
 
 Ablative Reimplementation removes or withholds a bounded portion of a working implementation and reconstructs required behavior from surviving evidence. For that practice to be a research program rather than a demonstration, **reconstruction fidelity must be a predeclared, recomputable, replicate-comparable measurement** — defined before the first substantial experiment runs, so results cannot quietly select the metric that flatters them.
 
-This document defines that metric. It is a companion to [`empirical-agentic-graph-engineering.md`](empirical-agentic-graph-engineering.md) and is subject to the pre-registration, recomputability, and evidence-retention requirements in [`eage-paper-and-preliminary-results-plan.md`](eage-paper-and-preliminary-results-plan.md).
+This document defines that metric. It is a companion to [`empirical-agentic-graph-engineering.md`](research/empirical-agentic-graph-engineering.md) and is subject to the pre-registration, recomputability, and evidence-retention requirements in [`eage-paper-and-preliminary-results-plan.md`](research/eage-paper-and-preliminary-results-plan.md).
 
 ---
 
@@ -109,7 +109,7 @@ Rationale:
 - it directly tests the program's central disagreement with rewrite folklore — that the *unwritten* invariant mass in agent-generated code under a maintained evidence net is small;
 - it degrades gracefully to the raw divergence rate when adjudication budget runs out, with the degradation explicitly reported.
 
-All other components are co-reported. Substantial experiments predeclare the primary endpoint, replicate count, partition procedure, adjudication sampling, and analysis plan per the requirements in [`eage-paper-and-preliminary-results-plan.md`](eage-paper-and-preliminary-results-plan.md).
+All other components are co-reported. Substantial experiments predeclare the primary endpoint, replicate count, partition procedure, adjudication sampling, and analysis plan per the requirements in [`eage-paper-and-preliminary-results-plan.md`](research/eage-paper-and-preliminary-results-plan.md).
 
 ---
 
@@ -140,7 +140,7 @@ The cohort design maps directly onto frozen GIWRI semantics and should be realiz
 
 - **K replicates are a declared mapped expansion** over a preserved finite collection of attempt seeds, gathered for cohort scoring — exercising exactly the fan-out and gather semantics recently frozen (see [`control-execution-semantics.md`](control-execution-semantics.md)).
 - **Scoring runs as ordinary workflow nodes.** Witness-subset execution, differential drivers, mutation batteries, and complexity measurement are evaluator-shaped participants with declared inputs and effects — GIWRI remains semantically opaque to their purpose, per the design laws.
-- **Every reported number must be recomputable from immutable retained evidence**: the partition record, per-replicate scoring outputs, adjudication records, and mutation results are provenance-tracked artifacts, satisfying the recomputability requirement in [`eage-paper-and-preliminary-results-plan.md`](eage-paper-and-preliminary-results-plan.md).
+- **Every reported number must be recomputable from immutable retained evidence**: the partition record, per-replicate scoring outputs, adjudication records, and mutation results are provenance-tracked artifacts, satisfying the recomputability requirement in [`eage-paper-and-preliminary-results-plan.md`](research/eage-paper-and-preliminary-results-plan.md).
 - **The witness subset's invisibility is enforced structurally**, not by convention: the reconstruction branch's declared inputs simply do not include the witness partition. Immutable state is shared, mutable state is private; evidence the attempt must not see is evidence it is never handed.
 - The healthy baseline is a preserved project state; reconstruction attempts live in bounded descendant states per [`project-state-lineage-and-selection.md`](project-state-lineage-and-selection.md), and failed cohorts are ordinary history — Interment retires lineages, it does not erase the fossil record.
 

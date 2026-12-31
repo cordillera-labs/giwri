@@ -2,7 +2,7 @@
 
 ## Purpose
 
-**Superseded (2026-11-27), GIWRI mapping only:** where this analysis maps Corpbook behaviour onto GIWRI as an outcome that *routes* to a declared node or traverses a declared control edge, it uses the producer-routed (push) model GIWRI has since removed. In the current consumer-declared model the richer node declares a `when` over the producer's outcome; the producer names no successor. See [`../agent-plans/2026-11-07-consumer-declared-admission.md`](../agent-plans/2026-11-07-consumer-declared-admission.md) and [`conditional-outcomes-and-causal-eligibility.md`](conditional-outcomes-and-causal-eligibility.md). The archaeology itself is unchanged.
+**Superseded (2026-11-27), GIWRI mapping only:** where this analysis maps Corpbook behaviour onto GIWRI as an outcome that *routes* to a declared node or traverses a declared control edge, it uses the producer-routed (push) model GIWRI has since removed. In the current consumer-declared model the richer node declares a `when` over the producer's outcome; the producer names no successor. See [`../agent-plans/2026-11-07-consumer-declared-admission.md`](../../agent-plans/2026-11-07-consumer-declared-admission.md) and [`conditional-outcomes-and-causal-eligibility.md`](../conditional-outcomes-and-causal-eligibility.md). The archaeology itself is unchanged.
 
 This document analyzes the real multi-agent code-review workflow in `cordillera-labs/corpbook` as a **scarred workflow specimen** for GIWRI and Empirical Agentic Graph Engineering (EAGE). It is not a code-quality review of Corpbook, and it does not treat the implementation as canonical architecture.
 
@@ -64,9 +64,9 @@ Current authoritative branch: `cordillera-labs/giwri`, `agent/empirical-agentic-
 
 - `docs/control-execution-semantics.md`
 - `docs/technical-spec.md`
-- `docs/empirical-agentic-graph-engineering.md`
+- `docs/research/empirical-agentic-graph-engineering.md`
 - `docs/persistence-schema-freeze-requirements.md`
-- `docs/workflow-tooling-failure-matrix.md`
+- `docs/research/workflow-tooling-failure-matrix.md`
 - `docs/roadmap.md`
 
 ### Method

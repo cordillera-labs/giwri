@@ -42,9 +42,7 @@ jobs:
   screenshot:
     name: native-tauri-screenshot
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
-    # As for the CI desktop job. The capture runs the app under Xvfb, which
-    # tauri-build includes (setup-scripts, ci-runner/README.md).
-    runs-on: [self-hosted, linux, tauri-build]
+    runs-on: ubuntu-24.04
     env:
       # Secrets cannot be referenced directly from a step-level `if`; expose
       # only presence/value to this same-repository job and gate on env below.
@@ -60,13 +58,13 @@ jobs:
       - name: pnpm for the desktop application
         uses: pnpm/action-setup@v4
 
-      - name: Install Rust toolchain
+      - name: Host libraries, and the display the capture runs under
         run: |
-          command -v rustup >/dev/null 2>&1 || \
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev xvfb
+      - name: Rust toolchain
+        uses: ./.github/actions/cargo-tools
 
       - name: Python screenshot runtime
         run: |
@@ -229,7 +227,7 @@ jobs:
           <!-- giwri-native-tauri-screenshot -->
           ### Native Tauri screenshots
 
-          Captured from the real GIWRI Tauri/WebKitGTK window. These are native GitHub attachments, so they render inline for repository members even though GIWRI is private.
+          Captured from the real GIWRI Tauri/WebKitGTK window. These are native GitHub attachments, so they render inline.
 
           | First run — Subdued | First run — Ritual | First run — Deranged |
           | --- | --- | --- |

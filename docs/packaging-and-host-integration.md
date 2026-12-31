@@ -448,7 +448,7 @@ refused something.
 ### Install
 
 ```sh
-sudo apt install ./giwri_0.1.0-1_amd64.deb
+sudo apt install ./giwri_*_amd64.deb
 ```
 
 The package's `postinst` loads the profile on configure, when AppArmor is
@@ -648,9 +648,8 @@ rewrites the `target/release/` asset paths declared in `crates/giwri-cli/Cargo.t
 to that directory when it is given the same `--target`. Omitting it from either
 command leaves the two looking in different places.
 
-Package **construction** is ordinary unprivileged build work. It may run on a
-self-hosted or ephemeral runner as long as that runner provides the declared
-build baseline and the job does not install the resulting package, load kernel
+Package **construction** is ordinary unprivileged build work. It may run on
+any machine that provides the declared build baseline, as long as the job does not install the resulting package, load kernel
 policy, or modify host-wide security configuration. The runner choice for this
 archive-construction step is operational, not part of GIWRI's execution
 semantics.
@@ -670,6 +669,11 @@ a GitHub Release. Pull requests run the quality and coverage gates alone.
 ones intended for distribution, and a new line needs no workflow change. A
 rolling release's tag moves to the revision its package was built from, and
 rerunning an older build does not put an older package back.
+
+To release a version, set `version` in `Cargo.toml` (and the desktop crate's
+two), describe it under `## <version>` in `CHANGELOG.md`, merge that, and push
+the tag `v<version>`. The section becomes the release's notes. A tag whose
+package has another version, or that has no section, publishes nothing.
 
 The job requires the quality, test and coverage gates to pass on the same
 revision. A packaging defect therefore surfaces on `main`, one merge after the

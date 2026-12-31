@@ -217,7 +217,7 @@ GIWRI adaptation:
 - workflow-definition history remains engine-authoritative and outside workflow CAS/reclamation authority;
 - exact revision identity and longitudinal identity are separate questions.
 
-See [`workflow-definition-lineage.md`](workflow-definition-lineage.md).
+See [`workflow-definition-lineage.md`](../workflow-definition-lineage.md).
 
 ## Reference workflows for mechanism comparison
 

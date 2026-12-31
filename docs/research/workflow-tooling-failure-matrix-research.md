@@ -486,7 +486,7 @@ Do not reopen the V1 static graph. Reserve enough identity/versioning space to l
 
 ### Q4 — What is the minimum effect contract?
 
-**Superseded architecture note (2026-08-29):** the generic path-shaped `effect` binding identified here was rejected before schema freeze. Waking external-effect authority is now separate from filesystem bindings and is introduced through concrete capabilities or typed interfaces; persistent filesystem mutation crosses through Capture/Publish. For each future typed effect interface, decide which durable facts are necessary for retries and explainability — for example interface/resource identity, authority extent, confirmation state, or adapter-specific reconciliation evidence — without assuming a generic filesystem path or generic operation taxonomy. See [`effect-authority-semantics.md`](effect-authority-semantics.md).
+**Superseded architecture note (2026-08-29):** the generic path-shaped `effect` binding identified here was rejected before schema freeze. Waking external-effect authority is now separate from filesystem bindings and is introduced through concrete capabilities or typed interfaces; persistent filesystem mutation crosses through Capture/Publish. For each future typed effect interface, decide which durable facts are necessary for retries and explainability — for example interface/resource identity, authority extent, confirmation state, or adapter-specific reconciliation evidence — without assuming a generic filesystem path or generic operation taxonomy. See [`effect-authority-semantics.md`](../effect-authority-semantics.md).
 
 ### Q5 — What does `Evidence` reuse mean across time/environment drift?
 

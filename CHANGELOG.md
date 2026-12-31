@@ -1,0 +1,42 @@
+# Changelog
+
+GIWRI is an early alpha: any release may change commands, file formats and
+recorded history.
+
+## 0.2.0
+
+**Fan out and gather**
+
+- An Expansion runs one step per item of a list, and a Gather waits for them all
+  and decides on the results together. A resumed run keeps the same items and
+  repeats none that finished. See `examples/parallel-tests`.
+
+**When things go wrong**
+
+- `retry` runs a step again after a failure you name as temporary.
+- `giwri check` reports steps with network access that do not say whether
+  running them twice is safe. Interrupting one holds its run for good.
+- A run that cannot be resumed says which step holds it and what to do.
+
+**Seeing what happened**
+
+- `giwri report` draws a run as a tree, and `--latest` finds the last one.
+- `giwri show` prints what a step printed and produced.
+- `giwri status` and `giwri list runs` say how each run stands, and history can
+  be read while a run is going.
+
+**Getting results out**
+
+- A result can be merged into the project's own files, by hand or as the last
+  step of a Ritual. Edits made during the run are kept.
+
+**Examples and packaging**
+
+- The Codex and Claude Code loop checks and reviews each attempt, then merges
+  the accepted change.
+- Caches work on kernels that mount overlays with `nofollow` by default.
+- Documentation starts at `docs/using-giwri.md`.
+
+## 0.1.0
+
+First release.

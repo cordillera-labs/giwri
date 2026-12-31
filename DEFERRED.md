@@ -510,7 +510,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Deferred from:** `agent-plans/2026-09-01-duplication-gate.md`, checklist items 3.3 and 5.2 — both since resolved for the runner that serves CI.
 - **What remains:** When the second self-hosted runner (the no-AVX host) returns to service, give its runner environment node (>= 18) and npm the way zebes got them — a stable node bin directory (fnm's `aliases/default`, or a system install) on the runner service's PATH, not a shell-session multishell path — so the `Duplication ratchet (report-only)` step does not go quietly red there under `continue-on-error`.
 - **Why deferred:** The runner has taken no jobs across the 40 workflow runs preceding 2026-09-02 — it is out of service entirely, so it cannot currently produce the silent-red state, and its host is not reachable from this checkout. zebes was provisioned on 2026-09-02 and CI run 33587912047 confirmed the step's first genuine verdict (`production 0.81% … steady against the 0.81% baseline`).
-- **Status:** Pending (blocked on the runner returning to service)
+- **Status:** Closed (2026-12-30): CI runs only on GitHub-hosted machines, which keep nothing between jobs.
 
 ## M2.3 N0 residual evidence (2026-09-02)
 - **Deferred from:** `agent-plans/2026-09-01-m2.3-n0-nix-tooling-spike.md`, "Measured evidence"; N0 of `agent-plans/2026-08-27-m2.3-nix-runtime-provider-plan.md`. The bulk of the originally deferred N0 evidence was measured on 2026-09-02 after the first Nix host arrived; this entry carries what those probe runs could not cover.
@@ -760,7 +760,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Deferred from:** `agent-plans/2026-09-05-ci-docs-only-fast-path-and-job-split.md`, checklist §6, final item.
 - **What remains:** Measure the persistent `_work` clone's on-disk size on both self-hosted runners (`zebes`, `phobos`) before and after a `classify` run that exercises the deepen loop, to confirm the accumulated shallow-history growth (up to `--deepen=50 × N` per run, never pruned by the next `fetch-depth: 1` checkout) stays within an acceptable bound; add `git gc --prune=now` after the deepen loop if it does not.
 - **Why deferred:** This requires shell access to the runner hosts' `_work` directories, which a CI-triggering agent does not have; it is a runner-host measurement, not something a workflow run's own logs can report. this plan's live validation instead confirmed the deepen sequence's *correctness* (`scripts/ci-classify.test.sh`'s shallow-clone and complete-clone fixtures), not its accumulated disk cost over repeated real runs.
-- **Status:** Pending
+- **Status:** Closed (2026-12-30): CI runs only on GitHub-hosted machines, which keep nothing between jobs.
 
 ## Branch-protection required-check verification for the CI job split (2026-09-06)
 - **Deferred from:** `agent-plans/2026-09-05-ci-docs-only-fast-path-and-job-split.md`, checklist §4, first item (and rule 5, which names the hand-operated branch-protection step this plan does not perform).
@@ -819,8 +819,8 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Deferred from:** `docs/architecture-test-contract-assessment.md` backlog item 29 and section 7; the measured half of "A kernel-specimen suite that reports its unmeasured criteria" above.
 - **What was decided:** The kernel specimens probe the host themselves and skip when a probe fails. The kernel ships its own conformance for the mechanisms GIWRI composes — `tools/testing/selftests/landlock` and `seccomp` — and running those on a runner first makes "unsupported host" a measured fact about that host rather than a probe's inference, and separates a host that lacks Landlock from a host whose Landlock is broken.
 - **What remains:** A runner-setup step that builds the two kselftest directories for the running kernel and records their result as the host qualification the section-7 table reads; the specimen suite's reporting change (the entry above) then has a measured qualification to report against.
-- **Why deferred:** Runner provisioning work on the self-hosted hosts, which the CI-triggering agent cannot perform; the reporting change it pairs with is itself deferred.
-- **Prerequisite:** Shell access to the runners; the reporting mechanism in the entry above.
+- **Why deferred:** CI's hosted machines run whichever kernel GitHub ships that week, so a result there qualifies one job, not a host; the reporting change it pairs with is itself deferred.
+- **Prerequisite:** A host whose kernel is held constant; the reporting mechanism in the entry above.
 - **Status:** Pending
 
 

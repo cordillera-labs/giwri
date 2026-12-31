@@ -1,6 +1,6 @@
 [package]
 name = "giwri-desktop"
-version = "0.1.0"
+version = "0.2.0"
 # Spelled out rather than inherited: this crate is a satellite workspace (see
 # the `[workspace]` table at the bottom), so there is no parent to inherit
 # `[workspace.package]` from.

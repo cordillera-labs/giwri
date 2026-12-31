@@ -5,7 +5,7 @@ it demonstrates, how to run it, and which questions to ask the recorded history
 afterward. Every example is written on the consumer-declared `0.6.0` surface:
 a Summon declares what it reads and when it runs, and no Summon names its
 successors. The walkthroughs that share project state are ordered;
-`bounded-review` and `feature-loop` are standalone.
+`bounded-review`, `feature-loop` and `parallel-tests` are standalone.
 
 | Example | Demonstrates |
 |---|---|
@@ -13,6 +13,7 @@ successors. The walkthroughs that share project state are ordered;
 | [`bounded-review/`](bounded-review/) | An invocation-bounded review loop: loop state selected by the engine, parallel branches joined by their consumer, a gate's outcome labels admitting the next visit or the exit, a continuation-only Summon, and a handled exhaustion |
 | [`composed-feature-loop/`](composed-feature-loop/) | One Ritual from three files: a parent with `build` and `test` Alcoves, filled through `giwri.toml` by two imported Rituals that also run on their own, with runs pinned to the fill texts |
 | [`feature-loop/`](feature-loop/) | Three nested loops with fresh budgets per outer round, a fail-fast test group, code reviews fanned out over a collection and gathered with count outcomes, previous-visit inputs, and handled and unhandled exhaustion |
+| [`parallel-tests/`](parallel-tests/) | A CI-shaped run: every test suite as its own step, several at once, gathered into one pass or fail |
 | [`hermetic-hello/`](hermetic-hello/) | An OCI-realized Runtime executing under the real sandbox, with retained provenance |
 | [`secret-delivery/`](secret-delivery/) | A declared payload secret resolved through engine-private authority, and the truthful refusal when none is configured |
 | [`least-authority/`](least-authority/) | Three Runtimes with three authority envelopes: each Summon receives only what its own Runtime declares |

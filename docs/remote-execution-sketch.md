@@ -14,7 +14,7 @@ authoritative document disagree, the authoritative document wins.
 
 Wide fan-out is the workload a hosted executor pool would serve: the
 "20,000 short replicas with only four executors" row of
-[`workflow-tooling-failure-matrix.md`](workflow-tooling-failure-matrix.md), and
+[`workflow-tooling-failure-matrix.md`](research/workflow-tooling-failure-matrix.md), and
 the many-replicate runs per graph variant that the EAGE research program needs
 as evidence. A platform that starts thousands of isolated instances on demand
 would raise useful local concurrency without GIWRI operating a cluster.

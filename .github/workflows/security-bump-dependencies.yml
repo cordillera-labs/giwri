@@ -22,24 +22,12 @@ concurrency:
 jobs:
   patch:
     if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
           ref: main
-      - name: Python with tomllib for the Cargo report parser
-        # scripts/security-bump-cargo-report.py reads each workspace's
-        # deny.toml with stdlib tomllib (python >= 3.11), and `[self-hosted,
-        # linux]` may be a runner whose python3 is older. Provisioned through
-        # uv exactly as ci.yml's quality-checks job does, which explains why.
-        run: |
-          command -v uv >/dev/null 2>&1 || \
-            curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.local/bin:$PATH"
-          uv python install 3.12
-          dirname "$(uv python find 3.12)" >> "$GITHUB_PATH"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -54,22 +42,10 @@ jobs:
         id: remediation
         run: bash ./scripts/security-bump-pnpm.sh
 
-      - name: Install pinned RustSec audit and policy tooling
-        run: |
-          command -v rustup >/dev/null 2>&1 || \
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install
-          # A persistent runner may hold a binary Cargo has no record of
-          # installing, and `cargo install` refuses to replace one unless
-          # forced. Forcing always would rebuild both tools every day.
-          install_pinned() {
-            [ "$(cargo "${1#cargo-}" --version 2>/dev/null | awk '{print $2}')" = "$2" ] ||
-              cargo install --force "$1" --version "=$2" --locked
-          }
-          install_pinned cargo-audit 0.22.2
-          install_pinned cargo-deny 0.20.2
+      - name: Rust toolchain, pinned RustSec audit and policy tooling
+        uses: ./.github/actions/cargo-tools
+        with:
+          tools: cargo-audit@0.22.2 cargo-deny@0.20.2
 
       - name: Test Cargo updater against adversarial audit fixtures
         run: bash ./scripts/security-bump-cargo.test.sh
