@@ -1,0 +1,70 @@
+# Plan: Try GIWRI on its own repository's checks
+
+**Date:** 2026-12-31
+**Status:** In Progress
+**Scope:** The device links a sandboxed step is missing, one Ritual that runs this repository's static checks, and a CI job that runs it beside the existing checks without deciding anything.
+**Consumes:** `2026-12-31-shared-memory-in-the-sandbox.md`, for how a change to what a step can see is recorded and tested.
+**Does not implement:** replacing any existing check, self-hosted runners, sandboxes inside sandboxes, or running the smoke, test, coverage and desktop jobs through GIWRI.
+
+## Why
+
+GIWRI's first users will want it for CI. Its own repository is the nearest real case, and trying it finds gaps early: the first attempt found one (below). It is not expected to be faster at first. What has to be measured is whether skipping unchanged checks saves more than loading the saved results costs.
+
+## What a trial run showed
+
+In the development container, with this repository's own tree:
+
+- **`scripts/rules-check.sh` cannot run in a sandboxed step.** Bash's `<(...)` opens `/dev/fd/63`, and the sandbox's `/dev` holds only `full`, `null`, `random`, `shm`, `urandom` and `zero`. `/dev/stdout` and `/dev/stderr` are missing too. A step cannot add them, because `/dev` is not writable.
+- **`.git` is never captured**, by design, and the script asks Git for the file list. Running `git init` and `git add -A` in a scratch copy is meant to stand in; the script stopped at the missing `/dev/fd` before proving it. (With step 2 in place, the unmodified script passes this way.)
+- **The official Rust image has no rustfmt or Clippy.**
+- With the published 0.2.1 and `buildpack-deps:bookworm-scm`, the failing run took 8.8s the first time and 2.0s the second. `.giwri` was then 550 MB, of which the prepared image was 488 MB.
+- **A step with network access cannot use `reuse = "exact"`.** Clippy and the dependency checks download things, so skipping them needs the download in a step of its own.
+
+The smoke, test and coverage jobs stay out because their tests start sandboxes, and a sandboxed step may not create one.
+
+## Decisions
+
+1. **Add `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr`** as links to `/proc/self/fd` and its first three entries, as container runtimes provide. They name only files the process already holds. Building it showed the links alone are not enough: a step's streams are the engine's files outside its root, and Landlock refuses to open them again. Each stream gets its own rule, write-only for output and read-only for input.
+2. **This changes what a step can see**, so the exact-reuse key layout moves again and older results are not reused.
+3. **The trial uses a published GIWRI release**, pinned by version and checksum, so a broken change is not judged by itself.
+4. **The job reports and never blocks.** `quality` does not depend on it.
+5. **Nothing is replaced** until step 5's numbers are in and the owner decides.
+
+## Implementation checklist
+
+### 1. Tests first
+
+- [x] Sandbox: Bash process substitution works; writing to `/dev/stdout` and `/dev/stderr` reaches the captured streams, whether captured, discarded or limited; reading `/dev/stdin` gives the declared input. For both payload identities.
+- [x] Sandbox: `/dev` stays unwritable, the links cannot be replaced, and `/dev/fd` shows only the process's own files.
+- [x] Reuse: a result recorded under the previous layout is not substituted.
+- [ ] CI graph: the trial job runs on GitHub's machines, and `quality` and `package` do not depend on it.
+
+### 2. The missing device links
+
+- [x] Create the links in the sandbox helper, reported at the existing `device-nodes` setup step.
+- [x] Move the exact-reuse key layout and its pinned keys.
+- [x] Update `docs/execution-sandbox-isolation.md`, `docs/using-giwri.md` and `CHANGELOG.md`.
+- [ ] Release it, since the trial uses a published version.
+
+### 3. The Ritual
+
+- [ ] Add a Ritual with one independent step per check: repository rules, formatting, duplication, Clippy and dependency checks. Pin its image by digest.
+- [ ] Choose how rustfmt and Clippy reach the steps: install them in a networked step with a `cache`, or build a project image. Prefer the first, which publishes nothing.
+- [ ] Give the steps without network `reuse = "exact"` and only the paths they read, so a documentation change does not run Clippy again.
+- [ ] Put downloads in their own networked step whose output is the same for the same lock files (`cargo vendor --locked`), and show that a second run reuses Clippy's result.
+- [ ] Prove each step can fail: break one file for each check and see that step, and only that step, go red.
+- [ ] Say in `CONTRIBUTING.md` how to run it locally.
+
+### 4. The trial job
+
+- [ ] Add a job that installs the pinned release, restores `.giwri`, runs the Ritual and saves `.giwri`. GitHub keeps a pull request's cache away from `main`.
+- [ ] Prune what is not needed before saving, and record the saved size. GitHub allows 10 GB per repository.
+
+### 5. Measure and decide
+
+- [ ] Over at least ten pull request runs, record the time to restore, run and save; how many steps were skipped; and any disagreement with the existing checks.
+- [ ] Record the numbers here and recommend one: replace the matching checks, keep it for local use only, or remove the job.
+
+### 6. Validation
+
+- [ ] Architecture checks, formatting, pedantic Clippy, the complete workspace tests, and `scripts/coverage.sh`.

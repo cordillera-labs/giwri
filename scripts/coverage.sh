@@ -62,6 +62,13 @@ fi
 # Keep the property enforced here: any genuinely unexecuted line has a `DA:<line>,0`
 # record, which fails the gate and is printed. Revisit this comparison if the
 # LLVM exporter changes its line semantics.
+# Each binary's tests run in one process per core rather than one thread per
+# core; scripts/coverage-runner.sh says why. Those processes share a few profile
+# files per binary, where one file each would take gigabytes.
+host="$(rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')"
+export "CARGO_TARGET_${host}_RUNNER=bash $(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/coverage-runner.sh"
+export LLVM_PROFILE_FILE_NAME="giwri-%4m.profraw"
+
 cargo llvm-cov \
   --workspace \
   --all-features \

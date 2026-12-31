@@ -16,7 +16,6 @@ use giwri_ritual::{
     derive_result_alphabets,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
 
 fn cases() -> Vec<toml::Value> {
     let document: toml::Value =
@@ -218,30 +217,41 @@ fn disagreement(case: &toml::Value) -> Option<String> {
         .or(misplaced.then_some(misplacement))
 }
 
-#[test]
-fn verdicts_match_the_reference_model() {
-    let cases = cases();
-    // Cases differ by orders of magnitude in cost, so each thread takes the
-    // next one.
-    let queue = Mutex::new(cases.iter());
-    let next = || queue.lock().unwrap().next();
-    let disagreements: Vec<String> = std::thread::scope(|scope| {
-        let threads: Vec<_> = (0..4)
-            .map(|_| {
-                scope.spawn(|| {
-                    std::iter::from_fn(next)
-                        .filter_map(disagreement)
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        threads
-            .into_iter()
-            .flat_map(|thread| thread.join().unwrap())
-            .collect()
-    });
+/// How many tests the cases are dealt out to. They are separate tests rather
+/// than threads of one, because threads are slow under coverage
+/// (`scripts/coverage-runner.sh`).
+const HANDS: usize = 4;
+
+/// Checks every `HANDS`th case, from the `hand`th on.
+fn verdicts_match_in(hand: usize) {
+    let disagreements: Vec<String> = cases()
+        .iter()
+        .skip(hand)
+        .step_by(HANDS)
+        .filter_map(disagreement)
+        .collect();
     assert_eq!(disagreements, [] as [String; 0]);
 }
+
+/// One test for each hand; the array's length holds them to `HANDS`.
+macro_rules! verdicts_match_the_reference_model {
+    ($($name:ident = $hand:literal),*) => {
+        const _: [usize; HANDS] = [$($hand),*];
+        $(
+            #[test]
+            fn $name() {
+                verdicts_match_in($hand);
+            }
+        )*
+    };
+}
+
+verdicts_match_the_reference_model!(
+    verdicts_match_the_reference_model_first_hand = 0,
+    verdicts_match_the_reference_model_second_hand = 1,
+    verdicts_match_the_reference_model_third_hand = 2,
+    verdicts_match_the_reference_model_fourth_hand = 3
+);
 
 #[test]
 fn the_fixture_holds_every_specimen_and_the_default_verdicts() {

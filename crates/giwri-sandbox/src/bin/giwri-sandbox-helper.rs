@@ -65,7 +65,7 @@ mod linux {
     use giwri_threshold::process::GroupMember;
     use std::fs::{self, File, OpenOptions};
     use std::io::Write as _;
-    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _, symlink};
     use std::path::{Path, PathBuf};
     use std::process::{Command, ExitCode, Stdio};
     use std::sync::Arc;
@@ -91,6 +91,15 @@ mod linux {
     /// `/dev` rather than created, since creating them needs `CAP_MKNOD` the
     /// namespace may not carry.
     const DEVICE_NODES: [&str; 5] = ["null", "zero", "full", "random", "urandom"];
+
+    /// The names in `/dev` for what a process already holds open, each with
+    /// what it links to. A shell's process substitution opens `/dev/fd/<n>`.
+    const DESCRIPTOR_LINKS: [(&str, &str); 4] = [
+        ("fd", "/proc/self/fd"),
+        ("stdin", "/proc/self/fd/0"),
+        ("stdout", "/proc/self/fd/1"),
+        ("stderr", "/proc/self/fd/2"),
+    ];
 
     /// The fixed bound on the sandbox's own root tmpfs.
     ///
@@ -418,40 +427,37 @@ mod linux {
 
     /// Where the payload's own streams go, opened while the paths still resolve.
     struct Streams {
-        input: Stdio,
-        out: Stdio,
-        err: Stdio,
+        input: Option<File>,
+        out: Option<File>,
+        err: Option<File>,
     }
 
-    fn open(routing: &OutputRouting) -> Staged<Stdio> {
+    fn open(routing: &OutputRouting) -> Staged<Option<File>> {
         match routing {
-            OutputRouting::Discard => Ok(Stdio::null()),
+            OutputRouting::Discard => Ok(None),
             // Opened before the pivot, so the payload inherits a descriptor onto a
             // file whose path it can no longer name, let alone reach.
-            OutputRouting::File(path) => {
-                Ok(Stdio::from(at(SetupStep::BindSource, File::create(path))?))
-            }
+            OutputRouting::File(path) => at(SetupStep::BindSource, File::create(path)).map(Some),
             // The same place and the same rule, and deliberately not
             // `File::create`: an `O_CREAT` would quietly make an ordinary file
             // if the FIFO the engine promised were missing, and the payload
             // would write into something nobody is draining under a record
             // saying its capture was enforced.
-            OutputRouting::Pipe(path) => Ok(Stdio::from(at(
+            OutputRouting::Pipe(path) => at(
                 SetupStep::BindSource,
                 OpenOptions::new().write(true).open(path),
-            )?)),
+            )
+            .map(Some),
         }
     }
 
     /// Where the payload reads its standard input from, opened here for the
     /// same reason: stage 2's own standard input is the protocol request, so a
     /// payload's is opened for it rather than inherited.
-    fn source(routing: &InputRouting) -> Staged<Stdio> {
+    fn source(routing: &InputRouting) -> Staged<Option<File>> {
         match routing {
-            InputRouting::Null => Ok(Stdio::null()),
-            InputRouting::File(path) => {
-                Ok(Stdio::from(at(SetupStep::BindSource, File::open(path))?))
-            }
+            InputRouting::Null => Ok(None),
+            InputRouting::File(path) => at(SetupStep::BindSource, File::open(path)).map(Some),
         }
     }
 
@@ -542,7 +548,7 @@ mod linux {
         )?;
 
         pivot(root)?;
-        confine(spec)?;
+        confine(spec, &streams)?;
         Ok((streams, fallbacks))
     }
 
@@ -992,6 +998,9 @@ mod linux {
                 ),
             )?;
         }
+        for (name, held) in DESCRIPTOR_LINKS {
+            at(SetupStep::DeviceNodes, symlink(held, dev.join(name)))?;
+        }
         Ok(())
     }
 
@@ -1111,7 +1120,7 @@ mod linux {
     /// privilege and is inherited across the transition, so applying it as the
     /// payload identity confines the payload exactly as applying it earlier
     /// would have.
-    fn confine(spec: &SandboxSpec) -> Staged<()> {
+    fn confine(spec: &SandboxSpec, streams: &Streams) -> Staged<()> {
         for (ceiling, value) in spec.ceilings() {
             let resource = match ceiling {
                 ResourceCeiling::CpuSeconds => Resource::RLIMIT_CPU,
@@ -1129,7 +1138,7 @@ mod linux {
 
         at(SetupStep::HostName, sethostname(SANDBOX_HOST_NAME))?;
         enter_payload_identity(spec)?;
-        apply_landlock(spec)?;
+        apply_landlock(spec, streams)?;
         at(
             SetupStep::WorkingDirectory,
             chdir(spec.working_directory().as_node()),
@@ -1205,7 +1214,7 @@ mod linux {
     /// The S11 spike measured exactly that, and measured the ruleset closing it at
     /// no observable cost. A kernel that will not enforce it is therefore a
     /// degraded configuration to be reported, not one to proceed on.
-    fn apply_landlock(spec: &SandboxSpec) -> Staged<()> {
+    fn apply_landlock(spec: &SandboxSpec, streams: &Streams) -> Staged<()> {
         use landlock::{
             ABI, Access, AccessFs, PathBeneath, PathFd, Ruleset, RulesetAttr, RulesetCreatedAttr,
             RulesetStatus,
@@ -1272,6 +1281,23 @@ mod linux {
             ruleset = at(SetupStep::Landlock, ruleset.add_rule(rule))?;
         }
 
+        // The streams the payload inherits stand outside its root, so opening
+        // one again by `/dev/stdout` needs a rule of its own. Each allows only
+        // what the inherited descriptor already does: the input file is the
+        // engine's, and nothing here may let a payload write it.
+        for (stream, access) in [
+            (&streams.input, AccessFs::ReadFile),
+            (&streams.out, AccessFs::WriteFile),
+            (&streams.err, AccessFs::WriteFile),
+        ] {
+            if let Some(stream) = stream {
+                ruleset = at(
+                    SetupStep::Landlock,
+                    ruleset.add_rule(PathBeneath::new(stream, access)),
+                )?;
+            }
+        }
+
         let status = at(SetupStep::Landlock, ruleset.restrict_self())?;
         if status.ruleset == RulesetStatus::NotEnforced {
             return Err(StepFailure {
@@ -1299,9 +1325,9 @@ mod linux {
         let mut launching = Command::new(program);
         launching
             .args(arguments)
-            .stdin(streams.input)
-            .stdout(streams.out)
-            .stderr(streams.err)
+            .stdin(streams.input.map_or_else(Stdio::null, Stdio::from))
+            .stdout(streams.out.map_or_else(Stdio::null, Stdio::from))
+            .stderr(streams.err.map_or_else(Stdio::null, Stdio::from))
             .env_clear()
             .envs(spec.environment())
             .envs(

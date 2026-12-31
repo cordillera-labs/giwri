@@ -67,7 +67,7 @@ Everything in this table is implemented and exercised. Components considered for
 | Component | Role |
 | --- | --- |
 | **`nix` crate** | Safe Rust wrappers for `unshare(2)` with `CLONE_NEWUSER \| CLONE_NEWNS \| CLONE_NEWPID \| CLONE_NEWIPC \| CLONE_NEWUTS` (plus `CLONE_NEWNET` when network authority is denied), `pivot_root(2)`, `mount(2)`, `umount2(2)`, `prctl(PR_SET_PDEATHSIG)`, `setrlimit(2)`, `sethostname(2)`, `kill(2)`, `waitpid(2)`. Provides the namespace and mount isolation that defines the sandbox boundary. Maintained by the `nix-rust` team; the S11 spike verified that every wrapper the composition needs is a safe `fn`. |
-| **`landlock` crate** | Official upstream Rust binding for the Landlock LSM (Linux 5.13+), used at ABI V5. Unprivileged, no-root filesystem access control applied after the root is constructed: read-only on `/`, read-write on `/tmp`, the home, `/dev/shm`, each device node in `/dev`, and each materialized writable filesystem scope. Waking effects are not generic filesystem scopes; a typed effect adapter that needs a device/socket mount must add only that selected facility. **Load-bearing, not defense in depth** — see below. Official project from the Landlock kernel maintainers. |
+| **`landlock` crate** | Official upstream Rust binding for the Landlock LSM (Linux 5.13+), used at ABI V5. Unprivileged, no-root filesystem access control applied after the root is constructed: read-only on `/`, read-write on `/tmp`, the home, `/dev/shm`, each device node in `/dev`, and each materialized writable filesystem scope, plus write-only on the payload's own output streams and read-only on its input. Waking effects are not generic filesystem scopes; a typed effect adapter that needs a device/socket mount must add only that selected facility. **Load-bearing, not defense in depth** — see below. Official project from the Landlock kernel maintainers. |
 | **`setrlimit`** | The per-*process* ceiling seam: CPU time, address space, file size, descriptors, processes, core size. The helper applies every ceiling the specification carries, and R0 measured what each one then bounds — see [Measured per-Waking ceiling mechanisms](#measured-per-waking-ceiling-mechanisms). Only the core-file slot is Waking-scoped in the sense the public vocabulary needs, and it is the only one the executor populates, at zero, for every Waking. The other five are per-process hardening whose sum over a Waking's processes is unbounded; a later plan that wants them applied adds the constant, its envelope record and its constancy test together. |
 
 The layer is a few thousand lines of safe Rust across the crate and its helper binary. Each piece is individually testable and replaceable, and the whole of it sits behind one `Sandbox` trait so the mechanism can be replaced without the Waking lifecycle learning anything about namespaces.
@@ -216,7 +216,8 @@ stage 2  (the same binary, PID 1 of the new PID namespace)
         |      directory); bind its tmp/ at /tmp and its home/ at
         |      /home/giwri; detach the staging mount
         |    bind each materialized filesystem scope; remount read-only scopes MS_RDONLY
-        |    minimal /dev (null, zero, full, random, urandom)
+        |    minimal /dev (null, zero, full, random, urandom), and links
+        |      fd, stdin, stdout, stderr into /proc/self/fd
         |    tmpfs /dev/shm under the recorded bound (1777)
         |    GIWRI's generated /etc from its fixed template (0755 dir, 0644 files)
         |    tmpfs the secret facility (0700); write its files (0600)
@@ -249,6 +250,16 @@ kernel did not take the bound. Landlock grants the payload that directory and
 nothing else new under `/dev`. It is in memory because it has to be: measured
 2026-12-31, a C library of version 2.31 refuses every semaphore with `ENOSYS`
 when `/dev/shm` is a directory on ext4, where 2.41 accepts it.
+
+**[Added 2026-12-31]** `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr`
+link to `/proc/self/fd` and its first three entries, as container runtimes
+provide them. Without `/dev/fd` a shell's process substitution, `<(...)`, failed
+with `ENOENT`. The links name only what the process already holds open. A
+payload's captured streams are the engine's own files, outside its root, so
+Landlock refuses to open one again by name; each routed stream therefore has a
+rule of its own, allowing only what the inherited descriptor does: reading the
+input, writing the output. The input is the engine's file rather than a copy, so
+that it cannot be opened for writing is asserted.
 
 Waking external-effect authority is not a materialized filesystem scope. If a concrete typed effect adapter exposes a process-visible facility, that adapter must add the selected facility to the private root, descriptor table, namespace, or broker configuration explicitly and define its authority; the generic filesystem scope machinery does not manufacture an effect surface.
 

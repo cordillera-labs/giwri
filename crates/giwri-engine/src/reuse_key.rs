@@ -89,8 +89,9 @@ use std::fmt;
 /// differently), which is the same reasoning layout 4 bumped on. Layout 6
 /// adds the selected payload identity to the envelope. Layout 7 marks a
 /// kernel-sandboxed payload gaining a private `/dev/shm`, whose bound the
-/// envelope states.
-pub const REUSE_KEY_LAYOUT: i32 = 7;
+/// envelope states. Layout 8 marks one gaining `/dev/fd`, `/dev/stdin`,
+/// `/dev/stdout` and `/dev/stderr`.
+pub const REUSE_KEY_LAYOUT: i32 = 8;
 
 /// One resolved input, as the payload could observe it.
 ///
@@ -498,7 +499,7 @@ mod tests {
                 r#""inputs":[{{"access":"read","target":"/in/source.txt","value":"{}"}}]"#,
                 digest(b"the source")
             ),
-            r#""layout":7"#,
+            r#""layout":8"#,
             r#""runtime":"sha256:abcdef""#,
             r#""secrets":[{"delivery":"file","destination":"token","reference":"agent-api"}]"#,
             r#""slots":{"report":{"adapter":{"kind":"path","path":"/dist/report.txt"},"kind":"file"}}"#,
@@ -513,11 +514,11 @@ mod tests {
             "a payload whose standard input is empty reads nothing, and a null would claim \
              it reads something unnamed"
         );
-        assert_eq!(REUSE_KEY_LAYOUT, 7);
+        assert_eq!(REUSE_KEY_LAYOUT, 8);
         assert!(!rendered.contains("gate_selectors"));
         assert_eq!(
             body().key().to_string(),
-            "reuse-key:b3:22770bb0da9cdbeb4d757e90f19b306fa2d9085f5d08072a332b81377ab1a42c"
+            "reuse-key:b3:87d49e1b8496c3005317929d197b492f1319acc1607cd087c61bd9ddaa4d1081"
         );
         assert_eq!(body().key().digest().domain(), DigestDomain::ReuseKey);
         assert_eq!(body(), body().clone());
@@ -720,7 +721,7 @@ mod tests {
         );
         assert_eq!(
             classified.key().to_string(),
-            "reuse-key:b3:318376d59182fec008f248548bd167751ad33f67974162936c79085e73e720d1"
+            "reuse-key:b3:5f9786477d4b58db1a9381c6c2f6e1927aa9b3842c85ec33e466be496f497afe"
         );
     }
 

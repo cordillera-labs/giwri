@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Witness CI's smoke-before-expensive-gates and hosted-runner contracts.
+"""Witness CI's preflight-before-expensive-gates and hosted-runner contracts.
 
 Read this repository's intentionally small YAML job structure without pulling
 a YAML package into quality-preflight. The checks below cover only the job
@@ -71,13 +71,6 @@ def violations(source: str) -> list[str]:
     if "bash ./scripts/require-git-floor.sh" not in smoke:
         errors.append("smoke must refuse hosts below the Git provenance floor")
 
-    quality_checks = found["quality_checks"]
-    if needs(quality_checks) != ["classify", "preflight", "smoke"]:
-        errors.append("quality-checks must wait for smoke")
-    if ("needs.smoke.result == 'success'" not in guard(quality_checks)
-            or "needs.preflight.result == 'success'" not in guard(quality_checks)
-            or "needs.classify.outputs.docs_only != 'true'" not in guard(quality_checks)):
-        errors.append("quality-checks must require successful smoke and preflight")
 
     quality = found["quality"]
     expected = ["classify", "preflight", "smoke", "quality_checks",
@@ -109,15 +102,15 @@ def violations(source: str) -> list[str]:
     if suite not in found["test"] or source.count(suite) != 1:
         errors.append("workspace tests must run exactly once, in the test job")
 
-    for name in ("test", "desktop", "coverage"):
+    # Beside smoke, not after it: `quality` above is what requires smoke.
+    for name in ("quality_checks", "test", "desktop", "coverage"):
         job = found[name]
-        if needs(job) != ["classify", "preflight", "smoke"]:
-            errors.append(f"{name} must wait for successful smoke")
+        if needs(job) != ["classify", "preflight"]:
+            errors.append(f"{name} must wait for exactly classify and preflight")
         condition = guard(job)
-        if ("needs.smoke.result == 'success'" not in condition
-                or "needs.preflight.result == 'success'" not in condition
+        if ("needs.preflight.result == 'success'" not in condition
                 or "needs.classify.outputs.docs_only != 'true'" not in condition):
-            errors.append(f"{name} must require real smoke and preflight success")
+            errors.append(f"{name} must skip docs-only and require a successful preflight")
     if needs(found["package"]) != ["quality", "test", "coverage"]:
         errors.append("release package must retain the full quality, tests and coverage dependencies")
 
@@ -148,17 +141,21 @@ def main() -> int:
     mutations = (
         ("smoke", "run: bash ./scripts/smoke.sh", "run: true"),
         ("smoke", "needs.classify.outputs.docs_only != 'true'", "true"),
-        ("quality_checks", "needs: [classify, preflight, smoke]",
-         "needs: [classify, preflight]"),
-        ("quality_checks", "needs.smoke.result == 'success'", "true"),
+        ("quality_checks", "needs: [classify, preflight]", "needs: [classify]"),
+        ("quality_checks", "needs: [classify, preflight]",
+         "needs: [classify, preflight, smoke]"),
+        ("quality_checks", "needs.preflight.result == 'success'", "true"),
         ("quality", "needs: [classify, preflight, smoke, quality_checks, test, desktop, coverage]",
          "needs: [classify, preflight, smoke, test, desktop, coverage]"),
+        ("quality", "needs: [classify, preflight, smoke, quality_checks, test, desktop, coverage]",
+         "needs: [classify, preflight, quality_checks, test, desktop, coverage]"),
+        ("quality", "GIWRI_CI_SMOKE: ${{ needs.smoke.result }}", "GIWRI_CI_SMOKE: success"),
         ("quality", "run: bash ./scripts/ci-quality-gate.sh", "run: true"),
         ("quality", "GIWRI_CI_TEST: ${{ needs.test.result }}", "GIWRI_CI_TEST: success"),
-        ("test", "needs: [classify, preflight, smoke]", "needs: [classify, preflight]"),
+        ("test", "needs: [classify, preflight]", "needs: [classify]"),
         ("test", "cargo test --workspace --all-features", "echo no full suite"),
-        ("desktop", "needs.smoke.result == 'success'", "true"),
-        ("coverage", "needs.smoke.result == 'success'", "true"),
+        ("desktop", "needs.preflight.result == 'success'", "true"),
+        ("coverage", "needs.preflight.result == 'success'", "true"),
         ("coverage", "run: bash ./scripts/coverage.sh", "run: true"),
         ("smoke", "kernel.apparmor_restrict_unprivileged_userns=0", "nothing"),
         ("test", "kernel.apparmor_restrict_unprivileged_userns=0", "nothing"),

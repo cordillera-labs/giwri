@@ -3,6 +3,15 @@
 GIWRI is an early alpha: any release may change commands, file formats and
 recorded history.
 
+## 0.3.1
+
+- Shell scripts that use `<(...)`, `/dev/fd`, `/dev/stdin`, `/dev/stdout` or
+  `/dev/stderr` work in a sandboxed step.
+- A crash while publishing no longer makes later publishes to the same place
+  fail with "File exists", which containers made likely.
+- Steps with `reuse = "exact"` run once more after upgrading, because what they
+  can see has changed.
+
 ## 0.3.0
 
 - A sandboxed step has its own `/dev/shm`, so Python's `multiprocessing.Pool` and

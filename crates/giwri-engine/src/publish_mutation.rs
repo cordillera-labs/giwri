@@ -74,7 +74,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// One destination state, keyed by the path relative to the destination root.
 pub(crate) type Projection = BTreeMap<PathBuf, PlannedNode>;
@@ -90,6 +92,16 @@ const STAGING: &str = ".giwri-publish.";
 /// Distinguishes two staging names minted by one process in one directory.
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+/// Distinguishes this process from an earlier one that was given the same id,
+/// as containers readily do: when it first staged anything, in milliseconds
+/// since the epoch. Without it a crashed attempt's leftover could hold the
+/// first name every later attempt mints, and refuse them all.
+static STARTED: LazyLock<u128> = LazyLock::new(|| {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis())
+});
+
 /// The name a node wears beside its destination while it is being replaced.
 ///
 /// Minted from the *destination* name rather than from whatever the node is
@@ -102,8 +114,9 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 /// minted it.
 fn staging_name(name: &OsStr, purpose: &str) -> OsString {
     let mut staged = OsString::from(format!(
-        "{STAGING}{}.{}.{purpose}.",
+        "{STAGING}{}.{:x}-{}.{purpose}.",
         std::process::id(),
+        *STARTED,
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));
     staged.push(destination_name(name));
@@ -112,7 +125,7 @@ fn staging_name(name: &OsStr, purpose: &str) -> OsString {
 
 /// The destination name a staging name was minted from, or the name itself.
 ///
-/// The grammar is `<prefix><pid>.<sequence>.<purpose>.<name>`, so the name is
+/// The grammar is `<prefix><pid>.<started>-<sequence>.<purpose>.<name>`, so the name is
 /// what remains after three dot-separated fields. A prefixed spelling this
 /// module did not mint — one whose fields are missing — is returned whole,
 /// because guessing at it would be worse than staging it under a longer name.

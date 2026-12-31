@@ -548,6 +548,12 @@ gate run either way. An already set `TMPDIR` is respected. The ordinary
 `cargo test` run stays on disk, so the suite also runs against a real
 filesystem.
 
+It also runs each suite's tests in single-threaded processes, one per core,
+through `scripts/coverage-runner.sh`. The threads of one instrumented process
+write the same coverage counters, which made the slowest suite use almost seven
+times the CPU it needed. A test that spreads its own work over threads pays the
+same price under coverage. The runner fails unless every listed test ran.
+
 ### Local smoke verification is a deliberately smaller contract
 
 `bash ./scripts/smoke.sh` is a **manual, optional, warm-build iteration gate**.
@@ -561,9 +567,10 @@ not a guarantee; the initial compilation may be substantially slower.
 
 `scripts/smoke.test.sh` mocks only the Cargo command to witness selection
 and false-green refusal without a Rust build. The CI `smoke` job runs the same **real test selection** after
-`quality-preflight` and before the four expensive code jobs:
-`quality-checks`, `test`, `desktop`, and `coverage-library`. Those jobs
-require successful real smoke tests for code changes. The full workspace suite
+`quality-preflight`, beside the four expensive code jobs: `quality-checks`,
+`test`, `desktop`, and `coverage-library`. Those jobs wait for preflight only,
+because waiting for smoke added two minutes to every run; `quality` requires
+smoke, so nothing merges without it. The full workspace suite
 runs **once**, in `test`; `quality-checks` holds the existing Clippy, portable
 compile, dylint, supply-chain and complexity steps.
 
@@ -654,7 +661,7 @@ A change touching both docs and code is a code change; the fast path answers `tr
 
 A job skipped by an `if:` guard reports as skipped, which is the visible, distinct-from-passed state this section's opening paragraph asks for -- not silence, and not a lowered bar. The classifier itself fails safe: an unresolvable base revision, an unrecognized event, or a diff the script cannot compute all answer `docs_only=false`, and a `classify` job that fails outright (a bad SHA, a checkout error, a defect in the script) sends every Rust job to the full gate rather than skip it, because a skipped job that ought to have run would satisfy a required check on a revision that was never actually inspected.
 
-For a code change, CI runs repository rules, the duplication witness and ratchet, and formatting in `quality-preflight`, followed by real smoke tests. After successful smoke, `quality-checks`, `test`, `desktop`, and `coverage-library` can run independently in parallel; failures withhold the next stage instead of burning runner time. The required `quality` aggregator then reports the outcomes of all applicable jobs, including the full suite once in `test`. Docs-only revisions run only preflight and the final status aggregator.
+For a code change, CI runs repository rules, the duplication witness and ratchet, and formatting in `quality-preflight`. After it, `smoke`, `quality-checks`, `test`, `desktop`, and `coverage-library` run independently in parallel; a failed preflight withholds them all instead of burning runner time. The required `quality` aggregator then reports the outcomes of all applicable jobs, including the full suite once in `test`. Docs-only revisions run only preflight and the final status aggregator.
 
 A second narrowing is deliberately excluded from this classification: which crates a code change's `test` job actually needs to re-run. Affected-crate incremental testing is a real further reduction of wasted work, but the workspace-wide coverage gate cannot be run over a subset without changing what it asserts, so it is deferred (see `DEFERRED.md`) rather than folded into this classifier.
 
