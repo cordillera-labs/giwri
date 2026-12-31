@@ -1152,6 +1152,144 @@ fn shared_memory_is_its_own_bounded_tmpfs_and_opens_nothing_else_in_dev() {
     }
 }
 
+/// A payload's output streams as the engine takes them: through FIFOs it
+/// drains, rather than the files the other fixtures read back.
+fn drained(sandbox: &LinuxNamespaceSandbox, fixture: &Fixture, spec: SandboxSpec) -> [String; 2] {
+    let capture = tempfile::tempdir_in(fixture.directory.path()).unwrap();
+    let out = CaptureEndpoint::create(capture.path().join("stdout")).unwrap();
+    let err = CaptureEndpoint::create(capture.path().join("stderr")).unwrap();
+    let spec = spec.routing(
+        OutputRouting::Pipe(out.path().to_path_buf()),
+        OutputRouting::Pipe(err.path().to_path_buf()),
+    );
+    let mode = CaptureMode::Semantic { limit: 1 << 16 };
+    let (outcome, mut streams) = sandbox
+        .launch(&spec)
+        .expect("the sandbox launched")
+        .draining(
+            CaptureRouting::none()
+                .draining(StreamName::Stdout, out, mode)
+                .draining(StreamName::Stderr, err, mode),
+        )
+        .wait_draining()
+        .expect("the sandbox ended");
+    let said = [StreamName::Stdout, StreamName::Stderr].map(|name| {
+        let taken = streams.take(name).unwrap().unwrap();
+        match taken.head() {
+            CapturedBytes::Resident(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+            CapturedBytes::Spilled(path) => std::fs::read_to_string(path).unwrap(),
+        }
+    });
+    assert_eq!(outcome, TerminalOutcome::Exited { code: 0 }, "{said:?}");
+    said
+}
+
+/// `/dev/fd` and the three stream names open what the payload already holds:
+/// its streams, and any descriptor it opened itself, which is what a shell's
+/// process substitution is.
+#[test]
+fn a_payload_opens_its_own_streams_by_name() {
+    let Some(sandbox) = kernel_sandbox("streams by name") else {
+        return;
+    };
+    for identity in [
+        giwri_grammar::PayloadIdentity::User,
+        giwri_grammar::PayloadIdentity::Root,
+    ] {
+        let fixture = Fixture::new();
+        let value = fixture.at("in").join("stdin-value");
+        std::fs::write(&value, b"declared\n").unwrap();
+        let spec = fixture
+            .running(
+                "cat /dev/stdin; \
+                 echo out > /dev/stdout; echo again >> /dev/stdout; \
+                 echo err > /dev/stderr; \
+                 echo held | cat /dev/fd/0; \
+                 exec 7< /in/input.txt; cat /dev/fd/7; \
+                 echo names=$(readlink /dev/fd /dev/stdin /dev/stdout /dev/stderr)",
+            )
+            .identifying_payload_as(identity)
+            .reading(InputRouting::File(value));
+        assert_eq!(
+            drained(&sandbox, &fixture, spec),
+            [
+                "declared\nout\nagain\nheld\ndeclared\n\
+                 names=/proc/self/fd /proc/self/fd/0 /proc/self/fd/1 /proc/self/fd/2\n",
+                "err\n"
+            ],
+            "{identity:?}"
+        );
+    }
+}
+
+/// A stream with nowhere to go opens by name too, as an empty input or as
+/// output nobody keeps.
+#[test]
+fn an_unrouted_stream_opens_by_name() {
+    let Some(sandbox) = kernel_sandbox("unrouted streams by name") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let spec = fixture
+        .running(
+            "[ -z \"$(cat /dev/stdin)\" ] && echo lost > /dev/stdout && \
+             echo lost > /dev/stderr && echo yes > /out/opened",
+        )
+        .routing(OutputRouting::Discard, OutputRouting::Discard);
+    assert_eq!(run(&sandbox, &spec), TerminalOutcome::Exited { code: 0 });
+    assert_eq!(
+        std::fs::read_to_string(fixture.at("out").join("opened")).unwrap(),
+        "yes\n"
+    );
+}
+
+/// The names give a payload nothing it did not hold. Its input stays read-only
+/// — the file behind it is the engine's, not a copy — and the names themselves
+/// are not the payload's to change.
+#[test]
+fn the_stream_names_add_no_authority() {
+    let Some(sandbox) = kernel_sandbox("authority of the stream names") else {
+        return;
+    };
+    for identity in [
+        giwri_grammar::PayloadIdentity::User,
+        giwri_grammar::PayloadIdentity::Root,
+    ] {
+        let fixture = Fixture::new();
+        let value = fixture.at("in").join("stdin-value");
+        std::fs::write(&value, b"declared\n").unwrap();
+        let spec = fixture
+            .running(
+                "try() { name=$1; shift; \
+                     if sh -c \"$*\" 2>/dev/null; then echo $name=granted; else echo $name=denied; fi; }; \
+                 try write-input 'echo changed >> /dev/stdin'; \
+                 try truncate-input ': > /dev/stdin'; \
+                 try read-output 'exec 3< /dev/stdout'; \
+                 try unlink 'rm -f /dev/stdout'; \
+                 try replace 'ln -sfn /tmp /dev/fd'; \
+                 try create ': > /dev/sibling'",
+            )
+            .identifying_payload_as(identity)
+            .reading(InputRouting::File(value.clone()));
+        let [said, _] = drained(&sandbox, &fixture, spec);
+        for operation in [
+            "write-input",
+            "truncate-input",
+            "read-output",
+            "unlink",
+            "replace",
+            "create",
+        ] {
+            assert_eq!(
+                reported(&said, operation),
+                "denied",
+                "{identity:?} {operation}: {said}"
+            );
+        }
+        assert_eq!(std::fs::read(&value).unwrap(), b"declared\n");
+    }
+}
+
 /// Past either half of the bound a write is refused with `ENOSPC`, and a
 /// mapped page the tmpfs cannot supply raises `SIGBUS`. Those are the two
 /// symptoms the documents name, so both are measured.

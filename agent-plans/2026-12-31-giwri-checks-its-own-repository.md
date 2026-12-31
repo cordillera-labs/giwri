@@ -1,7 +1,7 @@
 # Plan: Try GIWRI on its own repository's checks
 
 **Date:** 2026-12-31
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** The device links a sandboxed step is missing, one Ritual that runs this repository's static checks, and a CI job that runs it beside the existing checks without deciding anything.
 **Consumes:** `2026-12-31-shared-memory-in-the-sandbox.md`, for how a change to what a step can see is recorded and tested.
 **Does not implement:** replacing any existing check, self-hosted runners, sandboxes inside sandboxes, or running the smoke, test, coverage and desktop jobs through GIWRI.
@@ -15,7 +15,7 @@ GIWRI's first users will want it for CI. Its own repository is the nearest real 
 In the development container, with this repository's own tree:
 
 - **`scripts/rules-check.sh` cannot run in a sandboxed step.** Bash's `<(...)` opens `/dev/fd/63`, and the sandbox's `/dev` holds only `full`, `null`, `random`, `shm`, `urandom` and `zero`. `/dev/stdout` and `/dev/stderr` are missing too. A step cannot add them, because `/dev` is not writable.
-- **`.git` is never captured**, by design, and the script asks Git for the file list. Running `git init` and `git add -A` in a scratch copy is meant to stand in; the script stopped at the missing `/dev/fd` before proving it.
+- **`.git` is never captured**, by design, and the script asks Git for the file list. Running `git init` and `git add -A` in a scratch copy is meant to stand in; the script stopped at the missing `/dev/fd` before proving it. (With step 2 in place, the unmodified script passes this way.)
 - **The official Rust image has no rustfmt or Clippy.**
 - With the published 0.2.1 and `buildpack-deps:bookworm-scm`, the failing run took 8.8s the first time and 2.0s the second. `.giwri` was then 550 MB, of which the prepared image was 488 MB.
 - **A step with network access cannot use `reuse = "exact"`.** Clippy and the dependency checks download things, so skipping them needs the download in a step of its own.
@@ -24,7 +24,7 @@ The smoke, test and coverage jobs stay out because their tests start sandboxes, 
 
 ## Decisions
 
-1. **Add `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr`** as links to `/proc/self/fd` and its first three entries, as container runtimes provide. They name only files the process already holds and can already reach through `/proc`.
+1. **Add `/dev/fd`, `/dev/stdin`, `/dev/stdout` and `/dev/stderr`** as links to `/proc/self/fd` and its first three entries, as container runtimes provide. They name only files the process already holds. Building it showed the links alone are not enough: a step's streams are the engine's files outside its root, and Landlock refuses to open them again. Each stream gets its own rule, write-only for output and read-only for input.
 2. **This changes what a step can see**, so the exact-reuse key layout moves again and older results are not reused.
 3. **The trial uses a published GIWRI release**, pinned by version and checksum, so a broken change is not judged by itself.
 4. **The job reports and never blocks.** `quality` does not depend on it.
@@ -34,16 +34,16 @@ The smoke, test and coverage jobs stay out because their tests start sandboxes, 
 
 ### 1. Tests first
 
-- [ ] Sandbox: Bash process substitution works; writing to `/dev/stdout` and `/dev/stderr` reaches the captured streams, whether captured, discarded or limited; reading `/dev/stdin` gives the declared input. For both payload identities.
-- [ ] Sandbox: `/dev` stays unwritable, the links cannot be replaced, and `/dev/fd` shows only the process's own files.
-- [ ] Reuse: a result recorded under the previous layout is not substituted.
+- [x] Sandbox: Bash process substitution works; writing to `/dev/stdout` and `/dev/stderr` reaches the captured streams, whether captured, discarded or limited; reading `/dev/stdin` gives the declared input. For both payload identities.
+- [x] Sandbox: `/dev` stays unwritable, the links cannot be replaced, and `/dev/fd` shows only the process's own files.
+- [x] Reuse: a result recorded under the previous layout is not substituted.
 - [ ] CI graph: the trial job runs on GitHub's machines, and `quality` and `package` do not depend on it.
 
 ### 2. The missing device links
 
-- [ ] Create the links in the sandbox helper, with their own setup failure reporting.
-- [ ] Move the exact-reuse key layout and its pinned keys.
-- [ ] Update `docs/execution-sandbox-isolation.md`, `docs/using-giwri.md` and `CHANGELOG.md`.
+- [x] Create the links in the sandbox helper, reported at the existing `device-nodes` setup step.
+- [x] Move the exact-reuse key layout and its pinned keys.
+- [x] Update `docs/execution-sandbox-isolation.md`, `docs/using-giwri.md` and `CHANGELOG.md`.
 - [ ] Release it, since the trial uses a published version.
 
 ### 3. The Ritual
