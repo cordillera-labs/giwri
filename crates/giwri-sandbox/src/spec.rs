@@ -1056,10 +1056,11 @@ impl SandboxSpec {
     ///
     /// A tmpfs rather than part of the scratch surface: POSIX semaphores and
     /// shared memory objects live there, older C libraries accept nothing
-    /// else, and the mount is what holds the bound.
+    /// else, and the mount is what holds the bound. Stating none is refused by
+    /// [`Self::validate_shared_memory`] rather than mounted unbounded.
     #[must_use]
-    pub const fn sharing_memory(mut self, bound: SurfaceBound) -> Self {
-        self.shared_memory = Some(bound);
+    pub fn sharing_memory(mut self, bound: impl Into<Option<SurfaceBound>>) -> Self {
+        self.shared_memory = bound.into();
         self
     }
 
