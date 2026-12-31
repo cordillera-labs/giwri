@@ -17,7 +17,7 @@
 
 use crate::awaken_command::OutcomeReport;
 use crate::execute::PresentationPolicy;
-use crate::verdict::{Standing, Verdict, show_command, verdict};
+use crate::verdict::{Standing, Verdict, reused_words, show_command, verdict};
 use giwri_protocol::{
     OverlayActivation, OverlayBranch, OverlayCohort, OverlayExpansion, OverlayLeaf, OverlayVisit,
     RuntimeOverlay, StaticTopology,
@@ -253,6 +253,9 @@ impl<'a> Tree<'a> {
         for leaf in unsuccessful {
             let _ = write!(text, "\n{}", self.unsuccessful(leaf));
         }
+        if let Some(reused) = self.branch.reused {
+            let _ = write!(text, "\n\n{}", reused_words(reused));
+        }
         text
     }
 
@@ -376,6 +379,12 @@ impl<'a> Tree<'a> {
             .then(|| state.to_owned())
             .into_iter()
             .chain(tries(activation))
+            .chain(
+                activation
+                    .reused_from
+                    .is_some()
+                    .then(|| "reused".to_owned()),
+            )
             .collect();
         if !notes.is_empty() {
             let _ = write!(text, "  {}", self.policy.paint(color, &notes.join(", ")));

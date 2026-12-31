@@ -3,6 +3,12 @@
 GIWRI is an early alpha: any release may change commands, file formats and
 recorded history.
 
+## 0.3.2
+
+- `giwri report` marks each step that reused an earlier result, and `report`,
+  `invoke` and `resume` count them. `giwri show` says when nothing ran, and names
+  the step that made the result. `--json` carries both.
+
 ## 0.3.1
 
 - Shell scripts that use `<(...)`, `/dev/fd`, `/dev/stdin`, `/dev/stdout` or

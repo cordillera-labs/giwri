@@ -1,6 +1,6 @@
 //! Stable human and machine-readable awaken result reports.
 
-use crate::verdict::{Standing, Verdict, show_command, verdict};
+use crate::verdict::{Standing, Verdict, reused_words, show_command, verdict};
 use giwri_grammar::Disposition;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -125,13 +125,17 @@ pub struct OutcomeReport {
     /// it; absent when nothing did.
     #[serde(default, skip_serializing_if = "OverlayWentWrong::is_empty")]
     pub went_wrong: OverlayWentWrong,
+    /// How many of the branch's steps reused an earlier result; absent when
+    /// none did, and for a run of several branches, each of which has its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reused: Option<OverlayReused>,
 }
 
 /// A branch's leaf, claimant and miss: the runtime overlay's shapes (plan
 /// §7.4), defined once in `giwri-protocol`.
 pub use giwri_protocol::{
     OverlayClaimant as ClaimantReport, OverlayLeaf as LeafReport, OverlayMiss as ClaimantMiss,
-    OverlayUnclaimed as UnclaimedReport, OverlayWentWrong,
+    OverlayReused, OverlayUnclaimed as UnclaimedReport, OverlayWentWrong,
 };
 
 /// The highest admitted visit and frozen budget for one recurrence scope.
@@ -202,7 +206,13 @@ impl OutcomeReport {
             unclaimed,
             claimants,
             went_wrong,
+            reused: None,
         }
+    }
+
+    /// The same report, with how much of the branch was reused.
+    pub(crate) fn reusing(self, reused: Option<OverlayReused>) -> Self {
+        Self { reused, ..self }
     }
 
     /// The instance-level report of leaf branches: their
@@ -254,6 +264,10 @@ impl OutcomeReport {
             claimants,
             went_wrong,
         )
+        .reusing(match branches {
+            [branch] => branch.reused,
+            _ => None,
+        })
     }
 }
 
@@ -432,6 +446,9 @@ pub(super) fn is_sound(payload: &AwakenPayload) -> bool {
 
 pub(super) fn summary_line(payload: &AwakenPayload) -> String {
     let mut summary = run_summary_line(payload);
+    if let Some(reused) = payload.outcome.reused {
+        let _ = write!(summary, "\n{}", reused_words(reused));
+    }
     // A cache that ran empty or threw its writes away is worth a line of its
     // own whatever the Ritual came to: a run that succeeded says nothing else
     // of it, and the next one starts colder than the operator may expect.
@@ -592,6 +609,7 @@ mod tests {
             unclaimed: Vec::new(),
             claimants: Vec::new(),
             went_wrong: OverlayWentWrong::default(),
+            reused: None,
         }
     }
 
@@ -611,6 +629,26 @@ mod tests {
         assert_eq!(words(&partial), "partly succeeded: 1 of 2 ends");
         let succeeded = outcome(OutcomeFrontier::Closed, 2, 0, 0, 0, Some("2/2"), None);
         assert_eq!(words(&succeeded), "succeeded");
+    }
+
+    #[test]
+    fn the_reuse_count_is_written_in_the_right_number() {
+        let words = |steps, of| crate::verdict::reused_words(super::OverlayReused { steps, of });
+        assert_eq!(words(1, 1), "1 of 1 step reused an earlier result");
+        assert_eq!(words(1, 4), "1 of 4 steps reused an earlier result");
+        assert_eq!(words(3, 9), "3 of 9 steps reused earlier results");
+    }
+
+    /// One branch's reuse is its run's; several branches each keep their own.
+    #[test]
+    fn a_run_of_several_branches_has_no_reuse_count_of_its_own() {
+        let reused = Some(super::OverlayReused { steps: 1, of: 2 });
+        let branch =
+            outcome(OutcomeFrontier::Closed, 1, 0, 0, 0, Some("1/1"), None).reusing(reused);
+        let united =
+            |branches: &[OutcomeReport]| OutcomeReport::of_consumer_branches(branches).reused;
+        assert_eq!(united(std::slice::from_ref(&branch)), reused);
+        assert_eq!(united(&[branch.clone(), branch]), None);
     }
 
     /// A partial run names its unresolved visits and each loop's progress.

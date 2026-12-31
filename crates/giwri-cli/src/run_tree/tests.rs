@@ -277,6 +277,78 @@ x e  execution_failed, 3 tries
     );
 }
 
+fn reused(mut activation: Value) -> Value {
+    activation["reused_from"] = json!("activation_resolution:1");
+    activation
+}
+
+/// A step answered from an earlier result says so beside its outcomes and
+/// keeps its mark; members that were fold apart from those that ran; and each
+/// branch counts its own, after its unsuccessful ends.
+#[test]
+fn a_reused_step_says_so_and_each_branch_counts_them() {
+    let mapped = |key: &str| {
+        let mut member = settled("each", "", "resolved", &[]);
+        member["member"] = json!({
+            "expansion": "expansion_instance:1", "occurrence": key, "key": key,
+        });
+        member
+    };
+    let mut first = ended(
+        branch(
+            &[],
+            &[
+                reused(settled("a", "", "resolved", &["pear"])),
+                settled("b", "", "execution_failed", &[]),
+                reused(mapped("k0")),
+                mapped("k1"),
+                reused(mapped("k2")),
+            ],
+            &[],
+        ),
+        &[("a", "", "success"), ("b", "", "failure")],
+    );
+    first["expansions"] = json!([{
+        "expansion": "expansion_instance:1", "site": "sites", "scope": "",
+        "producer": { "fact": "activation:0", "of": "split" },
+        "disposition": "resolved", "members": ["k0", "k1", "k2"],
+    }]);
+    first["reused"] = json!({ "steps": 3, "of": 5 });
+    let nodes = [
+        ("a", "summon"),
+        ("b", "summon"),
+        ("each", "summon"),
+        ("sites", "expansion"),
+    ];
+    let topology = topology(&nodes, &[], &[]);
+    let tree = "
+
++ a: pear  reused
+x b  execution_failed
+sites  3 members
+|- + each  reused  (2: k0, k2)
+`- + each  (1: k1)
+
+x failure: b
+
+3 of 5 steps reused earlier results";
+    let one = drawn(&topology, &[first.clone()], PLAIN);
+    assert!(one.ends_with(tree), "{one}");
+    assert!(
+        !listed_line(&topology, &[first.clone()], PLAIN).contains("reused"),
+        "a listed run keeps its one line"
+    );
+    let colored = drawn(&topology, &[first.clone()], COLOR);
+    assert!(
+        colored.contains("\u{1b}[32m✓\u{1b}[0m a: pear  \u{1b}[2mreused\u{1b}[0m"),
+        "{colored:?}"
+    );
+    let ran = branch(&[], &[settled("a", "", "resolved", &[])], &[]);
+    let both = drawn(&topology, &[first, ran], PLAIN);
+    assert_eq!(both.matches(" steps reused ").count(), 1, "{both}");
+    assert!(both.ends_with("\n\n+ a"), "{both}");
+}
+
 /// Without Unicode every line still says the same thing in ASCII.
 #[test]
 fn a_plain_tree_is_ascii_and_uncolored() {

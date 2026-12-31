@@ -260,11 +260,20 @@ fn an_exact_hit_admits_its_consumers_as_a_fresh_result_would_and_resumes_settled
         "{}",
         show("first")
     );
+    let second = show("second");
     assert!(
-        show("second").starts_with("second  resolved  "),
-        "{}",
-        show("second")
+        second.starts_with("second  resolved  fail  reused\n\nNothing ran: "),
+        "{second}"
     );
+    // The command it gives shows the step that ran.
+    let (_, command) = second.split_once("`giwri show ").expect("a command");
+    let command: Vec<&str> = command.split_once('`').unwrap().0.split(' ').collect();
+    let [run, activation] = command[..] else {
+        panic!("{second}")
+    };
+    let made = super::verdict_tests::giwri(project.path(), &["show", run, activation]).1;
+    assert_eq!(String::from_utf8(made).unwrap(), show("first"));
+    assert_reuse_is_told_alike(project.path(), &payload);
     assert!(slots(&show("first")).starts_with(&slots(&show("second"))));
 
     let decisions = recorded(project.path(), RecordKind::ReuseDecision, |bytes| {
@@ -278,6 +287,56 @@ fn an_exact_hit_admits_its_consumers_as_a_fresh_result_would_and_resumes_settled
     let (resumed, _) = resume(project.path()).expect("the substituted branch is settled");
     assert!(resumed.resume.as_ref().unwrap().no_work);
     assert_eq!(leaves(&resumed), leaves(&payload));
+    // Reopened, the run counts what its history says.
+    assert_eq!(resumed.outcome.reused, payload.outcome.reused);
+}
+
+/// `invoke`, `report`, `show`, `why` and the overlay say the same of each
+/// step, and only `second` was reused.
+fn assert_reuse_is_told_alike(root: &Path, payload: &super::super::report::AwakenPayload) {
+    let giwri = |arguments: &[&str]| {
+        let told = super::verdict_tests::giwri(root, arguments).1;
+        String::from_utf8(told).unwrap()
+    };
+    let machine = |arguments: &[&str]| -> serde_json::Value {
+        let told: serde_json::Value = serde_json::from_str(&giwri(arguments)).unwrap();
+        told["payload"].clone()
+    };
+    let counted = serde_json::json!({ "steps": 1, "of": 4 });
+    let words = "1 of 4 steps reused an earlier result";
+    let summary = super::super::report::summary_line(payload);
+    assert_eq!(summary.lines().nth(1), Some(words), "{summary}");
+
+    let run = payload.graph_instance.as_str();
+    let report = giwri(&["report", run]);
+    assert!(report.contains("second: fail  reused\n"), "{report}");
+    assert!(report.contains(&format!("\n\n{words}\n")), "{report}");
+    let report = machine(&["report", run, "--json"]);
+    assert_eq!(report["outcome"]["reused"], counted);
+    assert_eq!(report["branches"][0]["outcome"]["reused"], counted);
+    assert!(!giwri(&["list", "runs"]).contains("steps reused"));
+
+    let overlay = machine(&["graph", run, "--json"]);
+    let branch = &overlay["branches"][0];
+    assert_eq!(branch["reused"], counted);
+    let shown = machine(&["show", run, "--json"]);
+    let shown = shown["steps"].as_array().unwrap();
+    let activations = branch["activations"].as_array().unwrap();
+    assert_eq!((shown.len(), activations.len()), (4, 4));
+    for activation in activations {
+        let id = activation["activation"].as_str().unwrap();
+        let step = shown.iter().find(|step| step["record"] == id).unwrap();
+        let why = machine(&["why", "activation", id, "--json"]);
+        let basis = &why["resolution"]["basis"];
+        if activation["node"] == "second" {
+            assert_eq!(&activation["reused_from"], basis);
+            assert_eq!(&step["reused_from"], basis);
+        } else {
+            assert_eq!(why["resolution"]["basis_kind"], "waking");
+            assert!(activation.get("reused_from").is_none(), "{activation}");
+            assert!(step.get("reused_from").is_none(), "{step}");
+        }
+    }
 }
 
 #[test]
@@ -289,6 +348,7 @@ fn an_exact_miss_runs_physically_records_why_and_resumes_settled() {
         assert_eq!(attempted(&payload, summon), ["resolved"], "{summon}");
     }
     assert!(payload.visits.iter().all(|visit| visit.attempted));
+    assert_eq!(payload.outcome.reused, None);
     let decisions = recorded(project.path(), RecordKind::ReuseDecision, |bytes| {
         ReuseDecision::decode(bytes).unwrap()
     });

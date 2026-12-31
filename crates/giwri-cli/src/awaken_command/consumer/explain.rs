@@ -4,7 +4,7 @@
 //! rendered with the pinned plan's names and visit paths. Nothing here is
 //! stored, so the three commands cannot disagree about one projection.
 
-use super::{GiwriError, Located, PinnedRun, is_publish, recovered_projection};
+use super::{Fates, GiwriError, Located, PinnedRun, is_publish, recovered_projection};
 use crate::awaken_command::report::{
     ClaimantMiss, ClaimantReport, LeafReport, OutcomeReport, UnclaimedReport,
 };
@@ -16,7 +16,7 @@ use giwri_engine::consumer_admission::{
 };
 use giwri_protocol::{
     OverlayActivation, OverlayAdmission, OverlayAttempts, OverlayFailedStep, OverlayResult,
-    OverlaySpentLoop, OverlayVisit, OverlayWentWrong,
+    OverlayReused, OverlaySpentLoop, OverlayVisit, OverlayWentWrong,
 };
 use giwri_ritual::ConsumerExecutionPlan;
 use giwri_store::{ContentStore, LocalObjectStore};
@@ -129,12 +129,32 @@ pub(super) fn outcome(
         unclaimed,
         claimants,
         went_wrong(plan, facts, &terminal, visits, ends),
-    ))
+    )
+    .reusing(reused(ends.fates)))
+}
+
+/// The resolution a settled Activation's result was substituted from.
+fn source(fates: &Fates, activation: RecordId) -> Option<RecordId> {
+    fates.get(&activation)?.1.as_ref()?.source
+}
+
+/// How many of the settled Activations reused an earlier result.
+fn reused(fates: &Fates) -> Option<OverlayReused> {
+    let steps = fates
+        .keys()
+        .filter(|activation| source(fates, **activation).is_some())
+        .count();
+    (steps > 0).then_some(OverlayReused {
+        steps,
+        of: fates.len(),
+    })
 }
 
 /// What the records say of each settled Activation beside its fact.
 #[derive(Clone, Copy)]
 pub(super) struct Ends<'a> {
+    /// Each settled Activation's fate and, when it resolved, its values.
+    pub(super) fates: &'a Fates,
     /// The governing `WakingResult` of each attempted Activation.
     pub(super) attempts: &'a HashMap<RecordId, super::Governing>,
     pub(super) populations: &'a super::mapped::Populations,
@@ -446,6 +466,7 @@ pub(crate) fn branch_overlay(
                             .get(&id)
                             .and_then(|attempt| attempt.conditions.exit_code()),
                     }),
+                    reused_from: source(&recovered.fates, id).map(|source| source.to_string()),
                     attempts: recovered
                         .wakings
                         .get(&id)
@@ -657,6 +678,7 @@ fn derived<T>(
             &held,
             &recovered.visits,
             Ends {
+                fates: &recovered.fates,
                 attempts: &recovered.attempts,
                 populations: &recovered.populations,
             },

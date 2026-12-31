@@ -84,6 +84,19 @@ pub struct OverlayBranch {
     /// Ritual handled it; absent when nothing did.
     #[serde(default, skip_serializing_if = "OverlayWentWrong::is_empty")]
     pub went_wrong: OverlayWentWrong,
+    /// How many of its steps reused an earlier result; absent when none did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reused: Option<OverlayReused>,
+}
+
+/// How much of a branch was answered from earlier results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayReused {
+    /// Its Activations whose result was substituted, with no process.
+    pub steps: usize,
+    /// All of its settled Activations: each loop visit's and each expansion
+    /// member's is one.
+    pub of: usize,
 }
 
 /// What went wrong in a branch's final state: every step that ended other
@@ -193,6 +206,10 @@ pub struct OverlayActivation {
     /// Its attempts, present when it had more than one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempts: Option<OverlayAttempts>,
+    /// The `ActivationResolution` its result was substituted from, when it
+    /// reused an earlier one and so ran nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reused_from: Option<String>,
     /// One line per cache binding an attempt did not publish, as `invoke`
     /// words it; an attempt a later one followed is numbered.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
