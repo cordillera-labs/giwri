@@ -26,6 +26,7 @@
 //! GIWRI_GENERATED_STEPS=1000 cargo test -p giwri-ritual --release work_grows -- --nocapture
 //! ```
 
+use super::across_threads;
 use crate::admission_model::AdmissionModel;
 use crate::admission_reachability::{ClaimBy, ExplorationLimits, Findings, Reachability};
 use crate::consumer_ritual_validation::{Analysis, analyzed};
@@ -1158,7 +1159,8 @@ fn unrelated_rituals_side_by_side_have_the_findings_each_has_alone() {
 
 #[test]
 fn new_names_change_nothing() {
-    for (origin, _) in samples(setting("GIWRI_GENERATED_RITUALS", 1_500) / 20) {
+    let samples = samples(setting("GIWRI_GENERATED_RITUALS", 1_500) / 20);
+    across_threads(samples, |(origin, _)| {
         let seed: u64 = origin.trim_start_matches("seed ").parse().unwrap();
         let random = &mut Random(seed);
         // Far more nodes than the reference could look at.
@@ -1169,7 +1171,7 @@ fn new_names_change_nothing() {
             found(&render(&[(&graph, &forward)])),
             found(&render(&[(&graph, &backward)])),
         ) else {
-            continue;
+            return;
         };
         // Messages and alternatives may be in the order of the names.
         let plain = |found: &Found| -> Found {
@@ -1192,7 +1194,7 @@ fn new_names_change_nothing() {
             None,
             "{origin}"
         );
-    }
+    });
 }
 
 /// Steps that all read one node, and a group that counts them.

@@ -7,6 +7,7 @@
 //! that exact reuse also feeds a loop through data reads.
 //! `scripts/record-admission-expectations.sh` regenerates it.
 
+use super::across_threads;
 use crate::admission_model::NodeKind;
 use crate::consumer_ritual_validation::analyzed;
 use giwri_domain::Disposition;
@@ -16,7 +17,6 @@ use giwri_ritual::{
     derive_result_alphabets,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
 
 fn cases() -> Vec<toml::Value> {
     let document: toml::Value =
@@ -220,26 +220,10 @@ fn disagreement(case: &toml::Value) -> Option<String> {
 
 #[test]
 fn verdicts_match_the_reference_model() {
-    let cases = cases();
-    // Cases differ by orders of magnitude in cost, so each thread takes the
-    // next one.
-    let queue = Mutex::new(cases.iter());
-    let next = || queue.lock().unwrap().next();
-    let disagreements: Vec<String> = std::thread::scope(|scope| {
-        let threads: Vec<_> = (0..4)
-            .map(|_| {
-                scope.spawn(|| {
-                    std::iter::from_fn(next)
-                        .filter_map(disagreement)
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        threads
-            .into_iter()
-            .flat_map(|thread| thread.join().unwrap())
-            .collect()
-    });
+    let disagreements: Vec<String> = across_threads(cases().iter(), disagreement)
+        .into_iter()
+        .flatten()
+        .collect();
     assert_eq!(disagreements, [] as [String; 0]);
 }
 

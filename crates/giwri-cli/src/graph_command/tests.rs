@@ -822,10 +822,63 @@ const EXAMPLES: [(&str, &str); 7] = [
     ),
 ];
 
+/// `check` lists exactly the static document's diagnostics: one line each,
+/// after a verdict naming how many. Its JSON is the static document itself,
+/// byte for byte, so the reports and the topology they name travel together.
+fn check_lists_the_reports_of(source: &str) {
+    let output = run("check", source, &[]);
+    assert!(
+        output.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let view = String::from_utf8(output.stdout).unwrap();
+    let document = document(source);
+    let reports = document["diagnostics"].as_array().unwrap();
+    let mut lines = view.lines();
+    let acknowledged = reports
+        .iter()
+        .filter(|found| found["acknowledged"] == true)
+        .count();
+    assert_eq!(
+        lines.next().unwrap(),
+        format!(
+            "ritual {}: accepted with {} report{}{}",
+            text(&document["ritual"]),
+            reports.len(),
+            if reports.len() == 1 { "" } else { "s" },
+            if acknowledged == 0 {
+                String::new()
+            } else {
+                format!(", {acknowledged} acknowledged")
+            }
+        )
+    );
+    let listed: Vec<String> = lines.map(ToOwned::to_owned).collect();
+    let expected: Vec<String> = reports
+        .iter()
+        .map(|found| {
+            format!(
+                "  {} at {}: {}{}",
+                text(&found["code"]),
+                text(&found["location"]),
+                text(&found["message"]),
+                if found["acknowledged"] == true {
+                    " (acknowledged)"
+                } else {
+                    ""
+                }
+            )
+        })
+        .collect();
+    assert_eq!(listed, expected);
+    let json = run("check", source, &["--json"]);
+    assert!(json.success());
+    assert_eq!(json.stdout, bytes(source));
+}
+
 /// `check` accepts every shipped example and every accepted fixture, and
-/// lists exactly the static document's diagnostics: one line each, after
-/// a verdict naming how many. Its JSON is the static document itself, byte
-/// for byte, so the reports and the topology they name travel together.
+/// lists the reports of each.
 #[test]
 fn check_lists_the_reports_of_every_accepted_ritual() {
     let fixtures = [
@@ -837,57 +890,11 @@ fn check_lists_the_reports_of_every_accepted_ritual() {
         COHORT_GATES,
         CODING_AGENT,
     ];
-    for source in EXAMPLES.iter().map(|(_, source)| *source).chain(fixtures) {
-        let output = run("check", source, &[]);
-        assert!(
-            output.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let view = String::from_utf8(output.stdout).unwrap();
-        let document = document(source);
-        let reports = document["diagnostics"].as_array().unwrap();
-        let mut lines = view.lines();
-        let acknowledged = reports
-            .iter()
-            .filter(|found| found["acknowledged"] == true)
-            .count();
-        assert_eq!(
-            lines.next().unwrap(),
-            format!(
-                "ritual {}: accepted with {} report{}{}",
-                text(&document["ritual"]),
-                reports.len(),
-                if reports.len() == 1 { "" } else { "s" },
-                if acknowledged == 0 {
-                    String::new()
-                } else {
-                    format!(", {acknowledged} acknowledged")
-                }
-            )
-        );
-        let listed: Vec<String> = lines.map(ToOwned::to_owned).collect();
-        let expected: Vec<String> = reports
-            .iter()
-            .map(|found| {
-                format!(
-                    "  {} at {}: {}{}",
-                    text(&found["code"]),
-                    text(&found["location"]),
-                    text(&found["message"]),
-                    if found["acknowledged"] == true {
-                        " (acknowledged)"
-                    } else {
-                        ""
-                    }
-                )
-            })
-            .collect();
-        assert_eq!(listed, expected);
-        let json = run("check", source, &["--json"]);
-        assert!(json.success());
-        assert_eq!(json.stdout, bytes(source));
-    }
+    std::thread::scope(|scope| {
+        for source in EXAMPLES.iter().map(|(_, source)| *source).chain(fixtures) {
+            scope.spawn(move || check_lists_the_reports_of(source));
+        }
+    });
 }
 
 /// The §7.3 reports of the shipped examples, by code: what an author of

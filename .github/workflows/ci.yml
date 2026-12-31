@@ -196,9 +196,10 @@ jobs:
   smoke:
     name: smoke
     needs: [classify, preflight]
-    # Real, existing Rust/CLI contracts run before the full quality, test,
-    # desktop and instrumented-coverage builds. A docs-only change skips this
-    # stage; preflight failure never starts expensive work.
+    # A few real Rust/CLI contracts, the first to answer. The full quality,
+    # test, desktop and coverage builds run beside it rather than after it, and
+    # `quality` requires them all. A docs-only change skips this stage;
+    # preflight failure never starts expensive work.
     if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
     runs-on: ubuntu-24.04
     env:
@@ -221,11 +222,11 @@ jobs:
 
   quality_checks:
     name: quality-checks
-    needs: [classify, preflight, smoke]
-    # Heavy static/supply-chain checks run alongside full tests and coverage
-    # after real smoke passed. The required 'quality' job is now a small
+    needs: [classify, preflight]
+    # Heavy static/supply-chain checks run alongside smoke, full tests and
+    # coverage. The required 'quality' job is now a small
     # aggregator that retains branch-protection semantics without testing twice.
-    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -268,10 +269,10 @@ jobs:
 
   test:
     name: test
-    needs: [classify, preflight, smoke]
-    # A failed classify takes the full code route; unsuccessful preflight or
-    # smoke keeps the complete workspace test suite off the runners.
-    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
+    needs: [classify, preflight]
+    # A failed classify takes the full code route; unsuccessful preflight
+    # keeps the complete workspace test suite off the runners.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
     runs-on: ubuntu-24.04
     # The job provides a real sandbox, so a skipped sandbox criterion here
     # is a regression rather than a host that cannot measure. Without this the
@@ -309,10 +310,10 @@ jobs:
     # needs the WebKitGTK development libraries. This job is where the desktop
     # application answers for itself.
     name: desktop
-    needs: [classify, preflight, smoke]
-    # Failed preflight or real smoke tests withhold the expensive desktop
-    # build and dependency installation; docs-only skips desktop as before.
-    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
+    needs: [classify, preflight]
+    # Failed preflight withholds the expensive desktop build and dependency
+    # installation; docs-only skips desktop as before.
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -368,7 +369,7 @@ jobs:
 
   coverage:
     name: coverage-library
-    needs: [classify, preflight, smoke]
+    needs: [classify, preflight]
     # Coverage instrumentation is version-sensitive: rustc 1.99.1 gave
     # 99.02% regions, 100% functions and zero uncovered LCOV lines on main;
     # rustc 1.100.0 changed the region/function counts on the same source
@@ -376,9 +377,9 @@ jobs:
     # until that drift is investigated; do not lower the coverage thresholds.
     env:
       RUSTUP_TOOLCHAIN: '1.99.1'
-    # Failed preflight or smoke withholds the instrumented workspace build.
+    # Failed preflight withholds the instrumented workspace build.
     # The full library coverage threshold is unchanged.
-    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' && needs.smoke.result == 'success' }}
+    if: ${{ !cancelled() && needs.classify.outputs.docs_only != 'true' && needs.preflight.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

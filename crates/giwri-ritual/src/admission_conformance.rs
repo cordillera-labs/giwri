@@ -37,3 +37,38 @@ mod generated_rituals;
 mod reference_model;
 mod refused_rituals;
 mod validated_fixtures;
+
+use std::sync::Mutex;
+
+/// Runs `check` on every case across four threads, and returns what it says of
+/// each, in no particular order. Cases differ by orders of magnitude in cost,
+/// so each thread takes the next one. A check that panics fails the test.
+fn across_threads<C, T: Send>(
+    cases: impl Iterator<Item = C> + Send,
+    check: impl Fn(C) -> T + Sync,
+) -> Vec<T> {
+    let cases = Mutex::new(cases);
+    let next = || cases.lock().unwrap().next();
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..4)
+            .map(|_| scope.spawn(|| std::iter::from_fn(next).map(&check).collect::<Vec<_>>()))
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect()
+    })
+}
+
+#[test]
+fn every_case_is_checked_once() {
+    let mut checked = across_threads(0..100, |case| case * 2);
+    checked.sort_unstable();
+    assert_eq!(checked, (0..100).map(|case| case * 2).collect::<Vec<_>>());
+}
+
+#[test]
+#[should_panic(expected = "Any")]
+fn a_failing_case_fails_the_test() {
+    across_threads(0..100, |case| assert_ne!(case, 57, "seed {case}"));
+}

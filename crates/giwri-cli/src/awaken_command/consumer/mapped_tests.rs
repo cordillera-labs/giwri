@@ -18,9 +18,10 @@ use giwri_engine::{
 };
 use giwri_grammar::Name;
 use giwri_store::{ContentStore, DurabilityObservation, LocalObjectStore};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// `split` writes `items`; every member appends its key to `ran`, copies its
 /// item to `report`, and ends as its item's `mode` says; `fold` keeps the
@@ -370,58 +371,96 @@ fn run_to(root: &Path, text: &str, cut: usize) -> bool {
     .is_err()
 }
 
+/// How far a run got before it was cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Stage {
+    /// Before the run's root: there is nothing to resume.
+    Unrooted,
+    Collection,
+    Membership,
+    Members,
+    Settled,
+}
+
+/// Cuts one run at registry transaction `cut` and resumes it. Returns how far
+/// it got, and whether it was cut short at all.
+fn cut_and_resumed(cut: usize) -> (Stage, bool) {
+    let project = project();
+    let root = project.path();
+    let text = mapped(root, MIXED);
+    let crashed = run_to(root, &text, cut);
+    if bodies(root, RecordKind::ExecutionContinuation).is_empty() {
+        assert!(crashed && cut < 100, "an uncut run records its root");
+        return (Stage::Unrooted, crashed);
+    }
+    let members = bodies(root, RecordKind::MappedOccurrence);
+    let settled = bodies(root, RecordKind::ActivationResolution).len()
+        + bodies(root, RecordKind::TerminalDisposition).len();
+    let stage = match (members.len(), settled) {
+        (0, 0) => Stage::Collection,
+        (0, _) => Stage::Membership,
+        (_, 0..=3) => Stage::Members,
+        _ => Stage::Settled,
+    };
+    let before = if root.join("ran").exists() {
+        ran(root).len()
+    } else {
+        0
+    };
+    resume(root).expect("the cut run resumes");
+    assert_eq!(slot(root, "fold", "listing"), MIXED_LISTING, "cut {cut}");
+    assert_eq!(bodies(root, RecordKind::ExpansionInstance).len(), 1);
+    let recorded = bodies(root, RecordKind::MappedOccurrence);
+    assert_eq!(recorded.len(), 3);
+    for member in &members {
+        assert!(recorded.contains(member), "the membership is read back");
+    }
+    assert_eq!(population(root).members().len(), 3);
+    // At most the one Waking in flight at the cut ran twice.
+    let after = ran(root).len();
+    assert!((5..=6).contains(&after), "cut {cut}: {before} then {after}");
+    (stage, crashed)
+}
+
 /// Whatever transaction a run was cut at, its resume ends in the one
 /// membership, population and delivery of the uninterrupted run, and runs no
 /// Activation again whose result was recorded.
+///
+/// Four threads each take the next cut until one names a transaction no run
+/// reaches. Every cut before that one was taken by then, and is finished too.
 #[test]
 fn every_cut_resumes_to_the_same_population() {
-    let mut cuts = [0_usize; 4];
-    let mut cut = 0;
-    loop {
-        let project = project();
-        let root = project.path();
-        let text = mapped(root, MIXED);
-        let crashed = run_to(root, &text, cut);
-        cut += 1;
-        if bodies(root, RecordKind::ExecutionContinuation).is_empty() {
-            // Cut before the run's root: there is nothing to resume.
-            assert!(crashed && cut < 100, "an uncut run records its root");
-            continue;
+    let next = AtomicUsize::new(0);
+    let past_the_end = AtomicBool::new(false);
+    let take_cuts = || {
+        let mut stages = Vec::new();
+        while !past_the_end.load(Ordering::SeqCst) {
+            let (stage, crashed) = cut_and_resumed(next.fetch_add(1, Ordering::SeqCst));
+            stages.push(stage);
+            if !crashed {
+                past_the_end.store(true, Ordering::SeqCst);
+            }
         }
-        let members = bodies(root, RecordKind::MappedOccurrence);
-        let settled = bodies(root, RecordKind::ActivationResolution).len()
-            + bodies(root, RecordKind::TerminalDisposition).len();
-        let stage = match (members.len(), settled) {
-            (0, 0) => 0,
-            (0, _) => 1,
-            (_, 0..=3) => 2,
-            _ => 3,
-        };
-        cuts[stage] += 1;
-        let before = if root.join("ran").exists() {
-            ran(root).len()
-        } else {
-            0
-        };
-        resume(root).expect("the cut run resumes");
-        assert_eq!(slot(root, "fold", "listing"), MIXED_LISTING, "cut {cut}");
-        assert_eq!(bodies(root, RecordKind::ExpansionInstance).len(), 1);
-        let recorded = bodies(root, RecordKind::MappedOccurrence);
-        assert_eq!(recorded.len(), 3);
-        for member in &members {
-            assert!(recorded.contains(member), "the membership is read back");
-        }
-        assert_eq!(population(root).members().len(), 3);
-        // At most the one Waking in flight at the cut ran twice.
-        let after = ran(root).len();
-        assert!((5..=6).contains(&after), "cut {cut}: {before} then {after}");
-        if !crashed {
-            break;
-        }
-    }
-    assert!(
-        cuts.iter().all(|stage| *stage > 0),
-        "a cut before the collection, before the membership, among the members, and after them: {cuts:?}"
+        stages
+    };
+    let stages: BTreeSet<Stage> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..4).map(|_| scope.spawn(take_cuts)).collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect()
+    });
+    assert_eq!(
+        stages.into_iter().collect::<Vec<_>>(),
+        [
+            Stage::Unrooted,
+            Stage::Collection,
+            Stage::Membership,
+            Stage::Members,
+            Stage::Settled,
+        ],
+        "a cut before the root, before the collection, before the membership, among the \
+         members, and after them"
     );
 }
 
