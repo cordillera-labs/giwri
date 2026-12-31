@@ -9,6 +9,7 @@ agent workflows by experiment, and are kept because the design refers to them.
 - [How other workflow tools fail](workflow-tooling-failure-matrix.md), and the
   [research behind it](workflow-tooling-failure-matrix-research.md)
 - [What a real code-review workflow needed](corpbook-code-review-workflow-analysis.md)
+  (historical, not current design; the motivating case for nested fan-out)
 - [Reading list](empirical-graph-literature-review-agenda.md)
 - Paper notes: [plan](eage-paper-and-preliminary-results-plan.md),
   [framing](eage-paper-rhetorical-framing.md),

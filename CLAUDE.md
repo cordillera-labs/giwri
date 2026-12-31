@@ -81,7 +81,7 @@ Read the relevant documents below before changing architecture, semantics, termi
 - `docs/research/empirical-graph-literature-review-agenda.md` — literature review agenda
 - `docs/research/workflow-tooling-failure-matrix.md` — workflow tooling failure matrix
 - `docs/research/workflow-tooling-failure-matrix-research.md` — failure-mode research
-- `docs/research/corpbook-code-review-workflow-analysis.md` — Corpbook workflow archaeology
+- `docs/research/corpbook-code-review-workflow-analysis.md` — Corpbook workflow archaeology; historical, not current design; the motivating case for nested fan-out
 - `docs/user-stories.md` — user stories
 - `docs/gui-visual-design.md` — GUI visual language, rendering posture, and responsive interaction design
 - `docs/developer-tooling.md` — `giwri-dev` self-inspection interface

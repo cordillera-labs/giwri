@@ -68,6 +68,7 @@ Tracks explicitly deferred implementation and surface work. Accepted architectur
 - **Deferred from:** `agent-plans/2026-12-28-runtime-expansion-and-gather.md`; `docs/mapped-expansion-runtime-semantics.md` ("Not in this version").
 - **What remains:** An Expansion whose collection comes from another Expansion's template, and one template used by several Expansions. Validation refuses both.
 - **Why deferred:** The owner left nesting out of this version. Nesting needs an occurrence identity that includes its parent occurrence, and a work ceiling that multiplies populations; a shared template needs an answer to which population its `expansion.item` belongs to.
+- **Motivating case:** a code review that splits a change into subsystems and splits a large subsystem again into shards, each with its own reviewer: `docs/research/corpbook-code-review-workflow-analysis.md` (historical; it is the use case, not the design).
 - **Status:** Pending
 
 ## Expansion/Gather runtime parts of the consumer-admission plan (2026-11-28)
