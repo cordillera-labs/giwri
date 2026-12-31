@@ -463,6 +463,8 @@ type Occurrence = (usize, VisitPath, Vec<RecordId>);
 #[derive(Debug, Clone)]
 struct ResolvedValues {
     id: RecordId,
+    /// The resolution these were substituted from, when no attempt made them.
+    source: Option<RecordId>,
     outcomes: Option<BTreeSet<Name>>,
     slots: Vec<(Name, ContentDigest)>,
 }
@@ -471,6 +473,7 @@ impl ResolvedValues {
     fn of(resolution: &giwri_engine::ActivationResolution) -> Self {
         Self {
             id: resolution.id(),
+            source: resolution.basis().source(),
             outcomes: resolution.outcomes().cloned(),
             slots: resolution
                 .slots()
@@ -495,6 +498,9 @@ impl ResolvedValues {
             .map(|(_, value)| *value)
     }
 }
+
+/// Each settled Activation's fate record and, when it resolved, its values.
+type Fates = HashMap<RecordId, (RecordId, Option<ResolvedValues>)>;
 
 /// The pins one Activation's inputs are delivered from: its node and scope,
 /// and every position the scheduler pinned (or the admission recorded).
@@ -562,8 +568,7 @@ struct Driver<'r, 'e> {
     scope: RecordId,
     facts: AdmissionProjection,
     visits: HashMap<VisitPath, LoopVisitRecord>,
-    /// Each settled Activation's fate record and, when resolved, its values.
-    fates: HashMap<RecordId, (RecordId, Option<ResolvedValues>)>,
+    fates: Fates,
     node_of: HashMap<RecordId, usize>,
     /// Admitted and never attempted.
     queue: VecDeque<Job<'r>>,
@@ -726,6 +731,7 @@ impl<'r> Driver<'r, '_> {
             &HashSet::new(),
             &self.visits,
             explain::Ends {
+                fates: &self.fates,
                 attempts: &self.attempts,
                 populations: &self.populations,
             },
@@ -2332,7 +2338,7 @@ fn visit_path(
 /// A recovered consumer-declared branch, as a resumed driver starts from it.
 struct Recovered {
     facts: AdmissionProjection,
-    fates: HashMap<RecordId, (RecordId, Option<ResolvedValues>)>,
+    fates: Fates,
     attempts: HashMap<RecordId, Governing>,
     captured: HashMap<RecordId, (RecordId, ContentDigest)>,
     visits: HashMap<VisitPath, LoopVisitRecord>,
@@ -2408,7 +2414,7 @@ fn pinned_inputs(
 fn admission_evidence(
     conditions: &[giwri_ritual::AdmissionCondition],
     facts: &[RecordId],
-    fates: &HashMap<RecordId, (RecordId, Option<ResolvedValues>)>,
+    fates: &Fates,
     attempts: &HashMap<RecordId, Governing>,
 ) -> Result<Vec<AdmittedEvidence>, giwri_engine::RecordDecodeError> {
     conditions
@@ -2519,6 +2525,7 @@ fn recovered_projection(
             activation,
             ResolvedValues {
                 id: facts.id(),
+                source: facts.basis().source(),
                 outcomes: facts.outcomes().cloned(),
                 slots,
             },
@@ -3027,6 +3034,7 @@ pub(super) fn resume(
             &HashSet::new(),
             &recovered.visits,
             explain::Ends {
+                fates: &recovered.fates,
                 attempts: &recovered.attempts,
                 populations: &recovered.populations,
             },

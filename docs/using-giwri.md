@@ -102,6 +102,9 @@ giwri why activation <id>        # why a step ran and what it read
 giwri list runs
 ```
 
+A step with `reuse = "exact"` that was answered from an earlier result says
+`reused` in the tree.
+
 [Debugging a run](../examples/README.md#debugging-a-run-feature-loop) works
 through a larger one.
 

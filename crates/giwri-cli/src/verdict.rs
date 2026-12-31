@@ -8,7 +8,7 @@
 
 use crate::awaken_command::{OutcomeFrontier, OutcomeReport};
 use giwri_domain::Disposition;
-use giwri_protocol::{OverlayFailedStep, OverlayWentWrong, mapped_name};
+use giwri_protocol::{OverlayFailedStep, OverlayReused, OverlayWentWrong, mapped_name};
 
 /// How one branch stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +160,21 @@ fn first_step(wrong: &OverlayWentWrong) -> Option<String> {
 pub(crate) fn show_command(graph_instance: &str, wrong: &OverlayWentWrong) -> Option<String> {
     let step = first_step(wrong)?;
     Some(format!("giwri show {graph_instance} {}", shell_word(&step)))
+}
+
+/// How much of a run was answered from earlier results, as `invoke`,
+/// `resume` and `report` say it.
+pub(crate) fn reused_words(reused: OverlayReused) -> String {
+    let OverlayReused { steps, of } = reused;
+    let (noun, results) = (
+        if of == 1 { "step" } else { "steps" },
+        if steps == 1 {
+            "an earlier result"
+        } else {
+            "earlier results"
+        },
+    );
+    format!("{steps} of {of} {noun} reused {results}")
 }
 
 /// One step as `giwri show` prints and takes it: the visit it ran in, its

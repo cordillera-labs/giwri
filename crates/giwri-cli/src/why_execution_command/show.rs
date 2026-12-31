@@ -114,6 +114,10 @@ pub struct ShownStep {
     /// The try whose outputs these are; absent for a step that ran nothing.
     #[serde(default, rename = "try", skip_serializing_if = "Option::is_none")]
     pub attempt: Option<ShownTry>,
+    /// The `ActivationResolution` its result was substituted from, when it
+    /// reused an earlier one and so ran nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reused_from: Option<String>,
     pub outputs: Vec<ShownOutput>,
 }
 
@@ -322,6 +326,7 @@ impl ShownStep {
             detail: None,
             members: Vec::new(),
             attempt: None,
+            reused_from: None,
             outputs: Vec::new(),
         }
     }
@@ -342,6 +347,7 @@ fn activation_step(
         outcomes: result
             .and_then(|result| result.outcomes.clone())
             .unwrap_or_default(),
+        reused_from: activation.reused_from.clone(),
         ..ShownStep::settled(&activation.activation, &activation.node, &activation.scope)
     };
     let tries = tries(recorded, view, &step);
@@ -695,6 +701,9 @@ fn headline(step: &ShownStep) -> String {
     if let Some(attempt) = attempt.filter(|_| made > 1) {
         let _ = write!(line, "  try {} of {made}", attempt.number);
     }
+    if step.reused_from.is_some() {
+        line.push_str("  reused");
+    }
     if !step.members.is_empty() {
         let keys: Vec<String> = step.members.iter().map(|key| escaped(key)).collect();
         let _ = write!(line, "  {} members: {}", keys.len(), keys.join(", "));
@@ -735,6 +744,15 @@ fn render_step(recorded: &Recorded, step: &ShownStep) -> Result<String, GiwriErr
     if let Some(detail) = &step.detail {
         let _ = write!(text, "\n\n{}", indented(&escaped(detail)));
     }
+    if let Some(source) = &step.reused_from {
+        text.push_str("\n\nNothing ran: this step reused an earlier result.");
+        if let Some((run, activation)) = producing_run(recorded, source) {
+            let _ = write!(
+                text,
+                " See the step that made it with `giwri show {run} {activation}`."
+            );
+        }
+    }
     if step.outputs.is_empty() {
         text.push_str("\n\nIt kept no output.");
     }
@@ -743,6 +761,24 @@ fn render_step(recorded: &Recorded, step: &ShownStep) -> Result<String, GiwriErr
         render_output(recorded, output, &mut text)?;
     }
     Ok(text)
+}
+
+/// The run and the `Activation` that made the resolution `source`. A reuse is
+/// recorded only beside its source, so a sound history always holds them.
+fn producing_run(recorded: &Recorded, source: &str) -> Option<(RecordId, RecordId)> {
+    let resolution = recorded
+        .resolutions
+        .iter()
+        .find(|resolution| resolution.id().to_string() == source)?;
+    let activation = recorded
+        .activations
+        .iter()
+        .find(|activation| activation.activation_id() == resolution.activation())?;
+    let continuation = recorded
+        .continuations
+        .iter()
+        .find(|continuation| continuation.id() == activation.continuation())?;
+    Some((continuation.graph_instance(), activation.id()))
 }
 
 fn render_output(

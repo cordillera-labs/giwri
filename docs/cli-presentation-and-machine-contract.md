@@ -128,6 +128,21 @@ when the replay of an ambiguous last attempt goes past it. In the overlay the
 Activation carries them as `attempts`, `{ "made": 2, "permitted": 3 }`, which is
 absent when there was only one attempt.
 
+A step answered from an earlier result, with no process, says `reused`. Its
+symbol is the one its result gives, because a reused step was admitted and has a
+result: it is never called skipped. Below the tree, one line counts them, as `3
+of 9 steps reused earlier results`, and `invoke` and `resume` print the same line
+after the verdict. A step here is a settled Activation, so each loop visit and
+each expansion member is one. The line is absent when nothing was reused.
+`giwri show <step>` says that nothing ran, and gives the command that shows the
+step that made the result.
+
+In `--json`, `outcome` and each branch of the overlay carry the count as
+`reused`, `{ "steps": 3, "of": 9 }`. A run of several branches has one for each
+branch and none of its own. The overlay's Activation and `show`'s step name the
+`ActivationResolution` the result came from as `reused_from`. Each is absent when
+nothing was reused.
+
 `giwri status` and `giwri list runs` (and a bare `giwri report`, which lists the
 same runs) show each recent run on one line, newest first: the standing that
 `report` gives the run's headline, with the same symbol, words and color, then

@@ -966,6 +966,17 @@ fn a_producer_and_one_member_are_reused_beside_a_member_that_runs() {
         attempted,
         [(None, false), (Some("a"), false), (Some("b"), true)]
     );
+    // The producer and one member, of every step that settled.
+    let words = format!("2 of {} steps reused earlier results", payload.visits.len());
+    for command in [
+        &["report", "--latest"][..],
+        &["report", &payload.graph_instance],
+    ] {
+        let report = String::from_utf8(super::verdict_tests::giwri(root, command).1).unwrap();
+        assert!(report.contains(&words), "{report}");
+        assert!(report.contains("+ part: pass  reused  (1: a)"), "{report}");
+        assert!(report.contains(" part: fail  (1: b)"), "{report}");
+    }
     let mut populations: Vec<_> = bodies(root, RecordKind::GatherResolution)
         .iter()
         .map(|bytes| GatherResolutionRecord::decode(bytes).unwrap())

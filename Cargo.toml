@@ -29,7 +29,7 @@ resolver = "3"
 exclude = ["lints/giwri_lints", "apps/giwri-desktop/src-tauri"]
 
 [workspace.package]
-version = "0.3.1"
+version = "0.3.2"
 # These are the crates of one application workspace, never published to a
 # registry. Declaring it lets cargo-deny's allow-wildcard-paths apply to the
 # internal path dependencies (crates.io would disallow them, but this workspace
