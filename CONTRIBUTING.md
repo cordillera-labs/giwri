@@ -81,6 +81,13 @@ Repository rules and architecture tests are different obligations. A rule reject
 
 Not every required architecture proof must run on every PR. Host-specific kernel or external durability evidence may be environment-qualified or periodic, but the gap must remain explicit rather than being represented as a green merge gate. The current assessment is [`docs/architecture-test-contract-assessment.md`](docs/architecture-test-contract-assessment.md).
 
+## Releasing
+
+1. In a pull request, set the new version in the workspace and desktop manifests, and add its section to `CHANGELOG.md`.
+2. Once that is merged and `main` is green, move `release/latest` to the merged revision: `git push origin <revision>:release/latest`.
+
+CI builds the package again and, once its checks pass, creates the `v<version>` tag and release with that changelog section as the notes. A version that already has a tag is never replaced: only the rolling `release-latest` package is updated.
+
 ## Contributions and license
 
 Unless explicitly stated otherwise, intentionally submitted contributions are provided under the repository's Apache-2.0 license, consistent with Section 5 of that license.
