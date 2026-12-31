@@ -717,7 +717,7 @@ fn a_worker_that_panics_ends_the_run() {
     assert_eq!(error.location(), "ritual.summon.crashes_giwri");
     let said = error.to_string();
     assert!(said.contains("the engine is broken"), "{said}");
-    assert!(bodies(root, RecordKind::WakingResult).is_empty());
+    assert_eq!(bodies(root, RecordKind::WakingResult).len(), 0);
 }
 
 #[test]
