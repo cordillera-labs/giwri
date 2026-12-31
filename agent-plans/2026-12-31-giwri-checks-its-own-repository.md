@@ -48,12 +48,26 @@ The smoke, test and coverage jobs stay out because their tests start sandboxes, 
 
 ### 3. The Ritual
 
-- [ ] Add a Ritual with one independent step per check: repository rules, formatting, duplication, Clippy and dependency checks. Pin its image by digest.
-- [ ] Choose how rustfmt and Clippy reach the steps: install them in a networked step with a `cache`, or build a project image. Prefer the first, which publishes nothing.
-- [ ] Give the steps without network `reuse = "exact"` and only the paths they read, so a documentation change does not run Clippy again.
-- [ ] Put downloads in their own networked step whose output is the same for the same lock files (`cargo vendor --locked`), and show that a second run reuses Clippy's result.
-- [ ] Prove each step can fail: break one file for each check and see that step, and only that step, go red.
-- [ ] Say in `CONTRIBUTING.md` how to run it locally.
+- [x] Add a Ritual with one independent step per check: repository rules, formatting, duplication, Clippy and dependency checks. Pin its image by digest.
+- [x] Choose how rustfmt and Clippy reach the steps: install them in a networked step with a `cache`, or build a project image. Prefer the first, which publishes nothing.
+- [x] Give the steps without network `reuse = "exact"` and only the paths they read, so a documentation change does not run Clippy again.
+- [x] Put downloads in their own networked step whose output is the same for the same lock files (`cargo vendor --locked`), and show that a second run reuses Clippy's result.
+- [x] Prove each step can fail: break one file for each check and see that step, and only that step, go red.
+- [x] Say in `CONTRIBUTING.md` how to run it locally.
+
+What building it showed, on the development container's four cores with the image already loaded:
+
+| Run | Time |
+|---|---|
+| every check runs | 102s |
+| nothing changed | 42s |
+| one document changed | 44s |
+
+- Most of the 42s is downloads. A step with network access never reuses a result, so the tools and crates are fetched every time.
+- Breaking one file for each check turned that step red and no other.
+- rustfmt and Clippy are downloaded and checked against pinned hashes in a networked step of their own. A `cache` was not needed: together they are 8 MB.
+- One image serves every step. With a second one for Node, `.giwri` was 3.4 GB before any result was saved. The image's 0.6 GB of download blobs are not needed once it is unpacked.
+- **Gaps found in GIWRI:** an authored Capture cannot start at the project root, so a step copies the files each check reads; `giwri report` does not say which steps were skipped; and `rust-toolchain.toml` makes rustup try to change an image that cannot be written, so the Ritual names the toolchain.
 
 ### 4. The trial job
 

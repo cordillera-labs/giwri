@@ -54,6 +54,13 @@ That gate ends with the desktop leg:
 
 `scripts/desktop-check.sh` is everything CI's `desktop` job runs — the pinned pnpm install, `svelte-check`, the lint, the production web build, `scripts/node-supply-chain.sh` (the node graph's analogue of `cargo deny`), and then the Tauri host crate's `cargo fmt`, clippy, tests, and `cargo deny` behind a preflight for the WebKitGTK libraries above. It can be run on its own while working on the desktop application, and `scripts/check.sh` runs it so the all-repository gate covers the desktop application too; see [`apps/giwri-desktop/README.md`](apps/giwri-desktop/README.md) for the day-to-day commands.
 
+The rules, formatting, duplication, Clippy and dependency checks are also a Ritual, `scripts/checks.ritual.toml`, which is on trial and decides nothing. A second run skips the checks whose files did not change. It needs an installed GIWRI 0.3.1 or later, and about 3 GB in `.giwri`:
+
+```bash
+giwri invoke scripts/checks.ritual.toml --unlinked --max-in-flight 4 \
+    --entry sources --entry rules --entry rust-tools --entry node-tools --entry dependencies
+```
+
 The hook is a local feedback mechanism and can be bypassed. CI remains the merge authority.
 
 ## Architectural discipline
