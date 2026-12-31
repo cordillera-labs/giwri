@@ -1,5 +1,15 @@
 # Corpbook code-review workflow archaeology
 
+> **Historical, not current design.** Written in August 2026 to argue that
+> GIWRI needed runtime fan-out, which has since been built. Its proposals and its
+> descriptions of GIWRI are of that time; for how fan-out works now, read
+> [mapped expansion runtime semantics](../mapped-expansion-runtime-semantics.md).
+>
+> It remains the motivating case for **nested fan-out**, which GIWRI does not
+> support: a change is split into subsystems, and a large subsystem is split
+> again into shards, each with its own reviewer. See "Nested expansion and shared
+> templates" in [`DEFERRED.md`](../../DEFERRED.md).
+
 ## Purpose
 
 **Superseded (2026-11-27), GIWRI mapping only:** where this analysis maps Corpbook behaviour onto GIWRI as an outcome that *routes* to a declared node or traverses a declared control edge, it uses the producer-routed (push) model GIWRI has since removed. In the current consumer-declared model the richer node declares a `when` over the producer's outcome; the producer names no successor. See [`../agent-plans/2026-11-07-consumer-declared-admission.md`](../../agent-plans/2026-11-07-consumer-declared-admission.md) and [`conditional-outcomes-and-causal-eligibility.md`](../conditional-outcomes-and-causal-eligibility.md). The archaeology itself is unchanged.
