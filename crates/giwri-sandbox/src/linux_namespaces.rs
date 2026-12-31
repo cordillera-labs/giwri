@@ -191,6 +191,7 @@ pub(crate) mod tests {
     use crate::boundary::TerminalOutcome;
     use crate::failure::{SetupStep, UnavailableReason};
     use crate::protocol::{HelperReport, encode_payload_started, encode_report};
+    use crate::spec::SharedMemoryBound;
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
 
@@ -308,6 +309,7 @@ pub(crate) mod tests {
             Duration::from_millis(400),
         )
         .scratch_in(PathBuf::from("/engine/scratch/waking"))
+        .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096))
     }
 
     #[test]
@@ -677,7 +679,8 @@ pub(crate) mod tests {
             Vec::new(),
             Duration::from_millis(1),
         )
-        .scratch_in(PathBuf::from("/engine/scratch/waking"));
+        .scratch_in(PathBuf::from("/engine/scratch/waking"))
+        .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096));
         let error = sandbox
             .launch(&spec)
             .unwrap()
@@ -712,7 +715,8 @@ pub(crate) mod tests {
             Vec::new(),
             Duration::from_millis(1),
         )
-        .scratch_in(PathBuf::from("/engine/scratch/waking"));
+        .scratch_in(PathBuf::from("/engine/scratch/waking"))
+        .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096));
         assert_eq!(
             sandbox.launch(&spec).unwrap().wait().unwrap(),
             TerminalOutcome::TimedOut {

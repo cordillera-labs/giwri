@@ -111,7 +111,7 @@ pub enum DefinitionErrorKind {
     DuplicateStreamSlot(crate::ritual::StreamName),
     /// A stream slot declared `kind = "tree"`.
     StreamSlotKind,
-    /// A stream slot's `limit`, or a Summon's `scratch`, is not an authored
+    /// A stream slot's `limit`, or a Summon's `scratch` or `shared_memory`, is not an authored
     /// byte count.
     InvalidByteLimit(crate::byte_limit::ByteLimitError),
     /// A `stdin` declaration named retained failure evidence as its source.
@@ -287,7 +287,7 @@ impl fmt::Display for DefinitionErrorKind {
                 "'command', 'capture', and 'publish' are mutually exclusive Summon kinds",
             ),
             Self::CommandFieldOnBoundarySummon => f.write_str(
-                "Capture and Publish are engine-side boundary Summons and cannot declare command-only reuse, runtime, retry, ambiguous-retry, timeout, scratch, stdin, diagnostic-capture, input, or binding fields",
+                "Capture and Publish are engine-side boundary Summons and cannot declare command-only reuse, runtime, retry, ambiguous-retry, timeout, scratch, shared-memory, stdin, diagnostic-capture, input, or binding fields",
             ),
             Self::CaptureSlotCardinality => f.write_str(
                 "a Capture Summon declares exactly one immutable file or tree slot",
@@ -624,7 +624,7 @@ mod tests {
                 concat!(
                     "Capture and Publish are engine-side boundary Summons and cannot ",
                     "declare command-only reuse, runtime, retry, ambiguous-retry, ",
-                    "timeout, scratch, stdin, diagnostic-capture, input, or binding fields"
+                    "timeout, scratch, shared-memory, stdin, diagnostic-capture, input, or binding fields"
                 ),
             ),
             (

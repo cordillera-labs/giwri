@@ -519,11 +519,22 @@ pub struct EffectiveConfigurationSnapshot {
     composition: Option<PinnedComposition>,
 }
 
+/// Whether a snapshot states the shared memory default.
+///
+/// Every snapshot this build writes does. One written before payloads had a
+/// `/dev/shm` does not, and must encode back to its own bytes, because those
+/// bytes are what its run root names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SharedMemoryDefault {
+    Stated,
+    Unstated,
+}
+
 impl EffectiveConfigurationSnapshot {
     /// Creates the V1 snapshot of effective selection and execution-resource defaults.
     #[must_use]
     pub fn new(entries: &[Name], selection: EntrySelectionSource) -> Self {
-        Self::build(entries, selection, None, None)
+        Self::build(entries, selection, None, None, SharedMemoryDefault::Stated)
     }
 
     /// Build the configuration with exact typed argument references and
@@ -546,7 +557,13 @@ impl EffectiveConfigurationSnapshot {
                 origin: value.origin(),
             })
             .collect();
-        Self::build(entries, selection, Some(arguments), composition)
+        Self::build(
+            entries,
+            selection,
+            Some(arguments),
+            composition,
+            SharedMemoryDefault::Stated,
+        )
     }
 
     fn build(
@@ -554,6 +571,7 @@ impl EffectiveConfigurationSnapshot {
         selection: EntrySelectionSource,
         arguments: Option<Vec<EffectiveArgumentReference>>,
         composition: Option<PinnedComposition>,
+        shared_memory: SharedMemoryDefault,
     ) -> Self {
         let schema = match (&arguments, &composition) {
             (_, Some(_)) => 3,
@@ -566,40 +584,15 @@ impl EffectiveConfigurationSnapshot {
         let entry_values = entries
             .iter()
             .map(|entry| CanonicalJson::string(entry.as_str()));
+        let defaults = resource_defaults(shared_memory)
+            .into_iter()
+            .map(|(name, value)| member(name, CanonicalJson::saturating_integer(i128::from(value))))
+            .collect();
         let mut members = vec![
             member("entries", CanonicalJson::array(entry_values)),
             member(
                 "resource_defaults",
-                CanonicalJson::object_of_distinct_members(vec![
-                    member(
-                        "core_file_bytes",
-                        CanonicalJson::saturating_integer(i128::from(crate::CORE_FILE_BYTES)),
-                    ),
-                    member(
-                        "scratch_bytes",
-                        CanonicalJson::saturating_integer(i128::from(crate::DEFAULT_SCRATCH_BYTES)),
-                    ),
-                    member(
-                        "scratch_entries",
-                        CanonicalJson::saturating_integer(i128::from(
-                            crate::DEFAULT_SCRATCH_ENTRIES,
-                        )),
-                    ),
-                    member(
-                        "stderr_bytes",
-                        CanonicalJson::saturating_integer(i128::from(crate::DEFAULT_CAPTURE_LIMIT)),
-                    ),
-                    member(
-                        "stdout_bytes",
-                        CanonicalJson::saturating_integer(i128::from(crate::DEFAULT_CAPTURE_LIMIT)),
-                    ),
-                    member(
-                        "wall_clock_ms",
-                        CanonicalJson::saturating_integer(
-                            i128::from(crate::DEFAULT_CEILING.as_secs()) * 1_000,
-                        ),
-                    ),
-                ]),
+                CanonicalJson::object_of_distinct_members(defaults),
             ),
             member("schema", CanonicalJson::integer(schema)),
             member(
@@ -660,7 +653,7 @@ impl EffectiveConfigurationSnapshot {
             3 => 3,
             other => return Err(RecordDecodeError::UnsupportedSchema(other)),
         };
-        let (entries, selection_source, arguments, composition) =
+        let (entries, selection_source, arguments, composition, shared_memory) =
             BodyReader::of_record_schema(&value, expected_schema, |reader| {
                 let entries = reader
                     .array("entries")?
@@ -673,7 +666,7 @@ impl EffectiveConfigurationSnapshot {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let selection_source = reader.named("selection_source", selection_of_keyword)?;
-                decode_effective_resource_defaults(reader)?;
+                let shared_memory = decode_effective_resource_defaults(reader)?;
                 let arguments = if expected_schema >= 2 {
                     Some(decode_effective_arguments(reader)?)
                 } else {
@@ -684,7 +677,13 @@ impl EffectiveConfigurationSnapshot {
                 } else {
                     None
                 };
-                Ok((entries, selection_source, arguments, composition))
+                Ok((
+                    entries,
+                    selection_source,
+                    arguments,
+                    composition,
+                    shared_memory,
+                ))
             })?;
 
         if entries.windows(2).any(|pair| pair[0] >= pair[1]) {
@@ -703,7 +702,13 @@ impl EffectiveConfigurationSnapshot {
                 "strictly sorted, duplicate-free argument names",
             ));
         }
-        let snapshot = Self::build(&entries, selection_source, arguments, composition);
+        let snapshot = Self::build(
+            &entries,
+            selection_source,
+            arguments,
+            composition,
+            shared_memory,
+        );
         if snapshot.canonical_bytes != bytes {
             return Err(BodyReader::wrong_shape(
                 "effective_configuration",
@@ -769,43 +774,50 @@ impl EffectiveConfigurationSnapshot {
     }
 }
 
-fn decode_effective_resource_defaults(reader: &BodyReader<'_>) -> Result<(), RecordDecodeError> {
+/// The defaults a snapshot pins, encoded and checked from this one table.
+fn resource_defaults(shared_memory: SharedMemoryDefault) -> Vec<(&'static str, u64)> {
+    let mut defaults = vec![
+        ("core_file_bytes", crate::CORE_FILE_BYTES),
+        ("scratch_bytes", crate::DEFAULT_SCRATCH_BYTES),
+        ("scratch_entries", crate::DEFAULT_SCRATCH_ENTRIES),
+        ("stderr_bytes", crate::DEFAULT_CAPTURE_LIMIT),
+        ("stdout_bytes", crate::DEFAULT_CAPTURE_LIMIT),
+        ("wall_clock_ms", crate::DEFAULT_CEILING.as_secs() * 1_000),
+    ];
+    if shared_memory == SharedMemoryDefault::Stated {
+        defaults.extend([
+            ("shared_memory_bytes", crate::DEFAULT_SHARED_MEMORY_BYTES),
+            (
+                "shared_memory_entries",
+                crate::DEFAULT_SHARED_MEMORY_ENTRIES,
+            ),
+        ]);
+    }
+    defaults
+}
+
+/// Checks every stated default against this build's, and says whether the
+/// shared memory one is among them. Stating only half of it is refused by the
+/// canonical comparison that follows.
+fn decode_effective_resource_defaults(
+    reader: &BodyReader<'_>,
+) -> Result<SharedMemoryDefault, RecordDecodeError> {
     reader.object("resource_defaults", |defaults| {
-        for (name, expected) in [
-            (
-                "core_file_bytes",
-                i64::try_from(crate::CORE_FILE_BYTES).unwrap_or(i64::MAX),
-            ),
-            (
-                "scratch_bytes",
-                i64::try_from(crate::DEFAULT_SCRATCH_BYTES).unwrap_or(i64::MAX),
-            ),
-            (
-                "scratch_entries",
-                i64::try_from(crate::DEFAULT_SCRATCH_ENTRIES).unwrap_or(i64::MAX),
-            ),
-            (
-                "stderr_bytes",
-                i64::try_from(crate::DEFAULT_CAPTURE_LIMIT).unwrap_or(i64::MAX),
-            ),
-            (
-                "stdout_bytes",
-                i64::try_from(crate::DEFAULT_CAPTURE_LIMIT).unwrap_or(i64::MAX),
-            ),
-            (
-                "wall_clock_ms",
-                i64::try_from(crate::DEFAULT_CEILING.as_millis()).unwrap_or(i64::MAX),
-            ),
-        ] {
+        let shared_memory = if defaults.optional_member("shared_memory_bytes").is_some() {
+            SharedMemoryDefault::Stated
+        } else {
+            SharedMemoryDefault::Unstated
+        };
+        for (name, expected) in resource_defaults(shared_memory) {
             let actual = defaults.integral(name)?;
-            if actual != expected {
+            if u64::try_from(actual) != Ok(expected) {
                 return Err(RecordDecodeError::UnreadableValue {
                     member: format!("resource_defaults.{name}"),
                     value: actual.to_string(),
                 });
             }
         }
-        Ok(())
+        Ok(shared_memory)
     })
 }
 
@@ -2425,18 +2437,14 @@ mod tests {
         assert!(encoded.contains("automatic_sole_entry"));
         assert!(encoded.contains("\"schema\":1"));
         for (field, value) in [
-            ("core_file_bytes", i128::from(crate::CORE_FILE_BYTES)),
-            ("scratch_bytes", i128::from(crate::DEFAULT_SCRATCH_BYTES)),
-            (
-                "scratch_entries",
-                i128::from(crate::DEFAULT_SCRATCH_ENTRIES),
-            ),
-            ("stderr_bytes", i128::from(crate::DEFAULT_CAPTURE_LIMIT)),
-            ("stdout_bytes", i128::from(crate::DEFAULT_CAPTURE_LIMIT)),
-            (
-                "wall_clock_ms",
-                i128::from(crate::DEFAULT_CEILING.as_secs()) * 1_000,
-            ),
+            ("core_file_bytes", 0),
+            ("scratch_bytes", 1_i64 << 30),
+            ("scratch_entries", 65_536),
+            ("shared_memory_bytes", 64 << 20),
+            ("shared_memory_entries", 4_096),
+            ("stderr_bytes", 64 << 20),
+            ("stdout_bytes", 64 << 20),
+            ("wall_clock_ms", 3_600_000),
         ] {
             assert!(
                 encoded.contains(&format!("\"{field}\":{value}")),
@@ -2520,6 +2528,40 @@ mod tests {
             EffectiveConfigurationSnapshot::decode(&noncanonical).is_err(),
             "semantically equivalent but noncanonical bytes are not pinned authority"
         );
+    }
+
+    /// A run admitted before payloads had a `/dev/shm` pinned no default for
+    /// it. Its snapshot keeps its own bytes and identity, so the run resumes;
+    /// stating half of the default, or another one, is refused.
+    #[test]
+    fn a_snapshot_from_before_shared_memory_still_reads_as_itself() {
+        let entry = Name::new("only").unwrap();
+        let current = EffectiveConfigurationSnapshot::new(
+            std::slice::from_ref(&entry),
+            EntrySelectionSource::AutomaticSoleEntry,
+        );
+        let without = |bytes: &[u8], name: &str| {
+            rewrite_nested_member(bytes, "resource_defaults", name, None)
+        };
+        let half = without(current.canonical_bytes(), "shared_memory_bytes");
+        let older = without(&half, "shared_memory_entries");
+        let decoded = EffectiveConfigurationSnapshot::decode(&older).unwrap();
+        assert_eq!(decoded.canonical_bytes(), older);
+        assert_ne!(decoded.digest(), current.digest());
+        assert_eq!(decoded.entries(), current.entries());
+
+        for broken in [
+            half,
+            without(current.canonical_bytes(), "shared_memory_entries"),
+            rewrite_nested_member(
+                current.canonical_bytes(),
+                "resource_defaults",
+                "shared_memory_bytes",
+                Some(CanonicalJson::integer(1)),
+            ),
+        ] {
+            assert!(EffectiveConfigurationSnapshot::decode(&broken).is_err());
+        }
     }
 
     #[test]

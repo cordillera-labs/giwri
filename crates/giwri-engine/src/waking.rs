@@ -345,7 +345,13 @@ pub fn sandbox_spec(
     // implementation, called twice — so the specification a backend is given
     // and the contract the record states can never be two different things.
     let ceilings = plan.effective_ceilings(sandbox);
-    SandboxSpec::new(sandbox_root, plan.command().to_vec(), ceilings.wall_clock())
+    let specification =
+        SandboxSpec::new(sandbox_root, plan.command().to_vec(), ceilings.wall_clock());
+    let specification = match ceilings.shared_memory() {
+        Some(shared_memory) => specification.sharing_memory(shared_memory.bound()),
+        None => specification,
+    };
+    specification
         .bounded_by(ceilings.backend_ceilings())
         .projecting(projections)
         .granting(view.scopes().iter().map(scope_grant).collect())

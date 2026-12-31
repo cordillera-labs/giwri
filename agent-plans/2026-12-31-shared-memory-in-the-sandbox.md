@@ -1,7 +1,7 @@
 # Plan: Give Each Sandboxed Step Its Own Shared Memory
 
 **Date:** 2026-12-31
-**Status:** Not Started
+**Status:** In Progress
 **Scope:** A sandboxed Waking has no `/dev/shm`, so POSIX semaphores and shared memory fail in it. Each one gets a private, size-bounded, in-memory `/dev/shm` of 64 MiB, and a command Summon may author another size. The bound is a member of `EffectiveResourceCeilings`: enforced by the kernel, recorded on the Waking, and part of the exact-reuse key.
 **Consumes:** `docs/waking-resource-ceiling-semantics.md` §§4, 5, 8, 9; `docs/execution-sandbox-isolation.md`; `docs/authored-surface-schema.md` (`scratch`, whose shape the new key follows); `docs/persistence-schema-freeze-requirements.md`; `agent-plans/2026-12-03-disk-backed-waking-scratch.md`
 **Owner decision (2026-12-31):** present by default at 64 MiB, with a per-Summon setting.

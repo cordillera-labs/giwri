@@ -9,7 +9,7 @@
 //! authored spellings kept — and reuses its member builders for everything
 //! the two surfaces share: the Ritual head, Runtime definitions, arguments,
 //! and a Summon's process contract (command or boundary, `reuse`,
-//! `ambiguous_retry`, `runtime`, `timeout`, `scratch`, `diagnostic_capture`,
+//! `ambiguous_retry`, `runtime`, `timeout`, `scratch`, `shared_memory`, `diagnostic_capture`,
 //! `binding`, `slots`). Only the consumer-side declarations are new here.
 //!
 //! The record carries the Ritual domain's own surface version
@@ -276,6 +276,7 @@ fn summon_record(summon: &ConsumerSummon) -> CanonicalJson {
         runtime: summon.runtime.as_ref(),
         timeout: summon.timeout.as_ref(),
         scratch: summon.scratch,
+        shared_memory: summon.shared_memory,
         identity: summon.identity,
         diagnostic_capture: summon.diagnostic_capture,
         bindings: &summon.bindings,

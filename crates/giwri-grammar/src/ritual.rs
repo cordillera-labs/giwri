@@ -1241,6 +1241,9 @@ pub struct ConsumerSummon {
     /// engine's default applies. The entry half is never authored: it also
     /// bounds what one watchdog poll costs.
     pub scratch: Option<crate::byte_limit::ByteLimit>,
+    /// The authored byte half of the shared memory bound, absent when the
+    /// engine's default applies. Its entry half is never authored either.
+    pub shared_memory: Option<crate::byte_limit::ByteLimit>,
     /// Explicit payload identity capability; `None` retains the unprivileged
     /// identity, while `Some(Root)` opts into uid/gid 0 in the private user
     /// namespace.
@@ -1321,15 +1324,20 @@ impl ConsumerSummon {
                     .map_err(|source| entry.error(DefinitionErrorKind::InvalidTimeout(source)))
             })
             .transpose()?;
-        // The slot `limit`'s own grammar: one attempt's bound, settled here
+        // The slot `limit`'s own grammar: one attempt's bounds, settled here
         // for the reason `timeout` is, rather than by an executor.
-        let scratch = reader
-            .optional(summon::SCRATCH)
-            .map(|entry| {
-                crate::byte_limit::ByteLimit::parse(entry.string()?)
-                    .map_err(|source| entry.error(DefinitionErrorKind::InvalidByteLimit(source)))
-            })
-            .transpose()?;
+        let mut byte_ceiling = |key| {
+            reader
+                .optional(key)
+                .map(|entry| {
+                    crate::byte_limit::ByteLimit::parse(entry.string()?).map_err(|source| {
+                        entry.error(DefinitionErrorKind::InvalidByteLimit(source))
+                    })
+                })
+                .transpose()
+        };
+        let scratch = byte_ceiling(summon::SCRATCH)?;
+        let shared_memory = byte_ceiling(summon::SHARED_MEMORY)?;
         let identity = reader
             .optional(summon::IDENTITY)
             .map(|entry| entry.keyword())
@@ -1380,6 +1388,7 @@ impl ConsumerSummon {
             || runtime.is_some()
             || timeout.is_some()
             || scratch.is_some()
+            || shared_memory.is_some()
             || identity.is_some()
             || diagnostic_capture.is_some()
             || control.stdin.is_some()
@@ -1401,6 +1410,7 @@ impl ConsumerSummon {
             runtime,
             timeout,
             scratch,
+            shared_memory,
             identity,
             diagnostic_capture,
             control,

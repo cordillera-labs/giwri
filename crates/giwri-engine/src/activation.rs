@@ -262,6 +262,7 @@ pub struct ActivationPlan {
     reuse: ReusePolicy,
     ceiling: Option<AuthoredDuration>,
     scratch: Option<ByteLimit>,
+    shared_memory: Option<ByteLimit>,
     payload_identity: giwri_grammar::PayloadIdentity,
     coordinates: AttemptCoordinates,
     authority: AttemptAuthority,
@@ -446,6 +447,7 @@ impl ActivationPlan {
             reuse: summon.reuse.unwrap_or_default(),
             ceiling: summon.timeout,
             scratch: summon.scratch,
+            shared_memory: summon.shared_memory,
             payload_identity: summon.identity.unwrap_or_default(),
             coordinates: AttemptCoordinates::first(),
             authority: AttemptAuthority::Final,
@@ -616,6 +618,9 @@ impl ActivationPlan {
             sandbox,
         )
         .with_scratch_bytes(EffectiveResourceCeilings::scratch_bytes_of(self.scratch))
+        .with_shared_memory_bytes(EffectiveResourceCeilings::shared_memory_bytes_of(
+            self.shared_memory,
+        ))
     }
 
     /// The effective retention policy for this Waking's unclaimed streams,
@@ -895,7 +900,41 @@ mod tests {
             key(&bare),
             "two Summons differing only in scratch are two contracts"
         );
+        assert_ne!(
+            key(&plan("shared_memory = \"1GiB\"\n")),
+            key(&bare),
+            "and so are two differing only in shared memory"
+        );
         assert_eq!(key(&plan("")), key(&bare));
+    }
+
+    /// An authored `shared_memory` replaces the byte half of that bound and
+    /// nothing else, and the specification a backend is given states it.
+    #[test]
+    fn an_authored_shared_memory_is_the_wakings_effective_shared_memory_bytes() {
+        use crate::resource_ceilings::{
+            DEFAULT_SHARED_MEMORY_BYTES, DEFAULT_SHARED_MEMORY_ENTRIES, EnforcementStatus,
+        };
+
+        for (authored, bytes) in [
+            ("shared_memory = \"1GiB\"\n", 1 << 30),
+            ("", DEFAULT_SHARED_MEMORY_BYTES),
+        ] {
+            for (sandbox, status) in [
+                (SandboxKind::LinuxNamespaces, EnforcementStatus::Enforced),
+                (SandboxKind::Unsandboxed, EnforcementStatus::NotEstablished),
+            ] {
+                let held = plan(authored)
+                    .effective_ceilings(sandbox)
+                    .shared_memory()
+                    .expect("every Waking this build authorizes states one");
+                assert_eq!(
+                    held.bound(),
+                    giwri_sandbox::SharedMemoryBound::new(bytes, DEFAULT_SHARED_MEMORY_ENTRIES)
+                );
+                assert_eq!(held.status(), status);
+            }
+        }
     }
 
     #[test]

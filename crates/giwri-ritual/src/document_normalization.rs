@@ -34,7 +34,7 @@
 //!
 //! Record keys mirror the authored key vocabulary (`ritual_schema`,
 //! `fault_overlay_schema`, `default-runtime`, `runtime`, `command`, `reuse`,
-//! `ambiguous_retry`, `retry`, `timeout`, `scratch`, `input`, `binding`,
+//! `ambiguous_retry`, `retry`, `timeout`, `scratch`, `shared_memory`, `input`, `binding`,
 //! `slots`, `after`, `summon`, `expansion`, `gather`, `root_seed`,
 //! `derivation`, `rule`), so a record can be read against the surface it came
 //! from. A Summon's `runtime` is the name it selects, not a restatement of what
@@ -67,7 +67,7 @@
 //! ## Absence
 //!
 //! An omitted `reuse`, `ambiguous_retry`, `retry`, `runtime`, `timeout`,
-//! `scratch`, or `policy` is absent from the record, so an explicitly authored default and an
+//! `scratch`, `shared_memory`, or `policy` is absent from the record, so an explicitly authored default and an
 //! omitted field have
 //! distinct normalized identities, exactly as the settled contract requires.
 //! For `ambiguous_retry` that distinction carries a further obligation: AR-03
@@ -417,6 +417,7 @@ pub(crate) struct ProcessContract<'a> {
     pub(crate) runtime: Option<&'a Name>,
     pub(crate) timeout: Option<&'a giwri_grammar::AuthoredDuration>,
     pub(crate) scratch: Option<giwri_grammar::ByteLimit>,
+    pub(crate) shared_memory: Option<giwri_grammar::ByteLimit>,
     pub(crate) identity: Option<giwri_grammar::PayloadIdentity>,
     pub(crate) diagnostic_capture: Option<giwri_grammar::DiagnosticCapture>,
     pub(crate) bindings: &'a [Binding],
@@ -471,6 +472,12 @@ pub(crate) fn process_contract_members(
         members.push(member(
             record_members::SCRATCH,
             CanonicalJson::string(scratch.to_string()),
+        ));
+    }
+    if let Some(shared_memory) = contract.shared_memory {
+        members.push(member(
+            record_members::SHARED_MEMORY,
+            CanonicalJson::string(shared_memory.to_string()),
         ));
     }
     if let Some(identity) = contract.identity {
@@ -1000,20 +1007,22 @@ mod tests {
             "the authored ceiling is a plain Summon-level key: {timeout}"
         );
 
-        // `scratch` joins the record only when authored, so every Ritual that
-        // omits it keeps the bytes the minimal-record pin above states.
-        let scratch = ritual_record(&MINIMAL.replace(
-            "command = [\"true\"]\n",
-            "command = [\"true\"]\nscratch = \"4GiB\"\n",
-        ));
-        assert!(
-            scratch.contains(r#""only":{"command":["true"],"scratch":"4GiB"}"#),
-            "the authored scratch ceiling is stated exactly as written: {scratch}"
-        );
-        assert!(
-            !ritual_record(MINIMAL).contains("scratch"),
-            "an omitted scratch ceiling is absent from the authored document's identity"
-        );
+        // Each byte ceiling joins the record only when authored, so every Ritual
+        // that omits it keeps the bytes the minimal-record pin above states.
+        for key in ["scratch", "shared_memory"] {
+            let authored = ritual_record(&MINIMAL.replace(
+                "command = [\"true\"]\n",
+                &format!("command = [\"true\"]\n{key} = \"4GiB\"\n"),
+            ));
+            assert!(
+                authored.contains(&format!(r#""only":{{"command":["true"],"{key}":"4GiB"}}"#)),
+                "the authored ceiling is stated exactly as written: {authored}"
+            );
+            assert!(
+                !ritual_record(MINIMAL).contains(key),
+                "an omitted ceiling is absent from the authored document's identity"
+            );
+        }
 
         // `retry` joins the record only when authored, too, and its failures
         // are a set: one test and a list of it are one policy.

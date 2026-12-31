@@ -609,18 +609,19 @@ fn a_ritual_declares_named_runtimes_that_summons_select_by_name() {
 }
 
 /// The V1 resource vocabulary is closed on measurement, and the authored
-/// surface carries exactly three spellings of it.
+/// surface carries exactly four spellings of it.
 ///
-/// `docs/waking-resource-ceiling-semantics.md` §8 admits five dimensions.
+/// `docs/waking-resource-ceiling-semantics.md` §8 states the dimensions.
 /// Wall clock is `timeout`; the two stream capture ceilings are the claiming
 /// slot's `limit`; the writable-scratch byte footprint is the Summon's
-/// `scratch` (owner decision 2026-12-04); core-file bytes and the scratch
-/// entry bound stay engine policy. This pins the rest of the absence rather
+/// `scratch` (owner decision 2026-12-04) and the `/dev/shm` one its
+/// `shared_memory` (owner decision 2026-12-31); core-file bytes and both entry
+/// bounds stay engine policy. This pins the rest of the absence rather
 /// than leaving it to be noticed: a later plan that admits an authored entry
 /// bound, or a cgroup-backed dimension, has to add the key deliberately and
 /// move this test to say so.
 #[test]
-fn the_authored_surface_admits_no_resource_table_beyond_timeout_the_slot_limit_and_scratch() {
+fn the_authored_surface_admits_no_resource_spelling_beyond_its_four() {
     assert_eq!(
         summon("timeout = \"15m\"\n").unwrap().timeout,
         Some(AuthoredDuration::parse("15m").unwrap())
@@ -648,6 +649,7 @@ fn the_authored_surface_admits_no_resource_table_beyond_timeout_the_slot_limit_a
         "ceilings = { scratch_bytes = 1 }\n",
         "resource_ceilings = { cpu = \"30s\" }\n",
         "scratch_entries = 1024\n",
+        "shared_memory_entries = 1024\n",
         "memory = \"1GiB\"\n",
         "cpu = \"30s\"\n",
     ] {
@@ -658,62 +660,62 @@ fn the_authored_surface_admits_no_resource_table_beyond_timeout_the_slot_limit_a
     }
 }
 
-/// A Summon may author its scratch byte ceiling, in the slot `limit`'s own
+/// A Summon may author its two byte ceilings, `scratch` and `shared_memory`, in the slot `limit`'s own
 /// grammar: one attempt's bound, parsed and located here rather than
 /// interpreted by an executor.
 #[test]
-fn scratch_is_an_authored_byte_ceiling_on_the_summon() {
-    let parsed = summon("scratch = \"4GiB\"\n").unwrap();
+fn scratch_and_shared_memory_are_authored_byte_ceilings_on_the_summon() {
+    let four = Some(crate::byte_limit::ByteLimit::parse("4GiB").unwrap());
+    let scratch = summon("scratch = \"4GiB\"\n").unwrap();
+    assert_eq!((scratch.scratch, scratch.shared_memory), (four, None));
+    let shared = summon("shared_memory = \"4GiB\"\n").unwrap();
+    assert_eq!((shared.scratch, shared.shared_memory), (None, four));
+    assert_eq!(four.map(crate::byte_limit::ByteLimit::bytes), Some(4 << 30));
+    let bare = summon("").unwrap();
     assert_eq!(
-        parsed.scratch,
-        Some(crate::byte_limit::ByteLimit::parse("4GiB").unwrap())
-    );
-    assert_eq!(
-        parsed.scratch.map(crate::byte_limit::ByteLimit::bytes),
-        Some(4 << 30)
-    );
-    assert_eq!(
-        summon("").unwrap().scratch,
-        None,
+        (bare.scratch, bare.shared_memory),
+        (None, None),
         "an omitted ceiling is absent, and the engine's default applies later"
     );
 
     for (authored, expected) in [
         (
-            "scratch = \"4GB\"\n",
+            "\"4GB\"\n",
             DefinitionErrorKind::InvalidByteLimit(crate::byte_limit::ByteLimitError::UnknownUnit(
                 "GB".to_owned(),
             )),
         ),
         (
-            "scratch = \"0MiB\"\n",
+            "\"0MiB\"\n",
             DefinitionErrorKind::InvalidByteLimit(crate::byte_limit::ByteLimitError::ZeroCount),
         ),
         (
-            "scratch = \"1.5GiB\"\n",
+            "\"1.5GiB\"\n",
             DefinitionErrorKind::InvalidByteLimit(crate::byte_limit::ByteLimitError::UnknownUnit(
                 ".5GiB".to_owned(),
             )),
         ),
         (
-            "scratch = \"4\"\n",
+            "\"4\"\n",
             DefinitionErrorKind::InvalidByteLimit(crate::byte_limit::ByteLimitError::MissingUnit),
         ),
         (
-            "scratch = 4\n",
+            "4\n",
             DefinitionErrorKind::UnexpectedType {
                 expected: "a string",
                 found: "integer",
             },
         ),
     ] {
-        let refused = summon(authored).err().unwrap();
-        assert_eq!(refused.kind(), &expected, "for {authored}");
-        assert_eq!(
-            refused.location(),
-            "ritual.summon.only.scratch",
-            "the refusal names the authored key, for {authored}"
-        );
+        for key in ["scratch", "shared_memory"] {
+            let refused = summon(&format!("{key} = {authored}")).err().unwrap();
+            assert_eq!(refused.kind(), &expected, "for {key} = {authored}");
+            assert_eq!(
+                refused.location(),
+                format!("ritual.summon.only.{key}"),
+                "the refusal names the authored key, for {key} = {authored}"
+            );
+        }
     }
 }
 
@@ -3091,6 +3093,7 @@ fn a_summon_claims_exactly_its_declared_keys() {
             (summon::RUNTIME, "\"local\""),
             (summon::TIMEOUT, "\"30s\""),
             (summon::SCRATCH, "\"1GiB\""),
+            (summon::SHARED_MEMORY, "\"1GiB\""),
             (summon::IDENTITY, "\"root\""),
             (summon::STDIN, "{ from = \"only.out\" }"),
             (summon::DIAGNOSTIC_CAPTURE, "\"never\""),

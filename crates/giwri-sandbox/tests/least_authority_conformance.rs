@@ -49,7 +49,8 @@
 use giwri_grammar::ViewPath;
 use giwri_sandbox::{
     Availability, DeliveredSecret, LinuxNamespaceSandbox, RuntimeProjection, Sandbox, SandboxSpec,
-    ScopeGrant, SecretDelivery, TerminalOutcome, UnavailableReason, Writability, probe,
+    ScopeGrant, SecretDelivery, SharedMemoryBound, TerminalOutcome, UnavailableReason, Writability,
+    probe,
 };
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt as _;
@@ -306,6 +307,7 @@ fn spec(
         Duration::from_secs(30),
     )
     .scratch_in(fixture.scratch())
+    .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096))
     .projecting(vec![RuntimeProjection::new(
         realization.root().to_path_buf(),
         PathBuf::from("/"),
