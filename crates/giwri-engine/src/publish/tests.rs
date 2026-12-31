@@ -3708,9 +3708,10 @@ fn staging_shaped_residue_is_reported_and_never_removed() {
 
     let destination = bench.destination("out", &[("one.txt", Laid::File(b"before\n"))]);
     let abandoned = format!(".giwri-publish.{gone}.0.displaced.one.txt");
-    // A sequence this process never reaches: a low one is the name the attempt
-    // below would itself mint, when no other test has published before it.
-    let running = format!(".giwri-publish.{live}.{}.displaced.one.txt", u64::MAX);
+    // What a crashed attempt leaves for a later process given the same id, as
+    // containers readily do: its first names must not be the ones this process
+    // mints first. Only a process that runs this test alone can tell.
+    let running = format!(".giwri-publish.{live}.0.displaced.one.txt");
     let unowned = ".giwri-publish.not-a-process.displaced.one.txt";
     for name in [abandoned.as_str(), running.as_str(), unowned] {
         fs::write(destination.join(name), b"residue\n").expect("the fixture residue");

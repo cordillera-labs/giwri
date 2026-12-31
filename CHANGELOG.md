@@ -7,6 +7,8 @@ recorded history.
 
 - Shell scripts that use `<(...)`, `/dev/fd`, `/dev/stdin`, `/dev/stdout` or
   `/dev/stderr` work in a sandboxed step.
+- A crash while publishing no longer makes later publishes to the same place
+  fail with "File exists", which containers made likely.
 - Steps with `reuse = "exact"` run once more after upgrading, because what they
   can see has changed.
 
