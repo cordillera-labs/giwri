@@ -435,7 +435,8 @@ jobs:
     # installs is not worth it for every pull request. So the job runs for a push to main (the continuous
     # channel), to a `release/**` branch (a distribution line) or of a `v*`
     # tag, and for a manual dispatch. scripts/publish-package-release.sh
-    # decides which release each ref publishes to. A packaging defect surfaces
+    # decides which release each ref publishes to; a new version on
+    # `release/latest` gets its `v*` tag and release there. A packaging defect surfaces
     # on main, one merge after the change that introduced it.
     #
     # The guard is spelled out rather than relying on `success()`'s implicit

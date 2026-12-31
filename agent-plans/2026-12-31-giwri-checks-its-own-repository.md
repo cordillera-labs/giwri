@@ -85,6 +85,9 @@ Runs so far. Only pull requests count toward the ten:
 |---|---|---|---|---|---|---|
 | #238, nothing saved yet | 1s | 154s | none | 2m 53s | 0 of 9 | yes, all passed |
 | `main` after #238, nothing saved yet | 0s | 146s | 3s, 119 MB | about 2m 45s | 0 of 9 | yes, all passed |
+| #239, `main`'s results restored | 3s, 533 MB | 136s | none | 2m 40s | 0 of 9 | yes, all passed |
+
+Only `rules`, `format`, `clippy` and `duplication` can be reused, so at most 4 of 9. #239 changed files that all four read, so it could reuse none.
 
 ### 6. Validation
 
