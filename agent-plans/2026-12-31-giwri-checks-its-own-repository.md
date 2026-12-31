@@ -67,7 +67,7 @@ What building it showed, on the development container's four cores with the imag
 - Breaking one file for each check turned that step red and no other.
 - rustfmt and Clippy are downloaded and checked against pinned hashes in a networked step of their own. A `cache` was not needed: together they are 8 MB.
 - One image serves every step. With a second one for Node, `.giwri` was 3.4 GB before any result was saved. The image's 0.6 GB of download blobs are not needed once it is unpacked.
-- **Gaps found in GIWRI:** an authored Capture cannot start at the project root, so a step copies the files each check reads; `giwri report` does not say which steps were skipped (since planned in `2026-12-31-say-which-steps-were-reused.md`; once a published release has it, `scripts/checks-trial.py` can get every step from one `giwri show --latest --json`); and `rust-toolchain.toml` makes rustup try to change an image that cannot be written, so the Ritual names the toolchain.
+- **Gaps found in GIWRI:** an authored Capture cannot start at the project root, so a step copies the files each check reads; `giwri report` does not say which steps were skipped (fixed in 0.3.2, by `2026-12-31-say-which-steps-were-reused.md`; every run after #240 installs that release, and `scripts/checks-trial.py` gets every step from one `giwri show --latest --json`); and `rust-toolchain.toml` makes rustup try to change an image that cannot be written, so the Ritual names the toolchain.
 
 ### 4. The trial job
 

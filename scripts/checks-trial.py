@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run `scripts/checks.ritual.toml` and say what ran, what was skipped and why
+"""Run `scripts/checks.ritual.toml` and say what ran, what was reused and why
 anything failed.
 
 The arguments are the `giwri` command to use, `giwri` by default. The summary
@@ -28,14 +28,12 @@ def ask(*arguments: str) -> dict:
         return {}
 
 
-def outcome(step: str) -> str:
-    shown = ask("show", "--latest", step).get("steps") or []
-    if not shown:
+def outcome(step: dict | None) -> str:
+    if step is None:
         return "did not start"
-    settled = shown[-1]
-    if ask("why", "activation", settled["record"]).get("reuse", {}).get("outcome") == "hit":
-        return "skipped, nothing it reads changed"
-    return "passed" if settled.get("disposition") == "resolved" else "failed"
+    if step.get("reused_from"):
+        return "reused, nothing it reads changed"
+    return "passed" if step.get("disposition") == "resolved" else "failed"
 
 
 def main() -> int:
@@ -46,14 +44,15 @@ def main() -> int:
                              *selected, *extra], check=False).returncode
     seconds = round(time.monotonic() - started)
 
-    outcomes = {step: outcome(step) for step in STEPS}
+    shown = {step["node"]: step for step in ask("show", "--latest").get("steps") or []}
+    outcomes = {step: outcome(shown.get(step)) for step in STEPS}
     for step, result in outcomes.items():
         if result == "failed":
             print(f"\n=== {step}", flush=True)
             subprocess.run([*GIWRI, "show", "--latest", step], check=False)
 
-    skipped = sum(result.startswith("skipped") for result in outcomes.values())
-    summary = "\n".join([f"The checks took {seconds}s; {skipped} of {len(STEPS)} steps were skipped.",
+    reused = sum(result.startswith("reused") for result in outcomes.values())
+    summary = "\n".join([f"The checks took {seconds}s; {reused} of {len(STEPS)} steps were reused.",
                          "", "| Step | Result |", "|---|---|",
                          *(f"| {step} | {result} |" for step, result in outcomes.items())]) + "\n"
     print("\n" + summary)
