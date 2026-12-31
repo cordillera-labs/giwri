@@ -31,7 +31,7 @@
 use giwri_grammar::ViewPath;
 use giwri_sandbox::{
     Availability, HelperOrigin, InstalledHelper, LinuxNamespaceSandbox, OutputRouting,
-    PACKAGED_HELPER_PATH, Sandbox, SandboxHandle, SandboxSpec, ScopeGrant, SharedMemoryBound,
+    PACKAGED_HELPER_PATH, Sandbox, SandboxHandle, SandboxSpec, ScopeGrant, SurfaceBound,
     TerminalOutcome, Writability, probe,
 };
 use std::path::{Path, PathBuf};
@@ -92,7 +92,7 @@ impl Fixture {
             Duration::from_secs(30),
         )
         .scratch_in(self.scratch())
-        .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096))
+        .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
         .granting(scopes)
         .routing(
             OutputRouting::File(self.at("stdout")),

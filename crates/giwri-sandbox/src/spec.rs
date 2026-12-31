@@ -888,15 +888,21 @@ impl StreamCapture {
     }
 }
 
-/// The bound on the private `/dev/shm` one Waking is given: bytes and entries,
-/// both held by the tmpfs itself.
+/// The bound on a writable surface the engine provides — a Waking's scratch, or
+/// its private `/dev/shm`: bytes and entries, both halves needed and neither a
+/// substitute for the other.
+///
+/// R0 measured `RLIMIT_FSIZE` permitting 512 individually legal files, and a
+/// payload can exhaust a filesystem's inodes while writing almost nothing. What
+/// holds the bound differs: the engine's watchdog for the scratch, and the
+/// tmpfs itself for `/dev/shm`. Neither needs a `setrlimit` slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SharedMemoryBound {
+pub struct SurfaceBound {
     bytes: u64,
     entries: u64,
 }
 
-impl SharedMemoryBound {
+impl SurfaceBound {
     /// The bound admitting `bytes` of content across `entries` names.
     #[must_use]
     pub const fn new(bytes: u64, entries: u64) -> Self {
@@ -927,7 +933,7 @@ pub struct SandboxSpec {
     timeout: Duration,
     ceilings: BTreeMap<ResourceCeiling, u64>,
     scratch: Option<PathBuf>,
-    shared_memory: Option<SharedMemoryBound>,
+    shared_memory: Option<SurfaceBound>,
     environment: BTreeMap<String, String>,
     secrets: SecretDelivery,
     name_service: NameService,
@@ -1052,7 +1058,7 @@ impl SandboxSpec {
     /// shared memory objects live there, older C libraries accept nothing
     /// else, and the mount is what holds the bound.
     #[must_use]
-    pub const fn sharing_memory(mut self, bound: SharedMemoryBound) -> Self {
+    pub const fn sharing_memory(mut self, bound: SurfaceBound) -> Self {
         self.shared_memory = Some(bound);
         self
     }
@@ -1218,7 +1224,7 @@ impl SandboxSpec {
 
     /// The bound on the payload's private `/dev/shm`, when one is stated.
     #[must_use]
-    pub const fn shared_memory(&self) -> Option<SharedMemoryBound> {
+    pub const fn shared_memory(&self) -> Option<SurfaceBound> {
         self.shared_memory
     }
 
@@ -1362,7 +1368,7 @@ impl SandboxSpec {
     /// # Errors
     ///
     /// Returns [`SandboxError::Refused`] when no bound is stated.
-    pub fn validate_shared_memory(&self) -> Result<SharedMemoryBound, SandboxError> {
+    pub fn validate_shared_memory(&self) -> Result<SurfaceBound, SandboxError> {
         self.shared_memory.ok_or_else(|| {
             refused(
                 "the payload's /dev/shm states no bound: a tmpfs mounted without one takes \

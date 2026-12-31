@@ -499,7 +499,7 @@ pub use resource_ceilings::{
     CORE_FILE_BYTES, CeilingMechanism, DEFAULT_CAPTURE_LIMIT, DEFAULT_CEILING,
     DEFAULT_SCRATCH_BYTES, DEFAULT_SCRATCH_ENTRIES, DEFAULT_SHARED_MEMORY_BYTES,
     DEFAULT_SHARED_MEMORY_ENTRIES, EffectiveResourceCeilings, EnforcementStatus, ResourceDimension,
-    SCRATCH_POLL_INTERVAL, ScratchBound, SharedMemoryCeiling,
+    SCRATCH_POLL_INTERVAL, SharedMemoryCeiling,
 };
 
 pub use reuse_decision::{

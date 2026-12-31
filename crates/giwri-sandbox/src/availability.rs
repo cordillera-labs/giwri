@@ -35,7 +35,7 @@
 
 use crate::boundary::{Sandbox, SandboxHandle, TerminalOutcome};
 use crate::failure::{SandboxError, Unavailability, UnavailableReason};
-use crate::spec::{SandboxSpec, SharedMemoryBound};
+use crate::spec::{SandboxSpec, SurfaceBound};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -49,7 +49,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The shared memory the probe asks for. No payload runs, so the size only has
 /// to be one a host will mount.
-const PROBE_SHARED_MEMORY: SharedMemoryBound = SharedMemoryBound::new(1 << 20, 64);
+const PROBE_SHARED_MEMORY: SurfaceBound = SurfaceBound::new(1 << 20, 64);
 
 static PROBED: OnceLock<Availability> = OnceLock::new();
 

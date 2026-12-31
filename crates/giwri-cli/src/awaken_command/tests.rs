@@ -2577,7 +2577,7 @@ fn any_sandbox_delegates_kind_and_launch_to_the_selected_implementation() {
             // directory, or no shared memory bound, is refused before the
             // helper is looked for.
             .scratch_in(scratch.path().join("scratch"))
-            .sharing_memory(giwri_sandbox::SharedMemoryBound::new(64 << 20, 4_096)),
+            .sharing_memory(giwri_sandbox::SurfaceBound::new(64 << 20, 4_096)),
         )
         .is_err(),
         "no helper is installed at this path"
@@ -2596,7 +2596,7 @@ fn any_sandbox_delegates_a_stoppable_launch_to_the_selected_implementation() {
         std::time::Duration::from_secs(5),
     )
     .scratch_in(scratch.path().join("scratch"))
-    .sharing_memory(giwri_sandbox::SharedMemoryBound::new(64 << 20, 4_096));
+    .sharing_memory(giwri_sandbox::SurfaceBound::new(64 << 20, 4_096));
     let stop = giwri_sandbox::StopRequest::new();
     let real = AnySandbox::Real(LinuxNamespaceSandbox::unconfined_at("/nonexistent/helper"));
     assert!(real.launch_stoppable(&spec, &stop).is_err());

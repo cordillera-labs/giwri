@@ -90,7 +90,7 @@ use crate::boundary::TerminalOutcome;
 use crate::failure::{SandboxError, SetupStage, SetupStep, Unavailability, UnavailableReason};
 use crate::spec::{
     CacheMount, DeliveredSecret, InputRouting, NetworkAuthority, OutputRouting, ResourceCeiling,
-    RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, SharedMemoryBound, Writability,
+    RuntimeProjection, SandboxSpec, ScopeGrant, SecretDelivery, SurfaceBound, Writability,
 };
 use giwri_grammar::{CacheName, NameService, ViewPath};
 use std::collections::BTreeMap;
@@ -914,7 +914,7 @@ pub fn decode_request(text: &str) -> Result<(SetupStage, SandboxSpec), ProtocolE
             }
             ["scratch", value] => scratch = Some(absolute_path(line, value)?),
             ["shared-memory", bytes, entries] => {
-                shared_memory = Some(SharedMemoryBound::new(
+                shared_memory = Some(SurfaceBound::new(
                     number(line, bytes, "byte count")?,
                     number(line, entries, "entry count")?,
                 ));
@@ -1248,7 +1248,7 @@ mod tests {
     /// refusal.
     fn scratch_bounded(spec: SandboxSpec) -> SandboxSpec {
         spec.scratch_in(PathBuf::from("/engine/scratch/waking"))
-            .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096))
+            .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     }
 
     fn path(value: &str) -> ViewPath {
@@ -1262,7 +1262,7 @@ mod tests {
             Duration::from_millis(1500),
         )
         .scratch_in(PathBuf::from("/engine/scratch dir/waking"))
-        .sharing_memory(SharedMemoryBound::new(1 << 30, 77))
+        .sharing_memory(SurfaceBound::new(1 << 30, 77))
         .projecting(vec![
             RuntimeProjection::new(
                 PathBuf::from("/engine/runtime/aa/rootfs"),
@@ -2024,7 +2024,7 @@ mod tests {
         );
         assert_eq!(
             decoded.shared_memory(),
-            Some(SharedMemoryBound::new(1 << 30, 77))
+            Some(SurfaceBound::new(1 << 30, 77))
         );
         for broken in ["shared-memory 1073741824", "shared-memory many 77"] {
             let text = rendered.replace("shared-memory 1073741824 77", broken);

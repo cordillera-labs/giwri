@@ -10,7 +10,7 @@
 use giwri_grammar::ViewPath;
 use giwri_sandbox::{
     Availability, LinuxNamespaceSandbox, OutputRouting, STOP_REQUEST_GRACE, Sandbox, SandboxSpec,
-    ScopeGrant, SharedMemoryBound, StopRequest, TerminalOutcome, Writability, probe,
+    ScopeGrant, StopRequest, SurfaceBound, TerminalOutcome, Writability, probe,
 };
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -65,7 +65,7 @@ fn running(directory: &Path, script: &str) -> SandboxSpec {
         Duration::from_secs(60),
     )
     .scratch_in(directory.join("scratch"))
-    .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096))
+    .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     .granting(scopes)
     .routing(OutputRouting::Discard, OutputRouting::Discard)
 }

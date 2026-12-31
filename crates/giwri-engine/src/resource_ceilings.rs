@@ -45,7 +45,7 @@
 use crate::record_encoding::{BodyReader, RecordDecodeError, member};
 use giwri_domain::CanonicalJson;
 use giwri_grammar::{AuthoredDuration, ByteLimit};
-use giwri_sandbox::{ResourceCeiling, SandboxKind, SharedMemoryBound};
+use giwri_sandbox::{ResourceCeiling, SandboxKind, SurfaceBound};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -99,40 +99,6 @@ pub const DEFAULT_SCRATCH_ENTRIES: u64 = 65_536;
 /// chose it are in `docs/waking-resource-ceiling-semantics.md` §8.
 pub const SCRATCH_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
-/// The bound on the engine-provided writable scratch surface: bytes and
-/// entries, both halves needed and neither a substitute for the other.
-///
-/// R0 measured `RLIMIT_FSIZE` permitting 512 individually legal files, and a
-/// payload can exhaust a filesystem's inodes while writing almost nothing.
-/// The engine's watchdog holds both halves across every process the payload
-/// starts; it needs no `setrlimit` slot and no mount option.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScratchBound {
-    bytes: u64,
-    entries: u64,
-}
-
-impl ScratchBound {
-    /// The bound admitting `bytes` of allocated content across `entries`
-    /// names.
-    #[must_use]
-    pub const fn new(bytes: u64, entries: u64) -> Self {
-        Self { bytes, entries }
-    }
-
-    /// The byte half.
-    #[must_use]
-    pub const fn bytes(self) -> u64 {
-        self.bytes
-    }
-
-    /// The entry half.
-    #[must_use]
-    pub const fn entries(self) -> u64 {
-        self.entries
-    }
-}
-
 /// The size of a Waking's private `/dev/shm` when its Summon authors no
 /// `shared_memory` (owner decision, 2026-12-31).
 ///
@@ -151,14 +117,14 @@ pub const DEFAULT_SHARED_MEMORY_ENTRIES: u64 = 4_096;
 /// backend held it there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SharedMemoryCeiling {
-    bound: SharedMemoryBound,
+    bound: SurfaceBound,
     status: EnforcementStatus,
 }
 
 impl SharedMemoryCeiling {
     /// The bytes and names admitted.
     #[must_use]
-    pub const fn bound(self) -> SharedMemoryBound {
+    pub const fn bound(self) -> SurfaceBound {
         self.bound
     }
 
@@ -360,7 +326,7 @@ pub struct EffectiveResourceCeilings {
     stderr_bytes: Option<u64>,
     core_file_bytes: u64,
     core_file: EnforcementStatus,
-    scratch: ScratchBound,
+    scratch: SurfaceBound,
     scratch_status: EnforcementStatus,
     scratch_poll: Option<Duration>,
     /// `None` only for a Waking recorded before payloads had a `/dev/shm`.
@@ -407,7 +373,7 @@ impl EffectiveResourceCeilings {
     /// anything watches.
     #[must_use]
     pub const fn with_scratch_bytes(mut self, bytes: u64) -> Self {
-        self.scratch = ScratchBound::new(bytes, self.scratch.entries());
+        self.scratch = SurfaceBound::new(bytes, self.scratch.entries());
         self
     }
 
@@ -421,7 +387,7 @@ impl EffectiveResourceCeilings {
     #[must_use]
     pub fn with_shared_memory_bytes(mut self, bytes: u64) -> Self {
         self.shared_memory = self.shared_memory.map(|held| SharedMemoryCeiling {
-            bound: SharedMemoryBound::new(bytes, held.bound.entries()),
+            bound: SurfaceBound::new(bytes, held.bound.entries()),
             ..held
         });
         self
@@ -448,14 +414,14 @@ impl EffectiveResourceCeilings {
             stderr_bytes,
             core_file_bytes: CORE_FILE_BYTES,
             core_file: EnforcementStatus::of_backend(sandbox),
-            scratch: ScratchBound::new(DEFAULT_SCRATCH_BYTES, DEFAULT_SCRATCH_ENTRIES),
+            scratch: SurfaceBound::new(DEFAULT_SCRATCH_BYTES, DEFAULT_SCRATCH_ENTRIES),
             scratch_status,
             scratch_poll: match scratch_status {
                 EnforcementStatus::Monitored => Some(SCRATCH_POLL_INTERVAL),
                 EnforcementStatus::Enforced | EnforcementStatus::NotEstablished => None,
             },
             shared_memory: Some(SharedMemoryCeiling {
-                bound: SharedMemoryBound::new(
+                bound: SurfaceBound::new(
                     DEFAULT_SHARED_MEMORY_BYTES,
                     DEFAULT_SHARED_MEMORY_ENTRIES,
                 ),
@@ -523,7 +489,7 @@ impl EffectiveResourceCeilings {
 
     /// The engine-provided writable-scratch footprint.
     #[must_use]
-    pub const fn scratch(&self) -> ScratchBound {
+    pub const fn scratch(&self) -> SurfaceBound {
         self.scratch
     }
 
@@ -715,7 +681,7 @@ impl EffectiveResourceCeilings {
                 stderr_bytes: optional_count(ceilings, ResourceDimension::StderrBytes.keyword())?,
                 core_file_bytes: ceilings.count(ResourceDimension::CoreFileBytes.keyword())?,
                 core_file: ceilings.named("core_file_status", EnforcementStatus::from_keyword)?,
-                scratch: ScratchBound::new(
+                scratch: SurfaceBound::new(
                     ceilings.count(ResourceDimension::ScratchBytes.keyword())?,
                     ceilings.count(ResourceDimension::ScratchEntries.keyword())?,
                 ),
@@ -743,7 +709,7 @@ fn decode_shared_memory(
         return Ok(None);
     }
     Ok(Some(SharedMemoryCeiling {
-        bound: SharedMemoryBound::new(ceilings.count(bytes)?, ceilings.count(entries)?),
+        bound: SurfaceBound::new(ceilings.count(bytes)?, ceilings.count(entries)?),
         status: ceilings.named(SHARED_MEMORY_STATUS, EnforcementStatus::from_keyword)?,
     }))
 }
@@ -889,7 +855,7 @@ mod tests {
             let authored = default.with_scratch_bytes(2 << 30);
             assert_eq!(
                 authored.scratch(),
-                ScratchBound::new(2 << 30, DEFAULT_SCRATCH_ENTRIES)
+                SurfaceBound::new(2 << 30, DEFAULT_SCRATCH_ENTRIES)
             );
             assert_eq!(authored.scratch_status(), default.scratch_status());
             assert_eq!(authored.scratch_poll(), default.scratch_poll());

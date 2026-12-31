@@ -268,7 +268,7 @@ fn wall_clock_on_the_group_backend_does_not_reach_a_session_escapee() {
 fn wall_clock_on_the_namespace_backend_reaches_a_session_escapee() {
     use giwri_grammar::ViewPath;
     use giwri_sandbox::{
-        LinuxNamespaceSandbox, OutputRouting, Sandbox, SandboxSpec, ScopeGrant, SharedMemoryBound,
+        LinuxNamespaceSandbox, OutputRouting, Sandbox, SandboxSpec, ScopeGrant, SurfaceBound,
         TerminalOutcome, Writability, probe,
     };
 
@@ -316,7 +316,7 @@ fn wall_clock_on_the_namespace_backend_reaches_a_session_escapee() {
     // The engine always names one, and the namespace backend refuses a
     // specification that does not.
     .scratch_in(scratch)
-    .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096))
+    .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     .granting(scopes)
     .routing(OutputRouting::Discard, OutputRouting::Discard);
 

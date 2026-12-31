@@ -930,7 +930,7 @@ mod tests {
                     .expect("every Waking this build authorizes states one");
                 assert_eq!(
                     held.bound(),
-                    giwri_sandbox::SharedMemoryBound::new(bytes, DEFAULT_SHARED_MEMORY_ENTRIES)
+                    giwri_sandbox::SurfaceBound::new(bytes, DEFAULT_SHARED_MEMORY_ENTRIES)
                 );
                 assert_eq!(held.status(), status);
             }

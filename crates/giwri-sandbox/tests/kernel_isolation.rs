@@ -35,8 +35,8 @@ use giwri_sandbox::{
     Availability, CaptureEndpoint, CaptureMode, CaptureRouting, CapturedBytes, DeliveredSecret,
     InputRouting, LinuxNamespaceSandbox, NetworkAuthority, OutputRouting, PACKAGED_HELPER_PATH,
     ResourceCeiling, RuntimeProjection, Sandbox, SandboxError, SandboxHandle, SandboxKind,
-    SandboxSpec, ScopeGrant, SecretDelivery, SetupStage, SetupStep, SharedMemoryBound,
-    TerminalOutcome, UnavailableReason, Writability, probe,
+    SandboxSpec, ScopeGrant, SecretDelivery, SetupStage, SetupStep, SurfaceBound, TerminalOutcome,
+    UnavailableReason, Writability, probe,
 };
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt as _;
@@ -235,7 +235,7 @@ impl Fixture {
             Duration::from_secs(30),
         )
         .scratch_in(self.scratch())
-        .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096))
+        .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
         .granting(scopes)
         .routing(
             OutputRouting::File(self.at("stdout")),
@@ -1114,7 +1114,7 @@ fn shared_memory_is_its_own_bounded_tmpfs_and_opens_nothing_else_in_dev() {
                  mkdir /dev/other 2>/dev/null && echo other=granted || echo other=denied",
             )
             .identifying_payload_as(identity)
-            .sharing_memory(SharedMemoryBound::new(3 << 20, 77));
+            .sharing_memory(SurfaceBound::new(3 << 20, 77));
         assert_eq!(
             run(&sandbox, &spec),
             TerminalOutcome::Exited { code: 0 },
@@ -1197,7 +1197,7 @@ for offset in range(0, 4 << 20, 4096):
 ' 2>/dev/null
 echo "mapped=$?""#,
         )
-        .sharing_memory(SharedMemoryBound::new(1 << 20, 16));
+        .sharing_memory(SurfaceBound::new(1 << 20, 16));
     assert_eq!(
         run(&sandbox, &spec),
         TerminalOutcome::Exited { code: 0 },
@@ -1270,7 +1270,7 @@ fn a_shared_memory_bound_the_kernel_does_not_take_fails_setup() {
     let fixture = Fixture::new();
     let spec = fixture
         .running("echo ran")
-        .sharing_memory(SharedMemoryBound::new(u64::MAX, 4_096));
+        .sharing_memory(SurfaceBound::new(u64::MAX, 4_096));
     let refused = sandbox
         .launch(&spec)
         .and_then(SandboxHandle::wait)
@@ -1721,7 +1721,7 @@ fn criterion_8_a_ceiling_is_reported_as_a_timeout_rather_than_a_signal() {
         limit,
     )
     .scratch_in(fixture.scratch())
-    .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096))
+    .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     .granting(fixture.running("true").scopes().to_vec())
     .routing(
         OutputRouting::File(fixture.at("stdout")),
@@ -1789,7 +1789,7 @@ fn criterion_9_setup_spawn_and_payload_failures_stay_distinct() {
         Duration::from_secs(30),
     )
     .scratch_in(fixture.scratch())
-    .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096))
+    .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     .granting(fixture.running("true").scopes().to_vec());
     let error = sandbox
         .launch(&absent_image)
@@ -1940,7 +1940,7 @@ fn realized(fixture: &Fixture, realization: &Realization, script: &str) -> Sandb
         Duration::from_secs(30),
     )
     .scratch_in(fixture.scratch())
-    .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096))
+    .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     .projecting(vec![RuntimeProjection::new(
         realization.root().to_path_buf(),
         PathBuf::from("/"),
@@ -2167,7 +2167,7 @@ fn a_realization_that_cannot_be_projected_fails_setup_rather_than_running_withou
         Duration::from_secs(30),
     )
     .scratch_in(fixture.scratch())
-    .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096))
+    .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     .projecting(vec![RuntimeProjection::new(
         fixture.at("no-such-realization"),
         PathBuf::from("/"),
@@ -2266,7 +2266,7 @@ fn realized_from_store(
         Duration::from_secs(30),
     )
     .scratch_in(fixture.scratch())
-    .sharing_memory(SharedMemoryBound::new(64 << 20, 4_096))
+    .sharing_memory(SurfaceBound::new(64 << 20, 4_096))
     .projecting(realization.projections())
     .granting(vec![
         ScopeGrant::new(
