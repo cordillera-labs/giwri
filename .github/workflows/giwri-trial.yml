@@ -1,0 +1,58 @@
+# GIWRI running this repository's static checks. A trial: it reports, and no
+# other job or required status depends on it
+# (`agent-plans/2026-12-31-giwri-checks-its-own-repository.md`).
+name: GIWRI trial
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: giwri-trial-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  giwri-trial:
+    name: giwri-trial
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install a published GIWRI
+        # Pinned, so a broken change is not judged by itself. The package
+        # carries the AppArmor profile its sandbox needs.
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/giwri_0.3.1-1_amd64.deb" \
+            https://github.com/cordillera-labs/giwri/releases/download/v0.3.1/giwri_0.3.1-1_amd64.deb
+          echo "0047a2f5fae5e0fb7a429e2b6e33e515bf836e2441f5493270a2b5105574e941  $RUNNER_TEMP/giwri_0.3.1-1_amd64.deb" | sha256sum -c -
+          sudo apt-get install -y "$RUNNER_TEMP/giwri_0.3.1-1_amd64.deb"
+      - name: Restore earlier results
+        # Only the results. The image is as quick to download again.
+        id: restore
+        uses: actions/cache/restore@v4
+        with:
+          path: .giwri/store
+          key: giwri-trial-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', 'package.json', 'pnpm-lock.yaml', 'crates/**', 'examples/**', 'lints/**', 'scripts/**') }}
+          restore-keys: giwri-trial-
+      - name: Start again when the results have grown
+        # Every change adds to the store, and GitHub keeps 10 GB in all.
+        run: |
+          if [ -d .giwri/store ]; then
+            size="$(du -sm .giwri/store | cut -f1)"
+            echo "restored ${size} MB"
+            if [ "$size" -gt 2000 ]; then rm -rf .giwri/store; fi
+          fi
+      - name: Run the checks
+        run: python3 scripts/checks-trial.py
+      - name: Save the results
+        # From main only: every pull request can read main's, and one saved
+        # from a pull request would serve no other.
+        if: ${{ github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .giwri/store
+          key: ${{ steps.restore.outputs.cache-primary-key }}

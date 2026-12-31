@@ -37,14 +37,14 @@ The smoke, test and coverage jobs stay out because their tests start sandboxes, 
 - [x] Sandbox: Bash process substitution works; writing to `/dev/stdout` and `/dev/stderr` reaches the captured streams, whether captured, discarded or limited; reading `/dev/stdin` gives the declared input. For both payload identities.
 - [x] Sandbox: `/dev` stays unwritable, the links cannot be replaced, and `/dev/fd` shows only the process's own files.
 - [x] Reuse: a result recorded under the previous layout is not substituted.
-- [ ] CI graph: the trial job runs on GitHub's machines, and `quality` and `package` do not depend on it.
+- [x] CI graph: the trial job runs on GitHub's machines, and `quality` and `package` do not depend on it.
 
 ### 2. The missing device links
 
 - [x] Create the links in the sandbox helper, reported at the existing `device-nodes` setup step.
 - [x] Move the exact-reuse key layout and its pinned keys.
 - [x] Update `docs/execution-sandbox-isolation.md`, `docs/using-giwri.md` and `CHANGELOG.md`.
-- [ ] Release it, since the trial uses a published version.
+- [x] Release it, since the trial uses a published version.
 
 ### 3. The Ritual
 
@@ -71,8 +71,8 @@ What building it showed, on the development container's four cores with the imag
 
 ### 4. The trial job
 
-- [ ] Add a job that installs the pinned release, restores `.giwri`, runs the Ritual and saves `.giwri`. GitHub keeps a pull request's cache away from `main`.
-- [ ] Prune what is not needed before saving, and record the saved size. GitHub allows 10 GB per repository.
+- [x] Add a job that installs the pinned release, restores `.giwri`, runs the Ritual and saves `.giwri`. It is its own workflow, `.github/workflows/giwri-trial.yml`. GitHub keeps a pull request's cache away from `main`.
+- [x] Prune what is not needed before saving, and record the saved size. Only `.giwri/store` is saved, 125 MB compressed: the image downloads again as fast as a saved copy would. It is saved from `main` only, because a pull request can read `main`'s results but not another pull request's, and dropped when it passes 2 GB. GitHub allows 10 GB per repository.
 
 ### 5. Measure and decide
 

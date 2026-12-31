@@ -11,6 +11,7 @@ import re
 import sys
 
 WORKFLOW = Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml"
+TRIAL = WORKFLOW.with_name("giwri-trial.yml")
 HOSTED = "ubuntu-24.04"
 HEADERS = re.compile(r"(?m)^  ([a-z][a-z0-9_-]*):[ \t]*$")
 
@@ -48,6 +49,18 @@ def foreign_runners(name: str, source: str) -> list[str]:
         return [f"{name} declares no runner"]
     return [f"{name} runs on '{runner}', not {HOSTED}"
             for runner in declared if runner != HOSTED]
+
+
+def trial_violations(trial: str, ci: str) -> list[str]:
+    """GIWRI's trial on its own checks may report, and may decide nothing."""
+    errors = []
+    if "giwri-trial" in ci or "workflow_run" in ci:
+        errors.append("ci.yml must not depend on the GIWRI trial")
+    if "sha256sum -c" not in trial or "/releases/download/v" not in trial:
+        errors.append("the GIWRI trial must install a published release by checksum")
+    if re.search(r"(?m)^\s+[a-z-]+: write\s*$", trial):
+        errors.append("the GIWRI trial must hold no write permission")
+    return errors
 
 
 def violations(source: str) -> list[str]:
@@ -164,6 +177,20 @@ def main() -> int:
         broken = mutate_job(source, job, old, new)
         if not violations(broken):
             print(f"CI smoke graph witness failed to reject {job} mutation", file=sys.stderr)
+            return 1
+
+    trial = TRIAL.read_text(encoding="utf-8")
+    errors = trial_violations(trial, source)
+    if errors:
+        print("The GIWRI trial is not only a trial:\n  " + "\n  ".join(errors), file=sys.stderr)
+        return 1
+    for broken_trial, broken_ci in (
+            (trial, source.replace("needs: [quality, test", "needs: [giwri-trial, quality, test")),
+            (trial.replace("sha256sum -c", "cat"), source),
+            (trial.replace("/releases/download/v0", "/releases/download/continuous"), source),
+            (trial.replace("contents: read", "contents: write"), source)):
+        if not trial_violations(broken_trial, broken_ci):
+            print("the GIWRI trial witness failed to reject a mutation", file=sys.stderr)
             return 1
 
     workflows = sorted(WORKFLOW.parent.glob("*.y*ml"))
