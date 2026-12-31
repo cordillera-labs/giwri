@@ -7,7 +7,6 @@
 //! that exact reuse also feeds a loop through data reads.
 //! `scripts/record-admission-expectations.sh` regenerates it.
 
-use super::across_threads;
 use crate::admission_model::NodeKind;
 use crate::consumer_ritual_validation::analyzed;
 use giwri_domain::Disposition;
@@ -218,14 +217,41 @@ fn disagreement(case: &toml::Value) -> Option<String> {
         .or(misplaced.then_some(misplacement))
 }
 
-#[test]
-fn verdicts_match_the_reference_model() {
-    let disagreements: Vec<String> = across_threads(cases().iter(), disagreement)
-        .into_iter()
-        .flatten()
+/// How many tests the cases are dealt out to. They are separate tests rather
+/// than threads of one, because threads are slow under coverage
+/// (`scripts/coverage-runner.sh`).
+const HANDS: usize = 4;
+
+/// Checks every `HANDS`th case, from the `hand`th on.
+fn verdicts_match_in(hand: usize) {
+    let disagreements: Vec<String> = cases()
+        .iter()
+        .skip(hand)
+        .step_by(HANDS)
+        .filter_map(disagreement)
         .collect();
     assert_eq!(disagreements, [] as [String; 0]);
 }
+
+/// One test for each hand; the array's length holds them to `HANDS`.
+macro_rules! verdicts_match_the_reference_model {
+    ($($name:ident = $hand:literal),*) => {
+        const _: [usize; HANDS] = [$($hand),*];
+        $(
+            #[test]
+            fn $name() {
+                verdicts_match_in($hand);
+            }
+        )*
+    };
+}
+
+verdicts_match_the_reference_model!(
+    verdicts_match_the_reference_model_first_hand = 0,
+    verdicts_match_the_reference_model_second_hand = 1,
+    verdicts_match_the_reference_model_third_hand = 2,
+    verdicts_match_the_reference_model_fourth_hand = 3
+);
 
 #[test]
 fn the_fixture_holds_every_specimen_and_the_default_verdicts() {

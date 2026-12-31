@@ -36,6 +36,7 @@ python3 ./scripts/ci-smoke-graph.test.py
 bash ./scripts/ci-quality-gate.test.sh
 bash ./scripts/publish-package-release.test.sh
 bash ./scripts/test-tmpdir.test.sh
+bash ./scripts/coverage-runner.test.sh
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 bash ./scripts/require-git-floor.sh
 cargo test --workspace --all-features

@@ -548,6 +548,12 @@ gate run either way. An already set `TMPDIR` is respected. The ordinary
 `cargo test` run stays on disk, so the suite also runs against a real
 filesystem.
 
+It also runs each suite's tests in single-threaded processes, one per core,
+through `scripts/coverage-runner.sh`. The threads of one instrumented process
+write the same coverage counters, which made the slowest suite use almost seven
+times the CPU it needed. A test that spreads its own work over threads pays the
+same price under coverage. The runner fails unless every listed test ran.
+
 ### Local smoke verification is a deliberately smaller contract
 
 `bash ./scripts/smoke.sh` is a **manual, optional, warm-build iteration gate**.
