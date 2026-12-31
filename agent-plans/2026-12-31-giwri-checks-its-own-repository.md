@@ -79,6 +79,13 @@ What building it showed, on the development container's four cores with the imag
 - [ ] Over at least ten pull request runs, record the time to restore, run and save; how many steps were skipped; and any disagreement with the existing checks.
 - [ ] Record the numbers here and recommend one: replace the matching checks, keep it for local use only, or remove the job.
 
+Runs so far. Only pull requests count toward the ten:
+
+| Run | Restore | Checks | Save | Whole job | Skipped | Agreed with the existing checks |
+|---|---|---|---|---|---|---|
+| #238, nothing saved yet | 1s | 154s | none | 2m 53s | 0 of 9 | yes, all passed |
+| `main` after #238, nothing saved yet | 0s | 146s | 3s, 119 MB | about 2m 45s | 0 of 9 | yes, all passed |
+
 ### 6. Validation
 
 - [ ] Architecture checks, formatting, pedantic Clippy, the complete workspace tests, and `scripts/coverage.sh`.
