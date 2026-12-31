@@ -26,10 +26,10 @@ jobs:
         # Pinned, so a broken change is not judged by itself. The package
         # carries the AppArmor profile its sandbox needs.
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/giwri_0.3.1-1_amd64.deb" \
-            https://github.com/cordillera-labs/giwri/releases/download/v0.3.1/giwri_0.3.1-1_amd64.deb
-          echo "0047a2f5fae5e0fb7a429e2b6e33e515bf836e2441f5493270a2b5105574e941  $RUNNER_TEMP/giwri_0.3.1-1_amd64.deb" | sha256sum -c -
-          sudo apt-get install -y "$RUNNER_TEMP/giwri_0.3.1-1_amd64.deb"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/giwri_0.3.2-1_amd64.deb" \
+            https://github.com/cordillera-labs/giwri/releases/download/v0.3.2/giwri_0.3.2-1_amd64.deb
+          echo "2458cdc4e9e8418f560cf50206fd8484e487c83838a6747ef5c1e6d64c1d566f  $RUNNER_TEMP/giwri_0.3.2-1_amd64.deb" | sha256sum -c -
+          sudo apt-get install -y "$RUNNER_TEMP/giwri_0.3.2-1_amd64.deb"
       - name: Restore earlier results
         # Only the results. The image is as quick to download again.
         id: restore
