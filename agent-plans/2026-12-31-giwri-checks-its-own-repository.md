@@ -37,28 +37,42 @@ The smoke, test and coverage jobs stay out because their tests start sandboxes, 
 - [x] Sandbox: Bash process substitution works; writing to `/dev/stdout` and `/dev/stderr` reaches the captured streams, whether captured, discarded or limited; reading `/dev/stdin` gives the declared input. For both payload identities.
 - [x] Sandbox: `/dev` stays unwritable, the links cannot be replaced, and `/dev/fd` shows only the process's own files.
 - [x] Reuse: a result recorded under the previous layout is not substituted.
-- [ ] CI graph: the trial job runs on GitHub's machines, and `quality` and `package` do not depend on it.
+- [x] CI graph: the trial job runs on GitHub's machines, and `quality` and `package` do not depend on it.
 
 ### 2. The missing device links
 
 - [x] Create the links in the sandbox helper, reported at the existing `device-nodes` setup step.
 - [x] Move the exact-reuse key layout and its pinned keys.
 - [x] Update `docs/execution-sandbox-isolation.md`, `docs/using-giwri.md` and `CHANGELOG.md`.
-- [ ] Release it, since the trial uses a published version.
+- [x] Release it, since the trial uses a published version.
 
 ### 3. The Ritual
 
-- [ ] Add a Ritual with one independent step per check: repository rules, formatting, duplication, Clippy and dependency checks. Pin its image by digest.
-- [ ] Choose how rustfmt and Clippy reach the steps: install them in a networked step with a `cache`, or build a project image. Prefer the first, which publishes nothing.
-- [ ] Give the steps without network `reuse = "exact"` and only the paths they read, so a documentation change does not run Clippy again.
-- [ ] Put downloads in their own networked step whose output is the same for the same lock files (`cargo vendor --locked`), and show that a second run reuses Clippy's result.
-- [ ] Prove each step can fail: break one file for each check and see that step, and only that step, go red.
-- [ ] Say in `CONTRIBUTING.md` how to run it locally.
+- [x] Add a Ritual with one independent step per check: repository rules, formatting, duplication, Clippy and dependency checks. Pin its image by digest.
+- [x] Choose how rustfmt and Clippy reach the steps: install them in a networked step with a `cache`, or build a project image. Prefer the first, which publishes nothing.
+- [x] Give the steps without network `reuse = "exact"` and only the paths they read, so a documentation change does not run Clippy again.
+- [x] Put downloads in their own networked step whose output is the same for the same lock files (`cargo vendor --locked`), and show that a second run reuses Clippy's result.
+- [x] Prove each step can fail: break one file for each check and see that step, and only that step, go red.
+- [x] Say in `CONTRIBUTING.md` how to run it locally.
+
+What building it showed, on the development container's four cores with the image already loaded:
+
+| Run | Time |
+|---|---|
+| every check runs | 102s |
+| nothing changed | 42s |
+| one document changed | 44s |
+
+- Most of the 42s is downloads. A step with network access never reuses a result, so the tools and crates are fetched every time.
+- Breaking one file for each check turned that step red and no other.
+- rustfmt and Clippy are downloaded and checked against pinned hashes in a networked step of their own. A `cache` was not needed: together they are 8 MB.
+- One image serves every step. With a second one for Node, `.giwri` was 3.4 GB before any result was saved. The image's 0.6 GB of download blobs are not needed once it is unpacked.
+- **Gaps found in GIWRI:** an authored Capture cannot start at the project root, so a step copies the files each check reads; `giwri report` does not say which steps were skipped; and `rust-toolchain.toml` makes rustup try to change an image that cannot be written, so the Ritual names the toolchain.
 
 ### 4. The trial job
 
-- [ ] Add a job that installs the pinned release, restores `.giwri`, runs the Ritual and saves `.giwri`. GitHub keeps a pull request's cache away from `main`.
-- [ ] Prune what is not needed before saving, and record the saved size. GitHub allows 10 GB per repository.
+- [x] Add a job that installs the pinned release, restores `.giwri`, runs the Ritual and saves `.giwri`. It is its own workflow, `.github/workflows/giwri-trial.yml`. GitHub keeps a pull request's cache away from `main`.
+- [x] Prune what is not needed before saving, and record the saved size. Only `.giwri/store` is saved, 125 MB compressed: the image downloads again as fast as a saved copy would. It is saved from `main` only, because a pull request can read `main`'s results but not another pull request's, and dropped when it passes 2 GB. GitHub allows 10 GB per repository.
 
 ### 5. Measure and decide
 

@@ -1,0 +1,197 @@
+# This repository's static checks, as a Ritual. A trial: CI reports its result
+# and never waits for it (`agent-plans/2026-12-31-giwri-checks-its-own-repository.md`).
+#
+# Steps without network say `reuse = "exact"`, so a check whose inputs did not
+# change is not run again. Downloads are steps of their own for that reason.
+
+giwri_schema = "0.6.0"
+
+[ritual]
+name = "repository-checks"
+entries = ["sources", "rules", "rust-tools", "node-tools", "dependencies"]
+default-runtime = "rust"
+
+# rust:1.101.0-bookworm, the version in `rust-toolchain.toml`. Naming it here
+# keeps rustup from reading that file, which also asks for rustfmt and Clippy
+# and so would have rustup change an image that cannot be written.
+[ritual.runtime.rust]
+source = { oci = "docker.io/library/rust@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19" }
+env = { RUSTUP_TOOLCHAIN = "1.101.0-x86_64-unknown-linux-gnu", CARGO_HOME = "/tmp/cargo" }
+
+[ritual.runtime.online]
+source = { oci = "docker.io/library/rust@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19" }
+env = { RUSTUP_TOOLCHAIN = "1.101.0-x86_64-unknown-linux-gnu", CARGO_HOME = "/tmp/cargo" }
+capabilities = ["network"]
+
+# Copies only what each check reads, so that a change elsewhere leaves its input
+# the same. An authored Capture cannot do this: it may not start at the root.
+[ritual.summon.sources]
+command = ["bash", "-euo", "pipefail", "-c", """
+cd /in
+grep -qxF 'channel = "1.101.0"' rust-toolchain.toml || { echo "rust-toolchain.toml moved: update the image and tools in scripts/checks.ritual.toml" >&2; exit 1; }
+mkdir -p /out/rust/docs /out/duplication
+cp -r --no-preserve=mode Cargo.toml Cargo.lock rust-toolchain.toml clippy.toml crates examples lints /out/rust/
+cp docs/authored-surface-schema.md /out/rust/docs/
+cp -r --no-preserve=mode crates scripts package.json /out/duplication/
+"""]
+input = [{ from = "project.capture", target = "/in", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.rust = { path = "/out/rust", kind = "tree" }
+slots.duplication = { path = "/out/duplication", kind = "tree" }
+timeout = "5m"
+
+# --- Downloads --------------------------------------------------------------
+
+# The official image has neither rustfmt nor Clippy.
+[ritual.summon.rust-tools]
+runtime = "online"
+ambiguous_retry = "safe"
+command = ["bash", "-euo", "pipefail", "-c", """
+fetch() {
+    curl -fsSL --retry 3 -o /tmp/$1.tar.xz https://static.rust-lang.org/dist/$1-1.101.0-x86_64-unknown-linux-gnu.tar.xz
+    echo "$2  /tmp/$1.tar.xz" | sha256sum -c -
+    tar -xJf /tmp/$1.tar.xz -C /tmp
+    cp /tmp/$1-1.101.0-x86_64-unknown-linux-gnu/$1-preview/bin/* /out/
+}
+fetch clippy f5c4516c2e69d95a10ee2103d723470654b9b8ab17c499827736df52299ea40f
+fetch rustfmt e7e9e6336f64abfb6931ebf86fe53f0f5a335d9f839b7e0f8e0a50ad2ea98e05
+"""]
+binding = [{ kind = "create", path = "/out/" }]
+slots.bin = { path = "/out/", kind = "tree" }
+timeout = "10m"
+
+[ritual.summon.crates]
+after = ["sources"]
+runtime = "online"
+ambiguous_retry = "safe"
+command = ["bash", "-euo", "pipefail", "-c", """
+cp -r --no-preserve=mode /in /tmp/r
+cd /tmp/r
+cargo vendor --locked /out/vendor > /out/config.toml
+"""]
+input = [{ from = "sources.rust", target = "/in", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.tree = { path = "/out/", kind = "tree" }
+scratch = "2GiB"
+timeout = "10m"
+
+# Node itself, its pnpm launcher, and the jscpd that `pnpm-lock.yaml` names.
+[ritual.summon.node-tools]
+runtime = "online"
+ambiguous_retry = "safe"
+command = ["bash", "-euo", "pipefail", "-c", """
+node=node-v22.24.0-linux-x64
+curl -fsSL --retry 3 -o /tmp/node.tar.xz https://nodejs.org/dist/v22.24.0/$node.tar.xz
+echo "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2  /tmp/node.tar.xz" | sha256sum -c -
+tar -xJf /tmp/node.tar.xz -C /tmp
+mkdir -p /out/bin /tmp/r
+cp /tmp/$node/bin/node /out/bin/
+cp -r /tmp/$node/lib/node_modules/corepack /out/corepack
+export PATH=/out/bin:$PATH COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+cp /in/package.json /in/pnpm-lock.yaml /in/pnpm-workspace.yaml /tmp/r/
+cd /tmp/r
+node /out/corepack/dist/pnpm.js install --frozen-lockfile --ignore-scripts --config.node-linker=hoisted --filter giwri-repository-tooling
+rm -f node_modules/.modules.yaml node_modules/.pnpm-workspace-state*.json
+cp -r node_modules /out/node_modules
+"""]
+input = [{ from = "project.capture", target = "/in", access = "read" }]
+binding = [{ kind = "create", path = "/out/" }]
+slots.tree = { path = "/out/", kind = "tree" }
+timeout = "10m"
+
+# --- Checks -----------------------------------------------------------------
+
+# `.git` is never captured, and the script asks Git which files there are.
+[ritual.summon.rules]
+command = ["bash", "-euo", "pipefail", "-c", """
+cp -r --no-preserve=mode /in /tmp/r
+cd /tmp/r
+git init -q
+git add -A
+bash scripts/rules-check.sh
+"""]
+input = [{ from = "project.capture", target = "/in", access = "read" }]
+reuse = "exact"
+timeout = "10m"
+
+[ritual.summon.format]
+after = ["sources", "rust-tools"]
+command = ["bash", "-euo", "pipefail", "-c", """
+export PATH=/tools:$PATH LD_LIBRARY_PATH=$(rustc --print sysroot)/lib
+cd /in
+cargo fmt --all --check
+"""]
+input = [
+  { from = "sources.rust", target = "/in", access = "read" },
+  { from = "rust-tools.bin", target = "/tools", access = "read" },
+]
+reuse = "exact"
+timeout = "5m"
+
+[ritual.summon.clippy]
+after = ["sources", "rust-tools", "crates"]
+command = ["bash", "-euo", "pipefail", "-c", """
+export PATH=/tools:$PATH LD_LIBRARY_PATH=$(rustc --print sysroot)/lib
+export CARGO_TARGET_DIR=/tmp/target CARGO_INCREMENTAL=0
+mkdir -p /tmp/cargo
+cp /crates/config.toml /tmp/cargo/config.toml
+sed -i 's#"/out/vendor"#"/crates/vendor"#' /tmp/cargo/config.toml
+cd /in
+cargo clippy --offline --locked --workspace --all-targets --all-features -- -D warnings
+"""]
+input = [
+  { from = "sources.rust", target = "/in", access = "read" },
+  { from = "rust-tools.bin", target = "/tools", access = "read" },
+  { from = "crates.tree", target = "/crates", access = "read" },
+]
+reuse = "exact"
+scratch = "8GiB"
+timeout = "20m"
+
+[ritual.summon.duplication]
+after = ["sources", "node-tools"]
+command = ["bash", "-euo", "pipefail", "-c", """
+cp -r --no-preserve=mode /in /tmp/r
+cd /tmp/r
+ln -s /node/node_modules node_modules
+mkdir /tmp/bin
+ln -s /node/bin/node /tmp/bin/node
+ln -s /node/corepack/dist/pnpm.js /tmp/bin/pnpm
+PATH=/tmp/bin:$PATH bash scripts/duplication.sh
+"""]
+input = [
+  { from = "sources.duplication", target = "/in", access = "read" },
+  { from = "node-tools.tree", target = "/node", access = "read" },
+]
+reuse = "exact"
+timeout = "10m"
+
+# Reads today's advisories, so it always runs.
+[ritual.summon.dependencies]
+runtime = "online"
+ambiguous_retry = "safe"
+command = ["bash", "-euo", "pipefail", "-c", """
+curl -fsSL --retry 3 -o /tmp/deny.tar.gz https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz
+echo "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  /tmp/deny.tar.gz" | sha256sum -c -
+tar -xzf /tmp/deny.tar.gz -C /tmp --strip-components=1
+cp -r --no-preserve=mode /in /tmp/r
+cd /tmp/r
+/tmp/cargo-deny check
+/tmp/cargo-deny --manifest-path lints/giwri_lints/Cargo.toml check
+/tmp/cargo-deny --manifest-path tools/complexity/Cargo.toml check
+"""]
+input = [{ from = "project.capture", target = "/in", access = "read" }]
+scratch = "4GiB"
+timeout = "10m"
+
+# A failed step fails the run. There is nothing to repair.
+[ritual.acknowledge]
+clippy = { unhandled_failure = ["execution_failed"] }
+dependencies = { unhandled_failure = ["execution_failed"] }
+duplication = { unhandled_failure = ["execution_failed"] }
+format = { unhandled_failure = ["execution_failed"] }
+rules = { unhandled_failure = ["execution_failed"] }
+crates = { unhandled_failure = ["contract_failed", "execution_failed"] }
+node-tools = { unhandled_failure = ["contract_failed", "execution_failed"] }
+rust-tools = { unhandled_failure = ["contract_failed", "execution_failed"] }
+sources = { unhandled_failure = ["contract_failed", "execution_failed"] }
