@@ -88,6 +88,19 @@ fn engine_error(location: &str, error: impl std::fmt::Display) -> GiwriError {
     ))
 }
 
+/// The run's end when the engine itself panicked while running a step.
+fn crashed(location: &str, panic: &(dyn std::any::Any + Send)) -> GiwriError {
+    let said = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("it gave no reason");
+    GiwriError::from(ExecError::new(
+        location,
+        ExecErrorKind::EngineCrashed(said.to_owned()),
+    ))
+}
+
 /// The three ways a lower layer's error leaves this module: as a failure at
 /// a location, as a refusal at a location, or as text for a caller that
 /// names its own location.
@@ -634,21 +647,32 @@ impl<'r> Driver<'r, '_> {
                     let owner = self.continuation_record.id();
                     #[cfg(test)]
                     let held = retry_tests::held_report(&plan);
+                    #[cfg(test)]
+                    let crash = retry_tests::crashes(&plan);
                     scope.spawn(move || {
                         // A fail-fast member answers to its occurrence's
                         // arbitration; every other Activation runs as ever.
-                        let outcome = match gated {
-                            None => executor
-                                .execute(&plan, runtime)
-                                .map(giwri_engine::StagedOutcome::Settled),
-                            Some(key) => executor.execute_staged(
-                                &plan,
-                                runtime,
-                                &giwri_engine::MemberGate::new(
-                                    arbiter, key, job.fact, owner, content, registry,
+                        let execute = || {
+                            #[cfg(test)]
+                            retry_tests::crash(crash);
+                            match gated {
+                                None => executor
+                                    .execute(&plan, runtime)
+                                    .map(giwri_engine::StagedOutcome::Settled),
+                                Some(key) => executor.execute_staged(
+                                    &plan,
+                                    runtime,
+                                    &giwri_engine::MemberGate::new(
+                                        arbiter, key, job.fact, owner, content, registry,
+                                    ),
                                 ),
-                            ),
+                            }
                         };
+                        // The driver waits for this worker's report, so a
+                        // panic must be one: the run ends on it, and nothing
+                        // the worker held is used again.
+                        let outcome =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(execute));
                         #[cfg(test)]
                         retry_tests::hold(held, registry);
                         let _ = sender.send((job.fact, plan, runtime, outcome));
@@ -672,6 +696,8 @@ impl<'r> Driver<'r, '_> {
                 };
                 if let Some((fact, plan, runtime, outcome)) = reported {
                     in_flight -= 1;
+                    let outcome = outcome
+                        .map_err(|panic| crashed(&self.location(self.node_of[&fact]), &*panic))?;
                     self.complete(fact, *plan, runtime, outcome)?;
                 }
             }

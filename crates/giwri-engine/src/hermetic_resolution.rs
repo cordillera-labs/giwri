@@ -98,7 +98,7 @@
 
 use crate::hermetic_blob_cache::BlobCache;
 use giwri_grammar::{OciDigest, OciReference};
-use oci_client::client::Config;
+use oci_client::client::{ClientConfig, Config};
 use oci_client::config::{Architecture, ConfigFile, Os};
 use oci_client::errors::OciDistributionError;
 use oci_client::manifest::OciImageManifest;
@@ -119,6 +119,10 @@ pub(crate) const UNRESOLVABLE: &str = "oci_reference_unresolvable";
 /// the difference is one an operator can act on, and one the transport
 /// genuinely reports.
 pub(crate) const UNREACHABLE: &str = "oci_registry_unreachable";
+
+/// This machine could not set up the client that speaks to registries, so no
+/// registry was asked. The usual cause is a machine with no CA certificates.
+pub(crate) const CLIENT_UNAVAILABLE: &str = "oci_client_unavailable";
 
 /// An immutable authored reference did not resolve to itself.
 pub(crate) const DRIFTED: &str = "oci_reference_drifted";
@@ -233,6 +237,27 @@ pub(crate) struct ResolvedUserspace {
     pub(crate) environment_malformed: usize,
     /// Executor-local, and never identity.
     pub(crate) root: PathBuf,
+}
+
+/// The client `config` describes.
+///
+/// Never `Client::new`: when a client cannot be built, that falls back to a
+/// default one, and panics when that cannot be built either.
+pub(crate) fn client(config: ClientConfig) -> Result<Client, Unrealized> {
+    Client::try_from(config).map_err(|error| {
+        let mut detail = format!("the registry client could not be set up: {error}");
+        let mut cause = std::error::Error::source(&error);
+        while let Some(under) = cause {
+            detail = format!("{detail}: {under}");
+            cause = under.source();
+        }
+        Unrealized::new(
+            CLIENT_UNAVAILABLE,
+            format!(
+                "{detail}; check that CA certificates are installed, on Ubuntu the ca-certificates package"
+            ),
+        )
+    })
 }
 
 /// Resolves `reference` to an exact immutable identity, acquires what it
@@ -626,6 +651,27 @@ mod tests {
         assert_eq!(unrealized.detail(), "a detail");
         assert_eq!(unrealized.clone(), unrealized);
         assert!(format!("{unrealized:?}").contains("Unrealized"));
+    }
+
+    /// A client that cannot be built is a refusal that says why, not a panic.
+    #[test]
+    fn a_client_that_cannot_be_built_is_refused_with_its_cause() {
+        let unusable = oci_client::client::Certificate {
+            encoding: oci_client::client::CertificateEncoding::Der,
+            data: b"not a certificate".to_vec(),
+        };
+        let refused = client(ClientConfig {
+            extra_root_certificates: vec![unusable],
+            ..ClientConfig::default()
+        })
+        .err()
+        .expect("no client can trust that");
+        assert_eq!(refused.code(), CLIENT_UNAVAILABLE);
+        assert!(
+            refused.detail().contains("could not be set up: "),
+            "{refused:?}"
+        );
+        assert!(refused.detail().contains("ca-certificates"), "{refused:?}");
     }
 
     fn described(config: Option<oci_client::config::Config>) -> ConfigFile {

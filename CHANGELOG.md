@@ -3,6 +3,13 @@
 GIWRI is an early alpha: any release may change commands, file formats and
 recorded history.
 
+## 0.2.1
+
+- On a machine with no CA certificates, a step that needs a container image fails
+  and says so. In 0.2.0 the run hung for good.
+- If GIWRI itself crashes while running a step, the run ends with an error that
+  names the step, rather than hanging.
+
 ## 0.2.0
 
 **Fan out and gather**

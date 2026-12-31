@@ -43,6 +43,15 @@ pub(super) fn hold(recorded: Option<PathBuf>, registry: &DurableRecordRegistry) 
     }
 }
 
+/// Whether the engine panics while it runs the attempt of `plan`.
+pub(super) fn crashes(plan: &ActivationPlan) -> bool {
+    plan.summon().as_str() == "crashes_giwri"
+}
+
+pub(super) fn crash(crash: bool) {
+    assert!(!crash, "the engine is broken");
+}
+
 /// `body` as a Ritual whose Summon `flaky` counts its Wakings in `count` and
 /// ends the nth one as the nth of `ends` says; every later one exits 9.
 fn ritual(root: &Path, entries: &str, ends: &[&str], body: &str) -> String {
@@ -689,4 +698,36 @@ fn an_unsafe_ambiguous_retry_holds_the_branch() {
     let error = resume(root).expect_err("the ambiguity holds the branch");
     assert!(message(&error).contains("no child continuation was admitted"));
     assert_eq!(ordinals(root, "flaky"), [0, 1]);
+}
+
+/// The driver waits for every worker it launched. One that panics reports
+/// that, so the run ends, naming the step, rather than waiting for ever.
+#[test]
+fn a_worker_that_panics_ends_the_run() {
+    let project = project();
+    let root = project.path();
+    let text = ritual(
+        root,
+        r#""crashes_giwri""#,
+        &[],
+        "[ritual.summon.crashes_giwri]\ncommand = [\"true\"]\n",
+    );
+    let unlinked = AssociationRequest::Unlinked;
+    let error = awaken_in_flight(root, &text, &[], &[], unlinked, 2).unwrap_err();
+    assert_eq!(error.location(), "ritual.summon.crashes_giwri");
+    let said = error.to_string();
+    assert!(said.contains("the engine is broken"), "{said}");
+    assert!(bodies(root, RecordKind::WakingResult).is_empty());
+}
+
+#[test]
+fn a_panic_is_described_whatever_it_carried() {
+    for (panic, said) in [
+        (Box::new("text") as Box<dyn std::any::Any + Send>, "text"),
+        (Box::new("owned".to_owned()), "owned"),
+        (Box::new(7), "it gave no reason"),
+    ] {
+        let error = super::crashed("ritual.summon.a", &*panic).to_string();
+        assert!(error.contains(said), "{error}");
+    }
 }

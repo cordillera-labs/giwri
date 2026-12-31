@@ -42,6 +42,9 @@ pub enum ExecErrorKind {
     /// The declared inputs of one Activation could not be resolved, for
     /// example because a caller handed it overlapping targets.
     InputResolution(String),
+    /// The engine panicked while it ran a step, so the run ended there. This
+    /// is a defect in GIWRI, never the step's own failure.
+    EngineCrashed(String),
     /// A boundary Activation's terminal disposition could not be recorded.
     ///
     /// Distinct from the disposition itself: a Capture that could not observe
@@ -376,6 +379,11 @@ impl fmt::Display for ExecErrorKind {
                 "RitualRevision association was cancelled; no Capture or execution history was written"
             ),
             Self::InputResolution(message) => write!(f, "input resolution failed: {message}"),
+            Self::EngineCrashed(message) => write!(
+                f,
+                "giwri crashed while running this step, which may have started. This is a bug \
+                 in giwri: {message}"
+            ),
             Self::BoundaryTerminal(message) => write!(
                 f,
                 "the boundary Activation's terminal disposition could not be recorded: {message}"
@@ -684,6 +692,11 @@ mod tests {
                 "input resolution failed: bad",
             ),
             (
+                ExecErrorKind::EngineCrashed("bad".to_owned()),
+                "giwri crashed while running this step, which may have started. This is a bug in \
+                 giwri: bad",
+            ),
+            (
                 ExecErrorKind::BoundaryTerminal("bad".to_owned()),
                 "the boundary Activation's terminal disposition could not be recorded: bad",
             ),
@@ -963,6 +976,7 @@ mod tests {
             ExecErrorKind::RitualRevisionAssociationChoiceRequired("bad".to_owned()),
             ExecErrorKind::RitualRevisionAssociationCancelled,
             ExecErrorKind::InputResolution("bad".to_owned()),
+            ExecErrorKind::EngineCrashed("bad".to_owned()),
             ExecErrorKind::BoundaryTerminal("bad".to_owned()),
             ExecErrorKind::SandboxUnavailable("no landlock".to_owned()),
             ExecErrorKind::SandboxHelperUnauthenticated("world-writable".to_owned()),
